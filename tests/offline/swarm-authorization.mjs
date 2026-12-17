@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-registerHooks({ resolve(specifier, context, next) { if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/src/forge/')) { const target = new URL(specifier.replace(/\.js$/, '.ts'), context.parentURL); if (existsSync(fileURLToPath(target))) return { url: target.href, shortCircuit: true }; } return next(specifier, context); }, load(url, context, next) { if (url.endsWith('.ts')) return { format: 'module', shortCircuit: true, source: stripTypeScriptTypes(readFileSync(fileURLToPath(url), 'utf8'), { mode: 'transform' }) }; return next(url, context); } });
+// The workflow import chain crosses out of src/forge/ (forge/workflows/* →
+// ../../agent-types.ts → ./context-mode-bridge.js), so relative .js → .ts
+// resolution must cover any parent inside this repo's src tree, not just
+// /src/forge/ parents. Bare specifiers and node builtins fall through.
+registerHooks({ resolve(specifier, context, next) { if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/src/')) { const target = new URL(specifier.replace(/\.js$/, '.ts'), context.parentURL); if (existsSync(fileURLToPath(target))) return { url: target.href, shortCircuit: true }; } return next(specifier, context); }, load(url, context, next) { if (url.endsWith('.ts')) return { format: 'module', shortCircuit: true, source: stripTypeScriptTypes(readFileSync(fileURLToPath(url), 'utf8'), { mode: 'transform' }) }; return next(url, context); } });
 const { registerWorkflows } = await import('../../src/forge/workflows/index.ts');
 const { registerWorkflowCommands } = await import('../../src/forge/workflows/commands.ts');
 const task = { id: 'a', description: 'a', dependencies: [], claims: [{ path: 'a', mode: 'read' }], acceptance: ['proof'], wave: 1 };

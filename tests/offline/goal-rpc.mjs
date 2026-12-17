@@ -15,7 +15,7 @@ try {
  const args=['--mode','rpc','--no-session','--offline','--approve','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--tools','write,goal_write,goal_complete','--provider','offline-plan','--model','script','--extension',path.join(here,'goal-provider.js'),'--extension',path.resolve(here,'../../src/index.ts')];
  const quoted=[pi,...args].map(v=>`"${v.replaceAll('"','""')}"`).join(' ');
  const child=spawn(process.env.ComSpec||'cmd.exe',['/d','/s','/c',`"${quoted}"`],{cwd:work,env,stdio:['pipe','pipe','pipe'],windowsHide:true,windowsVerbatimArguments:true});
- const records=[];let buffer='',stderr='',stage=0;
+ const records=[];let buffer='',stderr='',stage=0,settled=false;
  const send=x=>child.stdin.write(JSON.stringify(x)+'\n');
  try { await new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{spawnSync('taskkill',['/pid',String(child.pid),'/T','/F'],{windowsHide:true});reject(new Error(`timeout stage=${stage}: ${stderr}`))},60000);
@@ -24,7 +24,15 @@ try {
 if(e.type==='agent_settled'&&stage===0){stage=1;send({id:'approve',type:'prompt',message:'/goal approve goal-test'})}
 	   if(e.type==='response'&&e.id==='approve'){if(!e.success)throw Error(JSON.stringify(e));stage=2}
 	   if(e.type==='agent_settled'&&stage===2){stage=3;send({id:'show',type:'prompt',message:'/goal show goal-test'})}
-   if(e.type==='response'&&e.id==='show'){stage=4;child.stdin.end()}
+   if(e.type==='response'&&e.id==='show'){stage=4}
+   // Stage 6 moved goal settlement behind requestGoalCompletion: goal_complete
+   // returns completionRequested:true and completeGoal settles completed:true
+   // asynchronously via reconcile. The original intent — approve + goal_complete
+   // reaches a settled completed goal — is preserved by waiting for the /goal
+   // show dashboard to report the settled status before exiting. The dashboard
+   // notify can precede the prompt response, so track it independently of order.
+   if(e.type==='extension_ui_request'&&e.method==='notify'&&/Status: complete/.test(e.message||''))settled=true;
+   if(stage===4&&settled){child.stdin.end()}
   }catch(error){reject(error)}}});
   child.on('exit',code=>{clearTimeout(timer);code===0?resolve():reject(new Error(`exit ${code}: ${stderr}`))});send({id:'first',type:'prompt',message:'Execute scripted plan fixture.'});
  });
@@ -32,7 +40,10 @@ if(e.type==='agent_settled'&&stage===0){stage=1;send({id:'approve',type:'prompt'
 assert.deepEqual(calls.map(e=>e.toolName),['goal_write','write','goal_complete']);
 	 assert(calls.every(e=>!e.isError));
 	 assert.equal(readFileSync(path.join(work,'proof.txt'),'utf8'),'fixture proof');
-	 assert.match(JSON.stringify(records),/\\"completed\\": true/);
+	 // Settled state: the goal_complete tool result carries the immediate
+	 // completionRequested projection; the dashboard carries the settled one.
+	 assert.match(JSON.stringify(records),/\\"completionRequested\\": true/);
+	 assert.match(JSON.stringify(records),/Status: complete/);
 	 assert.equal(records.filter(e=>e.type==='extension_ui_request'&&e.method==='confirm').length,1);
 	 assert.equal(records.filter(e=>e.type==='extension_error').length,0);assert.deepEqual(read(network),[]);assert.equal(read(provider).length,5);
  for(const e of records.filter(e=>e.type==='message_end'&&e.message?.role==='assistant')){assert.equal(e.message.provider,'offline-plan');assert.equal(e.message.usage.totalTokens,0)}

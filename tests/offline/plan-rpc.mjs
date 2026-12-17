@@ -35,6 +35,13 @@ try {
           try {
             const e = JSON.parse(line); records.push(e);
             if (e.type === 'extension_ui_request' && e.method === 'confirm') send({ type: 'extension_ui_response', id: e.id, confirmed: true });
+            // Stage 7.4: /plan run now asks the execution mode via an
+            // interactive select before consuming the decision. The fixture
+            // answers "solo" — the approved scope in this fixture — so the
+            // original regression intent (approve-only never dispatches;
+            // approve_run consumes one decision) is unchanged.
+            if (e.type === 'extension_ui_request' && e.method === 'select' && /Execution mode for/.test(e.title ?? '')) send({ type: 'extension_ui_response', id: e.id, value: 'solo' });
+            if (e.type === 'extension_ui_request' && e.method === 'select' && /Attach Goal supervision/.test(e.title ?? '')) send({ type: 'extension_ui_response', id: e.id, value: 'no goal' });
             if (e.type === 'agent_settled' && stage === 0) { stage = 1; send({ id: 'enter', type: 'prompt', message: '/plan edit plan-test' }); }
             if (e.type === 'response' && e.id === 'enter') { if (!e.success) throw Error(JSON.stringify(e)); stage = 2; send({ id: 'approve', type: 'prompt', message: '/plan approve plan-test' }); }
             if (e.type === 'response' && e.id === 'approve') { if (!e.success) throw Error(JSON.stringify(e)); stage = 3; send({ id: 'early', type: 'prompt', message: '/plan run plan-test' }); }

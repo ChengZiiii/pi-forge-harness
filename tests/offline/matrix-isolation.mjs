@@ -37,7 +37,12 @@ try {
  b.send({id:'b-state',type:'get_state'}); const bstate=await b.wait(e=>e.type==='response'&&e.id==='b-state'); const target=bstate.data.sessionId; assert.ok(target);
  const seen=a.events.length; a.send({id:'a-handoff',type:'prompt',message:`/plan handoff shared ${target}`}); const handoffConfirm=await a.wait((e,i)=>i>=seen&&e.type==='extension_ui_request'&&e.method==='confirm'); a.send({type:'extension_ui_response',id:handoffConfirm.id,confirmed:true}); await a.wait(e=>e.type==='response'&&e.id==='a-handoff'); const handed=await a.wait((e,i)=>i>=seen&&e.type==='extension_ui_request'&&e.method==='notify'&&e.message.includes(`"session": "${target}"`)); assert.ok(JSON.parse(handed.message).plan.includes('status: approved')); console.log(JSON.stringify({check:'a-durable-handoff',outcome:'pass',target}));
  a.send({id:'a-show',type:'prompt',message:'/plan show shared'}); const gone=await a.wait((e,i)=>i>=seen&&e.type==='extension_ui_request'&&e.method==='notify'&&/not bound/i.test(e.message||'')); console.log(JSON.stringify({check:'a-handoff-fenced',outcome:'pass',evidence:gone.message}));
- b.send({id:'b-show',type:'prompt',message:'/plan show shared'}); const adopted=await b.wait(e=>e.type==='extension_ui_request'&&e.method==='notify'&&e.message.includes(`"session": "${target}"`)); assert.ok(JSON.parse(adopted.message).plan.includes('status: approved')); console.log(JSON.stringify({check:'b-adopted-handoff',outcome:'pass'}));
+ // Stage 7 renders /plan show as the human-readable workflow panel instead of
+ // raw JSON, so adoption is asserted from the panel lines (object + approved
+ // plan + the owning session digest is no longer echoed verbatim). The
+ // original regression intent — B adopts the durable handoff and sees the
+ // approved plan — is unchanged.
+ b.send({id:'b-show',type:'prompt',message:'/plan show shared'}); const adopted=await b.wait(e=>e.type==='extension_ui_request'&&e.method==='notify'&&e.message.includes(`Workflow shared`)); assert.match(adopted.message,/Plan: approved/); console.log(JSON.stringify({check:'b-adopted-handoff',outcome:'pass'}));
  for(const s of sessions)for(const e of s.events.filter(e=>e.type==='message_end'&&e.message?.role==='assistant')){assert.equal(e.message.provider,'matrix-offline');assert.equal(e.message.usage.totalTokens,0)}
  const legacyFiles={'.opencode/forge.json':'{"legacy-sentinel":"unchanged"}','.opencode/state.json':'{"runs":[{"id":"old-run"}]}'};
  for(const [rel,expected] of Object.entries(legacyFiles)){const actual=readFileSync(path.join(work,rel),'utf8');assert.equal(actual,expected);}
