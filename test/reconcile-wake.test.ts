@@ -82,4 +82,63 @@ describe("wake reconciliation", () => {
     try { wake.request(); expect(submit).not.toHaveBeenCalled(); }
     finally { wake.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
+  it("releases an invalidated pre-submit wake and submits at most once after eligibility returns", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "forge-wake-"));
+    const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
+    ledger.createRun({ runId: "r", project: dir, parentSession: "p" });
+    const generation = ledger.acquireControl("r", "owner");
+    ledger.queueWake("r", generation, "goal:one:event");
+    let allow = false;
+    const submit = vi.fn(() => allow);
+    const wake = new WakeCoordinator(ledger, "r", generation, submit, () => true);
+    try {
+      wake.request();
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit).toHaveBeenLastCalledWith("goal:one:event");
+      expect(ledger.getWake("r", "goal:one:event")).toEqual({ state: "pending", generation: null });
+      allow = true;
+      wake.request();
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(ledger.getWake("r", "goal:one:event")?.state).toBe("claimed");
+      wake.observed("goal:one:event");
+      expect(ledger.getWake("r", "goal:one:event")?.state).toBe("settled");
+    } finally { wake.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("persists unknown submission diagnostics and blocks a second wake after restart", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "forge-wake-"));
+    const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
+    ledger.createRun({ runId: "r", project: dir, parentSession: "p" });
+    const generation = ledger.acquireControl("r", "owner");
+    ledger.queueWake("r", generation, "goal:one:event-1");
+    const submit = vi.fn(() => { throw new Error("host send failed"); });
+    const first = new WakeCoordinator(ledger, "r", generation, submit, () => true);
+    try {
+      first.request();
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(ledger.getWake("r", "goal:one:event-1")).toEqual({ state: "claimed", generation });
+      expect(ledger.wakeDiagnostics("r")).toMatchObject([{ wakeId: "goal:one:event-1", state: "claimed", reason: expect.stringMatching(/submission outcome unknown: host send failed.*not resent/) }]);
+      ledger.queueWake("r", generation, "goal:one:event-2");
+      const afterRestart = new WakeCoordinator(ledger, "r", generation, vi.fn(), () => true);
+      try {
+        afterRestart.request();
+        expect(ledger.getWake("r", "goal:one:event-2")?.state).toBe("pending");
+        expect(ledger.claimedWakes("r")).toEqual(["goal:one:event-1"]);
+        expect(ledger.wakeDiagnostics("r").filter(item => item.state === "claimed")).toHaveLength(1);
+      } finally { afterRestart.dispose(); }
+    } finally { first.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("records submission observations without consuming receipts", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "forge-wake-"));
+    const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
+    ledger.createRun({ runId: "r", project: dir, parentSession: "p" });
+    const generation = ledger.acquireControl("r", "owner");
+    ledger.queueWake("r", generation, "goal:one:event");
+    const wake = new WakeCoordinator(ledger, "r", generation, () => true, () => true);
+    try {
+      wake.request();
+      expect(ledger.wakeDiagnostics("r")[0]).toMatchObject({ wakeId: "goal:one:event", state: "claimed", reason: "submitted; awaiting delivery observation" });
+      wake.observed("goal:one:event");
+      expect(ledger.wakeDiagnostics("r")[0]).toMatchObject({ state: "settled" });
+    } finally { wake.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
 });

@@ -420,7 +420,8 @@ describe("extension entry point", () => {
     for (const [, handler] of calls) await handler(event, ctx);
     expect(observe).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledWith(result);
-    expect(workflow.getState("session-a", "goal-a").goal).toMatchObject({ turnsUsed: 1, lastTurnId: "turn-1", progressSinceSettlement: true });
+    expect(workflow.getState("session-a", "goal-a").goal).toMatchObject({ turnsUsed: 1, lastTurnId: "turn-1" });
+    expect(workflow.getState("session-a", "goal-a").goal?.progressSinceSettlement).toBeFalsy();
     expect(pi.sendMessage).not.toHaveBeenCalled();
     for (const [, handler] of calls) await handler(event, ctx);
     expect(workflow.getState("session-a", "goal-a").goal.turnsUsed).toBe(1);

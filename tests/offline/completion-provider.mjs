@@ -1,8 +1,6 @@
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function userText(message) {
   if (typeof message.content === 'string') return message.content;
   if (Array.isArray(message.content)) return message.content.map((part) => part?.text ?? '').join('');
@@ -43,15 +41,6 @@ function writeStream(res, model, response, sequence) {
   res.end('data: [DONE]\n\n');
 }
 
-async function waitForAccepted(active, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (active.isAccepted()) return true;
-    await sleep(50);
-  }
-  return false;
-}
-
 async function parentResponse(active, messages, tools) {
   const called = calledToolNames(messages);
   const lastUser = lastUserText(messages);
@@ -81,12 +70,9 @@ async function parentResponse(active, messages, tools) {
   const remaining = active.completionCalls.filter(([name]) => !called.has(name));
   if (!remaining.length) return { text: 'completion-complete' };
 
-  if (active.mode !== 'solo' && !active.isAccepted()) {
-    const accepted = await waitForAccepted(active);
-    if (!accepted) {
-      active.blocked = 'workers were not accepted within timeout';
-      return { text: 'blocked-waiting-acceptance' };
-    }
+  const nextTool = remaining[0][0];
+  if (active.mode !== 'solo' && nextTool !== 'goal_attach' && !active.isAccepted()) {
+    return { text: 'completion-blocked-awaiting-explicit-acceptance' };
   }
   return toolResponse(remaining[0]);
 }

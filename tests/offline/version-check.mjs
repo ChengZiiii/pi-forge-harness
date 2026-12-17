@@ -19,7 +19,7 @@ export function checkVersions(pi, env, coverageDir) {
   return { hostVersion: result.stdout.trim(), localSdkVersion: local.version, localSdkPackage: localPackage };
 }
 
-export function checkExecutedSdk(coverageDir) {
+export function checkExecutedSdk(coverageDir, minCalls = 3) {
   const matches = [];
   for (const file of readdirSync(coverageDir).filter(f => f.endsWith('.json'))) {
     const coverage = JSON.parse(readFileSync(path.join(coverageDir, file), 'utf8'));
@@ -41,7 +41,7 @@ export function checkExecutedSdk(coverageDir) {
     }
   }
   assert(matches.length, 'no executed createAgentSession found in V8 coverage');
-  assert(matches.reduce((sum, match) => sum + match.calls, 0) >= 3, 'expected host session and two child SDK session calls');
+  assert(matches.reduce((sum, match) => sum + match.calls, 0) >= minCalls, `expected at least ${minCalls} executed SDK session calls`);
   for (const match of matches) {
     assert.equal(match.name, '@earendil-works/pi-coding-agent', `unexpected executed SDK source: ${JSON.stringify(match)}`);
     assert.equal(match.version, expected, `executed SDK version drift: ${JSON.stringify(match)}`);

@@ -7,7 +7,7 @@ import { isValidType } from "../agent-types.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentRecord } from "../types.js";
 import type { ForgeLedger } from "./ledger.js";
-import type { registerWorkflows } from "./workflows/index.js";
+import { noteGoalProgress, type WorkflowState, type registerWorkflows } from "./workflows/index.js";
 import { normalizeSwarmPath, selectSwarmReady, type ContainsCheck, type SwarmLedger, type SwarmTask } from "./workflows/swarm-scheduler.js";
 
 class ContainsCheckFailed extends Error {}
@@ -119,6 +119,35 @@ export class WorkflowReconciler {
     if (row.run_id === this.runId) return row.current_generation === this.generation;
     return this.ledger.canControlAttempt(dispatchId, this.runId, this.generation);
   }
+  private progress(object: string, eventId: string, continuation = false): boolean {
+    try { return this.workflows.recordProgress(this.session, object, eventId, { continuation }); } catch { return false; }
+  }
+
+  /** Record derived progress (acceptance, dependency unblock and wave advance) on a state snapshot. */
+  private recordAcceptanceProgress(s: WorkflowState, taskId: string, callId: string): void {
+    if (!s.goal) return;
+    noteGoalProgress(s, `accept:${s.object}:${taskId}:${callId}`, true);
+    const tasks = s.swarm?.tasks ?? [];
+    const target = tasks.find(t => t.id === taskId);
+    for (const dependent of tasks) {
+      if (dependent.id === taskId || dependent.state !== "ready" || !(dependent.dependencies ?? []).includes(taskId)) continue;
+      if ((dependent.dependencies ?? []).every(dep => tasks.find(t => t.id === dep)?.state === "accepted")) {
+        noteGoalProgress(s, `unblock:${s.object}:${dependent.id}:${taskId}`, false);
+      }
+    }
+    if (target && s.mode === "crew" && s.wave) {
+      const wave = s.wave[taskId];
+      if (Number.isInteger(wave)) {
+        const waveTasks = tasks.filter(t => s.wave![t.id] === wave);
+        if (waveTasks.length && waveTasks.every(t => t.state === "accepted")) {
+          const waves = [...new Set(tasks.map(t => s.wave![t.id]).filter(Number.isInteger))].sort((a, b) => a - b);
+          const next = waves.find(w => w > wave);
+          if (next !== undefined) noteGoalProgress(s, `wave:${s.object}:${next}`, false);
+        }
+      }
+    }
+  }
+
   /** Passive history reconciliation; never spawns a worker. */
   reconcileReadOnly(): void { this.reconcile({ allowDispatch: false }); }
   /** Admit already-authorized candidates only after runtime readiness and dispatch are enabled. */
@@ -153,6 +182,7 @@ export class WorkflowReconciler {
                 delete t.decision; delete t.waitReason;
                 a.status = "reported";
                 a.report = result.result ?? "";
+                noteGoalProgress(s, `receipt:${state.object}:${t.id}:${attempt.callId}`, true);
               } else {
                 a.status = "failed";
                 a.report = result.error || result.outcomeReason || `Worker ended: ${result.status ?? "unknown"}`;
@@ -203,6 +233,16 @@ export class WorkflowReconciler {
           }
           const refreshed = this.workflows.getState(this.session, state.object);
           for (const task of refreshed.swarm?.tasks ?? []) if (task.state === "reported") this.checkReported(state.object, task.id);
+        }
+        // Repair progress attribution if a crash split a durable ledger transition
+        // from its workflow-state update. Event IDs make this pass idempotent.
+        const synced = this.workflows.getState(this.session, state.object);
+        for (const task of synced.swarm?.tasks ?? []) {
+          const attempt = task.attempts.at(-1);
+          if (!attempt || !synced.goal) continue;
+          if (["reserved", "running"].includes(task.state)) this.progress(state.object, `start:${state.object}:${task.id}:${attempt.callId}`);
+          if (["reported", "accepted"].includes(task.state)) this.progress(state.object, `receipt:${state.object}:${task.id}:${attempt.callId}`, true);
+          if (task.state === "accepted") this.progress(state.object, `accept:${state.object}:${task.id}:${attempt.callId}`, true);
         }
         if (options.allowDispatch !== false) {
           for (const proposed of this.workflows.dispatch(this.session, state.object)) this.start(state.object, proposed.id);
@@ -388,7 +428,9 @@ export class WorkflowReconciler {
       this.update(object, s => {
         const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
         if (!t || !a || a.callId !== id || t.state !== "reserved") return false;
-        t.state = "running"; a.status = "running"; return true;
+        t.state = "running"; a.status = "running";
+        noteGoalProgress(s, `start:${object}:${taskId}:${id}`, false);
+        return true;
       });
     } catch (error) {
       // Once spawn returns, a CAS failure cannot prove the child did not run.
@@ -458,6 +500,7 @@ export class WorkflowReconciler {
           trusted: true,
         };
       }
+      this.recordAcceptanceProgress(s, taskId, attempt.callId);
       return true;
     });
     this.reconcile();

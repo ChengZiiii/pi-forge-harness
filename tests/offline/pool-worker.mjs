@@ -134,7 +134,9 @@ try {
     const attempts = db.prepare('SELECT * FROM attempts ORDER BY rowid').all();
     const receipts = db.prepare('SELECT * FROM receipts ORDER BY rowid').all();
     const claims = db.prepare('SELECT * FROM claims ORDER BY rowid').all();
-    assert.equal(runs.length, 1); assert.equal(attempts.length, 2); assert.equal(receipts.length, 2); assert.equal(claims.length, 2);
+    // Ordinary pool workers hold no implicit file claims (stage 3.4); only
+    // explicitly declared workflow claims may exist.
+    assert.equal(runs.length, 1); assert.equal(attempts.length, 2); assert.equal(receipts.length, 2); assert.equal(claims.length, 0);
     assert.equal(new Set(attempts.map(a => a.dispatch_id)).size, 2);
     assert.equal(new Set(attempts.map(a => a.child_id)).size, 2);
     for (const [i, a] of attempts.entries()) {
@@ -147,7 +149,7 @@ try {
       assert.equal(result.id, a.dispatch_id); assert.equal(result.status, 'completed');
       assert.equal(result.description, `Fixture task ${i ? 'two' : 'one'}`);
       assert.equal(result.result.trim(), `worker-result-${i ? 'two' : 'one'}`);
-      const claim = claims.find(c => c.dispatch_id === a.dispatch_id); assert.equal(claim?.mode, 'read');
+      assert.equal(claims.some(c => c.dispatch_id === a.dispatch_id), false, 'ordinary worker attempt must not carry a file claim');
     }
     ledger = attempts.map(a => ({ dispatch: a.dispatch_id, child: a.child_id, state: a.state, stopped: a.stopped, accepted: a.accepted, consumed: receipts.find(r => r.dispatch_id === a.dispatch_id).consumed, result: JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result }));
   } finally { db.close(); }

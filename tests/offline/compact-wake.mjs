@@ -57,12 +57,18 @@ const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, Co
 let outcome;
 try {
   const coverage = path.join(root, 'coverage'); const versions = checkVersions(pi, env, coverage); env.NODE_V8_COVERAGE = coverage;
-  const args = ['--mode','rpc','--no-session','--offline','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--no-builtin-tools','--provider','offline-script','--model','script','--extension',extension];
+  const args = ['--mode','rpc','--no-session','--offline','--approve','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--no-builtin-tools','--provider','offline-script','--model','script','--extension',extension];
   const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
   child = spawn(process.env.ComSpec || 'cmd.exe', ['/d','/s','/c', `"${quoted}"`], { cwd: root, env, stdio: ['pipe','pipe','pipe'], windowsHide: true, windowsVerbatimArguments: true });
-  let buffer = ''; child.stderr.on('data', c => stderr += c); child.stdout.on('data', c => { buffer += c; let n; while ((n = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0,n).trim(); buffer = buffer.slice(n+1); if (!line) continue; try { const e = JSON.parse(line); events.push(e); if (e.type === 'agent_start' || e.type === 'agent_settled' || e.type === 'compaction_start' || e.type === 'compaction_end' || (e.type === 'message_end' && (e.message?.customType === 'forge-wake' || e.message?.role === 'user'))) mark(e.type, { aborted: e.aborted, message: e.message?.customType || e.message?.content }); } catch (e) { serverError = e; } } });
-  const send = obj => child.stdin.write(JSON.stringify(obj) + '\n');
-  send({ id:'prompt', type:'prompt', message:'Run the predefined compact fixture.' });
+  let buffer = ''; const send = obj => child.stdin.write(JSON.stringify(obj) + '\n');
+  child.stderr.on('data', c => stderr += c); child.stdout.on('data', c => { buffer += c; let n; while ((n = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0,n).trim(); buffer = buffer.slice(n+1); if (!line) continue; try {
+    const e = JSON.parse(line); events.push(e);
+    if (e.type === 'extension_ui_request' && e.method === 'confirm') send({ type: 'extension_ui_response', id: e.id, confirmed: true });
+    if (e.type === 'response' && e.id === 'goal-write') { if (!e.success) throw new Error('goal write failed: ' + JSON.stringify(e)); send({ id: 'goal-approve', type: 'prompt', message: '/goal approve goal-compact' }); }
+    if (e.type === 'response' && e.id === 'goal-approve' && !e.success) throw new Error('goal approve failed: ' + JSON.stringify(e));
+    if (e.type === 'agent_start' || e.type === 'agent_settled' || e.type === 'compaction_start' || e.type === 'compaction_end' || (e.type === 'message_end' && (e.message?.customType === 'forge-wake' || e.message?.role === 'user'))) mark(e.type, { aborted: e.aborted, message: e.message?.customType || e.message?.content });
+  } catch (e) { serverError = e; } } });
+  send({ id:'goal-write', type:'prompt', message:'/goal write goal-compact {"description":"Run compact fixture","checks":[{"kind":"contains","file":"x","text":"y"}],"maxTurns":100}' });
   await wait(() => timeline.some(e => e.type === 'agent_settled') && timeline.some(e => e.type === 'worker-request'), 'initial settlement and gated worker');
   send({ id:'second', type:'prompt', message:'Run a second turn before compaction.' });
   await wait(() => events.some(e => e.type === 'response' && e.id === 'second'), 'second prompt response');
@@ -77,8 +83,11 @@ try {
   await delay(500);
   assert(!events.some(e => e.type === 'extension_error'), 'extension error');
   assert(timeline.some(e => e.type === 'parent-followup' && e.hasWorker), 'worker result absent from parent followup');
-  assert.equal(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length, 1, 'forge-wake count');
-  const snap = snapshot(); assert.equal(snap.receipts[0].consumed, 1); assert.equal(snap.wakes[0].state, 'settled');
+  assert.equal(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length, 2, 'forge-wake count');
+  const snap = snapshot(); assert.equal(snap.receipts[0].consumed, 1);
+  assert.equal(snap.wakes.find(w => w.wake_id.startsWith('goal:goal-compact:activate:')).state, 'settled');
+  assert.equal(snap.wakes.find(w => w.wake_id === snap.receipts[0].receipt_id).state, 'settled');
+  assert.equal(snap.wakes.find(w => w.wake_id.startsWith('goal:goal-compact:receipt:')).state, 'settled');
   const net = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
   assert(net.every(e => e.kind === 'allowed-loopback' && e.port === port));
   child.stdin.end(); await wait(() => child.exitCode !== null, 'Pi exit', 30000);

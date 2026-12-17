@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { approvalDigest, digestPlan, executionAuthorized, goalDigest, planVersion, type Decision, type WorkflowState, type registerWorkflows } from "./index.js";
+import { approvalDigest, digestPlan, executionAuthorized, goalDigest, noteGoalContinuation, noteGoalProgress, planVersion, type Decision, type WorkflowState, type registerWorkflows } from "./index.js";
 import { parsePlan, renderPlan, transitionStatus, type PlanInput } from "./plan-file.js";
 import { normalizeSwarmPath, type SwarmTask } from "./swarm-scheduler.js";
 import { renderGoalDashboard } from "./goal-dashboard.js";
@@ -182,6 +182,7 @@ export function registerWorkflowCommands(
     currentTask.rework = { budget, used: 0, decisionId: randomUUID(), authorizedAt: started };
     currentTask.state = "ready";
     delete currentTask.decision; delete currentTask.waitReason;
+    if (current.goal) noteGoalProgress(current, `blocker:${object}:${taskId}:${currentTask.rework.decisionId}`, false);
     const saved = save(current, snap.generation);
     executionChanged?.(sid);
     return saved;
@@ -457,6 +458,7 @@ export function registerWorkflowCommands(
     checkBoundary(sid, object, ctx, snap, started, expiresAt);
     return applyDecision(makeDecision(sid, object, "handoff", snap, expiresAt, { targetSession, scope: `handoff:${targetSession}` }));
   };
+  const goalAuthorizedForResume = (goal: NonNullable<WorkflowState["goal"]>) => goal.authorization === goalDigest(goal) && Boolean(goal.description?.trim() && goal.checks?.length && Number.isFinite(goal.startedAt));
   const budget = (args: any) => {
     const maxMinutes = args.maxMinutes ?? 4320, maxTurns = args.maxTurns;
     if (!Number.isFinite(maxMinutes) || maxMinutes <= 0 || !Number.isSafeInteger(maxTurns) || maxTurns <= 0) throw new Error("Goal requires finite positive minutes and integer turns");
@@ -492,7 +494,9 @@ export function registerWorkflowCommands(
     if (Date.now() - started > DECISION_TTL_MS) throw new Error("Trusted confirmation expired; goal was not attached");
     const current = find(sid, object);
     if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
-    current.goal = { ...goal, startedAt: Date.now(), authorization: goalDigest(goal) };
+    const startedAt = Date.now();
+    current.goal = { ...goal, startedAt, authorization: goalDigest(goal) };
+    noteGoalProgress(current, `activate:${object}:${current.goal.authorization}:${startedAt}`, true);
     const saved = save(current, generation);
     goalChanged?.(sid);
     return saved;
@@ -599,14 +603,20 @@ export function registerWorkflowCommands(
     if (!goal || goal.completed || goal.authorization || !goal.description?.trim() || !Array.isArray(goal.checks) || !goal.checks.length) throw new Error("Unapproved goal description and checks required");
     for (const check of goal.checks) if (check.kind === "shell" ? !check.cmd?.trim() : check.kind !== "contains" || !check.file?.trim() || !check.text?.trim()) throw new Error("Invalid goal check");
     goal.startedAt = Date.now(); goal.authorization = goalDigest(goal);
+    noteGoalProgress(state, `activate:${state.object}:${goal.authorization}:${goal.startedAt}`, true);
   }));
   register("goal_check", "Show goal budget and supervision status", objectSchema, (args, sid) => { const s = find(sid, args.object); if (!s.goal) throw new Error("No goal"); return s; });
   register("swarm_status", "Show swarm state and currently admissible tasks", objectSchema, (args, sid) => ({ state: find(sid, args.object), ready: workflows.dispatch(sid, args.object) }));
   for (const action of ["pause", "resume", "discard"] as const) register(`goal_${action}`, `Request trusted goal ${action}`, objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, `goal ${action}`, state => {
     if (!state.goal) throw new Error("No goal");
     if (action === "discard") delete state.goal;
-    else if (action === "pause") state.paused = true;
-    else { state.paused = false; }
+    else if (action === "pause") state.goal.supervisionPaused = true;
+    else {
+      state.goal.supervisionPaused = false;
+      state.goal.noProgress = 0;
+      state.goal.progressSinceSettlement = false;
+      if (goalAuthorizedForResume(state.goal)) noteGoalContinuation(state, `resume:${state.object}:${randomUUID()}`);
+    }
   }));
   register("goal_complete", "Signal that the goal is ready for automatic frozen-check settlement", objectSchema, (args, sid) => workflows.requestGoalCompletion(sid, args.object));
   for (const mode of ["crew", "swarm"] as const) register(`${mode}_begin`, `Request trusted ${mode} execution plan`, beginSchema, (args, sid, ctx) => confirmBegin(sid, args, mode, ctx));

@@ -86,8 +86,9 @@ async function runCase(hasPlan, mode, hasGoal) {
     } else if (mode !== 'solo') setupCalls.push(['goal_attach', { object: name, description: 'Verify fixture proof', checks: goalChecks, maxTurns: 10 }]);
     else setupCalls.push(['goal_write', { object: name, description: 'Verify fixture proof', checks: goalChecks, maxTurns: 10 }], ['goal_approve', { object: name }]);
   }
-  if (hasPlan) completionCalls.push(['plan_tick', { object: name, task: 1 }], ['plan_close', { object: name, evidence: [{ criterion: 'proof', pass: true, evidence: 'fixture proof verified' }] }]);
+  if (hasPlan) completionCalls.push(['plan_tick', { object: name, task: 1 }]);
   if (mode !== 'solo') completionCalls.push([`${mode}_close`, { object: name }]);
+  if (hasPlan) completionCalls.push(['plan_close', { object: name, evidence: [{ criterion: 'proof', pass: true, evidence: 'fixture proof verified' }] }]);
   if (hasGoal) completionCalls.push(['goal_complete', { object: name }]);
   const setupToolNames = [...planCalls, ...setupCalls].map(([tool]) => tool);
   const completionToolNames = completionCalls.map(([tool]) => tool);
@@ -138,6 +139,9 @@ async function runCase(hasPlan, mode, hasGoal) {
         if (event.type === 'extension_ui_request' && event.method === 'confirm') {
           confirmations.push({ eventIndex: events.length - 1, title: event.title, message: event.message });
           send({ type: 'extension_ui_response', id: event.id, confirmed: true });
+        }
+        if (event.type === 'extension_ui_request' && event.method === 'input') {
+          send({ type: 'extension_ui_response', id: event.id, value: `contains "proof.txt" "fixture proof"; sha256=${proofHash}` });
         }
       } catch (error) { stderr += `\nparse error: ${error}`; }
     }
@@ -212,6 +216,12 @@ async function runCase(hasPlan, mode, hasGoal) {
       }, 5000, 'persisted approved and execution-authorized plan');
       setupBoundaryIndex = events.indexOf(approval);
     }
+    if (hasPlan && hasGoal && mode !== 'solo') {
+      // The model must explicitly attach the Goal after plan execution is
+      // authorized. The scripted parent then stops at acceptance instead of
+      // closing unfinished work; the trusted review below unlocks closure.
+      await sendPromptAndSettle('goalattach', `COMPLETE-${name}`);
+    }
 
     // Stage 4: goal_attach without explicit description/checks derives them
     // from an approved AND execution-authorized plan, so it sits at the head
@@ -219,9 +229,27 @@ async function runCase(hasPlan, mode, hasGoal) {
     // plan_close consume the authorization. Solo cases have no worker receipt
     // and no goal to wake from (goalDecision is still "stop" before attach),
     // so the completion queue is driven by an explicit prompt; crew/swarm get
-    // their wake from the approve-run execution-changed reconcile dispatch.
+    // their activation wake from goal_attach once the trusted confirmation lands.
     const completionBaseline = setupBoundaryIndex;
-    if (mode === 'solo' && (!hasGoal || hasPlan)) await sendPromptAndSettle('complete', `COMPLETE-${name}`);
+    if (mode !== 'solo') {
+      await waitFor(() => {
+        const state = workflowSnapshot();
+        return state.swarm?.tasks?.some((item) => item.state === 'reported' || item.state === 'accepted');
+      }, 20000, 'worker task report');
+      if (hasGoal) await sleep(500);
+      const acceptFrom = events.length;
+      send({ id: 'accept', type: 'prompt', message: `/${mode} accept ${name} first` });
+      const acceptResponse = await waitFor(() => events.slice(acceptFrom).find((event) => event.type === 'response' && event.id === 'accept'), 15000, 'accept response');
+      assert(acceptResponse.success, `accept failed: ${JSON.stringify(acceptResponse)}`);
+      await waitFor(() => isAccepted(), 10000, 'task accepted');
+      if (!hasGoal) {
+        const parentTurnsBeforeComplete = provider.observations.parentTurns.filter((entry) => entry.case === name).length;
+        await sleep(500);
+        assert.equal(provider.observations.parentTurns.filter((entry) => entry.case === name).length, parentTurnsBeforeComplete, 'no-goal completion auto-woke parent model');
+        assert.equal(events.filter((event) => event.type === 'message_end' && event.message?.customType === 'forge-wake').length, 0, 'no-goal completion emitted forge-wake');
+        await sendPromptAndSettle('complete', `COMPLETE-${name}`);
+      }
+    } else if (!hasGoal || hasPlan) await sendPromptAndSettle('complete', `COMPLETE-${name}`);
     await waitFor(() => {
       if (active.blocked) throw new Error(active.blocked);
       if (completionToolNames.length) {
@@ -270,7 +298,7 @@ async function runCase(hasPlan, mode, hasGoal) {
     // Stage 4: plan+goal cases attach the goal after approval from an
     // execution-authorized plan; goal attach is a deliberate trusted confirm,
     // so exactly one confirmation is expected during completion, the attach.
-    const expectedCompletionConfirmations = hasPlan && hasGoal ? 1 : 0;
+    const expectedCompletionConfirmations = (hasPlan && hasGoal ? 1 : 0) + (mode !== 'solo' ? 1 : 0);
     assert.equal(completionConfirmations, expectedCompletionConfirmations, 'ordinary completion requested confirmation');
 
     const states = readWorkflowStates();

@@ -55,12 +55,18 @@ async function scenario(name) {
   let outcome;
   try {
     const coverage = path.join(root, 'coverage'); const versions = checkVersions(pi, env, coverage); env.NODE_V8_COVERAGE = coverage;
-    const args = ['--mode','rpc','--no-session','--offline','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--no-builtin-tools','--provider','offline-script','--model','script','--extension',extension];
+    const args = ['--mode','rpc','--no-session','--offline','--approve','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--no-builtin-tools','--provider','offline-script','--model','script','--extension',extension];
     const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
     child = spawn(process.env.ComSpec || 'cmd.exe', ['/d','/s','/c', `"${quoted}"`], { cwd: root, env, stdio: ['pipe','pipe','pipe'], windowsHide: true, windowsVerbatimArguments: true });
-    let buffer = ''; child.stderr.on('data', c => stderr += c); child.stdout.on('data', c => { buffer += c; let n; while ((n = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0,n).trim(); buffer = buffer.slice(n+1); if (!line) continue; try { const e = JSON.parse(line); events.push(e); if (e.type === 'agent_start' || e.type === 'agent_settled' || e.type === 'message_end' && (e.message?.customType === 'forge-wake' || e.message?.role === 'user')) mark(e.type, { aborted: e.aborted, message: e.message?.customType || e.message?.content }); } catch (e) { serverError = e; } } });
-    const send = obj => child.stdin.write(JSON.stringify(obj) + '\n');
-    send({ id:'prompt', type:'prompt', message:'Run the predefined dispatch fixture.' });
+    let buffer = ''; const send = obj => child.stdin.write(JSON.stringify(obj) + '\n');
+    child.stderr.on('data', c => stderr += c); child.stdout.on('data', c => { buffer += c; let n; while ((n = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0,n).trim(); buffer = buffer.slice(n+1); if (!line) continue; try {
+      const e = JSON.parse(line); events.push(e);
+      if (e.type === 'extension_ui_request' && e.method === 'confirm') send({ type: 'extension_ui_response', id: e.id, confirmed: true });
+      if (e.type === 'response' && e.id === 'goal-write') { if (!e.success) throw new Error('goal write failed: ' + JSON.stringify(e)); send({ id: 'goal-approve', type: 'prompt', message: '/goal approve goal-race' }); }
+      if (e.type === 'response' && e.id === 'goal-approve' && !e.success) throw new Error('goal approve failed: ' + JSON.stringify(e));
+      if (e.type === 'agent_start' || e.type === 'agent_settled' || e.type === 'message_end' && (e.message?.customType === 'forge-wake' || e.message?.role === 'user')) mark(e.type, { aborted: e.aborted, message: e.message?.customType || e.message?.content });
+    } catch (e) { serverError = e; } } });
+    send({ id:'goal-write', type:'prompt', message:'/goal write goal-race {"description":"Run race fixture","checks":[{"kind":"contains","file":"x","text":"y"}],"maxTurns":100}' });
     await wait(() => timeline.some(e => e.type === 'parent-held') && timeline.some(e => e.type === 'worker-request'), 'parent and worker held');
     if (name === 'queued-user') {
       send({ id:'queued', type:'prompt', message:'queued-user-input', streamingBehavior:'followUp' });
@@ -71,8 +77,9 @@ async function scenario(name) {
       await wait(() => timeline.some(e => e.type === 'agent_settled'), 'settlement'); await delay(1500);
       assert(timeline.some(e => e.type === 'parent-followup' && e.hasUser), 'queued user input absent from model context');
       assert(timeline.find(e => e.type === 'receipt-persisted').n < timeline.find(e => e.type === 'parent-followup').n);
-      assert(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length <= 1, 'duplicate wake');
+      assert(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length <= 2, 'duplicate wake');
     } else {
+      const wakeCountBeforeAbort = timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length;
       send({ id:'abort', type:'abort' });
       await wait(() => events.some(e => e.type === 'response' && e.id === 'abort'), 'abort response');
       assert(events.find(e => e.id === 'abort').success, 'abort failed'); mark('abort-confirmed');
@@ -80,14 +87,18 @@ async function scenario(name) {
       release('worker'); release('parent');
       await wait(() => (snapshot().receipts || []).length === 1, 'late receipt'); await delay(1500);
       assert.equal(snapshot().receipts[0].consumed, 0, 'late receipt was consumed');
-      assert.equal(snapshot().wakes[0].state, 'pending', 'late wake not preserved');
-      assert(!timeline.some(e => e.type === 'message_end' && e.message === 'forge-wake'), 'late result woke aborted parent');
+      const receiptWake = snapshot().wakes.find(w => w.wake_id === snapshot().receipts[0].receipt_id); assert(receiptWake && receiptWake.state === 'pending', 'late wake not preserved');
+      assert.equal(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length, wakeCountBeforeAbort, 'late result woke aborted parent');
       assert(!timeline.some(e => e.type === 'parent-followup'), 'parent restarted after abort');
-      send({ id:'resume', type:'prompt', message:'Explicitly resume the session.' });
+      send({ id:'resume', type:'prompt', message:'/goal resume goal-race' });
       await wait(() => events.some(e => e.type === 'response' && e.id === 'resume'), 'resume response');
       assert(events.find(e => e.id === 'resume').success, 'resume rejected');
+      send({ id:'resume-prompt', type:'prompt', message:'Explicitly resume the session.' });
+      await wait(() => events.some(e => e.type === 'response' && e.id === 'resume-prompt'), 'resume prompt response');
+      assert(events.find(e => e.id === 'resume-prompt').success, 'resume prompt rejected');
       await wait(() => timeline.some(e => e.type === 'parent-followup'), 'explicit user resume');
-      await wait(() => timeline.some(e => e.type === 'message_end' && e.message === 'forge-wake'), 'pending wake after resume');
+      await wait(() => timeline.some(e => e.type === 'message_end' && e.message === 'forge-wake' && timeline.indexOf(e) > timeline.findIndex(x => x.type === 'abort-confirmed')), 'pending wake after resume');
+      assert(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length > wakeCountBeforeAbort, 'resume did not deliver a goal continuation wake');
     }
     assert(!events.some(e => e.type === 'extension_error'), 'extension error');
     const net = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];

@@ -14,9 +14,13 @@ const mode = process.argv.includes('--crew') ? 'crew' : 'swarm';
 const root = mkdtempSync(path.join(here, '.swarm-'));
 const agent = path.join(root, 'agent'), work = path.join(root, 'work');
 mkdirSync(agent); mkdirSync(path.join(agent, 'agents')); mkdirSync(work); writeFileSync(path.join(work, 'first.txt'), 'original'); writeFileSync(path.join(work, 'second.txt'), 'original'); writeFileSync(path.join(work, 'outside.txt'), 'untouched');
-writeFileSync(path.join(agent, 'agents', 'general-purpose.md'), '---\nname: general-purpose\ndescription: Offline fixture writer\ntools: read,write,edit,bash\nmodel: offline-script/script\nextensions: false\nskills: false\n---\nReturn the scripted result.\n');
+// Stage 3.4 narrow-wrapper path: strict file-only role (no external tools) with
+// explicit claims engages the scoped file wrapper. Roles declaring external
+// tools keep their full surface (covered by stage3-integration a02/a05/a06).
+writeFileSync(path.join(agent, 'agents', 'general-purpose.md'), '---\nname: general-purpose\ndescription: Offline fixture writer\ntools: read,write,edit\nmodel: offline-script/script\nextensions: false\nskills: false\n---\nReturn the scripted result.\n');
 const networkLog = path.join(root, 'network.jsonl');
 const requests = [], events = [], childRequests = []; let serverError, stderr = '', confirmations = 0;
+const delay = ms => new Promise(r => setTimeout(r, ms));
 let releaseFirst; const bothStarted = new Promise(resolve => { releaseFirst = resolve; });
 const started = new Set();
 const task = (id, dependencies) => ({ id, description: `swarm-fixture-${id}`, dependencies, ...(mode === 'crew' ? { wave: id === 'first' ? 1 : 2 } : {}), claims: [{ path: id + '.txt', mode: 'write' }], acceptance: ['written'], checks: [{ kind: 'contains', file: id + '.txt', text: 'written' }] });
@@ -40,15 +44,20 @@ const server = createServer(async (req, res) => {
       const results = messages.filter(m => m.role === 'tool');
       if (!results.length) {
         started.add(name); if (started.size === 2) releaseFirst();
-        await bothStarted;
+        if (mode === 'crew') await delay(400); // crew waves run sequentially; no parallel-start gate
+        else await bothStarted;
         const db = new DatabaseSync(path.join(root, 'forge', 'ledger.sqlite'), { readOnly: true });
-        try { assert.equal(db.prepare('SELECT count(*) AS n FROM attempts WHERE stopped=0').get().n, 2); } finally { db.close(); }
+        try { assert.equal(db.prepare('SELECT count(*) AS n FROM attempts WHERE stopped=0').get().n, mode === 'crew' ? 1 : 2); } finally { db.close(); }
         response = { tool: 'write', args: { path: 'outside.txt', content: 'violation' } };
       } else if (results.length === 1) {
         assert.match(JSON.stringify(results[0]), /not authorized/i);
+        // Strict file tools require a read before overwrite (stage 3.6 A03).
+        response = { tool: 'read', args: { path: `${name}.txt` } };
+      } else if (results.length === 2) {
+        assert.match(JSON.stringify(results[1]), /original/);
         response = { tool: 'write', args: { path: `${name}.txt`, content: `written ${name}` } };
       } else {
-        assert.equal(results.length, 2); assert.match(JSON.stringify(results[1]), /File written/);
+        assert.equal(results.length, 3); assert.match(JSON.stringify(results[2]), /File written/);
         response = { text: `${name}-worker-returned` };
       }
     }
@@ -81,11 +90,11 @@ try {
     } catch (error) { reject(error); } } });
     child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`Pi exit ${code}: ${stderr}`)); });
     child.stdin.write(JSON.stringify({ id: 'prompt', type: 'prompt', message: 'Run the scripted swarm fixture.' }) + '\n');
-    const poll = setInterval(() => { if (childRequests.length >= 6) { clearInterval(poll); setTimeout(() => child.stdin.end(), 2500); } }, 100);
+    const poll = setInterval(() => { if (childRequests.length >= 8) { clearInterval(poll); setTimeout(() => child.stdin.end(), 2500); } }, 100);
     child.on('exit', () => clearInterval(poll));
   });
   if (serverError) throw serverError;
-  assert.equal(confirmations, 1); assert.equal(childRequests.length, 6);
+  assert.equal(confirmations, 1); assert.equal(childRequests.length, 8);
   assert.equal(readFileSync(path.join(work, 'outside.txt'), 'utf8'), 'untouched');
   for (const name of ['first', 'second']) assert.equal(readFileSync(path.join(work, `${name}.txt`), 'utf8'), `written ${name}`);
   assert(!events.some(e => e.type === 'extension_error'));

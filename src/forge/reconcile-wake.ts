@@ -12,6 +12,9 @@ export class WakeCoordinator {
   constructor(private readonly ledger: ForgeLedger, private readonly runId: string, private readonly generation: number, private readonly submit: (wakeId: string) => void | boolean, private readonly eligible: (receipt: string) => boolean) {}
   request(): void {
     if (this.stopped || this.paused || this.claim) return;
+    // A claimed wake from an earlier controller is an unresolved submission.
+    // Never start a second in-flight wake for the same run until it is verified.
+    try { if (this.ledger.claimedWakes(this.runId).length > 0) return; } catch { /* diagnostics below */ }
     const id = this.ledger.pendingWakes(this.runId).find(this.eligible);
     if (!id || !this.ledger.claimWake(this.runId, this.generation, id)) return;
     this.claim = id;
@@ -21,7 +24,18 @@ export class WakeCoordinator {
     }
     // A thrown submit is not necessarily proof that delivery did not happen.
     // Keep the claim until the matching host message is observed; never resend.
-    try { if (this.submit(id) === false) this.release(); } catch { /* delivery is unknown */ }
+    try {
+      const submitted = this.submit(id);
+      if (submitted === false) { this.release(); return; }
+      for (const other of this.batch) {
+        try { this.ledger.setWakeReason(this.runId, this.generation, other, "submitted; awaiting delivery observation"); } catch { /* best-effort diagnostics */ }
+      }
+    } catch (error) {
+      const reason = `submission outcome unknown: ${error instanceof Error ? error.message : String(error)}; awaiting observation, not resent`;
+      for (const other of this.batch) {
+        try { this.ledger.setWakeReason(this.runId, this.generation, other, reason); } catch { /* best-effort diagnostics */ }
+      }
+    }
   }
   observed(wakeId: string): void {
     if (!this.claim || this.claim !== wakeId) return;

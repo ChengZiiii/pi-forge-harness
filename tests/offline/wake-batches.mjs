@@ -99,7 +99,7 @@ const coverageDir = path.join(root, 'coverage');
 let child;
 try {
   const versions = checkVersions(pi, env, coverageDir); env.NODE_V8_COVERAGE = coverageDir;
-  const args = ['--mode', 'rpc', '--no-session', '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', extension];
+  const args = ['--mode', 'rpc', '--no-session', '--offline', '--approve', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', extension];
   const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
   child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
   await new Promise((resolve, reject) => {
@@ -109,6 +109,12 @@ try {
       const line = buffer.slice(0, n).trim(); buffer = buffer.slice(n + 1); if (!line) continue;
       try {
         const event = JSON.parse(line); events.push(event);
+        if (event.type === 'extension_ui_request' && event.method === 'confirm') child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: event.id, confirmed: true }) + '\n');
+        if (event.type === 'response' && event.id === 'goal-write') {
+          if (!event.success) throw new Error('goal write failed: ' + JSON.stringify(event));
+          child.stdin.write(JSON.stringify({ id: 'goal-approve', type: 'prompt', message: '/goal approve goal-batches' }) + '\n');
+        }
+        if (event.type === 'response' && event.id === 'goal-approve' && !event.success) throw new Error('goal approve failed: ' + JSON.stringify(event));
         if (event.type === 'message_end' && event.message?.customType === 'forge-wake') mark('forge-wake', { wakeId: event.message.details?.wakeId });
         if (event.type === 'agent_settled') {
           settles++; mark('agent-settled', { settles });
@@ -119,7 +125,7 @@ try {
     }});
     child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`Pi exit ${code}: ${stderr}`)); });
     child.stdin.write(JSON.stringify({ id: 'commands', type: 'get_commands' }) + '\n');
-    child.stdin.write(JSON.stringify({ id: 'prompt', type: 'prompt', message: 'Run the predefined two-batch fixture.' }) + '\n');
+    child.stdin.write(JSON.stringify({ id: 'goal-write', type: 'prompt', message: '/goal write goal-batches {"description":"Run batches","checks":[{"kind":"contains","file":"x","text":"y"}],"maxTurns":100}' }) + '\n');
   });
   const ledger = snapshot(); const network = readFileSync(networkLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
   const wakeEvents = timeline.filter(e => e.event === 'forge-wake');
@@ -127,9 +133,13 @@ try {
   if (failure) throw failure;
   assert(!events.some(e => e.type === 'extension_error')); assert(!/failed to load extension|extension.*error/i.test(stderr), stderr);
   assert(events.some(e => e.type === 'response' && e.id === 'commands' && e.success && e.data.commands.some(c => c.name === 'agents' && path.resolve(c.sourceInfo?.path || '').toLowerCase() === extension.toLowerCase())));
-  assert(events.some(e => e.type === 'response' && e.id === 'prompt' && e.success));
-  assert.equal(settles, 3); assert.equal(wakeEvents.length, 2); assert.equal(new Set(wakeEvents.map(e => e.wakeId)).size, 2);
-  assert.equal(ledger.attempts.length, 6); assert.equal(ledger.receipts.length, 6); assert.equal(ledger.wakes.length, 6);
+  assert(events.some(e => e.type === 'response' && e.id === 'goal-write' && e.success));
+  assert(events.some(e => e.type === 'response' && e.id === 'goal-approve' && e.success));
+  assert.equal(settles, 3); assert.equal(wakeEvents.length, 3); assert.equal(new Set(wakeEvents.map(e => e.wakeId)).size, 3);
+  assert.equal(ledger.attempts.length, 6); assert.equal(ledger.receipts.length, 6);
+  assert.equal(ledger.wakes.filter(w => w.wake_id.startsWith('goal:goal-batches:activate:')).length, 1);
+  assert.equal(ledger.wakes.filter(w => w.wake_id.startsWith('goal:goal-batches:receipt:')).length, 6);
+  assert.equal(ledger.wakes.filter(w => ledger.receipts.some(r => r.receipt_id === w.wake_id)).length, 6);
   assert.equal(new Set(ledger.attempts.map(a => a.dispatch_id)).size, 6); assert.equal(new Set(ledger.attempts.map(a => a.child_id)).size, 6);
   for (const a of ledger.attempts) { const r = ledger.receipts.find(r => r.dispatch_id === a.dispatch_id); assert(r); assert.equal(r.consumed, 1); assert.equal(a.state, 'reported'); assert.equal(a.stopped, 1); assert.equal(a.accepted, 0); }
   for (const w of wakeEvents) assert(ledger.wakes.some(row => row.wake_id === w.wakeId && row.state === 'settled'));

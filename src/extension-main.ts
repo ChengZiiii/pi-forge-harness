@@ -154,6 +154,7 @@ export default async function (pi: ExtensionAPI) {
     const current = workflows.getState(sid, object);
     if (current.generation !== state.generation || current.mode !== state.mode) throw new Error("Workflow changed during review; review again");
     workflowReconciler.accept(object, taskId, evidence, { trustedDecision: true });
+    if (autoWakeEnabled()) queueGoalWake(sid);
     return { accepted: true, object, task: taskId, mode: state.mode };
   }
   pi.registerCommand("swarm-accept", {
@@ -272,7 +273,26 @@ export default async function (pi: ExtensionAPI) {
     if (!wake?.isPaused) {
       try { workflowReconciler?.completed(record); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
     }
-    wake?.request();
+    const sid = runtime.status().sessionId;
+    // An independent top-level background agent receipt is an attributed
+    // progress event for the active Goal head. Workflow-owned workers already
+    // receive their receipt event from the workflow reconciler above.
+    if (sid && !record.parentId && record.status === "completed" && record.outcome === "executed" && !record.error) {
+      try {
+        const states = workflows.snapshot(sid);
+        const workflowOwned = states.some(state => state.swarm?.tasks?.some(task => task.attempts?.some(attempt => attempt.callId === record.id)));
+        if (!workflowOwned) {
+          const decision = workflows.goalDecision(sid);
+          if (decision.action === "continue" && decision.object) {
+            workflows.recordProgress(sid, decision.object, `receipt:${decision.object}:background:${record.id}`, { continuation: true });
+          }
+        }
+      } catch (error) { logger.warn("Goal background receipt accounting failed", { error: String(error) }); }
+    }
+    if (autoWakeEnabled()) {
+      if (sid) queueGoalWake(sid);
+      else wake?.request();
+    }
     // Emit lifecycle event based on terminal status
     const isError = record.status === "error" || record.status === "stopped" || record.status === "aborted";
     const eventData = notifications.buildEventData(record);
@@ -568,19 +588,36 @@ export default async function (pi: ExtensionAPI) {
         }
       }
       workflowReconciler?.reconcile();
-      queueGoalWake(session);
-      wake?.request();
+      if (autoWakeEnabled()) {
+        queueGoalWake(session);
+      }
     } catch (error) { logger.warn("Workflow execution trigger failed", { error: error instanceof Error ? error.message : String(error) }); }
+  }
+  function goalEventActive(object: string, eventId: string): boolean {
+    // Receipt continuation events stop being actionable once the main model
+    // has consumed the corresponding receipt (e.g. retrieved it during an
+    // overlapping turn); non-receipt progress events remain actionable.
+    if (!eventId.startsWith(`receipt:${object}:`)) return true;
+    try {
+      const runId = control?.runId;
+      if (!runId || !forgeLedger) return true;
+      return forgeLedger.pending(runId).some(item => eventId.endsWith(`:${item.receipt_id}`));
+    } catch { return true; }
   }
   function queueGoalWake(session: string) {
     if (!autoWakeEnabled() || !runtime.isReady() || !control || !forgeLedger || !wake) return;
+    if (runtime.status().sessionId !== session) return;
     if (workflows.getMode(session).mode !== "normal") return;
     const decision = workflows.goalDecision(session);
-    if (decision.action === "continue" && decision.object) {
-      const state = workflows.getState(session, decision.object);
-      forgeLedger.queueWake(control.runId, control.generation, `goal:${decision.object}:${state.generation}`);
-      wake.request();
+    if (decision.action !== "continue" || !decision.object) return;
+    // Queue every durable continuation event for the current head. Stable event
+    // IDs make duplicate notifications, compaction, retries and restarts
+    // idempotent; settled wakes are never reopened by INSERT OR IGNORE.
+    for (const eventId of workflows.goalContinuations(session, decision.object)) {
+      if (!goalEventActive(decision.object, eventId)) continue;
+      forgeLedger.queueWake(control.runId, control.generation, `goal:${decision.object}:${eventId}`);
     }
+    wake.request();
   }
   // Capture ctx from session_start for RPC spawn handler + start the scheduler.
   let lastNotifyReason: string | undefined;
@@ -640,7 +677,18 @@ export default async function (pi: ExtensionAPI) {
         for (const id of pendingObservations) {
           if (!runtime.isCurrent(epoch)) return;
           try {
-            const attempt = ledger.getAttempt(id);
+            // Queued or cancelled-before-dequeue agents have no attempt row yet
+            // (attempts are reserved only at dequeue); that is waiting, not an
+            // observation failure. Drop terminal records and keep waiting ones
+            // for the next tick instead of failing the whole runtime.
+            const record = manager.getRecord(id);
+            if (["queued", "completed", "stopped", "aborted", "error"].includes(record?.status ?? "")) { if (record?.status !== "queued") pendingObservations.delete(id); continue; }
+            let attempt: Readonly<Record<string, unknown>>;
+            try { attempt = ledger.getAttempt(id); }
+            catch (missing) {
+              if (/unknown dispatch/i.test(missing instanceof Error ? missing.message : String(missing))) continue;
+              throw missing;
+            }
             if (attempt.run_id !== runId || attempt.stopped || observedAttempts.has(id)) { pendingObservations.delete(id); continue; }
             if (attempt.unknown_since == null) continue;
             const observation = ledger.observation(id);
@@ -670,31 +718,44 @@ export default async function (pi: ExtensionAPI) {
       };
       pollObservations();
       if (!runtime.isReady()) return;
+      const eligibleGoalWake = (wakeId: string) => {
+        if (!autoWakeEnabled() || !runtime.isReady() || !runtime.isCurrent(epoch)) return undefined;
+        if (!control || control.runId !== runId || control.generation !== generation) return undefined;
+        if (workflows.getMode(sessionId).mode !== "normal") return undefined;
+        if (!currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return undefined;
+        const decision = workflows.goalDecision(sessionId);
+        if (decision.action !== "continue" || !decision.object) return undefined;
+        const state = workflows.getState(sessionId, decision.object);
+        const prefix = `goal:${state.object}:`;
+        if (!wakeId.startsWith(prefix)) return undefined;
+        const eventId = wakeId.slice(prefix.length);
+        if (!state.goal || state.goal.completed || state.goal.supervisionPaused || !(state.goal.continuationEvents ?? []).includes(eventId)) return undefined;
+        if (!goalEventActive(state.object, eventId)) return undefined;
+        return { state, eventId };
+      };
       wake = new WakeCoordinator(ledger, runId, generation, wakeId => {
-        if (!runtime.isCurrent(epoch)) return false;
-        if (workflows.getMode(sessionId).mode !== "normal") return false;
-        if (!currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return false;
+        // Re-check every eligibility condition at the actual submission point.
+        const match = eligibleGoalWake(wakeId);
+        if (!match || !match.state.goal) return false;
         const receipts = ledger.pending(runId).filter(item => {
           try { return JSON.parse(item.result).background === true; } catch { return false; }
         }).map(item => item.receipt_id);
-        const decision = workflows.goalDecision(sessionId);
-        const goal = decision.action === "continue" ? workflows.getState(sessionId, decision.object!) : undefined;
-        const instructions = [receipts.length ? `Background worker results are ready: ${receipts.join(", ")}. Retrieve and review each result before proceeding; a report is not acceptance.` : "", goal?.goal ? `Continue the authorized goal ${goal.object}: ${goal.goal.description}. Respect its frozen checks and budget.` : ""].filter(Boolean).join("\n");
-        if (!instructions) return false;
+        const instructions = [
+          `Continue the authorized goal ${match.state.object}: ${match.state.goal.description}. Respect its frozen checks and budget.`,
+          `Continuation event: ${match.eventId}.`,
+          receipts.length ? `Background worker results are ready: ${receipts.join(", ")}. Retrieve and review each result before proceeding; a report is not acceptance.` : "",
+        ].filter(Boolean).join("\n");
         pi.sendMessage({ customType: "forge-wake", content: instructions, details: { wakeId }, display: false }, { deliverAs: "followUp", triggerTurn: true });
-      }, id => {
-        if (!runtime.isCurrent(epoch)) return false;
-        if (workflows.getMode(sessionId).mode !== "normal") return false;
-        if (id.startsWith("goal:")) return workflows.goalDecision(sessionId).action === "continue" && id === `goal:${workflows.goalDecision(sessionId).object}:${workflows.getState(sessionId, workflows.goalDecision(sessionId).object!).generation}`;
-        const result = ledger.pendingReceipt(runId, id);
-        if (!result) return false;
-        try { return JSON.parse(result).background === true; } catch { return false; }
-      });
+        return true;
+      }, id => Boolean(eligibleGoalWake(id)));
       workflowReconciler = new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
       workflowReconciler.reconcileReadOnly();
       manager.enableDispatch();
       workflowReconciler.admitReady();
-      if (autoWakeEnabled()) wake.request();
+      if (autoWakeEnabled()) {
+        queueGoalWake(sessionId);
+        wake.request();
+      }
       manager.clearCompleted();
       manager.resetSessionUsage();
       if (isSchedulingEnabled() && !scheduler.isActive()) await startScheduler(ctx);
@@ -849,8 +910,11 @@ export default async function (pi: ExtensionAPI) {
     if (runtime.isReady() && wake?.isPaused && (event.source === "interactive" || event.source === "rpc")) wake.resume();
     return { action: "continue" };
   });
-  pi.on("agent_before_settle", (event) => {
-    if (autoWakeEnabled() && runtime.isReady() && event.outcome === "completed" && event.context.canContinue && !event.context.pendingMessages.length) wake?.request();
+  pi.on("agent_before_settle", (event, ctx) => {
+    if (!autoWakeEnabled() || !runtime.isReady() || event.outcome !== "completed" || !event.context.canContinue || event.context.pendingMessages.length) return;
+    const session = ctx.sessionManager?.getSessionId?.() ?? runtime.status().sessionId;
+    if (session) queueGoalWake(session);
+    wake?.request();
   });
   pi.on("agent_settled", async (event, ctx) => {
     if (!runtime.isReady()) return;
@@ -859,7 +923,7 @@ export default async function (pi: ExtensionAPI) {
       try { workflowReconciler?.reconcile(); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
       const session = ctx.sessionManager.getSessionId();
       for (const state of workflows.snapshot(session)) {
-        if (!state.goal?.completionRequested || state.paused || state.stopped) continue;
+        if (!state.goal?.completionRequested || state.paused || state.stopped || state.goal.supervisionPaused) continue;
         try { await workflows.completeGoal(session, state.object); }
         catch (error) {
           logger.warn("Goal settlement failed", { error: String(error) });
@@ -1001,6 +1065,10 @@ export default async function (pi: ExtensionAPI) {
           receipts: forgeLedger.receiptsForRun(runId),
           controlRecoveries: forgeLedger.controlRecoveries(runId),
           pendingWakes: forgeLedger.pendingWakes(runId),
+          wakes: forgeLedger.wakeDiagnostics(runId),
+          pendingVerification: forgeLedger.wakeDiagnostics(runId)
+            .filter(item => item.state === "claimed")
+            .map(item => ({ wakeId: item.wakeId, reason: item.reason ?? "claimed; awaiting delivery observation" })),
           stats: forgeLedger.stats(),
         };
       } catch (error) { ledgerView.error = error instanceof Error ? error.message : String(error); }

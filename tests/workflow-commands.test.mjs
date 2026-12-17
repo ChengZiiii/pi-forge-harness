@@ -96,8 +96,15 @@ test('trusted confirmation saves using object CAS', async () => {
   f.states.get('x').goal = { maxMinutes: 10, maxTurns: 5, elapsedMinutes: 0, turnsUsed: 0, noProgress: 0 };
   await f.commands.get('goal').handler('pause x', f.ctx);
   assert.equal(f.notices[0][1], 'info');
-  assert.equal(f.states.get('x').paused, true);
+  assert.equal(f.states.get('x').goal.supervisionPaused, true);
+  assert.equal(f.states.get('x').paused, false);
   assert.equal(f.states.get('x').generation, 1);
+  // Goal resume cannot release an independent execution pause.
+  f.states.get('x').paused = true;
+  await f.commands.get('goal').handler('resume x', f.ctx);
+  assert.equal(f.states.get('x').goal.supervisionPaused, false);
+  assert.equal(f.states.get('x').paused, true);
+  assert.equal(f.states.get('x').generation, 2);
 });
 
 test('plan handoff requires trusted confirmation and moves ownership', async () => {

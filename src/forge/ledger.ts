@@ -138,7 +138,7 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, scope_root TEXT, unknown_write INTEGER NOT NULL DEFAULT 0, auto_task INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,task_id,attempt));
       CREATE TABLE IF NOT EXISTS claims(dispatch_id TEXT NOT NULL REFERENCES attempts(dispatch_id), path TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(dispatch_id,path));
       CREATE TABLE IF NOT EXISTS receipts(receipt_id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL UNIQUE REFERENCES attempts(dispatch_id), result TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS wakes(run_id TEXT NOT NULL REFERENCES runs(run_id), wake_id TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER, PRIMARY KEY(run_id,wake_id));
+      CREATE TABLE IF NOT EXISTS wakes(run_id TEXT NOT NULL REFERENCES runs(run_id), wake_id TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER, reason TEXT, updated_at INTEGER, PRIMARY KEY(run_id,wake_id));
       CREATE TABLE IF NOT EXISTS tasks(run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(run_id,task_id));
       CREATE TABLE IF NOT EXISTS checkpoints(run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, checkpoint_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(run_id,task_id,checkpoint_id), FOREIGN KEY(run_id,task_id) REFERENCES tasks(run_id,task_id));
       CREATE TABLE IF NOT EXISTS control_recoveries(run_id TEXT NOT NULL, old_owner TEXT NOT NULL, old_generation INTEGER NOT NULL, new_owner TEXT NOT NULL, evidence TEXT NOT NULL, recovered_at INTEGER NOT NULL);
@@ -176,6 +176,8 @@ export class ForgeLedger {
     ensureColumn("decisions", "expires_at", "INTEGER");
     ensureColumn("session_modes", "selected_object", "TEXT");
     ensureColumn("session_modes", "corrupt", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn("wakes", "reason", "TEXT");
+    ensureColumn("wakes", "updated_at", "INTEGER");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_active_task ON attempts(run_id,task_id) WHERE stopped=0");
     for (const row of this.db.prepare("SELECT run_id,session_id,object_id FROM workflows WHERE workflow_id IS NULL").all() as Array<{ run_id: string; session_id: string; object_id: string }>) {
       const workflowId = createHash("sha256").update(JSON.stringify([row.run_id, row.session_id, row.object_id])).digest("hex");
@@ -338,20 +340,34 @@ export class ForgeLedger {
   }
   queueWake(runId: string, generation: number, wakeId: string): boolean {
     this.writable(); text(wakeId, "wake");
-    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("INSERT OR IGNORE INTO wakes(run_id,wake_id,state) VALUES(?,?,'pending')").run(runId,wakeId).changes === 1; });
+    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("INSERT OR IGNORE INTO wakes(run_id,wake_id,state,reason,updated_at) VALUES(?,?,'pending',NULL,?)").run(runId,wakeId,this.now()).changes === 1; });
   }
   claimWake(runId: string, generation: number, wakeId: string): boolean {
     this.writable(); text(wakeId, "wake");
-    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("UPDATE wakes SET state='claimed',generation=? WHERE run_id=? AND wake_id=? AND state='pending'").run(generation,runId,wakeId).changes === 1; });
+    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("UPDATE wakes SET state='claimed',generation=?,updated_at=? WHERE run_id=? AND wake_id=? AND state='pending'").run(generation,this.now(),runId,wakeId).changes === 1; });
   }
   settleWake(runId: string, generation: number, wakeId: string): boolean {
     this.writable(); text(wakeId, "wake");
-    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("UPDATE wakes SET state='settled' WHERE run_id=? AND wake_id=? AND state='claimed' AND generation=?").run(runId,wakeId,generation).changes === 1; });
+    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("UPDATE wakes SET state='settled',reason=NULL,updated_at=? WHERE run_id=? AND wake_id=? AND state='claimed' AND generation=?").run(this.now(),runId,wakeId,generation).changes === 1; });
   }
   /** Return a claim to pending when the controller cannot yet act. */
   releaseWake(runId: string, generation: number, wakeId: string): boolean {
     this.writable(); text(wakeId, "wake");
-    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("UPDATE wakes SET state='pending',generation=NULL WHERE run_id=? AND wake_id=? AND state='claimed' AND generation=?").run(runId, wakeId, generation).changes === 1; });
+    return this.tx(() => { this.controller(runId, generation); return this.db.prepare("UPDATE wakes SET state='pending',generation=NULL,reason=NULL,updated_at=? WHERE run_id=? AND wake_id=? AND state='claimed' AND generation=?").run(this.now(),runId, wakeId, generation).changes === 1; });
+  }
+  /** Persist the observed/diagnostic reason for a pending or claimed wake. */
+  setWakeReason(runId: string, generation: number, wakeId: string, reason: string | null): boolean {
+    this.writable(); text(wakeId, "wake");
+    if (reason !== null) text(reason, "wake reason");
+    return this.tx(() => {
+      this.controller(runId, generation);
+      return this.db.prepare("UPDATE wakes SET reason=?,updated_at=? WHERE run_id=? AND wake_id=? AND (state='pending' OR (state='claimed' AND generation=?))").run(reason, this.now(), runId, wakeId, generation).changes === 1;
+    });
+  }
+  /** Durable wake diagnostics, including ambiguous/claimed deliveries awaiting observation. */
+  wakeDiagnostics(runId: string): ReadonlyArray<{ wakeId: string; state: "pending" | "claimed" | "settled"; generation: number | null; reason: string | null }> {
+    text(runId, "run");
+    return (this.db.prepare("SELECT wake_id,state,generation,reason FROM wakes WHERE run_id=? ORDER BY rowid").all(runId) as Array<any>).map(row => ({ wakeId: String(row.wake_id), state: row.state, generation: row.generation, reason: row.reason ?? null }));
   }
   getWake(runId: string, wakeId: string): Readonly<{ state: "pending" | "claimed" | "settled"; generation: number | null }> | undefined {
     text(runId, "run"); text(wakeId, "wake");
@@ -360,6 +376,9 @@ export class ForgeLedger {
   }
   pendingWakes(runId: string): string[] {
     return (this.db.prepare("SELECT wake_id FROM wakes WHERE run_id=? AND state='pending' ORDER BY rowid").all(runId) as Array<{wake_id:string}>).map(row => row.wake_id);
+  }
+  claimedWakes(runId: string): string[] {
+    return (this.db.prepare("SELECT wake_id FROM wakes WHERE run_id=? AND state='claimed' ORDER BY rowid").all(runId) as Array<{wake_id:string}>).map(row => row.wake_id);
   }
   defineTask(runId: string, generation: number, taskId: string, definition: string): void {
     this.writable(); text(taskId, "task"); text(definition, "definition");
@@ -542,7 +561,7 @@ export class ForgeLedger {
       this.db.prepare("INSERT INTO receipts(receipt_id,dispatch_id,result) VALUES(?,?,?)").run(receiptId, dispatchId, result);
       if (r.current_generation === generation) {
         this.db.prepare("UPDATE attempts SET state='reported' WHERE dispatch_id=?").run(dispatchId);
-        this.db.prepare("INSERT OR IGNORE INTO wakes(run_id,wake_id,state) VALUES(?,?,'pending')").run(r.run_id, receiptId);
+        this.db.prepare("INSERT OR IGNORE INTO wakes(run_id,wake_id,state,reason,updated_at) VALUES(?,?,'pending',NULL,?)").run(r.run_id, receiptId, this.now());
         this.updateRequestState(r.run_id, r.request_id, "reported");
       }
       return true;
@@ -566,7 +585,14 @@ export class ForgeLedger {
     return this.tx(() => {
       this.controller(runId);
       const consumed = this.db.prepare("UPDATE receipts SET consumed=1 WHERE receipt_id=? AND consumed=0 AND dispatch_id IN (SELECT dispatch_id FROM attempts WHERE run_id=? AND state='reported')").run(receiptId, runId).changes === 1;
-      if (consumed) this.db.prepare("UPDATE wakes SET state='settled' WHERE run_id=? AND wake_id=? AND state='pending'").run(runId, receiptId);
+      if (consumed) {
+        const now = this.now();
+        this.db.prepare("UPDATE wakes SET state='settled',updated_at=? WHERE run_id=? AND wake_id=? AND state='pending'").run(now, runId, receiptId);
+        // Goal continuation events tied to a receipt are settled once that
+        // receipt is consumed, even if their wake was never submitted while
+        // another turn handled the result.
+        this.db.prepare("UPDATE wakes SET state='settled',reason=NULL,updated_at=? WHERE run_id=? AND state='pending' AND wake_id LIKE 'goal:%' AND substr(wake_id, length(wake_id)-length(?)+1)=?").run(now, runId, receiptId, receiptId);
+      }
       return consumed;
     });
   }
