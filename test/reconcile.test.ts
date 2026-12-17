@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../src/agent-runner.js", () => ({
+  runAgent: vi.fn(() => new Promise(() => {})),
+  resumeAgent: vi.fn(),
+  AgentRunnerError: class AgentRunnerError extends Error {
+    constructor(message: string, public readonly code: string, public readonly context?: Record<string, unknown>) {
+      super(message); this.name = "AgentRunnerError";
+    }
+  },
+}));
 import { reconcileSwarm, WorkflowReconciler } from "../src/forge/reconcile.js";
 import { registerWorkflows } from "../src/forge/workflows/index.js";
 import { ForgeLedger } from "../src/forge/ledger.js";
@@ -7,7 +16,6 @@ import { registerAgents } from "../src/agent-types.js";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { vi } from "vitest";
 import type { SwarmLedger, SwarmTask } from "../src/forge/workflows/swarm-scheduler.js";
 
 const task = (id: string, state: SwarmTask["state"], dependencies: string[] = []): SwarmTask => ({
@@ -44,13 +52,13 @@ describe("durable workflow manager bridge", () => {
     registerAgents(new Map());
     const manager = new AgentManager();
     manager.setPersistence(ledger, "r", generation);
-    (manager as any).runningBackground = 3;
+    
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
       bridge.reconcile();
       const running = workflows.getState("s", "o").swarm!.tasks[0];
       const id = running.attempts[0].callId;
-      expect(manager.getRecord(id)?.status).toBe("queued");
+      expect(manager.getRecord(id)?.status).toBe("running");
       expect(ledger.getAttempt(id).task_id).toBe(JSON.stringify(["o", "first"]));
       expect(JSON.parse(ledger.getTask("r", JSON.stringify(["o", "first"]))!).claims.map((c: {path: string}) => c.path)).toContain(path.join(dir, "ActualCase", "File.ts"));
       expect(workflows.getState("s", "o").swarm!.tasks[1].state).toBe("ready");
@@ -84,7 +92,7 @@ describe("durable workflow manager bridge", () => {
     first.checks = [{ kind: "contains", file: "result.txt", text: "verified" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 2, state: "active", ownedChildren: [], tasks: [first, next] } });
     registerAgents(new Map());
-    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); (manager as any).runningBackground = 3;
+    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); 
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
       bridge.reconcile();
@@ -126,7 +134,7 @@ describe("durable workflow manager bridge", () => {
     first.acceptance = ["proof"]; first.checks = [{ kind: "contains", file: "proof.txt", text: "good" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [first] } });
     registerAgents(new Map());
-    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); (manager as any).runningBackground = 3;
+    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); 
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
       writeFileSync(path.join(dir, "proof.txt"), "bad"); bridge.reconcile();
@@ -149,30 +157,33 @@ describe("durable workflow manager bridge", () => {
     } finally { manager.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it("blocks a missing writable file before durable reservation or dispatch", () => {
+  it("blocks a directory claim before durable reservation or dispatch", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "forge-missing-"));
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
     const workflows = registerWorkflows(api, { verifySnapshot: () => true });
     workflows.attach(ledger, "r", generation, "s");
-    const missing = task("missing", "ready"); missing.claims = [{ path: "missing.txt", mode: "write" }];
+    mkdirSync(path.join(dir, "dir-claim"));
+    const missing = task("missing", "ready"); missing.claims = [{ path: "dir-claim", mode: "write" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [missing] } });
     registerAgents(new Map());
-    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); (manager as any).runningBackground = 3;
+    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
-      bridge.reconcile(); bridge.reconcile();
+      bridge.reconcile();
+      await new Promise(r => setTimeout(r, 20));
+      bridge.reconcile();
       const result = workflows.getState("s", "o").swarm!.tasks[0];
       expect(result.state).toBe("failed"); expect(result.attempts).toHaveLength(1);
-      expect(result.attempts[0].report).toMatch(/ENOENT/);
+      expect(result.attempts[0].report).toMatch(/Directory claims are not supported/);
       const id = result.attempts[0].callId;
       expect(manager.getRecord(id)).toBeUndefined();
       expect(() => ledger.getAttempt(id)).toThrow("unknown dispatch");
     } finally { manager.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it("records a dispatch failure without executing or retrying it", () => {
+  it("records a dispatch failure without executing or retrying it", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "forge-bridge-fail-"));
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
@@ -180,16 +191,19 @@ describe("durable workflow manager bridge", () => {
     const api = { on: vi.fn() } as any;
     const workflows = registerWorkflows(api, { verifySnapshot: () => true });
     workflows.attach(ledger, "r", generation, "s");
-    const invalid = task("invalid", "ready"); invalid.claims = [];
+    const invalid = task("invalid", "ready"); invalid.claims = [{ path: "missing-read.txt", mode: "read" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [invalid] } });
-    const manager = new AgentManager();
+    registerAgents(new Map());
+    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
-      bridge.reconcile(); bridge.reconcile();
+      bridge.reconcile();
+      await new Promise(r => setTimeout(r, 20));
+      bridge.reconcile();
       const result = workflows.getState("s", "o").swarm!.tasks[0];
       expect(result.state).toBe("failed");
       expect(result.attempts).toHaveLength(1);
-      expect(result.attempts[0].report).toContain("explicit resource claims");
+      expect(result.attempts[0].report).toMatch(/existing regular file/);
     } finally { manager.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 });

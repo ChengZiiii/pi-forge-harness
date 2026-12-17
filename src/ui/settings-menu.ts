@@ -55,10 +55,10 @@ const JOIN_MODE_OPTIONS: ReadonlyArray<{ mode: JoinMode; desc: string }> = [
 ];
 
 const ORCH_MODE_OPTIONS: ReadonlyArray<{ mode: import("../agent-registry.js").OrchestrationMode; desc: string }> = [
-  { mode: "single", desc: "one tool call creates one agent (safe default)" },
-  { mode: "auto", desc: "heuristic fan-out; some prompts create 3 agents" },
-  { mode: "swarm", desc: "every tool call creates a collaborative multi-agent group" },
-  { mode: "crew", desc: "every tool call creates planner/executor/reviewer agents" },
+  { mode: "single", desc: "ordinary Agent always dispatches once (fixed)" },
+  { mode: "auto", desc: "legacy value (read-only; ordinary Agent stays single)" },
+  { mode: "swarm", desc: "legacy value (read-only; use a Swarm workflow for multi-role work)" },
+  { mode: "crew", desc: "legacy value (read-only; use a Crew workflow for multi-role work)" },
 ];
 
 export async function showCoordinationMenu(
@@ -98,7 +98,7 @@ export async function showCoordinationMenu(
         continue;
       }
       setOrchestrationMode(mode);
-      notifyApplied(ctx, pi, manager, getters, `Orchestration mode set to ${mode}`);
+      notifyApplied(ctx, pi, manager, getters, mode === "single" ? "Orchestration mode set to single" : `Legacy orchestration mode saved as ${mode}; ordinary Agent dispatch stays single`);
       continue;
     }
 

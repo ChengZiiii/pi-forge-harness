@@ -32,25 +32,17 @@ describe("worktree agent ID safety", () => {
     rmSync(repoDir, { recursive: true, force: true });
   });
 
-  it("persists dirty traversal input to a valid branch without escaping tmpdir", async () => {
+  it("confines traversal input to a valid detached worktree and preserves dirty work without auto-commit", async () => {
     const worktree = await createWorktree(repoDir, "../../etc/passwd");
-    expect(worktree).toBeDefined();
-    expect(resolve(worktree!.path).startsWith(resolve(tmpdir()))).toBe(true);
-    expect(worktree!.branch).toBe("pi-agent-etc-passwd");
+    expect(resolve(worktree.path).startsWith(resolve(tmpdir()))).toBe(true);
+    expect(worktree.branch).toBe("pi-agent-etc-passwd");
+    execFileSync("git", ["check-ref-format", "--branch", worktree.branch], { cwd: repoDir, stdio: "pipe" });
 
-    writeFileSync(join(worktree!.path, "agent-output.txt"), "safe");
-    const result = await cleanupWorktree(repoDir, worktree!, "validate sanitized agent ID");
-
-    expect(result).toMatchObject({
-      hasChanges: true,
-      branch: "pi-agent-etc-passwd",
-    });
-    expect(result.path).toBeUndefined();
-
-    execFileSync("git", ["check-ref-format", "--branch", result.branch!], {
-      cwd: repoDir,
-      stdio: "pipe",
-    });
-    execFileSync("git", ["branch", "-D", result.branch!], { cwd: repoDir, stdio: "pipe" });
+    writeFileSync(join(worktree.path, "agent-output.txt"), "safe");
+    const result = await cleanupWorktree(repoDir, worktree, "validate sanitized agent ID");
+    expect(result).toMatchObject({ hasChanges: true, path: worktree.path });
+    expect(result.branch).toBeUndefined();
+    expect(resolve(result.path!).startsWith(resolve(tmpdir()))).toBe(true);
+    rmSync(worktree.path, { recursive: true, force: true });
   });
 });

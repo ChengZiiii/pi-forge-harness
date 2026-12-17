@@ -38,7 +38,7 @@ vi.mock("./agent-file-helpers.js", () => ({
   projectAgentsDir: vi.fn(() => "/project/.pi/agents"),
 }));
 
-const { showCreateWizard, showManualWizard } = await import("../src/ui/agent-wizards.js");
+const { showCreateWizard, showManualWizard, showGenerateWizard } = await import("../src/ui/agent-wizards.js");
 
 function makeCtx(overrides: Partial<{
   selectChoices: string[];
@@ -230,5 +230,28 @@ describe("showCreateWizard", () => {
     const manager = {} as any;
     await showCreateWizard(ctx, pi, manager);
     expect(ctx.ui.select).toHaveBeenCalled();
+  });
+});
+
+
+describe("showGenerateWizard blueprint repair safety", () => {
+  it("reports an explicit warning when unsafe resume is refused", async () => {
+    const ctx = makeCtx({
+      selectChoices: [
+        "Single specialist agent",
+        "Safe least-privilege defaults",
+        "Do not create skills",
+        "On demand only",
+      ],
+      inputValues: ["Build a small specialist", "my-specialist"],
+    });
+    const manager = {
+      spawnAndWait: vi.fn(async () => ({ id: "arch-1", status: "completed", result: "not valid json" })),
+      resume: vi.fn(async () => { throw new Error("Cannot safely resume: previous child transcript is unavailable"); }),
+    } as any;
+    await showGenerateWizard(ctx, "/project/.pi/agents", {} as any, manager);
+    expect(manager.resume).toHaveBeenCalledTimes(1);
+    const warnings = (ctx.ui.notify as any).mock.calls.filter((call: any[]) => call[1] === "warning").map((call: any[]) => call[0]);
+    expect(warnings.some((text: string) => text.includes("Claude session could not be safely resumed: Cannot safely resume: previous child transcript is unavailable"))).toBe(true);
   });
 });

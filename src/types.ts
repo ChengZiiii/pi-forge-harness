@@ -126,6 +126,36 @@ export interface AgentConfig {
 
 export type JoinMode = "async" | "group" | "smart" | "swarm";
 
+export interface AgentRoleSnapshot {
+  roleName: string;
+  source: string;
+  enabled: boolean;
+  model?: string;
+  modelMode: string;
+  provider?: string;
+  modelId?: string;
+  reasoning?: string;
+  tools: string[];
+  deniedTools?: string[];
+  skills: boolean | string[];
+  extensions: boolean | string[];
+  prompt?: string;
+  promptMode?: string;
+  promptVersion?: string;
+  promptHash?: string;
+  configDigest?: string;
+  maxTurns?: number;
+  isolation?: string;
+  memory?: unknown;
+  description?: string;
+  displayName?: string;
+  version?: string;
+  deniedSkills?: string[];
+  deniedExtensions?: string[];
+  shadowedSources?: string[];
+  digest: string;
+}
+
 export interface AgentRecord {
     id: string;
     parentId?: string;
@@ -170,11 +200,15 @@ export interface AgentRecord {
     /** Worktree info if the agent is running in an isolated worktree. */
     worktree?: { path: string; branch: string };
     /** Worktree cleanup result after agent completion. */
-    worktreeResult?: { hasChanges: boolean; branch?: string };
+    worktreeResult?: { hasChanges: boolean; branch?: string; path?: string; error?: string };
     /** The tool_use_id from the original Agent tool call. */
     toolCallId?: string;
     /** Path to the streaming output transcript file. */
     outputFile?: string;
+    /** Why a background agent is waiting instead of running. */
+    waitReason?: string;
+    /** Trusted, effective role snapshot captured at approval/queue time. */
+    roleSnapshot?: AgentRoleSnapshot;
     /** Cleanup function for the output file stream subscription. */
     outputCleanup?: () => void;
     /**

@@ -329,7 +329,7 @@ export function formatHealthReport(r: HealthReport): string {
   push(`  schedulingEnabled          : ${r.settings.schedulingEnabled}`);
   push(`  animationStyle             : ${r.settings.animationStyle}`);
   push(`  uiStyle                    : ${r.settings.uiStyle}`);
-  push(`  orchestrationMode          : ${r.settings.orchestrationMode}`);
+  push(`  orchestrationMode          : ${r.settings.orchestrationMode} (legacy setting; ordinary Agent dispatch is fixed single)`);
   push(`  dashboardRefreshInterval   : ${r.settings.dashboardRefreshInterval}ms`);
   push(`  promptCompressionLevel     : ${r.settings.promptCompressionLevel}`);
   push(`  freeModelsOnly             : ${r.settings.freeModelsOnly ? "yes (session-only)" : "no"}`);

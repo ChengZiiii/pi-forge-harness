@@ -306,40 +306,18 @@ export interface ResolveOpts {
  * Pure / synchronous — no I/O, no manager calls. The caller is responsible for
  * materializing the decision into actual `manager.spawn(...)` calls.
  */
-export function resolveOrchestrationMode(opts: ResolveOpts): OrchestrationDecision {
-  if (opts.mode === "single") return { kind: "single" };
-  if (opts.mode === "swarm") {
-    return {
-      kind: "swarm",
-      agents: buildSwarmPlan(opts.prompt, opts.description, opts.swarmSize),
-      joinMode: "swarm",
-    };
-  }
-  if (opts.mode === "crew") {
-    return {
-      kind: "crew",
-      roles: buildCrewPlan(opts.prompt, opts.description, opts.subagentType),
-      joinMode: "group",
-    };
-  }
-  // mode === "auto"
-  const analysis = analyzePrompt(opts.prompt);
-  const picked = heuristicPickMode(analysis);
-  if (picked === "swarm") {
-    return {
-      kind: "swarm",
-      agents: buildSwarmPlan(opts.prompt, opts.description, opts.swarmSize),
-      joinMode: "swarm",
-    };
-  }
-  if (picked === "crew") {
-    return {
-      kind: "crew",
-      roles: buildCrewPlan(opts.prompt, opts.description, opts.subagentType),
-      joinMode: "group",
-    };
-  }
+export function resolveOrchestrationMode(_opts: ResolveOpts): OrchestrationDecision {
+  // Ordinary Agent calls are always a single dispatch. Legacy orchestrationMode
+  // values (auto/swarm/crew) remain readable for compatibility but never fan
+  // out an ordinary Agent call; Crew/Swarm workflows use their own explicit
+  // workflow scheduler instead.
   return { kind: "single" };
+}
+
+/** Human-readable compatibility notice for a legacy orchestrationMode value. */
+export function legacyOrchestrationNotice(mode: OrchestrationMode): string {
+  if (mode === "single") return "Ordinary Agent dispatch is single (fixed).";
+  return `Legacy orchestrationMode "${mode}" is read-only compatibility: ordinary Agent dispatch stays single; use a Crew/Swarm workflow for multi-role work.`;
 }
 
 // ---- Mid-fanout failure reporting (R5) ----

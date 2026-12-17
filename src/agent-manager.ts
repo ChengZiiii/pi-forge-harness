@@ -8,8 +8,8 @@ import { logger } from "./logger.js";
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 
 export const activeAgentStorage = new AsyncLocalStorage<string>();
@@ -17,7 +17,14 @@ export const activeAgentStorage = new AsyncLocalStorage<string>();
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
-import { getAgentConfig, getConfig } from "./agent-types.js";
+import { getAllTypes, getAgentConfig, getConfig, isValidType } from "./agent-types.js";
+import {
+  revalidateRoleSnapshot,
+  resolveRole,
+  RoleResolutionError,
+  type ParentRestrictions,
+  type RoleSnapshot,
+} from "./forge/role-resolution.js";
 import { ForgeLedger, type Claim } from "./forge/ledger.js";
 import { prepareScopedFiles } from "./forge/scoped-files.js";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
@@ -71,7 +78,6 @@ interface SpawnArgs {
   type: SubagentType;
   prompt: string;
   options: SpawnOptions;
-  scopedFiles?: ReturnType<typeof prepareScopedFiles>;
 }
 
 interface SpawnOptions {
@@ -125,6 +131,9 @@ interface SpawnOptions {
   attempt?: number;
   dispatchId?: string;
   claims?: Claim[];
+  /** Internal resume context: fork persisted child transcript under a new execution identity. */
+  resumeSessionFile?: string;
+  resumeFromId?: string;
 }
 
 interface CompletionGate {
@@ -143,9 +152,18 @@ export class AgentManager {
   private dispatchGuard?: () => DispatchGuardResult;
   private onPersistenceFailure?: (error: unknown) => void;
 
+  /** Whether the current runtime gate currently permits new dispatch or intervention. */
+  isDispatchAllowed(): boolean { return this.dispatchDeniedReason() === undefined; }
+
+  /** Whether an agent record belongs to the given session/host context. */
+  ownsAgent(id: string, ctx: ExtensionContext | undefined): boolean {
+    const owner = this.agentOwners.get(id);
+    return !owner || owner === ctx;
+  }
+
   /** Fence new work before aborting or tearing down the current runtime. */
   stopDispatch(): void { this.dispatchEnabled = false; }
-  enableDispatch(): void { this.dispatchEnabled = true; }
+  enableDispatch(): void { this.dispatchEnabled = true; this.drainQueue(); }
 
   /** Forge mode requires a durable ledger before any spawn/start/resume. */
   setPersistenceRequired(required: boolean): void { this.persistenceRequired = required; }
@@ -192,7 +210,7 @@ export class AgentManager {
     p.ledger.ack(delivery.receiptId, delivery.runId);
     this.deliveries.delete(message.toolCallId);
   }
-  private durable = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; childId?: string; started: boolean; readOnly: boolean; background: boolean; active: Map<string, string>; uncertainty?: string; resolved: boolean }>();
+  private durable = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; childId?: string; started: boolean; readOnly: boolean; background: boolean; active: Map<string, string>; uncertainty?: string; resolved: boolean; roleSnapshot?: RoleSnapshot }>();
 
   private trackDurableTool(id: string, activity: ToolActivity): void {
     const d = this.durable.get(id);
@@ -269,6 +287,13 @@ export class AgentManager {
   private queue: { id: string; args: SpawnArgs }[] = [];
   /** Number of currently running background agents. */
   private runningBackground = 0;
+  /** Background starts that have reserved capacity but haven't reached running yet. */
+  private startingBackground = 0;
+  /** Queued request intents that exist before any attempt/reservation is made. */
+  private queuedRequests = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; requestId: string }>();
+  /** Host context needed to resume a durable attempt after its original spawn returned. */
+  private agentContexts = new Map<string, { pi: ExtensionAPI; ctx: ExtensionContext }>();
+  private agentOwners = new Map<string, ExtensionContext>();
   /**
    * Spawn-time completion gates. Every record gets one promise before `spawn()`
    * returns; start/abort/startup-failure paths settle it exactly once.
@@ -447,6 +472,84 @@ export class AgentManager {
    * If the concurrency limit is reached, the agent is queued.
    * Every returned record exposes a stable completion promise immediately.
    */
+  /** Whether the trusted role registry has been initialized (empty in isolated unit harnesses). */
+  private roleRegistryReady(): boolean {
+    try {
+      return typeof getAllTypes === "function" && getAllTypes().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Validate role availability without breaking legacy harnesses that stub the registry. */
+  private roleAvailable(type: SubagentType): boolean {
+    try {
+      if (typeof isValidType === "function") return isValidType(type);
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Build the trusted role source buckets from the live trusted registry. */
+  private trustedRoleSources(): { builtin: import("./types.js").AgentConfig[]; global: import("./types.js").AgentConfig[]; project: import("./types.js").AgentConfig[] } {
+    const builtin: import("./types.js").AgentConfig[] = [];
+    const global: import("./types.js").AgentConfig[] = [];
+    const project: import("./types.js").AgentConfig[] = [];
+    try {
+      if (typeof getAllTypes !== "function" || typeof getAgentConfig !== "function") return { builtin, global, project };
+      for (const name of getAllTypes()) {
+        const config = getAgentConfig(name);
+        if (!config) continue;
+        const source = config.source;
+        if (source === "project") project.push(config);
+        else if (source === "global") global.push(config);
+        else builtin.push(config);
+      }
+    } catch {
+      return { builtin: [], global: [], project: [] };
+    }
+    return { builtin, global, project };
+  }
+
+  /** Resolve the effective role snapshot under trusted precedence and parent restrictions. */
+  private roleSnapshotFor(
+    type: SubagentType,
+    options: SpawnOptions,
+    parentRecord?: AgentRecord,
+  ): RoleSnapshot | undefined {
+    if (!this.roleRegistryReady()) return undefined;
+    let parent: ParentRestrictions | undefined;
+    if (parentRecord) {
+      let pconfig: import("./types.js").AgentConfig | undefined;
+      try { pconfig = typeof getAgentConfig === "function" ? getAgentConfig(parentRecord.type) : undefined; } catch { pconfig = undefined; }
+      const deniedTools = [...(pconfig?.disallowedTools ?? [])];
+      parent = {
+        ...(pconfig ? { allowedTools: pconfig.builtinToolNames } : {}),
+        ...(deniedTools.length ? { deniedTools } : {}),
+        ...(pconfig?.extensions !== undefined ? { extensions: pconfig.extensions } : {}),
+        ...(pconfig?.skills !== undefined ? { skills: pconfig.skills } : {}),
+        ...(pconfig?.maxTurns !== undefined ? { maxTurns: pconfig.maxTurns } : {}),
+      };
+    }
+    const task = {
+      ...(typeof options.model === "string" ? { model: options.model } : {}),
+      ...(options.thinkingLevel ? { reasoning: options.thinkingLevel } : {}),
+      ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
+    };
+    try {
+      return resolveRole({
+        role: type,
+        sources: { ...this.trustedRoleSources(), projectTrusted: true },
+        ...(parent ? { parent } : {}),
+        ...(Object.keys(task).length ? { task } : {}),
+      });
+    } catch (error) {
+      if (error instanceof RoleResolutionError) throw new Error(error.message);
+      throw error;
+    }
+  }
+
   spawn(
     pi: ExtensionAPI,
     ctx: ExtensionContext,
@@ -498,56 +601,11 @@ export class AgentManager {
 
     const id = options.dispatchId ?? randomUUID().slice(0, 17);
     if (this.agents.has(id)) throw new Error("Duplicate dispatch identity");
-    let scopedFiles: ReturnType<typeof prepareScopedFiles> | undefined;
-    if (this.persistence) {
-      const d = this.persistence;
-      const config = getConfig(type);
-      const tools = config.builtinToolNames;
-      const disallowed = new Set(getAgentConfig(type)?.disallowedTools ?? []);
-      const effectiveTools = new Set(tools.filter(t => !disallowed.has(t)));
-      const declared = options.claims ?? [];
-      const claimsReadOnly = declared.length > 0 && declared.every(c => c.mode === "read");
-      // Read-only is a property of the effective tool set, not merely of the
-      // extensions flag: a role/claim that cannot mutate anything must not be
-      // charged with a writer lock.
-      const readOnly = claimsReadOnly || (
-        config.extensions === false && [...effectiveTools].every(t => t === "read" || t === "grep" || t === "find" || t === "ls")
-      );
-      const safeFileTools = new Set(["read", "grep", "find", "ls", "write", "edit"]);
-      const externalTools = [...effectiveTools].filter(t => !safeFileTools.has(t));
-      // Child sessions force extensions off in the runner. Allowed non-file
-      // tools are tracked when they actually execute (trackDurableTool), so an
-      // allowed-but-unused tool does not permanently taint a clean run.
-      const uncertainty = undefined;
-      // Only scheduler-owned tasks with existing regular file claims can use
-      // the narrow reservation. Directories retain the conservative lock.
-      if (options.taskId && options.isolation !== "worktree" && declared.length > 0 && (claimsReadOnly || declared.some(c => c.mode !== "read"))) {
-        for (const claim of declared) {
-          const rel = relative(resolve(ctx.cwd), resolve(ctx.cwd, claim.path));
-          if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("Claim outside workspace");
-        }
-        const kinds = declared.map(c => {
-          const target = resolve(ctx.cwd, c.path);
-          const root = parse(target).root;
-          let current = root;
-          for (const part of target.slice(root.length).split(sep).filter(Boolean)) {
-            current = resolve(current, part);
-            if (lstatSync(current).isSymbolicLink()) throw new Error("Unsafe claim target");
-          }
-          return lstatSync(target);
-        });
-        if (kinds.some(stat => !stat.isFile() && !stat.isDirectory())) throw new Error("Unsafe claim target");
-        if (kinds.every(stat => stat.isFile())) scopedFiles = prepareScopedFiles(ctx.cwd, declared);
-        else if (claimsReadOnly) throw new Error("Read-only claims must target existing regular files");
-      }
-      const claims: Claim[] = scopedFiles
-        ? scopedFiles.claims.map(({ path, mode }) => ({ path, mode }))
-        : [{ path: ctx.cwd, mode: readOnly ? "read" : "exclusive" }, ...declared.filter(c => c.path !== ctx.cwd)];
-      const taskId = options.taskId ?? id;
-      d.ledger.defineTask(d.runId, d.generation, taskId, JSON.stringify({ type, prompt, description: options.description, claims }));
-      d.ledger.reserve({ runId: d.runId, taskId, attempt: options.attempt ?? 1, dispatchId: id, generation: d.generation }, claims);
-      d.ledger.checkpoint(d.runId, d.generation, taskId, `reserved:${id}`, JSON.stringify({ dispatchId: id, attempt: options.attempt ?? 1 }));
-      this.durable.set(id, { ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(), resolved: false, uncertainty });
+    if (this.roleRegistryReady() && !this.roleAvailable(type)) throw new Error(`role "${type}" is unavailable or disabled`);
+    const roleSnapshot = this.roleSnapshotFor(type, options, parentRecord);
+    const willQueue = options.isBackground === true && (this.runningBackground + this.startingBackground >= this.maxConcurrent);
+    if (willQueue) {
+      this.persistQueueIntent(id, type, prompt, options, `capacity limit reached (${this.runningBackground + this.startingBackground}/${this.maxConcurrent} active)`);
     }
     // Honor a caller-supplied correlation id (used by tests and by
     // any future code path that wants a deterministic id) but always
@@ -574,8 +632,11 @@ export class AgentManager {
       parentId,
       contextInputs: { inheritContext: options.inheritContext ?? false },
       correlationId,
+      ...(roleSnapshot ? { roleSnapshot } : {}),
     };
     this.agents.set(id, record);
+    this.agentContexts.set(id, { pi, ctx });
+    this.agentOwners.set(id, ctx);
     this.sessionUsage.spawnedAgents++;
 
     // Dispatch subagent:spawn hook (non-blocking, fire-and-forget)
@@ -589,37 +650,149 @@ export class AgentManager {
         logger.warn(`Hook dispatch failed:`, { error: err instanceof Error ? err.message : String(err) });
       });
 
-    const args: SpawnArgs = { pi, ctx, type, prompt, options, scopedFiles };
+    const args: SpawnArgs = { pi, ctx, type, prompt, options };
 
-    if (options.isBackground && !options.bypassQueue && this.runningBackground >= this.maxConcurrent) {
-      // Queue it — will be started when a running agent completes
+    if (willQueue) {
+      record.status = "queued";
+      record.waitReason = `capacity limit reached (${this.runningBackground + this.startingBackground}/${this.maxConcurrent} active)`;
       this.queue.push({ id, args });
       return id;
     }
 
+    // Reserve a capacity seat synchronously before any async worktree setup so
+    // concurrent spawns can never over-admit past maxConcurrent.
+    const slot = { held: options.isBackground === true };
+    if (slot.held) this.startingBackground++;
     // startAgent is async (worktree creation is non-blocking) — catch
     // late startup failures and clean up the record.
-    this.startAgent(id, record, args).catch((err) => {
+    this.startAgent(id, record, args, slot).catch((err) => {
+      if (slot.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
       // Clean up orphaned record on startup failure (e.g. worktree creation).
-      // Decrement usage counter so failed spawns don't consume the session budget.
       this.sessionUsage.spawnedAgents--;
       record.status = "error";
       record.error = err instanceof Error ? err.message : String(err);
       record.completedAt = Date.now();
+      this.releaseQueuedRequest(id, "rejected", record.error);
       try { this.finishDurable(record); } catch { /* retain unresolved reservation for reconciliation */ }
       try { this.onComplete?.(record); } catch { /* preserve startup failure */ }
       this.rejectCompletion(id, err instanceof Error ? err : new Error(String(err)));
-      // Use removeRecord to clean up map, lastTurnCounts, session, and notify onRecordRemoved.
       this.removeRecord(id, record);
+      this.drainQueue();
     });
     return id;
   }
 
+  private requestDigest(type: SubagentType, prompt: string, options: SpawnOptions): string {
+    return createHash("sha256").update(JSON.stringify({
+      type, prompt, description: options.description, claims: options.claims ?? [],
+      attempt: options.attempt ?? 1, taskId: options.taskId ?? null, isolation: options.isolation ?? null,
+    })).digest("hex");
+  }
+
+  private persistQueueIntent(id: string, type: SubagentType, prompt: string, options: SpawnOptions, reason: string): void {
+    const d = this.persistence;
+    if (!d) return;
+    const taskId = options.taskId ?? id;
+    const digest = this.requestDigest(type, prompt, options);
+    d.ledger.queueRequest(d.runId, d.generation, { requestId: id, digest, taskId, reason });
+    this.queuedRequests.set(id, { ledger: d.ledger, runId: d.runId, generation: d.generation, requestId: id });
+  }
+
+  private releaseQueuedRequest(id: string, state: string, reason: string): void {
+    const q = this.queuedRequests.get(id);
+    if (!q) return;
+    this.queuedRequests.delete(id);
+    try { q.ledger.transitionRequest(q.runId, q.generation, q.requestId, state, reason); } catch { /* attempt state remains authoritative */ }
+  }
+
+  /** Reserve the attempt/claims only after capacity is held and the queue is revalidated. */
+  private reserveDurable(
+    id: string, type: SubagentType, prompt: string, options: SpawnOptions, effectiveCwd: string,
+  ): { scopedFiles?: ReturnType<typeof prepareScopedFiles> } {
+    const record = this.agents.get(id);
+    const parentRecord = record?.parentId ? this.agents.get(record.parentId) : undefined;
+    const freshRole = this.roleSnapshotFor(type, options, parentRecord);
+    if (record?.roleSnapshot && freshRole) {
+      const revalidated = revalidateRoleSnapshot(record.roleSnapshot as RoleSnapshot, freshRole);
+      if (!revalidated.ok) throw new Error(revalidated.reason ?? "role snapshot changed after queueing");
+      record.roleSnapshot = revalidated.snapshot ?? freshRole;
+    } else if (record && freshRole) {
+      record.roleSnapshot = freshRole;
+    }
+    const roleSnapshot = record?.roleSnapshot;
+    const d = this.persistence;
+    if (!d) return {};
+    const config = getConfig(type);
+    const disallowed = new Set(getAgentConfig(type)?.disallowedTools ?? []);
+    const effectiveTools = new Set(config.builtinToolNames.filter(t => !disallowed.has(t)));
+    const rawClaims = options.claims ?? [];
+    if (!Array.isArray(rawClaims)) throw new Error("invalid claims");
+    const declared: Claim[] = rawClaims.map(c => {
+      if (!c || !["read", "write", "exclusive"].includes(c.mode)) throw new Error("invalid claim mode");
+      return { path: isAbsolute(c.path) ? c.path : resolve(effectiveCwd, c.path), mode: c.mode };
+    });
+    const claimsReadOnly = declared.length > 0 && declared.every(c => c.mode === "read");
+    const readOnlyTools = new Set(["read", "grep", "find", "ls"]);
+    const readOnly = claimsReadOnly || (
+      config.extensions === false && [...effectiveTools].every(t => readOnlyTools.has(t))
+    );
+    const safeFileTools = new Set([...readOnlyTools, "write", "edit"]);
+    const externalTools = [...effectiveTools].filter(t => !safeFileTools.has(t));
+    // Explicit claims with strict file-only tools use the narrow file wrapper.
+    // Any directory or missing read target is blocked explicitly; a missing
+    // write target is a valid new-file creation claim.
+    let scopedFiles: ReturnType<typeof prepareScopedFiles> | undefined;
+    if (declared.length > 0 && externalTools.length === 0 && options.isolation !== "worktree") {
+      scopedFiles = prepareScopedFiles(effectiveCwd, declared);
+    } else {
+      for (const claim of declared) {
+        const target = claim.path;
+        if (!existsSync(target)) {
+          if (claim.mode === "read") throw new Error(`Read claim target does not exist: ${target}`);
+          continue;
+        }
+        const stat = lstatSync(target);
+        if (stat.isSymbolicLink()) throw new Error(`Claim target cannot be a symlink: ${target}`);
+        if (stat.isDirectory()) throw new Error(`Directory claims are not supported by strict file limits: ${target}`);
+      }
+    }
+    const unknownWrite = !readOnly && (externalTools.length > 0 || declared.length === 0);
+    const autoTask = Boolean(options.taskId);
+    const ledgerClaims: Claim[] = scopedFiles
+      ? scopedFiles.claims.map(({ path: p, mode }) => ({ path: p, mode }))
+      : declared;
+    const taskId = options.taskId ?? id;
+    d.ledger.defineTask(d.runId, d.generation, taskId, JSON.stringify({
+      type, prompt, description: options.description, claims: ledgerClaims,
+      ...(roleSnapshot ? {
+        role: {
+          roleName: roleSnapshot.roleName, source: roleSnapshot.source, model: roleSnapshot.model,
+          modelMode: roleSnapshot.modelMode, reasoning: roleSnapshot.reasoning ?? null,
+          tools: roleSnapshot.tools, skills: roleSnapshot.skills, extensions: roleSnapshot.extensions,
+          digest: roleSnapshot.digest,
+        },
+      } : {}),
+    }));
+    d.ledger.reserve(
+      { runId: d.runId, taskId, attempt: options.attempt ?? 1, dispatchId: id, generation: d.generation, requestId: id, requestDigest: this.requestDigest(type, prompt, options) },
+      ledgerClaims,
+      { workspaceRoot: effectiveCwd, unknownWrite, autoTask },
+    );
+    this.queuedRequests.delete(id);
+    d.ledger.checkpoint(d.runId, d.generation, taskId, `reserved:${id}`, JSON.stringify({ dispatchId: id, attempt: options.attempt ?? 1 }));
+    this.durable.set(id, { ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(), resolved: false, uncertainty: undefined, ...(roleSnapshot ? { roleSnapshot: roleSnapshot as RoleSnapshot } : {}) });
+    return { scopedFiles };
+  }
+
   /** Actually start an agent (called immediately or from queue drain). */
-  private async startAgent(id: string, record: AgentRecord, { pi, ctx, type, prompt, options, scopedFiles }: SpawnArgs) {
+  private async startAgent(id: string, record: AgentRecord, { pi, ctx, type, prompt, options }: SpawnArgs, slot?: { held: boolean }) {
     // Re-check the runtime gate at the actual start boundary: queued or
     // worktree-deferred agents must not slip past a degrade/control loss.
     this.assertDispatchAllowed();
+    // Release a pre-reserved capacity seat if startup abandons before running.
+    const releaseSlot = () => {
+      if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
+    };
     // Wire parent abort before any await so Esc during worktree setup is observed.
     let detachParentSignal: (() => void) | undefined;
     if (options.signal) {
@@ -655,9 +828,14 @@ export class AgentManager {
     // Now async to avoid blocking the spawn pipeline during `git worktree add`.
     let worktreeCwd: string | undefined;
     if (options.isolation === "worktree") {
-      const wt = await createWorktree(ctx.cwd, id);
+      let wt: Awaited<ReturnType<typeof createWorktree>>;
+      try { wt = await createWorktree(ctx.cwd, id); }
+      catch (error) {
+        detach(); releaseSlot();
+        throw error instanceof Error ? error : new Error(String(error));
+      }
       if (!wt) {
-        detach();
+        detach(); releaseSlot();
         throw new Error(
           'Cannot run with isolation: "worktree" — not a git repo, no commits yet, or `git worktree add` failed. ' +
           'Initialize git and commit at least once, or omit `isolation`.',
@@ -674,12 +852,30 @@ export class AgentManager {
         record.completedAt ??= Date.now();
       }
       await abandonStartup();
+      releaseSlot();
+      this.drainQueue();
       return;
     }
 
+    // Scope/admission is acquired only now, after capacity and isolation are
+    // established. Queued items never hold files; role/claims are revalidated here.
+    let prepared: { scopedFiles?: ReturnType<typeof prepareScopedFiles> };
+    try {
+      prepared = this.reserveDurable(id, type, prompt, options, worktreeCwd ?? ctx.cwd);
+    } catch (error) {
+      detach(); releaseSlot();
+      this.releaseQueuedRequest(id, "rejected", error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+    const scopedFiles = prepared.scopedFiles;
+
     record.status = "running";
+    record.waitReason = undefined;
     record.startedAt = Date.now();
-    if (options.isBackground) this.runningBackground++;
+    if (options.isBackground) {
+      if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
+      this.runningBackground++;
+    }
     this.onStart?.(record);
 
     // The parent is captured when spawn() is called. Queued agents may start
@@ -708,6 +904,7 @@ export class AgentManager {
         parentConfig,
         partitions: childPartitions ? [...childPartitions] : undefined,
         correlationId: record.correlationId,
+        resumeSessionFile: options.resumeSessionFile,
         cwd: worktreeCwd,
         signal: record.abortController!.signal,
         hooks: this.hooks,
@@ -901,9 +1098,10 @@ export class AgentManager {
       try {
         const wtResult = await cleanupWorktree(ctx.cwd, record.worktree, description);
         record.worktreeResult = wtResult;
-        if (!error && wtResult.hasChanges && wtResult.branch) {
+        if (wtResult.hasChanges) {
           record.result = (record.result ?? "") +
-            `\n\n---\nChanges saved to branch \`${wtResult.branch}\`. Merge with: \`git merge ${wtResult.branch}\``;
+            `\n\n---\nWorktree changes preserved at \`${wtResult.path ?? record.worktree.path}\` for explicit review; no automatic commit, branch, or merge was performed.` +
+            (wtResult.error ? ` (\${wtResult.error})` : "");
         }
       } catch { /* ignore cleanup errors */ }
     }
@@ -927,17 +1125,53 @@ export class AgentManager {
     }
   }
 
-  /** Start queued agents up to the concurrency limit. */
+  /** Start queued agents up to the concurrency limit, revalidating each at dequeue. */
   private drainQueue() {
     if (this.dispatchDeniedReason()) return;
     // Use head-index instead of .shift() to avoid O(N²) on large queues (P5).
     let head = 0;
-    while (head < this.queue.length && this.runningBackground < this.maxConcurrent) {
-      const next = this.queue[head++];
+    while (head < this.queue.length) {
+      if (this.runningBackground + this.startingBackground >= this.maxConcurrent) break;
+      const next = this.queue[head];
       const record = this.agents.get(next.id);
-      if (record?.status !== "queued") continue;
+      if (record?.status !== "queued") { head++; continue; }
+      let dequeueError: string | undefined;
+      if (this.roleRegistryReady() && !this.roleAvailable(next.args.type)) {
+        dequeueError = `role "${next.args.type}" is unavailable or disabled at dequeue`;
+      } else {
+        try {
+          const fresh = this.roleSnapshotFor(next.args.type, next.args.options, record.parentId ? this.agents.get(record.parentId) : undefined);
+          if (record.roleSnapshot && fresh) {
+            const revalidated = revalidateRoleSnapshot(record.roleSnapshot as RoleSnapshot, fresh);
+            if (!revalidated.ok) {
+              dequeueError = `${revalidated.reason ?? "role snapshot changed after queueing"}; queued request will not start`;
+            }
+          } else if (fresh) {
+            record.roleSnapshot = fresh;
+          }
+        } catch (error) {
+          dequeueError = error instanceof Error ? error.message : String(error);
+        }
+      }
+      if (dequeueError) {
+        head++;
+        record.status = "error";
+        record.error = dequeueError;
+        record.waitReason = undefined;
+        record.completedAt = Date.now();
+        this.releaseQueuedRequest(next.id, "rejected", dequeueError);
+        this.sessionUsage.spawnedAgents--;
+        try { this.finishDurable(record); } catch { /* unresolved */ }
+        try { this.onComplete?.(record); } catch { /* ignore */ }
+        this.rejectCompletion(next.id, new Error(dequeueError));
+        continue;
+      }
+      head++;
+      const slot = { held: true };
+      this.startingBackground++;
       // startAgent is async — handle late failures via catch
-      this.startAgent(next.id, record, next.args).catch((err) => {
+      this.startAgent(next.id, record, next.args, slot).catch((err) => {
+        if (slot.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
         // Late failure (e.g. strict worktree-isolation) — clean up counters,
         // surface on the record so the user/agent can see it via /agents, then keep draining.
         this.sessionUsage.spawnedAgents--;
@@ -949,9 +1183,11 @@ export class AgentManager {
         record.status = "error";
         record.error = err instanceof Error ? err.message : String(err);
         record.completedAt = Date.now();
+        this.releaseQueuedRequest(next.id, "rejected", record.error);
         try { this.finishDurable(record); } catch { /* leave unresolved for reconciliation */ }
         this.rejectCompletion(next.id, err instanceof Error ? err : new Error(String(err)));
         this.onComplete?.(record);
+        this.drainQueue();
       });
     }
     if (head > 0) this.queue = this.queue.slice(head);
@@ -985,7 +1221,36 @@ export class AgentManager {
     this.assertDispatchAllowed();
     const record = this.agents.get(id);
     if (!record?.session) return undefined;
-    if (this.durable.has(id)) throw new Error("Durable agent resume requires a new reserved attempt");
+    const oldDurable = this.durable.get(id);
+    if (oldDurable) {
+      if (record.status === "running" || record.status === "queued") {
+        throw new Error("Cannot safely resume: the previous attempt is still active");
+      }
+      const oldRow = oldDurable.ledger.getAttempt(id);
+      if (oldRow.stopped !== 1 || !["reported", "not-started", "accepted"].includes(String(oldRow.state))) {
+        throw new Error(`Cannot safely resume: previous attempt is ${String(oldRow.state)} and its stop is not confirmed; reconcile or observe it first`);
+      }
+      const sessionFile = (record.session as AgentSession & { sessionFile?: string }).sessionFile;
+      if (!sessionFile || !existsSync(sessionFile)) {
+        throw new Error("Cannot safely resume: previous child transcript is unavailable (in-memory or missing session file)");
+      }
+      const host = this.agentContexts.get(id);
+      if (!host) throw new Error("Cannot safely resume: original host context is unavailable");
+      if (this.roleRegistryReady() && !this.roleAvailable(record.type)) throw new Error(`Cannot safely resume: role "${record.type}" is unavailable or disabled`);
+      if (!prompt.trim()) throw new Error("Cannot safely resume: replacement prompt is required");
+      const description = `Resume ${id}`;
+      const newId = this.spawn(host.pi, host.ctx, record.type, prompt, {
+        description,
+        isBackground: false,
+        signal,
+        currentLevel: record.currentLevel,
+        resumeSessionFile: sessionFile,
+        resumeFromId: id,
+      } as SpawnOptions);
+      const fresh = this.agents.get(newId)!;
+      await fresh.promise;
+      return fresh;
+    }
 
     record.status = "running";
     record.startedAt = Date.now();
@@ -1066,7 +1331,9 @@ export class AgentManager {
     if (record.status === "queued") {
       this.queue = this.queue.filter(q => q.id !== id);
       record.status = "stopped";
+      record.waitReason = undefined;
       record.completedAt = Date.now();
+      this.releaseQueuedRequest(id, "cancelled", "cancelled while queued");
       // Queued agents never start, so finalizeAgent/onComplete would not run.
       this.finishDurable(record);
       this.resolveCompletion(id, "");
@@ -1092,6 +1359,8 @@ export class AgentManager {
     record.session?.dispose?.();
     record.session = undefined;
     this.agents.delete(id);
+    this.agentOwners.delete(id);
+    this.agentContexts.delete(id);
     this.lastTurnCounts.delete(id);
     this.completionGates.delete(id);
     // Notify external observers (e.g. index.ts) so they can purge agentActivity
@@ -1195,7 +1464,9 @@ export class AgentManager {
     for (const record of this.agents.values()) {
       if (record.status === "queued") {
         record.status = "stopped";
+        record.waitReason = undefined;
         record.completedAt = Date.now();
+        this.releaseQueuedRequest(record.id, "cancelled", "cancelled while queued");
         this.finishDurable(record);
         this.resolveCompletion(record.id, "");
         try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }

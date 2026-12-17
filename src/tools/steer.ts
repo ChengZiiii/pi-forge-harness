@@ -21,10 +21,16 @@ export function createSteerTool(ctx: ToolContext) {
         description: "The steering message to send. This will appear as a user message in the agent's conversation.",
       }),
     }),
-    execute: async (_toolCallId, params, _signal, _onUpdate, _ctx) => {
+    execute: async (_toolCallId, params, _signal, _onUpdate, hostCtx) => {
+      if (typeof ctx.manager.isDispatchAllowed === "function" && !ctx.manager.isDispatchAllowed()) {
+        return textResult("Cannot steer: the runtime gate currently rejects intervention.");
+      }
       const record = ctx.manager.getRecord(params.agent_id);
       if (!record) {
         return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
+      }
+      if (typeof ctx.manager.ownsAgent === "function" && !ctx.manager.ownsAgent(params.agent_id, hostCtx as never)) {
+        return textResult(`Agent "${params.agent_id}" belongs to a different session. Cannot steer.`);
       }
       if (record.status !== "running") {
         return textResult(`Agent "${params.agent_id}" is not running (status: ${record.status}). Cannot steer a non-running agent.`);

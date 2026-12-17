@@ -47,6 +47,8 @@ export const PROTOCOL_VERSION = 2;
 export interface SpawnCapable {
   spawn(pi: unknown, ctx: unknown, type: string, prompt: string, options: any): string;
   abort(id: string): boolean;
+  ownsAgent?(id: string, ctx: unknown): boolean;
+  isDispatchAllowed?(): boolean;
 }
 
 export interface SessionCapable extends SpawnCapable {
@@ -510,6 +512,10 @@ export function registerRpcHandlers(deps: RpcDeps): RpcHandle {
     "subagents:rpc:stop",
     auditedRpc<{ requestId: string; agentId: string; authContext?: AuthContext }>(deps, "stop", (params) => {
       const auth = authorizeRpcMutation(deps, params.requestId, "stop", params);
+      const ctx = getCtx();
+      if (ctx && manager.ownsAgent && !manager.ownsAgent(params.agentId, ctx)) {
+        throw new Error("Agent belongs to a different session");
+      }
       if (!manager.abort(params.agentId)) throw new Error("Agent not found");
       return { auth, result: undefined };
     }),

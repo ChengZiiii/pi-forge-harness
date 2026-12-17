@@ -61,6 +61,8 @@ export class SubagentScheduler {
   private intervals = new Map<string, NodeJS.Timeout>();
   /** Job ids currently executing — prevents overlap stacking under short cadences. */
   private inflight = new Set<string>();
+  /** Most recent agent id fired per job, used to cancel queued/running work when a job is disabled or removed. */
+  private jobAgents = new Map<string, string>();
   /** Last successful fire start (ms) per job — enforces MIN_INTERVAL for cron too. */
   private lastFireAt = new Map<string, number>();
   /**
@@ -213,6 +215,7 @@ export class SubagentScheduler {
   async removeJob(id: string): Promise<boolean> {
     const store = this.requireStore();
     if (!store.get(id)) return false;
+    this.cancelJobAgent(id);
     this.unscheduleJob(id);
     // Permanent removal: drop the overlap-guard timestamp so removed jobs
     // don't retain an entry for the scheduler's lifetime across add/remove
@@ -248,10 +251,19 @@ export class SubagentScheduler {
     }
     const updated = await store.update(id, patch);
     if (!updated) return undefined;
+    if (!updated.enabled) this.cancelJobAgent(id);
     this.unscheduleJob(id);
     if (updated.enabled) await this.scheduleJob(updated);
     this.emit({ type: "updated", job: updated });
     return updated;
+  }
+
+  /** Cancel any queued/running worker started by this job (disable/remove path). */
+  private cancelJobAgent(id: string): void {
+    const agentId = this.jobAgents.get(id);
+    if (!agentId) return;
+    this.jobAgents.delete(id);
+    this.manager?.abort(agentId);
   }
 
   /** Next-run time as ISO, or undefined if not currently armed. */
@@ -351,6 +363,11 @@ export class SubagentScheduler {
 
     try {
       await store.update(id, { lastStatus: "running" });
+      const rechecked = store.get(id);
+      if (!rechecked?.enabled) {
+        await store.update(id, { lastStatus: "error" });
+        return;
+      }
 
     // Resolve model at fire time — registry contents may have changed since the
     // job was created (auth added/removed). Fall back silently to spawn-default
@@ -379,6 +396,7 @@ export class SubagentScheduler {
       return;
     }
 
+    this.jobAgents.set(id, agentId);
     this.emit({ type: "fired", jobId: id, agentId, name: job.name });
 
     const record = manager.getRecord(agentId);
@@ -411,6 +429,7 @@ export class SubagentScheduler {
         await record.promise;
         const r = manager.getRecord(agentId);
         const failed = r?.status === "error" || r?.status === "aborted" || r?.status === "stopped";
+        if (this.jobAgents.get(id) === agentId) this.jobAgents.delete(id);
         await finalize(failed ? "error" : "success");
       } catch {
         // record.promise rejected (defensive — the real AgentManager's .catch

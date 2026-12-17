@@ -6,6 +6,7 @@ import {
   formatMidFanoutFailureReport,
   formatPartialFinalizationLabel,
   heuristicPickMode,
+  legacyOrchestrationNotice,
   resolveOrchestrationMode,
 } from "../src/orchestration-dispatch.js";
 
@@ -260,92 +261,37 @@ describe("buildCrewPlan", () => {
 });
 
 describe("resolveOrchestrationMode", () => {
-  it("returns single for explicit 'single' mode", () => {
-    const d = resolveOrchestrationMode({
-      mode: "single",
-      prompt: "any prompt",
-      description: "d",
-      subagentType: "general-purpose",
-      runInBackground: false,
-    });
-    expect(d.kind).toBe("single");
-  });
-
-  it("returns a swarm plan for explicit 'swarm' mode", () => {
-    const d = resolveOrchestrationMode({
-      mode: "swarm",
-      prompt: "do work",
-      description: "Run benchmark",
-      subagentType: "general-purpose",
-      runInBackground: true,
-    });
-    expect(d.kind).toBe("swarm");
-    if (d.kind === "swarm") {
-      expect(d.agents).toHaveLength(2);
-      expect(d.joinMode).toBe("swarm");
+  it("always returns single for every legacy mode value (ordinary Agent never fans out)", () => {
+    for (const mode of ["single", "auto", "crew", "swarm"] as const) {
+      for (const prompt of [
+        "Plan the refactor of the auth module",
+        "Compare these three implementations",
+        "Review the security of the auth module",
+        "Implement feature in ./src/a.ts and ./src/b.ts and add tests",
+        "Fix typo in README",
+      ]) {
+        const d = resolveOrchestrationMode({
+          mode,
+          prompt,
+          description: "d",
+          subagentType: "general-purpose",
+          runInBackground: true,
+          swarmSize: 5,
+        });
+        expect(d).toEqual({ kind: "single" });
+      }
     }
   });
+});
 
-  it("returns a crew plan for explicit 'crew' mode", () => {
-    const d = resolveOrchestrationMode({
-      mode: "crew",
-      prompt: "do work",
-      description: "d",
-      subagentType: "general-purpose",
-      runInBackground: false,
-    });
-    expect(d.kind).toBe("crew");
-    if (d.kind === "crew") {
-      expect(d.roles).toHaveLength(3);
-      expect(d.joinMode).toBe("group");
-    }
-  });
-
-  it("'auto' mode routes a planner-style prompt to crew", () => {
-    const d = resolveOrchestrationMode({
-      mode: "auto",
-      prompt: "Plan the refactor of the auth module",
-      description: "Auth refactor",
-      subagentType: "general-purpose",
-      runInBackground: false,
-    });
-    expect(d.kind).toBe("crew");
-  });
-
-  it("'auto' mode routes a parallel-style prompt to swarm", () => {
-    const d = resolveOrchestrationMode({
-      mode: "auto",
-      prompt: "Compare these three implementations",
-      description: "Comparison",
-      subagentType: "general-purpose",
-      runInBackground: true,
-    });
-    expect(d.kind).toBe("swarm");
-  });
-
-  it("'auto' mode routes a trivial prompt to single", () => {
-    const d = resolveOrchestrationMode({
-      mode: "auto",
-      prompt: "Fix typo in README",
-      description: "Typo",
-      subagentType: "general-purpose",
-      runInBackground: false,
-    });
-    expect(d.kind).toBe("single");
-  });
-
-  it("'auto' mode respects swarmSize override", () => {
-    const d = resolveOrchestrationMode({
-      mode: "swarm",
-      prompt: "p",
-      description: "d",
-      subagentType: "general-purpose",
-      runInBackground: true,
-      swarmSize: 5,
-    });
-    expect(d.kind).toBe("swarm");
-    if (d.kind === "swarm") {
-      expect(d.agents).toHaveLength(5);
+describe("legacyOrchestrationNotice", () => {
+  it("is plain for single and names legacy read-only compatibility for others", () => {
+    expect(legacyOrchestrationNotice("single")).toContain("single");
+    for (const mode of ["auto", "crew", "swarm"] as const) {
+      const notice = legacyOrchestrationNotice(mode);
+      expect(notice).toContain(mode);
+      expect(notice).toMatch(/legacy/i);
+      expect(notice).toContain("single");
     }
   });
 });

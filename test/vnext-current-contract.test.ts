@@ -3,6 +3,7 @@ import { BatchOrchestrator } from "../src/batch-orchestrator.js";
 import {
   buildCrewPlan,
   buildSwarmPlan,
+  legacyOrchestrationNotice,
   resolveOrchestrationMode,
 } from "../src/orchestration-dispatch.js";
 
@@ -35,7 +36,7 @@ function batchHarness() {
 }
 
 describe("pre-vNext orchestration contract", () => {
-  it("CURRENT_CONTRACT: explicit crew means 3 members and forces group delivery", () => {
+  it("CURRENT_CONTRACT: legacy crew is read-only and ordinary Agent stays single", () => {
     const decision = resolveOrchestrationMode({
       mode: "crew",
       prompt: "Implement the authentication refactor",
@@ -44,14 +45,9 @@ describe("pre-vNext orchestration contract", () => {
       runInBackground: false,
     });
 
-    expect(decision.kind).toBe("crew");
-    if (decision.kind !== "crew") throw new Error("expected crew decision");
-    expect(decision.roles.map((role) => role.role)).toEqual([
-      "planner",
-      "executor",
-      "reviewer",
-    ]);
-    expect(decision.joinMode).toBe("group");
+    expect(decision).toEqual({ kind: "single" });
+    expect(legacyOrchestrationNotice("crew")).toMatch(/legacy/i);
+    expect(legacyOrchestrationNotice("crew")).toContain("single");
   });
 
   it("KNOWN_MISMATCH: crew plan text claims ordering that the plan itself does not encode", () => {
@@ -104,7 +100,7 @@ describe("pre-vNext orchestration contract", () => {
     expect(group.groupJoin.registerGroup.mock.calls[0]![1]).toEqual(["group-1", "group-2"]);
   });
 
-  it("CURRENT_CONTRACT: explicit swarm forces swarm delivery independent of default JOIN", () => {
+  it("CURRENT_CONTRACT: legacy swarm is read-only and ordinary Agent stays single", () => {
     const decision = resolveOrchestrationMode({
       mode: "swarm",
       prompt: "Do the work",
@@ -113,9 +109,8 @@ describe("pre-vNext orchestration contract", () => {
       runInBackground: true,
     });
 
-    expect(decision.kind).toBe("swarm");
-    if (decision.kind !== "swarm") throw new Error("expected swarm decision");
-    expect(decision.joinMode).toBe("swarm");
-    expect(decision.agents).toHaveLength(2);
+    expect(decision).toEqual({ kind: "single" });
+    expect(legacyOrchestrationNotice("swarm")).toMatch(/legacy/i);
+    expect(legacyOrchestrationNotice("swarm")).toContain("single");
   });
 });

@@ -772,7 +772,12 @@ Guidelines:
         if (!existing.session) {
           return textResult(`Agent "${params.resume}" has no active session to resume.`);
         }
-        const record = await manager.resume(params.resume, params.prompt, signal);
+        let record;
+        try {
+          record = await manager.resume(params.resume, params.prompt, signal);
+        } catch (error) {
+          return textResult(`Cannot safely resume agent "${params.resume}": ${error instanceof Error ? error.message : String(error)}`);
+        }
         if (!record) {
           return textResult(`Failed to resume agent "${params.resume}".`);
         }
@@ -802,7 +807,7 @@ Guidelines:
       recordDispatchDecision({
         kind: dispatch.kind,
         configuredMode: configuredOrchestrationMode,
-        source: configuredOrchestrationMode === "auto" ? "auto-heuristic" : "explicit",
+        source: "explicit",
         promptLength: (params.prompt as string).length,
         description: (params.description as string) ?? "",
       });

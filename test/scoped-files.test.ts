@@ -80,4 +80,42 @@ describe("scoped files", () => {
     const other = fixture(), t = scopedFileTools(other, prepared, ["read"])[0];
     await expect((t.execute as any)("id", { path: "allowed/a.txt" })).rejects.toThrow();
   });
+  it("requires a prior read and rejects overwriting changed old content with zero side effects", async () => {
+    const root = fixture(), t = tools(root);
+    const target = path.join(root, "allowed/a.txt");
+    await expect(t.write({ path: "allowed/a.txt", content: "no read" })).rejects.toThrow(/read the file before writing/i);
+    expect(readFileSync(target, "utf8")).toBe("alpha beta");
+    expect((await t.read({ path: "allowed/a.txt" })).content[0].text).toBe("alpha beta");
+    writeFileSync(target, "changed externally");
+    await expect(t.write({ path: "allowed/a.txt", content: "stale overwrite" })).rejects.toThrow(/changed since last read/i);
+    await expect(t.edit({ path: "allowed/a.txt", edits: [{ oldText: "changed", newText: "x" }] })).rejects.toThrow(/changed since last read/i);
+    expect(readFileSync(target, "utf8")).toBe("changed externally");
+    expect((await t.read({ path: "allowed/a.txt" })).content[0].text).toBe("changed externally");
+    await t.write({ path: "allowed/a.txt", content: "fresh overwrite" });
+    expect(readFileSync(target, "utf8")).toBe("fresh overwrite");
+  });
+  it("creates a missing authorized write target once", async () => {
+    const root = fixture();
+    const target = path.join(root, "allowed/new.txt");
+    const prepared = prepareScopedFiles(root, [{ path: target, mode: "write" }]);
+    const list = scopedFileTools(root, prepared, ["read", "write", "edit"]);
+    const t = Object.fromEntries(list.map(def => [def.name, (args: unknown) => (def.execute as any)("id", args, undefined, undefined, undefined)]));
+    await expect(t.edit({ path: "allowed/new.txt", edits: [{ oldText: "a", newText: "b" }] })).rejects.toThrow(/missing/i);
+    await t.write({ path: "allowed/new.txt", content: "created" });
+    expect(readFileSync(target, "utf8")).toBe("created");
+  });
+  it("refuses a missing write target that appears after preparation", async () => {
+    const root = fixture();
+    const target = path.join(root, "allowed/late.txt");
+    const prepared = prepareScopedFiles(root, [{ path: target, mode: "write" }]);
+    const write = scopedFileTools(root, prepared, ["write"]).find(def => def.name === "write")!;
+    writeFileSync(target, "external");
+    await expect((write.execute as any)("id", { path: "allowed/late.txt", content: "bad" })).rejects.toThrow(/appeared after preparation/i);
+    expect(readFileSync(target, "utf8")).toBe("external");
+  });
+  it("blocks directories and missing read targets explicitly", () => {
+    const root = fixture();
+    expect(() => prepareScopedFiles(root, [{ path: path.join(root, "allowed"), mode: "write" }])).toThrow(/directories and links are not supported/i);
+    expect(() => prepareScopedFiles(root, [{ path: path.join(root, "allowed/missing.txt"), mode: "read" }])).toThrow(/existing regular file/i);
+  });
 });

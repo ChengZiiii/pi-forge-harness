@@ -113,6 +113,10 @@ export class ForgeLedger {
     this.migrationBackup = migrationBackup;
     this.db = new (getDatabaseSync())(filename);
     this.db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");
+    if (version === LEDGER_SCHEMA_VERSION) {
+      // Idempotent additive columns for existing current-version ledgers.
+      this.tx(() => this.applySchema());
+    }
     if (version < LEDGER_SCHEMA_VERSION) {
       try {
         this.tx(() => {
@@ -131,7 +135,7 @@ export class ForgeLedger {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, project TEXT NOT NULL, parent_session TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, owner TEXT);
-      CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, UNIQUE(run_id,task_id,attempt));
+      CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, scope_root TEXT, unknown_write INTEGER NOT NULL DEFAULT 0, auto_task INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,task_id,attempt));
       CREATE TABLE IF NOT EXISTS claims(dispatch_id TEXT NOT NULL REFERENCES attempts(dispatch_id), path TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(dispatch_id,path));
       CREATE TABLE IF NOT EXISTS receipts(receipt_id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL UNIQUE REFERENCES attempts(dispatch_id), result TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS wakes(run_id TEXT NOT NULL REFERENCES runs(run_id), wake_id TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER, PRIMARY KEY(run_id,wake_id));
@@ -161,6 +165,9 @@ export class ForgeLedger {
     ensureColumn("attempts", "accepted_by_run", "TEXT");
     ensureColumn("attempts", "accepted_by_generation", "INTEGER");
     ensureColumn("attempts", "request_id", "TEXT");
+    ensureColumn("attempts", "scope_root", "TEXT");
+    ensureColumn("attempts", "unknown_write", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn("attempts", "auto_task", "INTEGER NOT NULL DEFAULT 0");
     ensureColumn("runs", "owner", "TEXT");
     ensureColumn("workflows", "workflow_id", "TEXT");
     ensureColumn("workflows", "state_version", "INTEGER NOT NULL DEFAULT 0");
@@ -429,13 +436,26 @@ export class ForgeLedger {
     text(runId, "run"); text(requestId, "request");
     return this.db.prepare("SELECT request_id,digest,task_id,dispatch_id,state,reason,updated_at FROM request_intents WHERE run_id=? AND request_id=?").get(runId, requestId) as any;
   }
-  private updateRequestState(runId: string, requestId: string | null | undefined, state: string, dispatchId?: string): void {
+  private updateRequestState(runId: string, requestId: string | null | undefined, state: string, dispatchId?: string, reason?: string): void {
     if (!requestId) return;
-    this.db.prepare("UPDATE request_intents SET state=?,dispatch_id=COALESCE(?,dispatch_id),updated_at=? WHERE run_id=? AND request_id=?").run(state, dispatchId ?? null, this.now(), runId, requestId);
+    this.db.prepare("UPDATE request_intents SET state=?,dispatch_id=COALESCE(?,dispatch_id),reason=COALESCE(?,reason),updated_at=? WHERE run_id=? AND request_id=?").run(state, dispatchId ?? null, reason ?? null, this.now(), runId, requestId);
   }
-  reserve(identity: Reservation, claims: Claim[]): void {
+  /** Persist a terminal/wait state for a request intent under current control. */
+  transitionRequest(runId: string, generation: number, requestId: string, state: string, reason?: string): Readonly<Record<string, unknown>> {
+    this.writable(); text(runId, "run"); text(requestId, "request"); text(state, "state");
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const result = this.db.prepare("UPDATE request_intents SET state=?,reason=COALESCE(?,reason),updated_at=? WHERE run_id=? AND request_id=?").run(state, reason ?? null, this.now(), runId, requestId);
+      if (result.changes !== 1) throw new Error("unknown request");
+      return this.getRequest(runId, requestId)!;
+    });
+  }
+  reserve(identity: Reservation, claims: Claim[], scope: { workspaceRoot?: string; unknownWrite?: boolean; autoTask?: boolean } = {}): void {
     this.writable(); text(identity.runId, "run"); text(identity.taskId, "task"); text(identity.dispatchId, "dispatch");
     if (!Array.isArray(claims)) throw new Error("invalid reservation");
+    const scopeRoot = scope.workspaceRoot ? canonicalClaimPath(scope.workspaceRoot) : null;
+    const unknownWrite = scope.unknownWrite === true;
+    const autoTask = scope.autoTask === true;
     if (!Number.isSafeInteger(identity.attempt) || identity.attempt < 1 || !Number.isSafeInteger(identity.generation) || identity.generation < 0) throw new Error("invalid reservation");
     const order = { read: 0, write: 1, exclusive: 2 } as const;
     const merged = new Map<string, Claim["mode"]>();
@@ -466,11 +486,28 @@ export class ForgeLedger {
       }
       const previous: any = this.db.prepare("SELECT state,stopped FROM attempts WHERE run_id=? AND task_id=? ORDER BY attempt DESC LIMIT 1").get(identity.runId, identity.taskId);
       if (previous && (!previous.stopped || !["reported", "not-started"].includes(previous.state))) throw new Error("previous attempt requires reconciliation");
-      if (normalized.length) {
-        const active: any[] = this.db.prepare("SELECT c.path,c.mode FROM claims c JOIN attempts a USING(dispatch_id) WHERE a.stopped=0").all();
-        for (const c of normalized) for (const other of active) if (overlaps(c.path, other.path) && (c.mode !== "read" || other.mode !== "read")) throw new Error("resource conflict");
+      const activeRows: any[] = this.db.prepare("SELECT a.dispatch_id,a.scope_root,a.unknown_write,a.auto_task,c.path,c.mode FROM attempts a LEFT JOIN claims c USING(dispatch_id) WHERE a.stopped=0").all();
+      const active = new Map<string, { scopeRoot: string | null; unknownWrite: boolean; autoTask: boolean; claims: Array<{ path: string; mode: string }> }>();
+      for (const row of activeRows) {
+        let entry = active.get(row.dispatch_id);
+        if (!entry) { entry = { scopeRoot: row.scope_root ?? null, unknownWrite: row.unknown_write === 1, autoTask: row.auto_task === 1, claims: [] }; active.set(row.dispatch_id, entry); }
+        if (row.path !== null && row.path !== undefined) entry.claims.push({ path: row.path, mode: row.mode });
       }
-      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id) VALUES(?,?,?,?,?,'reserved',?)").run(identity.dispatchId, identity.runId, identity.taskId, identity.attempt, identity.generation, identity.requestId ?? null);
+      const newWrites = normalized.filter(c => c.mode !== "read");
+      for (const other of active.values()) {
+        const otherWrites = other.claims.filter(c => c.mode !== "read");
+        for (const c of normalized) for (const o of other.claims) if (overlaps(c.path, o.path) && (c.mode !== "read" || o.mode !== "read")) throw new Error("resource conflict");
+        const sameWorkspace = !!scopeRoot && !!other.scopeRoot && scopeRoot === other.scopeRoot;
+        if (unknownWrite) {
+          if (scopeRoot && otherWrites.some(o => overlaps(scopeRoot, o.path))) throw new Error("resource conflict");
+          if (sameWorkspace && other.unknownWrite && (autoTask || other.autoTask)) throw new Error("resource conflict");
+        }
+        if (newWrites.length && other.unknownWrite) {
+          if (!other.scopeRoot) throw new Error("resource conflict");
+          if (newWrites.some(c => overlaps(c.path, other.scopeRoot!))) throw new Error("resource conflict");
+        }
+      }
+      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task) VALUES(?,?,?,?,?,'reserved',?,?,?,?)").run(identity.dispatchId, identity.runId, identity.taskId, identity.attempt, identity.generation, identity.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0);
       const insert = this.db.prepare("INSERT INTO claims VALUES(?,?,?)");
       for (const c of normalized) insert.run(identity.dispatchId, c.path, c.mode);
       this.updateRequestState(identity.runId, identity.requestId, "reserved", identity.dispatchId);

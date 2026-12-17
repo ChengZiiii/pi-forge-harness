@@ -135,4 +135,24 @@ describe("createSteerTool", () => {
     const result = await tool.execute("call-1", { agent_id: "agent-1", message: "hi" }, undefined as any, undefined as any, ctx);
     expect(result.content[0].text).toMatch(/Failed to steer/);
   });
+
+  it("rejects steer when the runtime gate denies intervention", async () => {
+    const ctx = makeCtx({ manager: { getRecord: vi.fn(), isDispatchAllowed: vi.fn(() => false) } as any });
+    const tool = createSteerTool(ctx);
+    const result = await tool.execute("call-1", { agent_id: "agent-1", message: "hi" }, undefined as any, undefined as any, ctx);
+    expect(result.content[0].text).toMatch(/runtime gate currently rejects intervention/);
+    expect(ctx.manager.getRecord).not.toHaveBeenCalled();
+  });
+
+  it("rejects steer from a different session owner", async () => {
+    const ctx = makeCtx({ manager: {
+      getRecord: vi.fn(() => ({ id: "agent-1", status: "running" })),
+      isDispatchAllowed: vi.fn(() => true),
+      ownsAgent: vi.fn(() => false),
+    } as any });
+    const tool = createSteerTool(ctx);
+    const result = await tool.execute("call-1", { agent_id: "agent-1", message: "hi" }, undefined as any, undefined as any, ctx);
+    expect(result.content[0].text).toMatch(/belongs to a different session/);
+    expect(ctx.manager.ownsAgent).toHaveBeenCalled();
+  });
 });

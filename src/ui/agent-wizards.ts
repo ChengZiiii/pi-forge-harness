@@ -217,15 +217,21 @@ async function generateValidatedBlueprint(
     }
 
     ctx.ui.notify(`Blueprint rejected (${attempt}/3): ${rejection} Asking Claude to repair it...`, "warning");
-    const repaired = await manager.resume(
-      record.id,
-      `Your previous blueprint was rejected by the host validator.
+    let repaired;
+    try {
+      repaired = await manager.resume(
+        record.id,
+        `Your previous blueprint was rejected by the host validator.
 
 REJECTION:
 ${rejection}
 
 Return a COMPLETE replacement blueprint as strict JSON only. Preserve primary name "${name}". Obey the selected architecture, autonomy, skill policy, and activation requirement literally. Do not use a markdown fence and do not call tools.`,
-    );
+      );
+    } catch (error) {
+      ctx.ui.notify(`Claude session could not be safely resumed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+      return undefined;
+    }
     if (!repaired) {
       ctx.ui.notify("Claude session could not be resumed for blueprint repair.", "warning");
       return undefined;

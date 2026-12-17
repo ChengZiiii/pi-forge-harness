@@ -83,7 +83,8 @@ describe("durable manager dispatch", () => {
       } else {
         expect(attempt.stopped).toBe(0);
         expect(attempt.observation_reason).toBeTruthy();
-        expect(() => manager.spawn(mockPi, { cwd: dir } as any, "test-writer", "next", { description: "next", claims: [{path: path.join(dir, "other"), mode: "write"}] })).toThrow(/conflict/);
+        const nextId = manager.spawn(mockPi, { cwd: dir } as any, "test-writer", "next", { description: "next", claims: [{path: path.join(dir, "other"), mode: "write"}] });
+        await expect(manager.getRecord(nextId)!.promise).rejects.toThrow(/conflict/);
         const since = attempt.unknown_since as number;
         expect(ledger.observation(id, since + 59_999).state).toBe("unknown");
         expect(ledger.observation(id, since + 60_000)).toMatchObject({ state: "blocked", recovery: expect.stringContaining("confirmStopped") });

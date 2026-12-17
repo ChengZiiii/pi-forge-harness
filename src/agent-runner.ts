@@ -432,6 +432,8 @@ export interface RunOptions {
   onSessionCreated?: (session: AgentSession) => void;
   /** Called after all subscriptions are installed, immediately before the first prompt. */
   onBeforePrompt?: (session: AgentSession) => void;
+  /** Persisted child transcript to fork into a fresh child identity for a new attempt. */
+  resumeSessionFile?: string;
   onTurnEnd?: (turnCount: number) => void;
   onAssistantUsage?: (usage: { input: number; output: number; cacheWrite: number }) => void;
   onCompaction?: (info: CompactionSnapshot) => void;
@@ -783,9 +785,12 @@ export async function runAgent(
   const isReadOnly = toolNames.every((name) => deniedTools.has(name) || ["read", "grep", "find", "ls"].includes(name));
   const root = process.env.PI_FORGE_DATA_DIR || join(homedir(), ".pi", "forge", "v1");
   const projectKey = createHash("sha256").update(resolve(effectiveCwd)).digest("hex");
-  const sessionManager = isReadOnly
-    ? SessionManager.inMemory(effectiveCwd)
-    : SessionManager.create(effectiveCwd, join(root, "sessions", projectKey));
+  const sessionDir = join(root, "sessions", projectKey);
+  const sessionManager = options.resumeSessionFile
+    ? SessionManager.forkFrom(options.resumeSessionFile, effectiveCwd, sessionDir)
+    : isReadOnly
+      ? SessionManager.inMemory(effectiveCwd)
+      : SessionManager.create(effectiveCwd, sessionDir);
 
   const customTools = options.scopedFiles ? scopedFileTools(effectiveCwd, options.scopedFiles, toolNames) : undefined;
   const sessionOpts: Parameters<typeof createAgentSession>[0] = {
