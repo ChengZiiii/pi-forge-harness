@@ -1,0 +1,129 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden coverage across terminal widths > header @ 60 1`] = `
+[
+  "╭──────────────────────────────────────────────────────────╮",
+  "│ ◈ PI ORCHESTRATOR                                 ⊙ LIVE │",
+  "├──────────────────────────────────────────────────────────┤",
+  "│  ◉ 1  │  ◌ 1  │  ✓ 1  │  ◆ 1                             │",
+  "├──────────────────────────────────────────────────────────┤",
+]
+`;
+
+exports[`golden coverage across terminal widths > header @ 80 1`] = `
+[
+  "╭──────────────────────────────────────────────────────────────────────────────╮",
+  "│ ◈ PI ORCHESTRATOR                                        ⊙ LIVE  │  3 agents │",
+  "├──────────────────────────────────────────────────────────────────────────────┤",
+  "│  ◉ 1  │  ◌ 1  │  ✓ 1  │  ◆ 1                                                 │",
+  "├──────────────────────────────────────────────────────────────────────────────┤",
+]
+`;
+
+exports[`golden coverage across terminal widths > header @ 100 1`] = `
+[
+  "╭──────────────────────────────────────────────────────────────────────────────────────────────────╮",
+  "│ ◈ PI ORCHESTRATOR                                                            ⊙ LIVE  │  3 agents │",
+  "├──────────────────────────────────────────────────────────────────────────────────────────────────┤",
+  "│  ◉ 1 running  │  ◌ 1 queued  │  ✓ 1 done  │  ◆ 1 selected                                        │",
+  "├──────────────────────────────────────────────────────────────────────────────────────────────────┤",
+]
+`;
+
+exports[`golden coverage across terminal widths > header @ 140 1`] = `
+[
+  "╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+  "│ ◈ PI ORCHESTRATOR                                                                         ⊙ LIVE  │  3 agents  │  premium · orchestrator │",
+  "├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤",
+  "│  ◉ 1 running  │  ◌ 1 queued  │  ✓ 1 done  │  ◆ 1 selected                                                                                │",
+  "├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤",
+]
+`;
+
+exports[`golden coverage across terminal widths > running card @ 60 1`] = `
+[
+  " ╭─────────────────────────────────────────────── focus ╮",
+  " │  ▗ Agent [RUN]                               2 tools │",
+  " │ › Investigating the authentication middleware failu…[0m │",
+  " │ ┊ running                                            │",
+  " ╰──────────────────────────────────────────────────────╯",
+]
+`;
+
+exports[`golden coverage across terminal widths > running card @ 80 1`] = `
+[
+  " ╭─────────────────────────────────────────────────────────────────── focus ╮",
+  " │  ▗ Agent [RUN]                                                   2 tools │",
+  " │ › Investigating the authentication middleware failure across the fleet   │",
+  " │ ┊ running                                                                │",
+  " ╰──────────────────────────────────────────────────────────────────────────╯",
+]
+`;
+
+exports[`golden coverage across terminal widths > running card @ 100 1`] = `
+[
+  " ╭─────────────────────────────────────────────────────────────────────────────────────── focus ╮",
+  " │  ▗ Agent [RUN]                                                                       2 tools │",
+  " │ › Investigating the authentication middleware failure across the fleet                       │",
+  " │ ┊ running                                                                                    │",
+  " ╰──────────────────────────────────────────────────────────────────────────────────────────────╯",
+]
+`;
+
+exports[`golden coverage across terminal widths > running card @ 140 1`] = `
+[
+  " ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── focus ╮",
+  " │  ▗ Agent [RUN]                                                                                                               2 tools │",
+  " │ › Investigating the authentication middleware failure across the fleet                                                               │",
+  " │ ┊ running                                                                                                                            │",
+  " ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+]
+`;
+
+exports[`golden coverage across terminal widths > top table @ 60 1`] = `
+[
+  " ◉ AGENT TOP  sort tokens ↓ · 1/1                           ",
+  " 2 active │ 1 queued │ 16.8k │ 25 turns │ 15 tools          ",
+  "  AGENT                     │  STATE   │  ↓TOKENS │  RUNTIME",
+  " ───────────────────────────────────────────────────────────",
+  " Explore                    │ ⊙ RUN    │     4.0k │    12.0s",
+  " Plan                       │ ┅ QUEUE  │      800 │     3.0s",
+  " Analysis                   │ ⡐ RUN    │    12.0k │    45.0s",
+]
+`;
+
+exports[`golden coverage across terminal widths > top table @ 80 1`] = `
+[
+  " ◉ AGENT TOP  sort tokens ↓ · 1/1                                               ",
+  " 2 active │ 1 queued │ 16.8k │ 25 turns │ 15 tools                              ",
+  "  AGENT                       │  STATE   │  ↓TOKENS │  TURNS │  TOOLS │  RUNTIME",
+  " ───────────────────────────────────────────────────────────────────────────────",
+  " Explore                      │ ⊙ RUN    │     4.0k │      8 │      5 │    12.0s",
+  " Plan                         │ ┅ QUEUE  │      800 │      2 │      1 │     3.0s",
+  " Analysis                     │ ⡐ RUN    │    12.0k │     15 │      9 │    45.0s",
+]
+`;
+
+exports[`golden coverage across terminal widths > top table @ 100 1`] = `
+[
+  " ◉ AGENT TOP  sort tokens ↓ · 1/1                                                                   ",
+  " 2 active │ 1 queued │ 16.8k │ 25 turns │ 15 tools                                                  ",
+  "  AGENT                                   │  STATE   │  ↓TOKENS │  TURNS │  TOOLS │  RUNTIME │  SEEN",
+  " ───────────────────────────────────────────────────────────────────────────────────────────────────",
+  " Explore                                  │ ⊙ RUN    │     4.0k │      8 │      5 │    12.0s │    5s",
+  " Plan                                     │ ┅ QUEUE  │      800 │      2 │      1 │     3.0s │    1m",
+  " Analysis                                 │ ⡐ RUN    │    12.0k │     15 │      9 │    45.0s │    2m",
+]
+`;
+
+exports[`golden coverage across terminal widths > top table @ 140 1`] = `
+[
+  " ◉ AGENT TOP  sort tokens ↓ · 1/1                                                                                                           ",
+  " 2 active │ 1 queued │ 16.8k │ 25 turns │ 15 tools                                                                                          ",
+  "  AGENT                                                           │  STATE    │   ↓TOKENS │  TURNS │  TOOLS │   RUNTIME │  SEEN │  LOAD     ",
+  " ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  " Explore                                                          │ ⊙ RUN     │      4.0k │      8 │      5 │     12.0s │    5s │ ■■■·······",
+  " Plan                                                             │ ┅ QUEUE   │       800 │      2 │      1 │      3.0s │    1m │ ■·········",
+  " Analysis                                                         │ ⡐ RUN     │     12.0k │     15 │      9 │     45.0s │    2m │ ■■■■■■■■■■",
+]
+`;

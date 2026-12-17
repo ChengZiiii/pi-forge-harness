@@ -1,0 +1,60 @@
+'use strict';
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const assert = require('node:assert/strict');
+(async () => {
+  const base = process.argv[2];
+  assert(base && base.includes('app.asar'), 'installed ASAR path required');
+  const load = name => import(pathToFileURL(path.join(base, name)).href);
+  await load('extensions/index.js');
+  const answer = await load('extension-ui-answer.js');
+  const mapper = await load('tool-call-mapper.js');
+  const registry = await load('extensions/registry.js');
+  assert.equal(typeof answer.resolveAllowedExtensionUiAnswer, 'function');
+  assert.equal(typeof mapper.parseToolArgs, 'function');
+  assert(registry.piExtensions.some(x => x.id === 'pi-subagents'));
+  if (process.argv[3] === 'confirm') {
+    const event = JSON.parse(require('node:fs').readFileSync(process.argv[4], 'utf8'));
+    const { PiRpcAgentSession } = await load('agent.js');
+    const proto = PiRpcAgentSession.prototype;
+    async function convert(response, expected) {
+      const emitted = [], replies = [];
+      const session = { provider: 'pi', extensionHost: { mapDialog: () => undefined, respondToPermission: () => undefined }, pendingExtensionUiRequests: new Map(), runtimeSession: { respondToExtensionUiRequest: (id, value) => replies.push({ id, response: value }) }, emit: e => emitted.push(e), currentTurnIdForEvent: () => null };
+      proto.handleExtensionUiRequest.call(session, event);
+      const request = session.pendingExtensionUiRequests.get(event.id);
+      assert(request && request.metadata.extensionUiMethod === 'confirm');
+      assert.deepEqual(request.input.questions[0].options.map(x => x.label), ['Yes', 'No']);
+      await proto.respondToPermission.call(session, event.id, response);
+      assert.deepEqual(replies, [{ id: event.id, response: expected }]);
+      assert.equal(session.pendingExtensionUiRequests.size, 0);
+      return replies[0];
+    }
+    const no = await convert({ behavior: 'allow', selectedActionId: 'No' }, { confirmed: false });
+    const yes = await convert({ behavior: 'allow', selectedActionId: 'Yes' }, { confirmed: true });
+    const deny = await convert({ behavior: 'deny' }, { cancelled: true });
+    require('node:fs').writeFileSync(process.argv[5], JSON.stringify(no));
+    console.log(JSON.stringify({ confirm: { no: no.response, yes: yes.response, deny: deny.response } }));
+  } else if (process.argv[3] === 'worker') {
+    const records = JSON.parse(require('node:fs').readFileSync(process.argv[4], 'utf8'));
+    const { createPiExtensionHost } = await load('extensions/index.js');
+    const host = createPiExtensionHost();
+    const starts = records.filter(e => e.type === 'tool_execution_start');
+    const ends = records.filter(e => e.type === 'tool_execution_end');
+    const worker = starts.find(e => e.toolName === 'Agent');
+    const end = ends.find(e => e.toolCallId === worker?.toolCallId);
+    assert(worker && end);
+    const call = { callId: worker.toolCallId, toolName: worker.toolName, args: worker.args, status: end.isError ? 'failed' : 'completed', result: end.result };
+    const mapped = host.mapToolCall(call);
+    const parsed = mapper.parseToolArgs(call.toolName, call.args);
+    const fallback = mapper.mapToolDetail(parsed, mapper.parseToolResult(call.result));
+    assert.equal(parsed.kind, 'unknown'); assert.equal(fallback.type, 'unknown');
+    const cardEvents = mapped?.events?.filter(e => e.type === 'provider_subagent') || [];
+    assert.equal(mapped?.detail?.type, 'sub_agent');
+    assert(cardEvents.some(e => e.event.type === 'upsert' && e.event.id === call.callId && e.event.status === 'completed'));
+    assert(cardEvents.some(e => e.event.type === 'timeline' && e.event.id === call.callId));
+    const ordinary = mapper.parseToolArgs('ordinary_fixture', { value: 42 });
+    assert.equal(host.mapToolCall({ callId: 'ordinary', toolName: 'ordinary_fixture', args: ordinary.args, status: 'completed', result: null }), undefined);
+    assert.deepEqual(mapper.mapToolDetail(ordinary, null), { type: 'unknown', input: { value: 42 }, output: null });
+    console.log(JSON.stringify({ workerTool: call.toolName, workerResultDetails: call.result?.details, cardEvents, extensionDetail: mapped?.detail, ordinaryFallback: 'unknown' }));
+  } else console.log(JSON.stringify({ loaded: true, extensions: registry.piExtensions.map(x => x.id) }));
+})().catch(error => { console.error(error.stack); process.exitCode = 1; });

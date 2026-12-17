@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { prepareScopedFiles, scopedFileTools } from "../src/forge/scoped-files.js";
+
+const roots: string[] = [];
+function fixture() {
+  const root = mkdtempSync(path.join(process.cwd(), ".scoped-test-")); roots.push(root);
+  mkdirSync(path.join(root, "allowed"));
+  writeFileSync(path.join(root, "allowed", "a.txt"), "alpha beta");
+  writeFileSync(path.join(root, "other.txt"), "outside");
+  return root;
+}
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+function tools(root: string, mode: "read" | "write" | "exclusive" = "write") {
+  const prepared = prepareScopedFiles(root, [{ path: path.join(root, "allowed/a.txt"), mode }]);
+  const list = scopedFileTools(root, prepared, ["read", "write", "edit"]);
+  return Object.fromEntries(list.map(t => [t.name, (args: unknown) => (t.execute as any)("id", args, undefined, undefined, undefined)]));
+}
+describe("scoped files", () => {
+  it("reads, edits and overwrites authorized files", async () => {
+    const root = fixture(), t = tools(root);
+    expect((await t.read({ path: "allowed/a.txt" })).content[0].text).toBe("alpha beta");
+    await t.edit({ path: "allowed/a.txt", edits: [{ oldText: "beta", newText: "gamma" }] });
+    expect(readFileSync(path.join(root, "allowed/a.txt"), "utf8")).toBe("alpha gamma");
+    await t.write({ path: "allowed/a.txt", content: "short" });
+    expect(readFileSync(path.join(root, "allowed/a.txt"), "utf8")).toBe("short");
+  });
+  it("rejects unauthorized paths, missing files and read-only writes", async () => {
+    const root = fixture(), t = tools(root, "read");
+    await expect(t.read({ path: "other.txt" })).rejects.toThrow();
+    await expect(t.read({ path: "../outside" })).rejects.toThrow();
+    await expect(t.read({ path: "allowed/missing" })).rejects.toThrow();
+    expect(t.write).toBeUndefined();
+    expect(t.edit).toBeUndefined();
+    expect(readFileSync(path.join(root, "allowed/a.txt"), "utf8")).toBe("alpha beta");
+  });
+  it("rejects hard links without modifying them", async () => {
+    const root = fixture(), t = tools(root);
+    linkSync(path.join(root, "allowed/a.txt"), path.join(root, "other-link"));
+    await expect(t.write({ path: "allowed/a.txt", content: "bad" })).rejects.toThrow();
+    expect(readFileSync(path.join(root, "other-link"), "utf8")).toBe("alpha beta");
+  });
+  it("rejects symlink traversal when supported", async ({ skip }) => {
+    const root = fixture(), t = tools(root);
+    const target = path.join(root, "allowed/a.txt");
+    renameSync(target, path.join(root, "original"));
+    try { symlinkSync(path.join(root, "other.txt"), target, "file"); }
+    catch (error: any) { if (["EPERM", "EACCES"].includes(error.code)) skip(`File symlink creation unavailable: ${error.code}`); throw error; }
+    await expect(t.read({ path: "allowed/a.txt" })).rejects.toThrow();
+  });
+  it.skipIf(process.platform !== "win32")("rejects an actual Windows junction in a prepared file path", async () => {
+    const root = fixture(), t = tools(root);
+    const allowed = path.join(root, "allowed"), moved = path.join(root, "moved");
+    renameSync(allowed, moved);
+    symlinkSync(moved, allowed, "junction");
+    expect(() => prepareScopedFiles(root, [{ path: path.join(allowed, "a.txt"), mode: "read" }])).toThrow(/reparse|symlink/i);
+    await expect(t.read({ path: "allowed/a.txt" })).rejects.toThrow(/reparse|symlink/i);
+  });
+  it("enforces the read size boundary and edit uniqueness", async () => {
+    const root = fixture(), t = tools(root);
+    await expect(t.edit({ path: "allowed/a.txt", edits: [{ oldText: "a", newText: "x" }] })).rejects.toThrow();
+    writeFileSync(path.join(root, "allowed/a.txt"), Buffer.alloc(4 * 1024 * 1024));
+    await expect(t.read({ path: "allowed/a.txt" })).rejects.toThrow(/4 MiB/);
+  });
+  it("rejects directories and replacement of a prepared file", async () => {
+    const root = fixture();
+    expect(() => prepareScopedFiles(root, [{ path: path.join(root, "allowed"), mode: "write" }])).toThrow();
+    const t = tools(root), target = path.join(root, "allowed/a.txt");
+    renameSync(target, path.join(root, "original"));
+    writeFileSync(target, "replacement");
+    await expect(t.write({ path: "allowed/a.txt", content: "bad" })).rejects.toThrow();
+    expect(readFileSync(target, "utf8")).toBe("replacement");
+    rmSync(target); mkdirSync(target);
+    await expect(t.read({ path: "allowed/a.txt/child" })).rejects.toThrow();
+  });
+  it("only exposes requested tools and binds prepared workspace", async () => {
+    const root = fixture(), prepared = prepareScopedFiles(root, [{ path: path.join(root, "allowed/a.txt"), mode: "read" }]);
+    expect(scopedFileTools(root, prepared, ["read"]).map(t => t.name)).toEqual(["read"]);
+    const other = fixture(), t = scopedFileTools(other, prepared, ["read"])[0];
+    await expect((t.execute as any)("id", { path: "allowed/a.txt" })).rejects.toThrow();
+  });
+});

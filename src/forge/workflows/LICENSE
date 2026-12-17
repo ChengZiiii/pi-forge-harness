@@ -1,0 +1,20 @@
+SPDX-License-Identifier: MIT
+
+The files plan-file.ts, goal-file.ts, swarm-scheduler.ts and crew-gate.ts are
+adapted from @sorenllm/opencode-forge 0.37.1, repository
+https://github.com/ChengZiiii/opencode-forge, local working tree. The package
+metadata identifies the license as MIT and author as chengsongren. No separate
+upstream license or copyright notice was found; this absence must be resolved
+before external distribution. Existing source headers have been preserved.
+
+Original local file SHA-256:
+plan-file.ts bf42abb8fd12da3440b5ff670a613e1636fcdd87c3c4397d33e9c3ee874b1c26
+goal-file.ts 6afff42171ce4b2c8736e611d9c37ff4ebde7d95f2df1352029cfb3d8b69d32b
+swarm-scheduler.ts 1aaaab2f82262d078e372d09db5f1308dec68452fd7cb36685b87da8384e96e9
+crew-gate.ts cb847bef58bcf17dc8b51119a12131b4c08f9ffd79dbe9637edccfea2d5ef8cc
+
+Original local test SHA-256:
+plan-file.test.mjs 4f524721f69713f82ba08266fdeed82097110fa6320cb6dcda9b974ebceeb647
+goal-file.test.mjs 3d1143308164e1a796aaa2e993c8d85e7f1df352ad5e434b10ff345b7ababe20
+swarm-scheduler.test.mjs cd41888b9fac424c3538a2e6908e16f73c001478498a7a3e22309e5cabe44620
+crew-gate.test.mjs 9feeffe4507c0cb5e02be295b4ebd4ffb8b96530a8d77b0d0d8251d54299aefd

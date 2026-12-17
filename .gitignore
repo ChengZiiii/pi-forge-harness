@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+*.log
+artifacts/Pi-Forge-Preview/
+artifacts/*.tgz
+artifacts/*.zip
+tests/offline/.desktop-*/
+tests/offline/.tmp-*/
+.pi/

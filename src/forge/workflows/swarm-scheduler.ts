@@ -1,0 +1,46 @@
+// Pure admission planning. Claims are coordination, not a filesystem sandbox.
+export type SwarmClaim = { path: string; mode: "read" | "write" | "exclusive" }
+export type ContainsCheck = { kind: "contains"; file: string; text: string }
+export type SwarmTask = { id: string; description: string; dependencies: string[]; claims: SwarmClaim[]; acceptance: string[]; checks?: ContainsCheck[]; state: "ready" | "reserved" | "running" | "reported" | "accepted" | "failed" | "unknown"; attempts: SwarmAttempt[] }
+export type SwarmAttempt = { number: number; callId: string; childId?: string; reusePending?: boolean; agent?: string; messageID?: string; round?: { callMessageID: string; receiptMessageID?: string }; status: "reserved" | "running" | "unknown" | "reported" | "failed" | "not-started"; report?: string; evidence?: string[]; checks?: ContainsCheck[]; checkFailure?: string }
+export type SwarmLedger = { version: 1; runId: string; owner: string; objective: string; revision: number; seats: number; state: "active" | "stopped" | "reconciling" | "closed"; tasks: SwarmTask[]; ownedChildren: string[] }
+
+// Conservative Windows case folding on every platform prevents a ledger from
+// becoming less restrictive when it is moved between hosts.
+export function normalizeSwarmPath(path: string): string {
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw new Error("invalid claim path")
+  const value = path.replace(/\\/g, "/").toLowerCase()
+  if (value.startsWith("/") || /^[a-z]:/.test(value)) throw new Error("claim must be workspace relative")
+  const parts: string[] = []
+  for (const part of value.split("/")) {
+    if (!part || part === ".") continue
+    if (part === "..") { if (!parts.length) throw new Error("claim escapes workspace"); parts.pop() }
+    else { const normalized = part.replace(/[. ]+$/g, ""); if (!normalized) throw new Error("invalid claim path"); parts.push(normalized) }
+  }
+  return parts.join("/")
+}
+export function swarmClaimsConflict(a: SwarmClaim, b: SwarmClaim): boolean {
+  const x = normalizeSwarmPath(a.path), y = normalizeSwarmPath(b.path)
+  const overlap = !x || !y || x === y || x.startsWith(y + "/") || y.startsWith(x + "/")
+  return overlap && (a.mode !== "read" || b.mode !== "read")
+}
+const conflicts = (a: SwarmTask, b: SwarmTask) => a.claims.some(x => b.claims.some(y => swarmClaimsConflict(x, y)))
+export function swarmOccupiesSeat(task: SwarmTask): boolean { return task.state === "reserved" || task.state === "running" || task.state === "unknown" }
+export function selectSwarmReady(ledger: SwarmLedger): SwarmTask[] {
+  if (ledger.state !== "active") return []
+  const active = ledger.tasks.filter(swarmOccupiesSeat)
+  let available = ledger.seats - active.length
+  if (available <= 0) return []
+  const accepted = new Set(ledger.tasks.filter(t => t.state === "accepted").map(t => t.id))
+  const candidates = ledger.tasks.filter(t => t.state === "ready" && t.dependencies.every(d => accepted.has(d)))
+  const chosen: SwarmTask[] = [], draining: SwarmTask[] = []
+  for (const task of candidates) {
+    if (available <= 0) break
+    if ([...active, ...chosen, ...draining].some(other => conflicts(task, other))) {
+      if (task.claims.some(c => c.mode === "exclusive")) draining.push(task)
+      continue
+    }
+    chosen.push(task); available--
+  }
+  return chosen
+}

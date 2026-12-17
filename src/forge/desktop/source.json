@@ -1,0 +1,29 @@
+{
+  "source": "@sorenllm/opencode-computer-use",
+  "version": "0.6.0",
+  "commit": "3f6ca49",
+  "license": "MIT (package metadata); independent copyright notice unverified; verify before external distribution",
+  "sha256": {
+    "src/capture.ts": "ac07ee84bd05b8265cab8c627c9b8d43045bd431aa3c49e7e89278bac86364b2",
+    "src/contract.ts": "10cddad3af9d52f50f433e0d5fa53b9f95437e5253a1782c2d51b8007d414845",
+    "src/driver-resolve.ts": "03f25a191f030cf93f3d549ca4c447ab42324de0720e3e274053095f0ff4518f",
+    "src/event-correlator.ts": "83ab35c48d2f62551b74f25a04156882878edb47e99bb9fa5a1b05beee8ede5a",
+    "src/lifecycle.ts": "141ecf99d5a07ec58a0fabc67c226c3a258c55bcfb382c76448ec5839b8a5f05",
+    "src/mcp-client.ts": "f5a259d985a246e51697dfbcf9a4086d03994b69f1b703fd616ae77c774cb2df",
+    "src/safety.ts": "393864ff2a423343119f48ccc093048eb860fa91070f55fd413291ddbebb0cbc",
+    "src/session.ts": "6d74e9a056ade6a404a3819c402e71394fe57781565faccb15ac81f34f406a65",
+    "src/shared-driver.ts": "d9d36eb00e02e203e81458afa1c2d9bc54c77323ab82265f28271688e9b71b23",
+    "src/tool.ts": "8f19004326678113cc38ed73f006482f17c1d9973217fec7f30b371c5d795ef3",
+    "tests/correlator.test.mjs": "bce1d6ff21bd26ccdf3a8bbb4aaea15c9c9bf65dd47a64809c3e7ff299668e5f",
+    "tests/lifecycle-races.test.mjs": "0dd164c701c30538d95aca000ed60e0ebce430e1156f010de4ba56215270aa52",
+    "tests/lifecycle.test.mjs": "2063e17566a1c89e76e17a7258c6a229461ea95ef33ef4cc0f45526f984f6c62",
+    "tests/shared-core-regressions.test.mjs": "c59e606770953282409c508ddce078254c8059ce909b42309bd15047587edec8",
+    "tests/unit.test.mjs": "71f9dc1687e84eb48f5231b9a3749f5d39716bf2bf0012ab6342e81b98a0a65c",
+    "tests/v2-setup.test.mjs": "c4aff54ac4964b25cc1aca8b155917060c1789f0b2ed6578d5ff50934072388c",
+    "tests/v2.test.mjs": "fad5ef80bb52c1cdb957601739e8277bc3706bf08d7c7d6c9512c4c8ff0e355f",
+    "tests/wiring.test.mjs": "e5b347a1b57eec68d9b125661b5482ff57fcfb5c391ec2747fcdedd9bce03093",
+    "tests/helpers/host-fixtures.mjs": "2370ba79d794571f30eb22eb2e17c9fd260992d52e745bb37a3f480fd6b8dd62",
+    "skills/computer-use/SKILL.md": "531b43b1e0749a262384f2b319599f375f7868542adce3d4d768f9b1d86d7885",
+    "package.json": "a97d921e3f8a20057cc84dba7406ba5435d52d4c14eb795399cd39235ea00318"
+  }
+}

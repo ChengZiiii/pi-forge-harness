@@ -1,0 +1,23 @@
+'use strict';
+const assert = require('node:assert/strict');
+const net = require('node:net');
+const cp = require('node:child_process');
+const dns = require('node:dns');
+const dgram = require('node:dgram');
+const { Worker } = require('node:worker_threads');
+const port = Number(process.env.PASEO_TEST_PORTS);
+assert.throws(() => net.connect(80, '1.1.1.1'), /guard denied/);
+assert.throws(() => net.connect(port, 'localhost'), /guard denied/);
+assert.throws(() => net.connect({ path: 'production-pipe' }), /guard denied/);
+assert.throws(() => net.createServer().listen(port, '0.0.0.0'), /guard denied/);
+assert.throws(() => dns.lookup('example.com', () => {}), /guard denied/);
+assert.throws(() => dgram.createSocket('udp4'), /guard denied/);
+assert.throws(() => cp.spawn('cmd.exe', ['/c', 'ver']), /guard denied/);
+assert.throws(() => cp.execFileSync(process.execPath, ['-v']), /guard denied/);
+assert.throws(() => new Worker(''), /guard denied/);
+const server = net.createServer(s => s.end('ok'));
+server.listen(port, '127.0.0.1', () => {
+  const client = net.connect(port, '127.0.0.1'); let result = '';
+  client.on('data', b => result += b);
+  client.on('end', () => server.close(() => { assert.equal(result, 'ok'); console.log('guard tests passed'); }));
+});

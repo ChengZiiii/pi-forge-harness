@@ -1,0 +1,11 @@
+import { appendFileSync } from 'node:fs';
+export default function (pi) {
+  const script = JSON.parse(process.env.MATRIX_SCRIPT); let step = 0;
+  pi.registerProvider('matrix-offline', { baseUrl: 'http://127.0.0.1:1', apiKey: 'offline', api: 'matrix-api', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 512 }], streamSimple(model) {
+    const item = script[step++]; appendFileSync(process.env.MATRIX_LOG, JSON.stringify({ step, item }) + '\n');
+    let resolve, wake, ended = false; const queue = [], result = new Promise(r => resolve = r);
+    const stream = { push(e) { queue.push(e); wake?.(); wake = undefined; }, end(m) { ended = true; resolve(m); wake?.(); wake = undefined; }, result() { return result; }, async *[Symbol.asyncIterator]() { while (!ended || queue.length) { if (queue.length) yield queue.shift(); else await new Promise(r => wake = r); } } };
+    const message = { role: 'assistant', content: [], api: model.api, provider: model.provider, model: model.id, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: 'pending', timestamp: Date.now() };
+    queueMicrotask(() => { stream.push({ type: 'start', partial: message }); if (item) { const toolCall = { type: 'toolCall', id: `matrix-${step}`, name: item[0], arguments: item[1] }; message.content.push(toolCall); stream.push({ type: 'toolcall_start', contentIndex: 0, partial: message }); stream.push({ type: 'toolcall_end', contentIndex: 0, toolCall, partial: message }); message.stopReason = 'toolUse'; } else { message.content.push({ type: 'text', text: 'fixture settled' }); stream.push({ type: 'text_start', contentIndex: 0, partial: message }); stream.push({ type: 'text_delta', contentIndex: 0, delta: 'fixture settled', partial: message }); stream.push({ type: 'text_end', contentIndex: 0, content: 'fixture settled', partial: message }); message.stopReason = 'stop'; } stream.push({ type: 'done', reason: message.stopReason, message }); stream.end(message); }); return stream;
+  } });
+}

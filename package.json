@@ -1,0 +1,70 @@
+{
+  "name": "pi-forge-harness",
+  "version": "0.1.0",
+  "description": "Pi Forge extension for Pi agents",
+  "license": "MIT",
+  "files": [
+    "dist/",
+    "skills/",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@sinclair/typebox": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-agent-core": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "croner": "^10.0.1"
+  },
+  "bundleDependencies": [
+    "croner"
+  ],
+  "scripts": {
+    "build": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc",
+    "dev": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --watch --preserveWatchOutput",
+    "test": "node --max-old-space-size=4096 ./node_modules/vitest/vitest.mjs run --retry=2",
+    "test:watch": "vitest",
+    "typecheck": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.12",
+    "@sinclair/typebox": "^0.34.52",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^26.4.0",
+    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/headless": "^6.0.0",
+    "@vitest/coverage-v8": "^4.1.11",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.7"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  }
+}
