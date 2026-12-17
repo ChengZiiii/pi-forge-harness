@@ -109,8 +109,15 @@ export default async function (pi: ExtensionAPI) {
   if (!ForgeRuntime.enabled()) return;
   const runtime = new ForgeRuntime();
   const autoWakeEnabled = () => process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0";
-  const workflows = registerWorkflows(pi);
-  registerWorkflowCommands(pi, workflows, session => queueGoalWake(session));
+  const workflows = registerWorkflows(pi, {
+    verifyDecision: decision => typeof decision.id === "string" && decision.id.length > 0 &&
+      decision.source === "trusted-ui" &&
+      typeof decision.digest === "string" && decision.digest.length > 0 &&
+      typeof decision.shownVersion === "string" && decision.shownVersion.length > 0 &&
+      typeof decision.expiresAt === "number" && Number.isFinite(decision.expiresAt) && decision.expiresAt > Date.now(),
+  });
+  let backgroundTaskIds: () => string[] = () => [];
+  registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds());
   registerPool(pi);
   const desktop = registerDesktop(pi);
   registerForgeTools(pi);
@@ -320,11 +327,27 @@ export default async function (pi: ExtensionAPI) {
     });
   });
 
+  backgroundTaskIds = () => manager.listAgents().filter(record => record.status === "running" || record.status === "queued").map(record => record.id);
   // Forge is fail-closed: no dispatch before durable control is ready, and
   // any persistence failure degrades the runtime instead of faking success.
   manager.stopDispatch();
   manager.setPersistenceRequired(true);
   manager.setDispatchGuard(() => runtime.canDispatch());
+  manager.setSpawnPolicy(({ ctx, options, parentRecord, verifiedReadOnly }) => {
+    const sid = ctx?.sessionManager?.getSessionId?.() ?? runtime.status().sessionId;
+    if (!sid) return { ok: true };
+    const mode = workflows.getMode(sid);
+    if (mode.mode === "normal") return { ok: true };
+    if (mode.mode === "corrupt") return { ok: false, reason: "Explicit session mode record is corrupt; only read-only operations are allowed until the trusted user explicitly chooses a mode." };
+    const origin = options.origin ?? "unknown";
+    // Existing independently authorized workflow work keeps its old authorization scope.
+    if (origin === "workflow" && options.authorizedWorkflow === true) return { ok: true };
+    if (origin !== "agent") return { ok: false, reason: `Plan Mode blocks new ${origin} subagent dispatch; no side-effect task may bypass planning.` };
+    if (parentRecord) return { ok: false, reason: "Plan Mode blocks recursive agent dispatch." };
+    if (options.isolation === "worktree" || options.resumeSessionFile) return { ok: false, reason: "Plan Mode blocks worktree isolation and writer resume." };
+    if (!verifiedReadOnly) return { ok: false, reason: "Plan Mode only allows verified read-only investigation subagents (effective capability check failed)." };
+    return { ok: true };
+  });
   manager.setPersistenceFailureHandler((error) => {
     const message = error instanceof Error ? error.message : String(error);
     runtime.degrade(`durable persistence failed: ${message}`);
@@ -522,8 +545,16 @@ export default async function (pi: ExtensionAPI) {
     observedAttempts.clear();
     pendingObservations.clear();
   }
+  function onExecutionChanged(session: string) {
+    try {
+      workflowReconciler?.reconcile();
+      queueGoalWake(session);
+      wake?.request();
+    } catch (error) { logger.warn("Workflow execution trigger failed", { error: error instanceof Error ? error.message : String(error) }); }
+  }
   function queueGoalWake(session: string) {
     if (!autoWakeEnabled() || !runtime.isReady() || !control || !forgeLedger || !wake) return;
+    if (workflows.getMode(session).mode !== "normal") return;
     const decision = workflows.goalDecision(session);
     if (decision.action === "continue" && decision.object) {
       const state = workflows.getState(session, decision.object);
@@ -566,6 +597,9 @@ export default async function (pi: ExtensionAPI) {
       control = { runId, owner, generation };
       runtime.bind(epoch, { runId, owner, generation, ledgerOpen: true });
       workflows.attach(ledger, runId, generation, sessionId);
+      if (workflows.getMode(sessionId).mode === "corrupt") {
+        try { ctx.ui?.notify?.("Forge explicit session mode record is corrupt; dangerous actions are blocked until the trusted user explicitly chooses a mode via /plan exit.", "warning"); } catch { /* optional UI */ }
+      }
       manager.setPersistence(ledger, runId, generation);
       if (!runtime.markReady(epoch)) throw new Error("runtime could not enter ready state");
       stopObservation();
@@ -618,6 +652,7 @@ export default async function (pi: ExtensionAPI) {
       if (!runtime.isReady()) return;
       wake = new WakeCoordinator(ledger, runId, generation, wakeId => {
         if (!runtime.isCurrent(epoch)) return false;
+        if (workflows.getMode(sessionId).mode !== "normal") return false;
         if (!currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return false;
         const receipts = ledger.pending(runId).filter(item => {
           try { return JSON.parse(item.result).background === true; } catch { return false; }
@@ -629,6 +664,7 @@ export default async function (pi: ExtensionAPI) {
         pi.sendMessage({ customType: "forge-wake", content: instructions, details: { wakeId }, display: false }, { deliverAs: "followUp", triggerTurn: true });
       }, id => {
         if (!runtime.isCurrent(epoch)) return false;
+        if (workflows.getMode(sessionId).mode !== "normal") return false;
         if (id.startsWith("goal:")) return workflows.goalDecision(sessionId).action === "continue" && id === `goal:${workflows.goalDecision(sessionId).object}:${workflows.getState(sessionId, workflows.goalDecision(sessionId).object!).generation}`;
         const result = ledger.pendingReceipt(runId, id);
         if (!result) return false;

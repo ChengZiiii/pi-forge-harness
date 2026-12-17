@@ -501,7 +501,7 @@ export function registerRpcHandlers(deps: RpcDeps): RpcHandle {
           normalizedOptions = { ...normalizedOptions, model: resolved };
         }
 
-        const id = manager.spawn(pi, ctx, type, prompt, normalizedOptions);
+        const id = manager.spawn(pi, ctx, type, prompt, { ...normalizedOptions, origin: "rpc" });
         return { auth, result: { id } };
       },
     ),

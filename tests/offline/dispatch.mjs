@@ -114,7 +114,9 @@ try {
     const attempts = db.prepare('SELECT * FROM attempts ORDER BY rowid').all();
     const receipts = db.prepare('SELECT * FROM receipts ORDER BY rowid').all();
     const claims = db.prepare('SELECT * FROM claims ORDER BY rowid').all();
-    assert.equal(runs.length, 1); assert.equal(attempts.length, 2); assert.equal(receipts.length, 2); assert.equal(claims.length, 2);
+    // Stage 2+ zero-claim semantics: reservations no longer synthesize claims
+    // rows for ordinary Agent dispatches (contract A02/A05: claims=0).
+    assert.equal(runs.length, 1); assert.equal(attempts.length, 2); assert.equal(receipts.length, 2); assert.equal(claims.length, 0);
     assert.equal(new Set(attempts.map(a => a.dispatch_id)).size, 2);
     assert.equal(new Set(attempts.map(a => a.child_id)).size, 2);
     for (const [i, a] of attempts.entries()) {
@@ -127,7 +129,8 @@ try {
       assert.equal(result.id, a.dispatch_id); assert.equal(result.status, 'completed');
       assert.equal(result.description, `Fixture task ${i ? 'two' : 'one'}`);
       assert.equal(result.result.trim(), `worker-result-${i ? 'two' : 'one'}`);
-      const claim = claims.find(c => c.dispatch_id === a.dispatch_id); assert.equal(claim?.mode, 'read');
+      // Read-only dispatches record no unknown-write reservation and no claims.
+      assert.equal(a.unknown_write, 0);
     }
     ledger = attempts.map(a => ({ dispatch: a.dispatch_id, child: a.child_id, state: a.state, stopped: a.stopped, accepted: a.accepted, consumed: receipts.find(r => r.dispatch_id === a.dispatch_id).consumed, result: JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result }));
   } finally { db.close(); }

@@ -74,18 +74,27 @@ async function runCase(hasPlan, mode, hasGoal) {
   const goalChecks = [{ kind: 'contains', file: 'proof.txt', text: proofText }];
   const planCalls = hasPlan ? [['plan_write', { object: name, plan }]] : [];
   const setupCalls = [];
+  const completionCalls = [];
   if (mode !== 'solo') setupCalls.push([`${mode}_begin`, { object: name, objective: 'fixture', seats: 1, tasks: [task] }]);
   if (hasGoal) {
-    if (hasPlan || mode !== 'solo') setupCalls.push(['goal_attach', { object: name, ...(hasPlan ? {} : { description: 'Verify fixture proof', checks: goalChecks }), maxTurns: 10 }]);
+    if (hasPlan) {
+      // Stage 4: goal_attach without explicit description/checks derives them
+      // from an approved AND execution-authorized plan. plan_tick/plan_close
+      // consume that authorization, so goal_attach must run right after the
+      // approve-run decision, before any completion tool.
+      completionCalls.unshift(['goal_attach', { object: name, maxTurns: 10 }]);
+    } else if (mode !== 'solo') setupCalls.push(['goal_attach', { object: name, description: 'Verify fixture proof', checks: goalChecks, maxTurns: 10 }]);
     else setupCalls.push(['goal_write', { object: name, description: 'Verify fixture proof', checks: goalChecks, maxTurns: 10 }], ['goal_approve', { object: name }]);
   }
-  const completionCalls = [];
   if (hasPlan) completionCalls.push(['plan_tick', { object: name, task: 1 }], ['plan_close', { object: name, evidence: [{ criterion: 'proof', pass: true, evidence: 'fixture proof verified' }] }]);
   if (mode !== 'solo') completionCalls.push([`${mode}_close`, { object: name }]);
   if (hasGoal) completionCalls.push(['goal_complete', { object: name }]);
   const setupToolNames = [...planCalls, ...setupCalls].map(([tool]) => tool);
   const completionToolNames = completionCalls.map(([tool]) => tool);
-  const expectedSetupConfirmations = (hasPlan ? 1 : 0) + (mode !== 'solo' ? 1 : 0) + (hasGoal ? 1 : 0);
+  // Stage 4: plan+goal cases run goal_attach as the first completion-queue tool
+  // right after approve-run, so its trusted confirm lands after the approve
+  // response (the setup boundary) and is counted as a completion confirmation.
+  const expectedSetupConfirmations = (hasPlan ? 1 : 0) + (mode !== 'solo' ? 1 : 0) + (hasGoal && !hasPlan ? 1 : 0);
 
   const readWorkflowStates = () => {
     if (!existsSync(dbPath)) return [];
@@ -187,22 +196,32 @@ async function runCase(hasPlan, mode, hasGoal) {
       assert(commandsEvent.data.commands.some((entry) => entry.name === command), `missing extension command: ${command}`);
     }
 
+    // Stage 4 semantics: plan approval is scoped to the displayed version.
+    // Scope-defining setup (crew/swarm begin) changes the approval digest, so
+    // the execution-approving decision must come AFTER setup.
+    if (hasPlan) await sendPromptAndSettle('plan', `PLAN-${name}`);
+    if (!hasPlan || setupCalls.length) setupBoundaryIndex = await sendPromptAndSettle('setup', `SETUP-${name}`);
     if (hasPlan) {
-      await sendPromptAndSettle('plan', `PLAN-${name}`);
       const from = events.length;
-      send({ id: 'approve', type: 'prompt', message: `/plan approve ${name}` });
+      send({ id: 'approve', type: 'prompt', message: `/plan approve-run ${name}` });
       const approval = await waitFor(() => events.slice(from).find((event) => event.type === 'response' && event.id === 'approve'), 15000, 'plan approve response');
       assert(approval.success, `plan approve failed: ${JSON.stringify(approval)}`);
       await waitFor(() => {
         const state = workflowSnapshot();
-        return state.plan && /^status:\s*approved$/m.test(state.plan);
-      }, 5000, 'persisted approved plan');
+        return state.plan && /^status:\s*approved$/m.test(state.plan) && state.executionAuthorization;
+      }, 5000, 'persisted approved and execution-authorized plan');
       setupBoundaryIndex = events.indexOf(approval);
     }
-    if (!hasPlan || setupCalls.length) setupBoundaryIndex = await sendPromptAndSettle('setup', `SETUP-${name}`);
 
+    // Stage 4: goal_attach without explicit description/checks derives them
+    // from an approved AND execution-authorized plan, so it sits at the head
+    // of the completion queue for plan+goal cases and runs before plan_tick/
+    // plan_close consume the authorization. Solo cases have no worker receipt
+    // and no goal to wake from (goalDecision is still "stop" before attach),
+    // so the completion queue is driven by an explicit prompt; crew/swarm get
+    // their wake from the approve-run execution-changed reconcile dispatch.
     const completionBaseline = setupBoundaryIndex;
-    if (!hasGoal && mode === 'solo') await sendPromptAndSettle('complete', `COMPLETE-${name}`);
+    if (mode === 'solo' && (!hasGoal || hasPlan)) await sendPromptAndSettle('complete', `COMPLETE-${name}`);
     await waitFor(() => {
       if (active.blocked) throw new Error(active.blocked);
       if (completionToolNames.length) {
@@ -248,7 +267,11 @@ async function runCase(hasPlan, mode, hasGoal) {
     const setupConfirmations = confirmations.filter((item) => item.eventIndex <= setupBoundaryIndex).length;
     const completionConfirmations = confirmations.filter((item) => item.eventIndex > setupBoundaryIndex).length;
     assert.equal(setupConfirmations, expectedSetupConfirmations, 'unexpected setup confirmation count');
-    assert.equal(completionConfirmations, 0, 'ordinary completion requested confirmation');
+    // Stage 4: plan+goal cases attach the goal after approval from an
+    // execution-authorized plan; goal attach is a deliberate trusted confirm,
+    // so exactly one confirmation is expected during completion, the attach.
+    const expectedCompletionConfirmations = hasPlan && hasGoal ? 1 : 0;
+    assert.equal(completionConfirmations, expectedCompletionConfirmations, 'ordinary completion requested confirmation');
 
     const states = readWorkflowStates();
     if (!hasPlan && mode === 'solo' && !hasGoal) {

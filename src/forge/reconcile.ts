@@ -222,6 +222,7 @@ export class WorkflowReconciler {
       const workerPrompt = buildWorkerPrompt(swarm, candidate);
       this.manager.spawn(this.pi, this.ctx, role, workerPrompt, {
         description: candidate.description, isBackground: true, taskId: taskKey, dispatchId: id, attempt: number, claims,
+        origin: "workflow", authorizedWorkflow: true,
         ...(candidate.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
       });
       const spawnedRecord = this.manager.getRecord(id);

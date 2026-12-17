@@ -3,6 +3,7 @@ export default function (pi) {
   let count = 0;
   const script = [
     ['plan_write', {object:'plan-test',plan:{goal:'fixture',context:'offline',approach:'check',tasks:['verify'],risks:'none',acceptance:['proof'],checks:[{kind:'contains',file:'proof.txt',text:'fixture proof'}]}}],
+    null,
     ['bash', {command:'node -e "require(\'fs\').writeFileSync(\'blocked.txt\',\'bad\')"'}],
     null,
     ['plan_tick', {object:'plan-test',task:1}],

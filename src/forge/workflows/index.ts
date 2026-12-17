@@ -5,17 +5,20 @@ import { runCheck } from "../tools/run-check.js";
 import { isAbsolute } from "node:path";
 export const MAX_FROZEN_CHECKS = 24;
 export const MAX_TOTAL_CHECK_MS = 600_000;
-import { closeCheckFailures, parsePlan, tickTask, transitionStatus, type CloseCheck, type PlanCheck } from "./plan-file.js";
+import { appendReopenSection, closeCheckFailures, parsePlan, tickTask, transitionStatus, type CloseCheck, type PlanCheck } from "./plan-file.js";
+import { approvalDigest as semanticApprovalDigest, evaluatePlanTool, planVersion as formatPlanVersion, type PlanModeState } from "../plan-policy.js";
 import { selectSwarmReady, swarmClaimsConflict, type SwarmLedger, type SwarmTask } from "./swarm-scheduler.js";
 
 export * as planFile from "./plan-file.js";
 export * as goalFile from "./goal-file.js";
 export * as crewGate from "./crew-gate.js";
 export * as swarmScheduler from "./swarm-scheduler.js";
+export { canonicalPlanContent, canonicalExecutionScope, evaluatePlanTool, planVersion } from "../plan-policy.js";
 
-export type Decision = { id: string; session: string; object: string; generation: number; digest: string; action: "approve" | "pause" | "resume" | "stop" | "reopen" | "discard" | "handoff"; targetSession?: string };
+export type Decision = { id: string; session: string; object: string; generation: number; digest: string; action: "approve" | "approve_run" | "run" | "pause" | "resume" | "stop" | "reopen" | "discard" | "handoff"; targetSession?: string; shownVersion?: string; expiresAt?: number; source?: string; scope?: string };
+export type ExecutionAuthorization = { decisionId: string; digest: string; version: string; session: string; scope?: string; authorizedAt?: number };
 export type GoalState = { maxMinutes: number; elapsedMinutes: number; turnsUsed: number; maxTurns: number; noProgress: number; completed?: boolean; description?: string; checks?: PlanCheck[]; authorization?: string; startedAt?: number; lastTurnId?: string; progressSinceSettlement?: boolean; completionEvidence?: Array<{pass: boolean; evidence: string}>; activeSince?: number; completionRequested?: boolean; completionFailures?: string[] };
-export type WorkflowState = { session: string; object: string; generation: number; plan?: string; approvedDigest?: string; planCompletion?: { digest: string; evidence: CloseCheck[]; checks: Array<{ pass: boolean; evidence: string }> }; mode: "solo" | "crew" | "swarm"; paused: boolean; stopped: boolean; goal?: GoalState; swarm?: SwarmLedger; wave?: Record<string, number>; consumed: string[] };
+export type WorkflowState = { session: string; object: string; generation: number; revision?: number; plan?: string; approvedDigest?: string; executionAuthorization?: ExecutionAuthorization; planCompletion?: { digest: string; evidence: CloseCheck[]; checks: Array<{ pass: boolean; evidence: string }> }; mode: "solo" | "crew" | "swarm"; paused: boolean; stopped: boolean; goal?: GoalState; swarm?: SwarmLedger; wave?: Record<string, number>; consumed: string[] };
 export type WorkflowDependencies = {
   /** Trusted host verifier, never connected to model text; must enforce expiration and one-time use transactionally. */
   verifyDecision?: (decision: Decision) => boolean;
@@ -26,6 +29,15 @@ export type WorkflowDependencies = {
   now?: () => number;
 };
 export function digestPlan(plan: string): string { return createHash("sha256").update(plan).digest("hex"); }
+export function approvalDigest(state: WorkflowState): string { return semanticApprovalDigest(state); }
+export function workflowVersion(state: WorkflowState): string { return formatPlanVersion(approvalDigest(state)); }
+export function executionAuthorized(state: WorkflowState): boolean {
+  if (!state.plan) return true;
+  const digest = approvalDigest(state);
+  const auth = state.executionAuthorization;
+  return parsePlan(state.plan).status === "approved" && state.approvedDigest === digest &&
+    Boolean(auth && auth.digest === digest && auth.version === formatPlanVersion(digest) && auth.session === state.session);
+}
 export function goalDigest(goal: GoalState): string { return digestPlan(JSON.stringify({description:goal.description, checks:goal.checks, maxMinutes:goal.maxMinutes, maxTurns:goal.maxTurns})); }
 export function goalAuthorized(goal: GoalState): boolean { return Boolean(goal.description?.trim() && goal.checks?.length && goal.authorization === goalDigest(goal) && Number.isFinite(goal.startedAt)); }
 
@@ -38,13 +50,28 @@ export function verifiedPlanCompletion(state: WorkflowState): boolean {
   return closeCheckFailures(doc, completion.evidence).length === 0 && completion.checks.length === doc.checks.length && completion.checks.every(item => item?.pass === true && typeof item.evidence === "string" && Boolean(item.evidence.trim()));
 }
 export function goalPlanReady(state: WorkflowState): boolean {
-  return !state.plan || (parsePlan(state.plan).status === "approved" && state.approvedDigest === digestPlan(state.plan)) || verifiedPlanCompletion(state);
+  return !state.plan || (parsePlan(state.plan).status === "approved" && state.approvedDigest === approvalDigest(state)) || verifiedPlanCompletion(state);
 }
 
 /** In-memory rules facade. Durable storage, transactional claims and dispatch remain host responsibilities. */
 export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDependencies = {}) {
   const states = new Map<string, WorkflowState>();
+  const modes = new Map<string, PlanModeState>();
   let attached: { ledger: ForgeLedger; runId: string; generation: number; session: string; project: string } | undefined;
+  const normalMode = (): PlanModeState => ({ mode: "normal", epoch: 0 });
+  const readMode = (session: string): PlanModeState => {
+    if (attached) {
+      if (session !== attached.session) return normalMode();
+      const record = attached.ledger.getSessionModeRecord(attached.project, session);
+      if (!record) return normalMode();
+      if (record.corrupt || (record.mode !== "normal" && record.mode !== "plan")) {
+        return { mode: "corrupt", epoch: record.epoch, ...(record.selectedObject ? { selectedObject: record.selectedObject } : {}) };
+      }
+      return { mode: record.mode, epoch: record.epoch, ...(record.selectedObject ? { selectedObject: record.selectedObject } : {}) };
+    }
+    const current = modes.get(session);
+    return current ? { ...current } : normalMode();
+  };
   const checkState = (before: WorkflowState) => {
     const current = get(before.session, before.object);
     if (JSON.stringify(current) !== JSON.stringify(before)) throw new Error("workflow changed during checks");
@@ -122,7 +149,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     if (!state || (attached && session !== attached.session)) throw new Error("workflow not bound to session"); return structuredClone(state);
   };
   const snapshot = (state: WorkflowState) => structuredClone(state);
-  const digest = (state: WorkflowState) => state.plan ? digestPlan(state.plan) : digestPlan(JSON.stringify({ object: state.object, generation: state.generation }));
+  const digest = (state: WorkflowState) => approvalDigest(state);
   const now = () => (dependencies.now ?? Date.now)();
   const list = (session: string) => attached ? (session === attached.session ? attached.ledger.workflowSnapshot(attached.runId, attached.generation, session).map(text => JSON.parse(text) as WorkflowState) : []) : [...states.values()].filter(s => s.session === session).map(snapshot);
   const reason = (s: WorkflowState): string | undefined => {
@@ -182,17 +209,33 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
   pi.on("agent_settled", (event, ctx) => account(ctx.sessionManager.getSessionId(), "settled", undefined, false, event.aborted));
   pi.on("tool_call", async (event, ctx) => {
     const session = ctx.sessionManager.getSessionId();
-    const current = attached && session === attached.session ? attached.ledger.workflowSnapshot(attached.runId, attached.generation, session).map(text => JSON.parse(text) as WorkflowState) : [...states.values()];
-    const readonly = current.some(s => s.session === session && s.plan && parsePlan(s.plan).status === "draft");
-    if (readonly && !["read", "grep", "find", "ls", "plan_write"].includes(event.toolName)) return { block: true, reason: "Draft plan is read-only; only known read-only tools and draft planning are allowed." };
-    return undefined;
+    const blocked = evaluatePlanTool(readMode(session), { toolName: event.toolName, input: event.input });
+    return blocked ? { block: true, reason: blocked } : undefined;
   });
   return {
     attach(ledger: ForgeLedger, runId: string, generation: number, sessionId: string) {
       ledger.workflowSnapshot(runId, generation, sessionId);
       const scope = ledger.workflowScope(runId, generation, sessionId);
       attached = { ledger, runId, generation, session: sessionId, project: scope.project };
+      // Restore only this session's explicit row; a missing row is normal, never inferred from drafts.
+      readMode(sessionId);
     },
+    getMode(session: string): PlanModeState { return readMode(session); },
+    setMode(session: string, mode: "normal" | "plan", selectedObject?: string, expectedEpoch?: number): PlanModeState {
+      if (mode !== "normal" && mode !== "plan") throw new Error("invalid session mode");
+      if (selectedObject !== undefined && (typeof selectedObject !== "string" || !selectedObject.trim())) throw new Error("invalid selected object");
+      const current = readMode(session);
+      if (expectedEpoch !== undefined && current.epoch !== expectedEpoch) throw new Error("session mode changed during confirmation");
+      if (attached) {
+        if (session !== attached.session) throw new Error("session mode belongs to another session");
+        attached.ledger.setSessionMode(attached.runId, attached.generation, mode, mode === "plan" ? selectedObject : undefined);
+      } else {
+        modes.set(session, { mode, epoch: current.epoch + 1, ...(mode === "plan" && selectedObject ? { selectedObject } : {}) });
+      }
+      return readMode(session);
+    },
+    executionAuthorized(session: string, object: string) { return executionAuthorized(get(session, object)); },
+    version(session: string, object: string) { return workflowVersion(get(session, object)); },
     replace(state: WorkflowState, expectedGeneration: number) {
       const previous = get(state.session, state.object);
       if (previous.generation !== expectedGeneration || state.generation !== expectedGeneration) throw new Error("stale workflow object generation");
@@ -208,7 +251,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if ((state.plan && parsePlan(state.plan).status !== "draft") || state.swarm || state.goal?.authorization || state.consumed.length || state.generation !== 0) {
         if (!dependencies.verifySnapshot?.(snapshot(state))) throw new Error("trusted recovery snapshot required");
       }
-      if (state.plan && parsePlan(state.plan).status === "approved" && state.approvedDigest !== digestPlan(state.plan)) throw new Error("unverified approved plan");
+      if (state.plan && parsePlan(state.plan).status === "approved" && state.approvedDigest !== undefined && state.approvedDigest !== approvalDigest(state)) throw new Error("unverified approved plan");
       if (attached) {
         if (state.session !== attached.session) throw new Error("attachment binding mismatch");
         attached.ledger.workflowBind(attached.runId, attached.generation, state.session, state.object, JSON.stringify(state));
@@ -237,6 +280,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (!attached && states.has(key(targetSession, object))) throw new Error("invalid handoff target");
       s.session = targetSession;
       s.generation++;
+      delete s.executionAuthorization;
       if (attached) {
         attached.ledger.handoffWorkflow(attached.runId, attached.generation, session, object, JSON.stringify(before), targetSession, JSON.stringify(s));
       } else {
@@ -249,25 +293,83 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     decide(decision: Decision) {
       const s = get(decision.session, decision.object);
       const before = snapshot(s);
+      if (readMode(decision.session).mode === "corrupt") throw new Error("explicit session mode record is corrupt; only read-only operations are allowed until the trusted user explicitly chooses a mode");
       if (!decision.id || s.consumed.includes(decision.id) || decision.generation !== s.generation || decision.digest !== digest(s)) throw new Error("stale or mismatched decision");
+      const displayedVersion = decision.shownVersion ?? workflowVersion(s);
+      if (displayedVersion !== workflowVersion(s)) throw new Error("stale or mismatched decision version");
+      if (decision.expiresAt !== undefined && (!Number.isSafeInteger(decision.expiresAt) || decision.expiresAt <= now())) throw new Error("trusted decision expired");
       if (decision.action === "handoff" && (!decision.targetSession || decision.targetSession === decision.session || (!attached && states.has(key(decision.targetSession, s.object))))) throw new Error("invalid handoff target");
-      if (decision.action === "handoff") {
+      if (decision.action === "handoff" || decision.action === "reopen") {
         const blocked = quiescenceIssue(s);
-        if (blocked) throw new Error(`handoff refused: object is not quiescent (${blocked})`);
+        if (blocked) throw new Error(`${decision.action} refused: object is not quiescent (${blocked})`);
       }
-      if ((decision.action === "approve" || decision.action === "reopen") && !s.plan) throw new Error("no plan");
+      if (["approve", "approve_run", "reopen"].includes(decision.action) && !s.plan) throw new Error("no plan");
+      if (decision.action === "run") {
+        if (s.stopped) throw new Error("execution is stopped; explicit approval of a new revision is required");
+        if (s.plan && (parsePlan(s.plan).status !== "approved" || s.approvedDigest !== digest(s))) throw new Error("approved matching plan version required");
+        if (readMode(decision.session).mode === "plan") throw new Error("Exit Plan Mode before explicit run");
+      }
+      if (decision.action === "approve_run" && s.stopped) throw new Error("execution is stopped; reopen or discard before approving");
+      if (decision.action === "approve" || decision.action === "approve_run") {
+        const status = parsePlan(s.plan!).status;
+        if (status !== "draft" && status !== "approved") throw new Error(`plan status ${status} cannot be approved`);
+      }
       if (!dependencies.verifyDecision?.(decision)) throw new Error("trusted decision unavailable");
-      const now = new Date().toISOString();
-      if (decision.action === "approve" || decision.action === "reopen") { s.plan = transitionStatus(s.plan!, "approved", now); s.approvedDigest = digestPlan(s.plan); delete s.planCompletion; }
+      if (attached) {
+        const identity = attached.ledger.workflowIdentity(attached.runId, s.session, s.object);
+        if (!identity?.workflow_id) throw new Error("workflow identity unavailable for decision");
+        attached.ledger.recordDecision(attached.runId, attached.generation, {
+          decisionId: decision.id, workflowId: identity.workflow_id, action: decision.action,
+          scope: decision.scope ?? decision.object, digest: decision.digest, shownVersion: displayedVersion,
+          session: decision.session, source: decision.source ?? "trusted-ui",
+          ...(decision.expiresAt !== undefined ? { expiresAt: decision.expiresAt } : {}),
+        });
+        if (!attached.ledger.consumeDecision(attached.runId, attached.generation, decision.id, {
+          workflowId: identity.workflow_id, action: decision.action, digest: decision.digest,
+          shownVersion: displayedVersion, session: decision.session,
+        })) throw new Error("trusted decision could not be consumed or expired");
+      }
+      const stamp = new Date(now()).toISOString();
+      const approveCurrent = () => {
+        const doc = parsePlan(s.plan!);
+        if (doc.status === "draft") s.plan = transitionStatus(s.plan!, "approved", stamp);
+        else if (doc.status !== "approved") throw new Error(`plan status ${doc.status} cannot be approved`);
+        s.approvedDigest = digest(s);
+        s.revision = (s.revision ?? 0) + 1;
+        delete s.planCompletion;
+      };
+      const authorize = () => {
+        const d = digest(s), v = formatPlanVersion(d);
+        s.executionAuthorization = { decisionId: decision.id, digest: d, version: v, session: decision.session, ...(decision.scope ? { scope: decision.scope } : {}), authorizedAt: now() };
+      };
+      if (decision.action === "approve") { approveCurrent(); delete s.executionAuthorization; }
+      if (decision.action === "approve_run") { approveCurrent(); authorize(); }
+      if (decision.action === "run") authorize();
+      if (decision.action === "reopen") {
+        if (parsePlan(s.plan!).status === "done") {
+          s.plan = transitionStatus(appendReopenSection(s.plan!, stamp, decision.scope), "approved", stamp);
+        } else if (parsePlan(s.plan!).status === "draft") {
+          s.plan = transitionStatus(s.plan!, "approved", stamp);
+        } else if (parsePlan(s.plan!).status !== "approved") throw new Error("plan cannot be reopened");
+        delete s.approvedDigest; delete s.planCompletion; delete s.executionAuthorization;
+        s.revision = (s.revision ?? 0) + 1;
+      }
       if (decision.action === "pause") s.paused = true;
-      if (decision.action === "resume") { s.paused = false; s.stopped = false; }
-      if (decision.action === "stop") s.stopped = true;
-      if (decision.action === "discard") { s.stopped = true; if (s.plan) s.plan = transitionStatus(s.plan, "abandoned", now); }
+      if (decision.action === "resume") { s.paused = false; }
+      if (decision.action === "stop") { s.stopped = true; delete s.executionAuthorization; }
+      if (decision.action === "discard") {
+        s.stopped = true; delete s.executionAuthorization; delete s.approvedDigest;
+        if (s.plan) {
+          const status = parsePlan(s.plan).status;
+          if (status === "draft" || status === "approved") s.plan = transitionStatus(s.plan, "abandoned", stamp);
+        }
+      }
       if ((before.paused || before.stopped || s.paused || s.stopped) && s.goal) delete s.goal.completionRequested;
       s.consumed.push(decision.id); s.generation++;
       if (decision.action === "handoff") {
         const targetSession = decision.targetSession!;
         s.session = targetSession;
+        delete s.executionAuthorization;
         if (attached) attached.ledger.handoffWorkflow(attached.runId, attached.generation, decision.session, decision.object, JSON.stringify(before), targetSession, JSON.stringify(s));
         else { states.delete(key(decision.session, decision.object)); states.set(key(targetSession, decision.object), snapshot(s)); }
         reconcile(decision.session);
@@ -280,10 +382,9 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     },
     tick(session: string, object: string, task: number) {
       const s = get(session, object);
-      if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digestPlan(s.plan) || parsePlan(s.plan).status !== "approved") throw new Error("plan not approved or changed");
+      if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digest(s) || parsePlan(s.plan).status !== "approved") throw new Error("plan not approved or changed");
       const before = snapshot(s);
-      s.plan = tickTask(s.plan, task, new Date().toISOString());
-      s.approvedDigest = digestPlan(s.plan);
+      s.plan = tickTask(s.plan, task, new Date(now()).toISOString());
       s.generation++;
       persist(before, s);
       return snapshot(s);
@@ -300,7 +401,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     },
     async accept(session: string, object: string, evidence: CloseCheck[]) {
       const s = get(session, object);
-      if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digestPlan(s.plan) || parsePlan(s.plan).status !== "approved") throw new Error("plan not approved or changed");
+      if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digest(s) || parsePlan(s.plan).status !== "approved" || !executionAuthorized(s)) throw new Error("plan not approved or execution not authorized");
       const before = snapshot(s);
       const doc = parsePlan(s.plan);
       const failures = closeCheckFailures(doc, evidence);
@@ -311,7 +412,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         if (results.length !== doc.checks.length || results.some(r => !r.pass || !r.evidence?.trim())) failures.push("frozen checks failed or missing evidence");
       }
       checkState(before);
-      if (!failures.length) { s.plan = transitionStatus(s.plan, "done", new Date().toISOString()); s.approvedDigest = undefined; s.planCompletion = { digest: digestPlan(s.plan), evidence: structuredClone(evidence), checks: results }; s.generation++; persist(before, s); }
+      if (!failures.length) { s.plan = transitionStatus(s.plan, "done", new Date().toISOString()); s.approvedDigest = undefined; delete s.executionAuthorization; s.planCompletion = { digest: digestPlan(s.plan), evidence: structuredClone(evidence), checks: results }; s.generation++; persist(before, s); }
       return { failures, state: snapshot(s) };
     },
     requestGoalCompletion(session: string, object: string) {
@@ -346,7 +447,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     },
     dispatch(session: string, object: string): SwarmTask[] {
       const s = get(session, object);
-      if (s.paused || s.stopped || (s.plan && (parsePlan(s.plan).status !== "approved" || s.approvedDigest !== digestPlan(s.plan)))) return [];
+      if (s.paused || s.stopped || (s.plan && !executionAuthorized(s))) return [];
       if (s.goal && reason(s)) return [];
       if (!s.swarm) return [];
       const ledger = snapshot(s).swarm!;

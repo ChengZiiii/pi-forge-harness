@@ -45,7 +45,7 @@ export function runIdFor(project: string, sessionId: string): string {
 }
 
 export type LedgerOptions = { migrationBackupPath?: string; migrationFault?: string; now?: () => number };
-export type DecisionInput = { decisionId: string; workflowId: string; action: string; scope: string; digest: string; shownVersion: string; session: string; source: string };
+export type DecisionInput = { decisionId: string; workflowId: string; action: string; scope: string; digest: string; shownVersion: string; session: string; source: string; expiresAt?: number };
 
 /** All participants must use the same database. No expiry implies no unsafe lock stealing. */
 export class ForgeLedger {
@@ -145,8 +145,8 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS workflows(run_id TEXT NOT NULL REFERENCES runs(run_id), session_id TEXT NOT NULL, object_id TEXT NOT NULL, state TEXT NOT NULL, workflow_id TEXT, state_version INTEGER NOT NULL DEFAULT 0, created_at INTEGER, updated_at INTEGER, PRIMARY KEY(run_id,session_id,object_id));
       CREATE TABLE IF NOT EXISTS workflow_transfers(transfer_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, project TEXT NOT NULL, object_id TEXT NOT NULL, from_run_id TEXT NOT NULL, from_session TEXT NOT NULL, from_generation INTEGER NOT NULL, to_run_id TEXT NOT NULL, to_session TEXT NOT NULL, to_generation INTEGER, evidence TEXT NOT NULL, transferred_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS request_intents(run_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, task_id TEXT NOT NULL, dispatch_id TEXT, state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(run_id,request_id));
-      CREATE TABLE IF NOT EXISTS decisions(decision_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL, shown_version TEXT NOT NULL, session_id TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, source TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, consumed_at INTEGER);
-      CREATE TABLE IF NOT EXISTS session_modes(project TEXT NOT NULL, session_id TEXT NOT NULL, mode TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, PRIMARY KEY(project,session_id));
+      CREATE TABLE IF NOT EXISTS decisions(decision_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL, shown_version TEXT NOT NULL, session_id TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, source TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, consumed_at INTEGER, expires_at INTEGER);
+      CREATE TABLE IF NOT EXISTS session_modes(project TEXT NOT NULL, session_id TEXT NOT NULL, mode TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, selected_object TEXT, corrupt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project,session_id));
       CREATE INDEX IF NOT EXISTS idx_attempts_run_state ON attempts(run_id,state,stopped);
       CREATE INDEX IF NOT EXISTS idx_claims_dispatch ON claims(dispatch_id);
       CREATE INDEX IF NOT EXISTS idx_receipts_dispatch ON receipts(dispatch_id);
@@ -173,6 +173,9 @@ export class ForgeLedger {
     ensureColumn("workflows", "state_version", "INTEGER NOT NULL DEFAULT 0");
     ensureColumn("workflows", "created_at", "INTEGER");
     ensureColumn("workflows", "updated_at", "INTEGER");
+    ensureColumn("decisions", "expires_at", "INTEGER");
+    ensureColumn("session_modes", "selected_object", "TEXT");
+    ensureColumn("session_modes", "corrupt", "INTEGER NOT NULL DEFAULT 0");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_active_task ON attempts(run_id,task_id) WHERE stopped=0");
     for (const row of this.db.prepare("SELECT run_id,session_id,object_id FROM workflows WHERE workflow_id IS NULL").all() as Array<{ run_id: string; session_id: string; object_id: string }>) {
       const workflowId = createHash("sha256").update(JSON.stringify([row.run_id, row.session_id, row.object_id])).digest("hex");
@@ -658,10 +661,11 @@ export class ForgeLedger {
       this.controller(runId, generation);
       const prior = this.db.prepare("SELECT * FROM decisions WHERE decision_id=?").get(input.decisionId) as any;
       if (prior) {
-        if (prior.workflow_id !== input.workflowId || prior.action !== input.action || prior.scope !== input.scope || prior.digest !== input.digest || prior.shown_version !== input.shownVersion || prior.session_id !== input.session || prior.run_id !== runId || prior.source !== input.source) throw new Error("decision collision");
+        if (prior.workflow_id !== input.workflowId || prior.action !== input.action || prior.scope !== input.scope || prior.digest !== input.digest || prior.shown_version !== input.shownVersion || prior.session_id !== input.session || prior.run_id !== runId || prior.source !== input.source || (prior.expires_at ?? undefined) !== input.expiresAt) throw new Error("decision collision");
         return { created: false, decisionId: input.decisionId };
       }
-      this.db.prepare("INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,0,?)").run(input.decisionId, input.workflowId, input.action, input.scope, input.digest, input.shownVersion, input.session, runId, generation, input.source, this.now());
+      if (input.expiresAt !== undefined && (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= this.now())) throw new Error("decision already expired");
+      this.db.prepare("INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?)").run(input.decisionId, input.workflowId, input.action, input.scope, input.digest, input.shownVersion, input.session, runId, generation, input.source, this.now(), input.expiresAt ?? null);
       return { created: true, decisionId: input.decisionId };
     });
   }
@@ -674,28 +678,37 @@ export class ForgeLedger {
       if (!row) return false;
       if (row.workflow_id !== expected.workflowId || row.action !== expected.action || row.digest !== expected.digest || row.shown_version !== expected.shownVersion || row.session_id !== expected.session) return false;
       if (row.consumed) return false;
+      if (row.expires_at != null && Number(row.expires_at) <= this.now()) return false;
       return this.db.prepare("UPDATE decisions SET consumed=1,consumed_at=?,generation=? WHERE decision_id=? AND consumed=0").run(this.now(), generation, decisionId).changes === 1;
     });
   }
   getDecision(decisionId: string): Readonly<Record<string, unknown>> | undefined {
     return this.db.prepare("SELECT * FROM decisions WHERE decision_id=?").get(decisionId) as any;
   }
-  setSessionMode(runId: string, generation: number, mode: "normal" | "plan"): Readonly<{ mode: string; epoch: number }> {
+  setSessionMode(runId: string, generation: number, mode: "normal" | "plan", selectedObject?: string): Readonly<{ mode: string; epoch: number }> {
     this.writable();
     if (mode !== "normal" && mode !== "plan") throw new Error("invalid session mode");
+    if (selectedObject !== undefined && (typeof selectedObject !== "string" || !selectedObject.trim())) throw new Error("invalid selected object");
     return this.tx(() => {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
       if (!run) throw new Error("unknown run");
       const prior = this.db.prepare("SELECT epoch FROM session_modes WHERE project=? AND session_id=?").get(run.project, run.parent_session) as { epoch: number } | undefined;
       const epoch = (prior?.epoch ?? 0) + 1;
-      this.db.prepare("INSERT INTO session_modes(project,session_id,mode,epoch,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(project,session_id) DO UPDATE SET mode=excluded.mode,epoch=excluded.epoch,updated_at=excluded.updated_at").run(run.project, run.parent_session, mode, epoch, this.now());
+      this.db.prepare("INSERT INTO session_modes(project,session_id,mode,epoch,updated_at,selected_object,corrupt) VALUES(?,?,?,?,?,?,0) ON CONFLICT(project,session_id) DO UPDATE SET mode=excluded.mode,epoch=excluded.epoch,updated_at=excluded.updated_at,selected_object=excluded.selected_object,corrupt=0").run(run.project, run.parent_session, mode, epoch, this.now(), selectedObject ?? null);
       return { mode, epoch };
     });
   }
   getSessionMode(project: string, session: string): Readonly<{ mode: string; epoch: number }> | undefined {
     const row = this.db.prepare("SELECT mode,epoch FROM session_modes WHERE project=? AND session_id=?").get(project, session) as { mode: string; epoch: number } | undefined;
     return row && { mode: row.mode, epoch: row.epoch };
+  }
+  /** Full explicit-mode row; invalid/corrupt stored values are surfaced, never inferred from drafts. */
+  getSessionModeRecord(project: string, session: string): Readonly<{ mode: string; epoch: number; selectedObject?: string; corrupt: boolean }> | undefined {
+    const row = this.db.prepare("SELECT mode,epoch,selected_object,corrupt FROM session_modes WHERE project=? AND session_id=?").get(project, session) as { mode: string; epoch: number; selected_object: string | null; corrupt: number } | undefined;
+    if (!row) return undefined;
+    const valid = (row.mode === "normal" || row.mode === "plan") && Number.isSafeInteger(row.epoch) && row.epoch >= 1 && !row.corrupt;
+    return { mode: valid ? row.mode : "corrupt", epoch: Number.isSafeInteger(row.epoch) ? row.epoch : 0, ...(row.selected_object ? { selectedObject: row.selected_object } : {}), corrupt: !valid };
   }
   /** Verify that the current controller may settle a historical attempt through a verified transfer chain. */
   canControlAttempt(dispatchId: string, controllerRunId: string, generation: number): boolean {

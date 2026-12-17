@@ -188,7 +188,8 @@ describe("RPC spawn with token auth + option allowlist", () => {
       expect.anything(),
       "Explore",
       "x",
-      { description: "search", isBackground: true },
+      // Stage 4 spawn policy: RPC spawn carries origin "rpc" (side-channel gate).
+      { description: "search", isBackground: true, origin: "rpc" },
     );
   });
 });

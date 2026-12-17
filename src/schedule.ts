@@ -388,6 +388,7 @@ export class SubagentScheduler {
         isolated: job.isolated,
         thinkingLevel: job.thinking,
         isolation: job.isolation,
+        origin: "scheduler",
       });
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);

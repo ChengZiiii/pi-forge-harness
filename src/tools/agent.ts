@@ -306,7 +306,7 @@ async function runOrchestratedDispatch(
     };
     let id: string;
     try {
-      id = args.manager.spawn(args.pi, args.piCtx, args.subagentType, member.prompt, spawnOptions);
+      id = args.manager.spawn(args.pi, args.piCtx, args.subagentType, member.prompt, { ...spawnOptions, origin: "agent" as const });
     } catch (err) {
       // Combined mid-fanout failure path (R5) — one behavior, not three
       // disconnected surfaces: a synchronous partial report to the caller,
@@ -857,6 +857,7 @@ Guidelines:
             invocation: agentInvocation,
           }),
           isBackground: true,
+          origin: "agent" as const,
           ...bgCallbacks,
         };
 
@@ -983,6 +984,7 @@ Guidelines:
             invocation: agentInvocation,
           }),
           signal,
+          origin: "agent" as const,
           ...fgCallbacks,
         });
       } catch (err) {

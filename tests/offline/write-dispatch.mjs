@@ -121,7 +121,10 @@ try {
     const attempts = db.prepare('SELECT * FROM attempts ORDER BY rowid').all();
     const receipts = db.prepare('SELECT * FROM receipts ORDER BY rowid').all();
     const claims = db.prepare('SELECT * FROM claims ORDER BY rowid').all();
-    assert.equal(runs.length, 1); assert.equal(attempts.length, shell ? 1 : 2); assert.equal(receipts.length, attempts.length); assert.equal(claims.length, attempts.length);
+    // Stage 2+ zero-claim semantics: ad-hoc ordinary Agent writes reserve with
+    // unknown_write=1 and no synthetic claims rows (contract A02: claims=0);
+    // conflicts are checked against the real physical cwd instead.
+    assert.equal(runs.length, 1); assert.equal(attempts.length, shell ? 1 : 2); assert.equal(receipts.length, attempts.length); assert.equal(claims.length, 0);
     assert.equal(new Set(attempts.map(a => a.dispatch_id)).size, attempts.length);
     assert.equal(new Set(attempts.map(a => a.child_id)).size, attempts.length);
     for (const [i, a] of attempts.entries()) {
@@ -135,7 +138,10 @@ try {
       assert.equal(result.id, a.dispatch_id); assert.equal(result.status, 'completed');
       assert.equal(result.description, `Fixture task ${i ? 'two' : 'one'}`);
       assert.equal(result.result.trim(), `worker-result-${i ? 'two' : 'one'}`);
-      const claim = claims.find(c => c.dispatch_id === a.dispatch_id); assert.equal(claim?.mode, 'exclusive');
+      // Ordinary writable dispatches record the unknown-write reservation with
+      // the real physical scope root instead of a synthetic exclusive claim.
+      assert.equal(a.unknown_write, 1);
+      assert.match(a.scope_root, /dispatch-/i);
     }
     ledger = attempts.map(a => ({ dispatch: a.dispatch_id, child: a.child_id, state: a.state, stopped: a.stopped, accepted: a.accepted, consumed: receipts.find(r => r.dispatch_id === a.dispatch_id).consumed, result: JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result }));
   } finally { db.close(); }

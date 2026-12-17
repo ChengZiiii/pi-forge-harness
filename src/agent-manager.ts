@@ -80,6 +80,17 @@ interface SpawnArgs {
   options: SpawnOptions;
 }
 
+export type SpawnOrigin = "agent" | "rpc" | "scheduler" | "workflow" | "unknown";
+export type SpawnPolicyInfo = {
+  ctx: ExtensionContext;
+  type: SubagentType;
+  options: SpawnOptions;
+  roleSnapshot?: RoleSnapshot;
+  parentRecord?: AgentRecord;
+  verifiedReadOnly: boolean;
+};
+export type SpawnPolicyResult = { ok: boolean; reason?: string } | string | boolean | undefined;
+
 interface SpawnOptions {
   description: string;
   model?: Model<any>;
@@ -134,6 +145,10 @@ interface SpawnOptions {
   /** Internal resume context: fork persisted child transcript under a new execution identity. */
   resumeSessionFile?: string;
   resumeFromId?: string;
+  /** Internal trusted entry classification; never accepted from RPC/model input. */
+  origin?: SpawnOrigin;
+  /** Set only by the workflow reconciler for already-authorized internal refill. */
+  authorizedWorkflow?: boolean;
 }
 
 interface CompletionGate {
@@ -150,6 +165,7 @@ export class AgentManager {
   private dispatchEnabled = true;
   private persistenceRequired = false;
   private dispatchGuard?: () => DispatchGuardResult;
+  private spawnPolicy?: (info: SpawnPolicyInfo) => SpawnPolicyResult;
   private onPersistenceFailure?: (error: unknown) => void;
 
   /** Whether the current runtime gate currently permits new dispatch or intervention. */
@@ -168,6 +184,7 @@ export class AgentManager {
   /** Forge mode requires a durable ledger before any spawn/start/resume. */
   setPersistenceRequired(required: boolean): void { this.persistenceRequired = required; }
   setDispatchGuard(guard: (() => DispatchGuardResult) | undefined): void { this.dispatchGuard = guard; }
+  setSpawnPolicy(policy: ((info: SpawnPolicyInfo) => SpawnPolicyResult) | undefined): void { this.spawnPolicy = policy; }
   setPersistenceFailureHandler(handler: ((error: unknown) => void) | undefined): void { this.onPersistenceFailure = handler; }
 
   private dispatchDeniedReason(): string | undefined {
@@ -550,6 +567,33 @@ export class AgentManager {
     }
   }
 
+  /** Prove effective read-only capability from final role/config, never from role names or caller claims. */
+  private verifiedReadOnlyCapability(type: SubagentType, options: SpawnOptions, roleSnapshot?: RoleSnapshot): boolean {
+    if (options.isolation === "worktree" || options.resumeSessionFile || (options as any).schedule !== undefined) return false;
+    try {
+      const config = getConfig(type);
+      const denied = new Set(getAgentConfig(type)?.disallowedTools ?? []);
+      const effective = config.builtinToolNames.filter(t => !denied.has(t));
+      const readOnly = new Set(["read", "grep", "find", "ls"]);
+      if (config.extensions !== false || effective.length === 0 || !effective.every(t => readOnly.has(t))) return false;
+      if (roleSnapshot) {
+        if (roleSnapshot.extensions !== false) return false;
+        if (!Array.isArray(roleSnapshot.tools) || roleSnapshot.tools.length === 0) return false;
+        if (!roleSnapshot.tools.every(t => readOnly.has(t))) return false;
+        if (roleSnapshot.deniedTools.length && effective.some(t => !roleSnapshot.tools.includes(t) && !roleSnapshot.deniedTools.includes(t))) return false;
+      }
+      return true;
+    } catch { return false; }
+  }
+
+  private assertSpawnPolicy(info: SpawnPolicyInfo): void {
+    if (!this.spawnPolicy) return;
+    const result = this.spawnPolicy(info);
+    if (result === false) throw new Error("Spawn blocked by session policy");
+    if (typeof result === "string") { if (result) throw new Error(result); }
+    else if (result && typeof result === "object" && !result.ok) throw new Error(result.reason ?? "Spawn blocked by session policy");
+  }
+
   spawn(
     pi: ExtensionAPI,
     ctx: ExtensionContext,
@@ -603,6 +647,11 @@ export class AgentManager {
     if (this.agents.has(id)) throw new Error("Duplicate dispatch identity");
     if (this.roleRegistryReady() && !this.roleAvailable(type)) throw new Error(`role "${type}" is unavailable or disabled`);
     const roleSnapshot = this.roleSnapshotFor(type, options, parentRecord);
+    this.assertSpawnPolicy({
+      ctx, type, options, ...(roleSnapshot ? { roleSnapshot } : {}),
+      ...(parentRecord ? { parentRecord } : {}),
+      verifiedReadOnly: this.verifiedReadOnlyCapability(type, options, roleSnapshot),
+    });
     const willQueue = options.isBackground === true && (this.runningBackground + this.startingBackground >= this.maxConcurrent);
     if (willQueue) {
       this.persistQueueIntent(id, type, prompt, options, `capacity limit reached (${this.runningBackground + this.startingBackground}/${this.maxConcurrent} active)`);
@@ -897,6 +946,11 @@ export class AgentManager {
         quotas: options.maxSpendTokens ? { maxTokens: options.maxSpendTokens } : undefined,
         isolated: options.isolated,
         scopedFiles,
+        searchApproval: async (resources, signal) => {
+          if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
+          try { return await ctx.ui.confirm("Allow external search?", `Read external target: ${resources.join(", ")}`); }
+          catch { return false; }
+        },
         inheritContext: options.inheritContext,
         thinkingLevel: options.thinkingLevel,
         currentLevel: record.currentLevel,
@@ -1246,6 +1300,7 @@ export class AgentManager {
         currentLevel: record.currentLevel,
         resumeSessionFile: sessionFile,
         resumeFromId: id,
+        origin: "agent",
       } as SpawnOptions);
       const fresh = this.agents.get(newId)!;
       await fresh.promise;

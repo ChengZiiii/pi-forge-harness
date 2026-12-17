@@ -67,6 +67,14 @@ async function parentResponse(active, messages, tools) {
     return remaining.length ? toolResponse(remaining[0]) : { text: 'setup-complete' };
   }
 
+  // Post-approval phase (Stage 4): goal_attach without explicit description or
+  // checks derives them from an approved, execution-authorized plan, so the
+  // fixture runs it after /plan approve-run rather than during SETUP.
+  if (marker('GOALATTACH')) {
+    const remaining = (active.postApprovalCalls ?? []).filter(([name]) => !called.has(name));
+    return remaining.length ? toolResponse(remaining[0]) : { text: 'goalattach-complete' };
+  }
+
   // Explicit completion prompt (used for no-goal solo) and autonomous wake
   // turns (goal supervision or background worker receipts) share the same
   // completion queue. Tool-call history makes the queue idempotent across turns.

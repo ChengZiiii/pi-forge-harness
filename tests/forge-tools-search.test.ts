@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { registerForgeTools, runForgeSearch } from "../src/forge/tools/index.js"
@@ -52,6 +52,42 @@ describe("Pi Forge search", () => {
         expect(found.content).toContain(".hidden")
         expect(found.content).not.toContain("secret.txt")
       } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) }
+    }, 30000)
+  }
+  for (const engine of ["auto", "builtin-js"] as const) {
+    it(`${engine} refuses an external target replaced during approval`, async () => {
+      const root = mkdtempSync(join(tmpdir(), "forge-replace-root-"))
+      const safe = mkdtempSync(join(tmpdir(), "forge-replace-safe-"))
+      const denied = mkdtempSync(join(tmpdir(), "forge-replace-denied-"))
+      try {
+        writeFileSync(join(safe, "safe.txt"), "needle safe-approved\n")
+        writeFileSync(join(denied, "secret.txt"), "needle denied-secret\n")
+        const external = join(root, "external")
+        symlinkSync(safe, external, "junction")
+        let replaced = false
+        const assert = async (raw: any) => {
+          if (raw.action !== "external_directory" || replaced || !JSON.stringify(raw.resources).includes("forge-replace-safe-")) return
+          replaced = true
+          unlinkSync(external)
+          symlinkSync(denied, external, "junction")
+        }
+        const grep = await runForgeSearch("grep", { pattern: "needle", path: "external" }, root, "replace-grep", assert, undefined, { engine })
+        expect(replaced).toBe(true)
+        expect(grep.content).not.toContain("denied-secret")
+        expect(grep.content).not.toContain("secret.txt")
+        unlinkSync(external); symlinkSync(safe, external, "junction")
+        let globReplaced = false
+        const glob = await runForgeSearch("glob", { pattern: "*", path: "external" }, root, "replace-glob", async (raw: any) => {
+          if (raw.action !== "external_directory" || globReplaced || !JSON.stringify(raw.resources).includes("forge-replace-safe-")) return
+          globReplaced = true
+          unlinkSync(external)
+          symlinkSync(denied, external, "junction")
+        }, undefined, { engine })
+        expect(globReplaced).toBe(true)
+        expect(glob.content).not.toContain("secret.txt")
+      } finally {
+        rmSync(root, { recursive: true, force: true }); rmSync(safe, { recursive: true, force: true }); rmSync(denied, { recursive: true, force: true })
+      }
     }, 30000)
   }
   it("executes registered Pi tools and fails closed without a UI", async () => {

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { digestPlan, goalDigest, type WorkflowState, type registerWorkflows } from "./index.js";
+import { approvalDigest, digestPlan, executionAuthorized, goalDigest, planVersion, type Decision, type WorkflowState, type registerWorkflows } from "./index.js";
 import { parsePlan, renderPlan, transitionStatus, type PlanInput } from "./plan-file.js";
 import { normalizeSwarmPath, type SwarmTask } from "./swarm-scheduler.js";
 import { renderGoalDashboard } from "./goal-dashboard.js";
@@ -10,13 +11,34 @@ type Workflows = ReturnType<typeof registerWorkflows> & {
   handoff(session: string, object: string, targetSession: string): WorkflowState;
 };
 
+const DECISION_TTL_MS = 5 * 60_000;
+const PLAN_HELP = [
+  "Plan control:",
+  "  /plan                      show entry and current mode",
+  "  /plan list | show [object] inspect without switching mode",
+  "  /plan new [object]         explicitly enter Plan Mode for a new object",
+  "  /plan edit [object]        explicitly enter Plan Mode bound to one draft",
+  "  /plan exit [object]        return to normal mode; drafts and authorization stay",
+  "  /plan approve <object>     approve displayed version only (no execution, keeps mode)",
+  "  /plan approve <object> run approve and authorize execution in one explicit decision, exits planning",
+  "  /plan approve-run <object> same combined decision",
+  "  /plan run <object>         authorize already-approved matching version after leaving planning",
+  "  /plan pause|resume|stop <object> operate only the specified execution",
+  "  /plan discard|reopen|handoff <object> ...",
+  "Plan Mode allows read/grep/find/ls, proven read-only investigation, result receipts, status and bounded draft edits; Shell, writes, Desktop, recursive/writable agents, RPC and new scheduled writes are blocked.",
+].join("\n");
+
 /** Command wiring requires a transactional replace implementation from the host. */
-export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows, goalChanged?: (session: string) => void): void {
+export function registerWorkflowCommands(
+  pi: ExtensionAPI,
+  workflows: Workflows,
+  goalChanged?: (session: string) => void,
+  executionChanged?: (session: string) => void,
+  backgroundTaskIds?: () => string[],
+): void {
   const session = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
   const find = (sid: string, object: string) => workflows.getState(sid, object);
-  const save = (state: WorkflowState, generation: number) => {
-    return workflows.replace(state, generation);
-  };
+  const save = (state: WorkflowState, generation: number) => workflows.replace(state, generation);
   const output = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }], details: {} });
   // Referenced object/task ids must survive slash-command tokenization.
   const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
@@ -28,39 +50,273 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     if (!ctx?.hasUI) throw new Error("Trusted user interaction unavailable");
     if (typeof ctx.isProjectTrusted !== "function" || ctx.isProjectTrusted() !== true) throw new Error("Trusted project required for workflow authorization");
   };
+  const getMode = (sid: string) => typeof (workflows as any).getMode === "function"
+    ? (workflows as any).getMode(sid) as { mode: "normal" | "plan" | "corrupt"; epoch: number; selectedObject?: string }
+    : { mode: "normal" as const, epoch: 0 };
+  const setMode = (sid: string, mode: "normal" | "plan", selectedObject?: string, expectedEpoch?: number) => {
+    if (typeof (workflows as any).setMode !== "function") throw new Error("Explicit session mode storage unavailable");
+    return (workflows as any).setMode(sid, mode, selectedObject, expectedEpoch) as { mode: string; epoch: number; selectedObject?: string };
+  };
+  const versionOf = (sid: string, object: string) => typeof (workflows as any).version === "function"
+    ? (workflows as any).version(sid, object) as string
+    : planVersion(workflows.decisionDigest(sid, object));
+  const selectObject = async (sid: string, ctx: any, purpose: string): Promise<string> => {
+    const states = workflows.snapshot(sid);
+    if (!states.length) throw new Error(`No workflow object is bound to this session for ${purpose}`);
+    if (typeof ctx?.ui?.select !== "function") throw new Error(`Object id required for ${purpose}; interactive selection is unavailable`);
+    const answer = await ctx.ui.select(`Select object for ${purpose}`, states.map(s => s.object));
+    if (!answer) throw new Error(`${purpose} cancelled: no object selected`);
+    return validateId(answer, "object id");
+  };
+  const resolveObject = async (sid: string, object: string | undefined, ctx: any, purpose: string): Promise<string> => {
+    if (object) return validateId(object, "object id");
+    return selectObject(sid, ctx, purpose);
+  };
+  const boundary = (sid: string, object: string) => {
+    const state = find(sid, object);
+    return {
+      state,
+      generation: state.generation,
+      digest: workflows.decisionDigest(sid, object),
+      version: versionOf(sid, object),
+      epoch: getMode(sid).epoch,
+    };
+  };
+  const checkBoundary = (sid: string, object: string, ctx: any, snap: ReturnType<typeof boundary>, started: number, expiresAt: number) => {
+    if (session(ctx) !== sid) throw new Error("Session changed during confirmation");
+    if (getMode(sid).epoch !== snap.epoch) throw new Error("Session mode changed during confirmation");
+    const current = find(sid, object);
+    if (current.generation !== snap.generation || workflows.decisionDigest(sid, object) !== snap.digest || versionOf(sid, object) !== snap.version) throw new Error("Workflow changed during confirmation");
+    if (Date.now() > expiresAt) throw new Error("Trusted confirmation expired; no decision was applied");
+  };
+  const makeDecision = (sid: string, object: string, action: Decision["action"], snap: ReturnType<typeof boundary>, expiresAt: number, extra: Partial<Decision> = {}): Decision => ({
+    id: randomUUID(), session: sid, object, generation: snap.generation, digest: snap.digest,
+    action, shownVersion: snap.version, expiresAt, source: "trusted-ui", ...extra,
+  });
+  const applyDecision = (decision: Decision) => {
+    if (typeof (workflows as any).decide === "function") return (workflows as any).decide(decision) as WorkflowState;
+    throw new Error("Transactional decision application unavailable");
+  };
+  const showDiff = (sid: string, object: string, state: WorkflowState, snap: ReturnType<typeof boundary>) => {
+    if (!state.plan) return "Plan: none";
+    const prior = state.approvedDigest;
+    const current = approvalDigest(state);
+    const status = parsePlan(state.plan).status;
+    return [
+      `Displayed version: ${snap.version}`,
+      `Approval digest: ${current}`,
+      `Plan status: ${status}`,
+      prior && prior !== current ? `Scope changed from previously approved digest ${prior}; this decision covers the displayed version only.` : "Scope matches the displayed plan and execution proposal.",
+      "", state.plan,
+      "", `Execution scope: ${JSON.stringify({ mode: state.mode, swarm: state.swarm ? { objective: state.swarm.objective, seats: state.swarm.seats, tasks: state.swarm.tasks.map(t => ({ id: t.id, description: t.description, dependencies: t.dependencies, claims: t.claims, acceptance: t.acceptance, agent: t.agent, isolation: t.isolation })) } : undefined, wave: state.wave }, null, 2)}`,
+    ].join("\n");
+  };
   const create = (sid: string, object: string, plan?: string) => {
     validateId(object, "object id");
-    const state: WorkflowState = { session: sid, object, generation: 0, plan, mode: "solo", paused: false, stopped: false, consumed: [] };
+    const mode = getMode(sid);
+    if (mode.mode === "plan" && mode.selectedObject && mode.selectedObject !== object) throw new Error(`Plan Mode is bound to ${mode.selectedObject}; draft editing is limited to the selected object.`);
+    if (mode.mode === "corrupt") throw new Error("Explicit session mode record is corrupt; only read-only operations are allowed until the trusted user explicitly chooses a mode.");
+    const existing = workflows.snapshot(sid).find(s => s.object === object);
+    if (existing) {
+      if (existing.plan) {
+        const status = parsePlan(existing.plan).status;
+        if (status !== "draft") throw new Error(`Plan is ${status}; only draft plans may be edited (reopen or create a new revision explicitly).`);
+      }
+      if (existing.stopped && existing.plan) throw new Error("Execution is stopped; reopen or create a new object before editing.");
+      const next = structuredClone(existing);
+      next.plan = plan; next.revision = (next.revision ?? 0) + 1;
+      return save(next, existing.generation) as WorkflowState;
+    }
+    const state: WorkflowState = { session: sid, object, generation: 0, revision: 0, plan, mode: "solo", paused: false, stopped: false, consumed: [] };
     workflows.bind(state);
-    return { ...state, notice: "Draft plan is read-only in this session; only read/grep/find/ls and plan_write are allowed until a trusted /plan approve or /plan discard." };
+    return { ...state, notice: "Draft saved only. No session mode, approval or execution authorization changed." };
   };
-  const control = async (action: string, object: string, ctx: ExtensionCommandContext) => {
+  const controlDecision = async (action: Decision["action"], object: string, ctx: ExtensionCommandContext, extra: Partial<Decision> = {}, detail = "") => {
     validateId(object, "object id");
-    const sid = session(ctx), state = find(sid, object), generation = state.generation;
+    const sid = session(ctx), state = find(sid, object), snap = boundary(sid, object);
     requireTrusted(ctx);
-    const digest = workflows.decisionDigest(sid, object);
-    const yes = await ctx.ui.confirm(`Workflow ${action}: ${object}`, `Session: ${sid}\nGeneration: ${generation}\nDigest: ${digest}\n\n${state.plan ?? JSON.stringify(state, null, 2)}`);
-    if (!yes) return "Cancelled";
-    const current = find(sid, object);
-    if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
-    if (action === "approve" || action === "reopen") {
-      if (!current.plan) throw new Error("No plan");
-      current.plan = transitionStatus(current.plan, "approved", new Date().toISOString());
-      current.approvedDigest = digestPlan(current.plan);
-      delete current.planCompletion;
-    } else if (action === "pause") current.paused = true;
-    else if (action === "resume") { current.paused = false; current.stopped = false; }
-    else if (action === "stop") current.stopped = true;
-    else if (action === "discard") { current.stopped = true; if (current.plan) { current.plan = transitionStatus(current.plan, "abandoned", new Date().toISOString()); current.approvedDigest = undefined; } }
-    else throw new Error("Unknown control action");
-    return save(current, generation);
+    const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    const title = `Workflow ${action}: ${object}`;
+    const body = `Session: ${sid}\nMode: ${getMode(sid).mode}${getMode(sid).selectedObject ? ` (${getMode(sid).selectedObject})` : ""}\nGeneration: ${snap.generation}\nVersion: ${snap.version}\nDigest: ${snap.digest}\n${detail}\n${state.plan ?? JSON.stringify(state, null, 2)}`;
+    if (!await ctx.ui.confirm(title, body)) return { cancelled: true };
+    checkBoundary(sid, object, ctx, snap, started, expiresAt);
+    const saved = applyDecision(makeDecision(sid, object, action, snap, expiresAt, extra));
+    return saved;
+  };
+  const approve = async (object: string, ctx: ExtensionCommandContext, combined: boolean) => {
+    validateId(object, "object id");
+    const sid = session(ctx), state = find(sid, object), snap = boundary(sid, object);
+    requireTrusted(ctx);
+    if (!state.plan) throw new Error("No plan");
+    const mode = getMode(sid);
+    if (mixedCorrupt(mode)) throw new Error("Explicit session mode record is corrupt; trusted user must explicitly choose a mode first.");
+    if (snap.state.stopped && combined) throw new Error("Execution is stopped; reopen or discard before approving");
+    if (combined && parsePlan(state.plan).status === "approved" && state.approvedDigest === snap.digest && executionAuthorized(state)) {
+      return { ...state, notice: "Already approved and execution-authorized for the displayed version; no new decision consumed." };
+    }
+    const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    const title = combined ? `Approve and run: ${object}` : `Approve displayed version only: ${object}`;
+    const body = [
+      `Session: ${sid}`, `Mode: ${mode.mode}${mode.selectedObject ? ` (${mode.selectedObject})` : ""}`,
+      combined ? "This single explicit decision records BOTH plan approval AND execution authorization, and exits Plan Mode." : "This approves the displayed version only; it starts nothing and keeps the current session mode.",
+      showDiff(sid, object, state, snap), detailAction("approve", object, combined),
+    ].join("\n\n");
+    if (!await ctx.ui.confirm(title, body)) return { cancelled: true };
+    checkBoundary(sid, object, ctx, snap, started, expiresAt);
+    const action: Decision["action"] = combined ? "approve_run" : "approve";
+    const saved = applyDecision(makeDecision(sid, object, action, snap, expiresAt, { scope: "plan:" + snap.version }));
+    if (combined) {
+      if (getMode(sid).mode === "plan") setMode(sid, "normal", undefined, snap.epoch);
+      executionChanged?.(sid);
+    }
+    return saved;
+  };
+  const detailAction = (action: string, object: string, combined = false) =>
+    `Requested action: ${action} ${object}${combined ? " (combined approve-and-run; one durable decision)" : ""}`;
+  const mixedCorrupt = (mode: { mode: string }) => mode.mode === "corrupt";
+  const explicitRun = async (object: string, ctx: ExtensionCommandContext, requestedMode?: string) => {
+    validateId(object, "object id");
+    const sid = session(ctx), state = find(sid, object), snap = boundary(sid, object);
+    requireTrusted(ctx);
+    const mode = getMode(sid);
+    if (mixedCorrupt(mode)) throw new Error("Explicit session mode record is corrupt; trusted user must explicitly choose a mode first.");
+    if (mode.mode === "plan") throw new Error("Exit Plan Mode first (/plan exit) before explicit run; mode was not changed.");
+    if (!state.plan) throw new Error("No plan");
+    if (parsePlan(state.plan).status !== "approved" || state.approvedDigest !== snap.digest) throw new Error("Approved matching plan version required");
+    if (executionAuthorized(state)) return { ...state, notice: "Already execution-authorized for the displayed version; no new decision consumed." };
+    if (requestedMode && requestedMode !== state.mode) {
+      if (requestedMode === "solo" && !state.swarm) { /* already solo */ }
+      else throw new Error(`Execution mode change to ${requestedMode} changes the approved scope; build the concrete proposal and obtain a separate approval decision.`);
+    }
+    const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    const body = [
+      `Session: ${sid}`, `Mode: ${mode.mode}`,
+      "This explicit run authorizes only the displayed approved version and concrete execution proposal; it does not approve a different version.",
+      showDiff(sid, object, state, snap),
+      `Execution proposal: mode=${state.mode}, goal=${state.goal ? state.goal.description ?? "(attached)" : "(none)"}`,
+    ].join("\n\n");
+    if (!await ctx.ui.confirm(`Run approved workflow: ${object}`, body)) return { cancelled: true };
+    checkBoundary(sid, object, ctx, snap, started, expiresAt);
+    const saved = applyDecision(makeDecision(sid, object, "run", snap, expiresAt, { scope: "run:" + snap.version }));
+    executionChanged?.(sid);
+    return saved;
+  };
+  const enterPlan = async (action: "new" | "edit" | "enter", objectArg: string | undefined, ctx: any) => {
+    const sid = session(ctx);
+    requireTrusted(ctx);
+    let object = objectArg ? validateId(objectArg, "object id") : undefined;
+    if (!object) {
+      if (action === "new") {
+        if (typeof ctx?.ui?.input !== "function") throw new Error("Object id required for new plan mode binding");
+        const answer = await ctx.ui.input("New Plan Mode object id");
+        object = validateId(answer, "object id");
+      } else object = await selectObject(sid, ctx, `plan ${action}`);
+    }
+    const states = workflows.snapshot(sid);
+    const existing = states.find(s => s.object === object);
+    if (action === "new" && existing) throw new Error(`Object ${object} already exists; use edit or enter`);
+    if (action === "edit") {
+      if (!existing?.plan) throw new Error("No draft plan exists for edit");
+      const status = parsePlan(existing.plan).status;
+      if (status !== "draft") throw new Error(`Only draft plans may be edited; current status is ${status}`);
+    }
+    if (action === "enter" && !existing) throw new Error("Object is not bound to this session");
+    const mode = getMode(sid), started = Date.now();
+    const independent = countInFlight(states, object);
+    const body = `Session: ${sid}\nBinding: object ${object}\nMode: plan (read-only planning)\nIndependent in-flight tasks: ${independent} (they are NOT cancelled; they keep running under their existing authorization and will not wake the main model automatically; use /plan pause <object> to pause a specific execution if desired).\nExit method: /plan exit (drafts, other workflows and existing authorization boundaries are retained; nothing is auto-dispatched and revoked tools are not restored).`;
+    if (!await ctx.ui.confirm(`Enter Plan Mode (${action}): ${object}`, body)) return { cancelled: true };
+    if (session(ctx) !== sid || getMode(sid).epoch !== mode.epoch) throw new Error("Session or mode changed during confirmation");
+    return setMode(sid, "plan", object, mode.epoch);
+  };
+  const countInFlight = (states: WorkflowState[], except?: string) => {
+    const trackedIds = new Set<string>();
+    let total = 0;
+    for (const state of states) {
+      if (state.object === except) continue;
+      for (const task of state.swarm?.tasks ?? []) {
+        if (!["reserved", "running", "unknown", "reported"].includes(task.state)) continue;
+        total++;
+        const callId = task.attempts.at(-1)?.callId;
+        if (callId) trackedIds.add(callId);
+      }
+    }
+    try {
+      for (const id of backgroundTaskIds?.() ?? []) if (!trackedIds.has(id)) total++;
+    } catch { /* background count is informational; never block mode entry */ }
+    return total;
+  };
+  const exitPlan = async (ctx: any) => {
+    const sid = session(ctx);
+    requireTrusted(ctx);
+    const mode = getMode(sid);
+    if (mode.mode === "normal") return { mode: "normal", epoch: mode.epoch, note: "Already normal; drafts and authorization boundaries retained." };
+    if (mode.mode === "corrupt") {
+      if (!await ctx.ui.confirm("Repair explicit session mode", "Stored explicit mode is corrupt. Choose normal mode explicitly? Only this choice is recorded; drafts are not inferred or changed.")) return { cancelled: true };
+      const repaired = setMode(sid, "normal", undefined, mode.epoch);
+      return repaired;
+    }
+    if (!await ctx.ui.confirm("Exit Plan Mode", `Session: ${sid}\nBound object: ${mode.selectedObject ?? "(none)"}\nReturning to normal mode keeps drafts, other workflows and existing authorization boundaries. Nothing is auto-dispatched and revoked tools are not restored.`)) return { cancelled: true };
+    if (session(ctx) !== sid || getMode(sid).epoch !== mode.epoch) throw new Error("Session or mode changed during confirmation");
+    return setMode(sid, "normal", undefined, mode.epoch);
   };
   const commandTools = new Map<string, (args: any, sid: string, ctx: any, signal?: AbortSignal) => unknown | Promise<unknown>>();
   for (const name of ["plan", "goal", "crew", "swarm"] as const) {
     pi.registerCommand(name, { description: `Inspect and control ${name} workflows`, handler: async (args, ctx) => {
       try {
-        const [action = "list", object, ...rest] = args.trim() ? args.trim().split(/\s+/) : [];
+        const tokens = args.trim() ? args.trim().split(/\s+/) : [];
+        let [action = name === "plan" ? "entry" : "list", object, ...rest] = tokens;
+        if (name === "plan" && action === "help") { ctx.ui.notify(PLAN_HELP, "info"); return; }
+        if (name === "plan" && action === "entry") {
+          const sid = session(ctx);
+          ctx.ui.notify(JSON.stringify({ mode: getMode(sid), objects: workflows.snapshot(sid).map(s => s.object), help: PLAN_HELP }, null, 2), "info");
+          return;
+        }
         if (action === "list" || (name === "goal" && action === "dashboard")) { const states = workflows.snapshot(session(ctx)); ctx.ui.notify(name === "goal" ? renderGoalDashboard(states) : JSON.stringify(states, null, 2), "info"); return; }
+        if (name === "plan" && action === "new") { ctx.ui.notify(JSON.stringify(await enterPlan("new", object, ctx), null, 2), "info"); return; }
+        if (name === "plan" && action === "edit") { ctx.ui.notify(JSON.stringify(await enterPlan("edit", object, ctx), null, 2), "info"); return; }
+        if (name === "plan" && action === "enter") { ctx.ui.notify(JSON.stringify(await enterPlan("enter", object, ctx), null, 2), "info"); return; }
+        if (name === "plan" && action === "exit") {
+          const sid = session(ctx);
+          const result = await exitPlan(ctx);
+          ctx.ui.notify(JSON.stringify({ ...result, mode: getMode(sid), drafts: workflows.snapshot(sid).filter(s => s.plan).map(s => s.object) }, null, 2), "info");
+          return;
+        }
+        if (name === "plan" && (action === "approve" || action === "approve-run" || action === "approve_run")) {
+          const sid = session(ctx);
+          const target = object ?? await selectObject(sid, ctx, "approve");
+          const combined = action !== "approve" || rest[0] === "run";
+          const result = await approve(target, ctx, combined);
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          return;
+        }
+        if (name === "plan" && action === "run") {
+          const sid = session(ctx);
+          const target = object ?? await selectObject(sid, ctx, "run");
+          const result = await explicitRun(target, ctx, rest[0]);
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          return;
+        }
+        if (name === "plan" && ["pause", "resume", "stop", "discard", "reopen"].includes(action)) {
+          const sid = session(ctx);
+          const target = object ?? await selectObject(sid, ctx, action);
+          const mode = getMode(sid);
+          const detail = action === "reopen" ? "Reopen creates a new UNAUTHORIZED version; old execution must be quiescent." : action === "stop" ? "Stop terminates only the specified execution and does not authorize anything." : action === "resume" ? "Resume operates only the specified execution and never restores a stopped or unapproved version." : "";
+          let result: any;
+          if (action === "discard" || action === "reopen") {
+            const state = find(sid, target), snap = boundary(sid, target);
+            requireTrusted(ctx);
+            const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+            if (!await ctx.ui.confirm(`Workflow ${action}: ${target}`, `Session: ${sid}\nMode: ${mode.mode}\nVersion: ${snap.version}\nDigest: ${snap.digest}\n${detail}\n\n${state.plan ?? JSON.stringify(state, null, 2)}`)) { ctx.ui.notify(JSON.stringify({ cancelled: true }), "info"); return; }
+            checkBoundary(sid, target, ctx, snap, started, expiresAt);
+            result = applyDecision(makeDecision(sid, target, action as Decision["action"], snap, expiresAt, { ...(action === "discard" && mode.selectedObject === target ? { scope: "discard-and-exit" } : {}) }));
+            if (action === "discard" && getMode(sid).mode === "plan" && getMode(sid).selectedObject === target) setMode(sid, "normal", undefined, snap.epoch);
+          } else {
+            result = await controlDecision(action as Decision["action"], target, ctx, { scope: action }, detail);
+          }
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          return;
+        }
+        if (!object && name === "plan" && ["show", "status", "check"].includes(action)) object = await selectObject(session(ctx), ctx, action);
         if (!object) throw new Error(`Usage: /${name} <show|approve|reopen|pause|resume|stop|discard> <object>`);
         validateId(object, "object id");
         if (action === "show" || action === "status" || action === "check") { ctx.ui.notify(JSON.stringify(find(session(ctx), object), null, 2), "info"); return; }
@@ -74,7 +330,9 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
         if (name === "plan" && action === "handoff") {
           const targetSession = rest[0];
           if (!targetSession) throw new Error("Usage: /plan handoff <object> <targetSession>");
-          const result = await confirmHandoff(session(ctx), object, targetSession, ctx);
+          const sid = session(ctx);
+          const result = await confirmHandoff(sid, object, targetSession, ctx);
+          if (getMode(sid).mode === "plan" && getMode(sid).selectedObject === object) setMode(sid, "normal");
           ctx.ui.notify(JSON.stringify(result, null, 2), "info"); return;
         }
         if ((name === "crew" || name === "swarm") && action === "begin") {
@@ -91,6 +349,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     } });
   }
   const objectSchema = Type.Object({ object: Type.String({ minLength: 1 }) });
+  const optionalObjectSchema = Type.Object({ object: Type.Optional(Type.String({ minLength: 1 })) });
   const register = (name: string, description: string, parameters: any, execute: (args: any, sid: string, ctx: any, signal?: AbortSignal) => unknown | Promise<unknown>) => {
     commandTools.set(name, execute);
     pi.registerTool({ name, label: name, description, parameters, execute: async (_id, args, signal, _update, ctx) => output(await execute(args, session(ctx), ctx, signal)) });
@@ -100,7 +359,11 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     const state = find(sid, object), generation = state.generation;
     requireTrusted(ctx);
     const digest = workflows.decisionDigest(sid, object);
+    const epoch = getMode(sid).epoch, started = Date.now();
     if (!await ctx.ui.confirm(`Workflow ${action}: ${object}`, `Session: ${sid}\nGeneration: ${generation}\nDigest: ${digest}\n\n${JSON.stringify({ state, proposal }, null, 2)}`)) return { cancelled: true };
+    if (session(ctx) !== sid) throw new Error("Session changed during confirmation");
+    if (getMode(sid).epoch !== epoch) throw new Error("Session mode changed during confirmation");
+    if (Date.now() - started > DECISION_TTL_MS) throw new Error("Trusted confirmation expired; no change was applied");
     const current = find(sid, object);
     if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
     apply(current);
@@ -111,13 +374,12 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
   const confirmHandoff = async (sid: string, object: string, targetSession: string, ctx: any) => {
     if (!targetSession || targetSession === sid) throw new Error("Handoff target session required and must differ");
     validateId(object, "object id");
-    const state = find(sid, object), generation = state.generation;
+    const state = find(sid, object), snap = boundary(sid, object);
     requireTrusted(ctx);
-    const digest = workflows.decisionDigest(sid, object);
-    if (!await ctx.ui.confirm(`Workflow handoff: ${object}`, `From: ${sid}\nTo: ${targetSession}\nGeneration: ${generation}\nDigest: ${digest}\n\n${JSON.stringify(state, null, 2)}`)) return { cancelled: true };
-    const current = find(sid, object);
-    if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
-    return workflows.handoff(sid, object, targetSession);
+    const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    if (!await ctx.ui.confirm(`Workflow handoff: ${object}`, `From: ${sid}\nTo: ${targetSession}\nGeneration: ${snap.generation}\nVersion: ${snap.version}\nDigest: ${snap.digest}\nTarget does not inherit Plan Mode or source execution authorization.\n\n${JSON.stringify(state, null, 2)}`)) return { cancelled: true };
+    checkBoundary(sid, object, ctx, snap, started, expiresAt);
+    return applyDecision(makeDecision(sid, object, "handoff", snap, expiresAt, { targetSession, scope: `handoff:${targetSession}` }));
   };
   const budget = (args: any) => {
     const maxMinutes = args.maxMinutes ?? 4320, maxTurns = args.maxTurns;
@@ -130,11 +392,11 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     if (state.goal) throw new Error("Goal already attached");
     const proposal = structuredClone(args);
     let description = proposal.description, checks = proposal.checks;
-    if (description === undefined && checks === undefined && state.plan && state.approvedDigest === digestPlan(state.plan)) {
+    if (description === undefined && checks === undefined && state.plan && executionAuthorized(state)) {
       const plan = parsePlan(state.plan);
       if (plan.status === "approved") { description = plan.goal; checks = plan.checks; }
     }
-    if (typeof description !== "string" || !description.trim() || !Array.isArray(checks) || !checks.length) throw new Error("Goal description and checks required from an approved plan or explicit proposal");
+    if (typeof description !== "string" || !description.trim() || !Array.isArray(checks) || !checks.length) throw new Error("Goal description and checks required from an approved, execution-authorized plan or explicit proposal");
     for (const check of checks) {
       if (!check || (check.kind === "shell" ? typeof check.cmd !== "string" || !check.cmd.trim() || (check.timeoutSec !== undefined && (!Number.isFinite(check.timeoutSec) || check.timeoutSec <= 0)) : check.kind !== "contains" || typeof check.file !== "string" || !check.file.trim() || typeof check.text !== "string" || !check.text.trim())) throw new Error("Invalid goal check");
     }
@@ -142,6 +404,7 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     if (signal?.aborted) throw new Error("Goal attachment cancelled");
     requireTrusted(ctx);
     const digest = workflows.decisionDigest(sid, object);
+    const epoch = getMode(sid).epoch, started = Date.now();
     const shellChecks = goal.checks.filter((c: any) => c.kind === "shell");
     const shellNotice = shellChecks.length
       ? `\n\nSHELL CHECKS (separate authorization, host-executed, bounded timeout):\n` + shellChecks.map((c: any, i: number) => `#${i + 1}: ${c.cmd} (timeout ${c.timeoutSec ?? 120}s; side effects and repeat execution possible)`).join("\n")
@@ -149,6 +412,8 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     if (!await ctx.ui.confirm(`Workflow goal attach: ${object}`, `Session: ${sid}\nGeneration: ${generation}\nDigest: ${digest}\n\n${JSON.stringify({ state, proposal: goal }, null, 2)}${shellNotice}`)) return { cancelled: true };
     if (signal?.aborted) throw new Error("Goal attachment cancelled");
     if (session(ctx) !== sid) throw new Error("Session changed during confirmation");
+    if (getMode(sid).epoch !== epoch) throw new Error("Session mode changed during confirmation");
+    if (Date.now() - started > DECISION_TTL_MS) throw new Error("Trusted confirmation expired; goal was not attached");
     const current = find(sid, object);
     if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
     current.goal = { ...goal, startedAt: Date.now(), authorization: goalDigest(goal) };
@@ -190,21 +455,52 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     begin(sid, proposal, mode, proposed);
     requireTrusted(ctx);
     const digest = existing ? workflows.decisionDigest(sid, args.object) : digestPlan(JSON.stringify(base));
-    if (!await ctx.ui.confirm(`Workflow ${mode} begin: ${args.object}`, `Session: ${sid}\nGeneration: ${base.generation}\nDigest: ${digest}\n\n${JSON.stringify({ state: base, proposal }, null, 2)}`)) return { cancelled: true };
+    const epoch = getMode(sid).epoch;
+    if (!await ctx.ui.confirm(`Workflow ${mode} begin: ${args.object}`, `Session: ${sid}\nGeneration: ${base.generation}\nDigest: ${digest}\nProposed execution scope changes the approval digest and requires a matching plan approval/run decision.\n\n${JSON.stringify({ state: base, proposal }, null, 2)}`)) return { cancelled: true };
+    if (session(ctx) !== sid || getMode(sid).epoch !== epoch) throw new Error("Session or mode changed during confirmation");
     if (existing) {
       const current = find(sid, args.object);
       if (current.generation !== base.generation || workflows.decisionDigest(sid, args.object) !== digest) throw new Error("Workflow changed during confirmation");
       begin(sid, proposal, mode, current);
+      delete current.executionAuthorization;
       return save(current, base.generation);
     }
     if (workflows.snapshot(sid).some(s => s.object === args.object)) throw new Error("Workflow created during confirmation");
     workflows.bind(base);
     return save(proposed, base.generation);
   };
-  register("plan_write", "Create a draft plan. Drafts do not authorize execution.", Type.Object({ object: Type.String({ minLength: 1 }), plan: Type.Object({ goal: Type.String(), context: Type.String(), approach: Type.String(), tasks: Type.Array(Type.String()), risks: Type.String(), acceptance: Type.Array(Type.String()), nonGoals: Type.Optional(Type.Array(Type.String())), checks: Type.Optional(Type.Array(Type.Union([Type.Object({ kind: Type.Literal("shell"), cmd: Type.String(), timeoutSec: Type.Optional(Type.Number()) }), Type.Object({ kind: Type.Literal("contains"), file: Type.String(), text: Type.String() })]))) }) }), (args, sid) => create(sid, args.object, renderPlan(args.plan as PlanInput, new Date().toISOString())));
+  register("plan_write", "Create or update a draft plan. Drafts do not change session mode or authorize execution.", Type.Object({ object: Type.String({ minLength: 1 }), plan: Type.Object({ goal: Type.String(), context: Type.String(), approach: Type.String(), tasks: Type.Array(Type.String()), risks: Type.String(), acceptance: Type.Array(Type.String()), nonGoals: Type.Optional(Type.Array(Type.String())), checks: Type.Optional(Type.Array(Type.Union([Type.Object({ kind: Type.Literal("shell"), cmd: Type.String(), timeoutSec: Type.Optional(Type.Number()) }), Type.Object({ kind: Type.Literal("contains"), file: Type.String(), text: Type.String() })]))) }) }), (args, sid) => create(sid, args.object, renderPlan(args.plan as PlanInput, new Date().toISOString())));
+  register("plan_help", "Show Plan Mode controls and restrictions", Type.Object({}), () => ({ help: PLAN_HELP }));
+  register("plan_list", "List workflow objects without switching mode", Type.Object({}), (_args, sid) => workflows.snapshot(sid));
+  register("plan_show", "Show one workflow object without switching mode", objectSchema, (args, sid) => find(sid, args.object));
+  register("plan_new", "Enter Plan Mode bound to a new object after trusted confirmation", optionalObjectSchema, (args, _sid, ctx) => enterPlan("new", args.object, ctx));
+  register("plan_enter", "Enter Plan Mode bound to an existing object after trusted confirmation", optionalObjectSchema, (args, _sid, ctx) => enterPlan("enter", args.object, ctx));
+  register("plan_edit", "Enter Plan Mode bound to one current draft after trusted confirmation", optionalObjectSchema, (args, _sid, ctx) => enterPlan("edit", args.object, ctx));
+  register("plan_exit", "Exit Plan Mode without approving, dispatching or restoring revoked tools", Type.Object({}), (_args, _sid, ctx) => exitPlan(ctx));
+  register("plan_approve", "Approve the displayed plan version only; keeps mode and starts nothing", objectSchema, (args, _sid, ctx) => approve(args.object, ctx, false));
+  register("plan_approve_run", "Approve the displayed version and authorize execution in one trusted decision, exiting Plan Mode", objectSchema, (args, _sid, ctx) => approve(args.object, ctx, true));
+  register("plan_run", "Explicit trusted run of an approved matching version outside Plan Mode", Type.Object({ object: Type.String({ minLength: 1 }), mode: Type.Optional(Type.String()) }), (args, _sid, ctx) => explicitRun(args.object, ctx, args.mode));
+  for (const action of ["pause", "resume", "stop"] as const) register(`plan_${action}`, `Request trusted ${action} for the specified execution`, objectSchema, (args, _sid, ctx) => controlDecision(action, args.object, ctx, { scope: action }));
   register("plan_handoff", "Hand off a workflow object to another trusted session", Type.Object({ object: Type.String({ minLength: 1 }), targetSession: Type.String({ minLength: 1 }) }), (args, sid, ctx) => confirmHandoff(sid, args.object, args.targetSession, ctx));
   register("plan_tick", "Mark an approved plan task complete", Type.Object({ object: Type.String(), task: Type.Integer({ minimum: 1 }) }), (args, sid) => workflows.tick(sid, args.object, args.task));
   register("plan_close", "Run frozen checks and validate acceptance evidence", Type.Object({ object: Type.String(), evidence: Type.Array(Type.Object({ criterion: Type.String(), pass: Type.Boolean(), evidence: Type.String() })) }), (args, sid) => workflows.accept(sid, args.object, args.evidence));
+  register("plan_reopen", "Reopen a quiescent workflow as an unauthorized new version", objectSchema, async (args, _sid, ctx) => {
+    const sid = session(ctx), state = find(sid, args.object), snap = boundary(sid, args.object), mode = getMode(sid);
+    requireTrusted(ctx); const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    if (!await ctx.ui.confirm(`Workflow reopen: ${args.object}`, `Session: ${sid}\nVersion: ${snap.version}\nDigest: ${snap.digest}\nReopen requires quiescent old execution and produces an UNAUTHORIZED new version; approval and execution authorization are cleared.\n\n${state.plan ?? ""}`)) return { cancelled: true };
+    checkBoundary(sid, args.object, ctx, snap, started, expiresAt);
+    void mode;
+    return applyDecision(makeDecision(sid, args.object, "reopen", snap, expiresAt, { scope: "reopen" }));
+  });
+  register("plan_discard", "Discard an object keeping evidence; exits planning if it was the current editing object", objectSchema, async (args, _sid, ctx) => {
+    const sid = session(ctx), state = find(sid, args.object), snap = boundary(sid, args.object), mode = getMode(sid);
+    requireTrusted(ctx); const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    if (!await ctx.ui.confirm(`Workflow discard: ${args.object}`, `Session: ${sid}\nMode: ${mode.mode}${mode.selectedObject ? ` (${mode.selectedObject})` : ""}\nVersion: ${snap.version}\nDiscard keeps evidence; if this is the current editing object, Plan Mode exits (other objects are not harmed).\n\n${state.plan ?? JSON.stringify(state, null, 2)}`)) return { cancelled: true };
+    checkBoundary(sid, args.object, ctx, snap, started, expiresAt);
+    const saved = applyDecision(makeDecision(sid, args.object, "discard", snap, expiresAt, { scope: "discard" }));
+    if (getMode(sid).mode === "plan" && getMode(sid).selectedObject === args.object) setMode(sid, "normal", undefined, snap.epoch);
+    return saved;
+  });
   const goalCheckSchema = Type.Union([Type.Object({kind:Type.Literal("shell"),cmd:Type.String({minLength:1}),timeoutSec:Type.Optional(Type.Number({exclusiveMinimum:0}))}),Type.Object({kind:Type.Literal("contains"),file:Type.String({minLength:1}),text:Type.String({minLength:1})})]);
   register("goal_write", "Create an unauthorized goal draft", Type.Object({ object: Type.String(), description: Type.Optional(Type.String({minLength:1})), checks: Type.Optional(Type.Array(goalCheckSchema,{minItems:1})), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), maxTurns: Type.Number({ exclusiveMinimum: 0 }) }), (args, sid) => {
     validateId(args.object, "object id");
@@ -219,12 +515,11 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
   }));
   register("goal_check", "Show goal budget and supervision status", objectSchema, (args, sid) => { const s = find(sid, args.object); if (!s.goal) throw new Error("No goal"); return s; });
   register("swarm_status", "Show swarm state and currently admissible tasks", objectSchema, (args, sid) => ({ state: find(sid, args.object), ready: workflows.dispatch(sid, args.object) }));
-  for (const action of ["approve", "reopen", "discard"] as const) register(`plan_${action}`, `Request trusted plan ${action}`, objectSchema, (args, _sid, ctx) => control(action, args.object, ctx));
   for (const action of ["pause", "resume", "discard"] as const) register(`goal_${action}`, `Request trusted goal ${action}`, objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, `goal ${action}`, state => {
     if (!state.goal) throw new Error("No goal");
     if (action === "discard") delete state.goal;
     else if (action === "pause") state.paused = true;
-    else { state.paused = false; state.stopped = false; }
+    else { state.paused = false; }
   }));
   register("goal_complete", "Signal that the goal is ready for automatic frozen-check settlement", objectSchema, (args, sid) => workflows.requestGoalCompletion(sid, args.object));
   for (const mode of ["crew", "swarm"] as const) register(`${mode}_begin`, `Request trusted ${mode} execution plan`, beginSchema, (args, sid, ctx) => confirmBegin(sid, args, mode, ctx));
@@ -239,6 +534,6 @@ export function registerWorkflowCommands(pi: ExtensionAPI, workflows: Workflows,
     const state = find(sid, args.object); if (state.mode !== "swarm" || !state.swarm) throw new Error("No active swarm");
     return { state, ready: workflows.dispatch(sid, args.object), note: "Task transitions require authoritative manager receipts" };
   });
-  register("goal_attach", "Request goal supervision with an approved plan or explicit description and checks", Type.Object({ object: Type.String({ minLength: 1 }), description: Type.Optional(Type.String({ minLength: 1 })), checks: Type.Optional(Type.Array(goalCheckSchema, { minItems: 1 })), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), maxTurns: Type.Integer({ minimum: 1 }) }), (args, sid, ctx, signal) => confirmGoalAttach(sid, args.object, ctx, args, signal));
+  register("goal_attach", "Request goal supervision with an approved, execution-authorized plan or explicit description and checks", Type.Object({ object: Type.String({ minLength: 1 }), description: Type.Optional(Type.String({ minLength: 1 })), checks: Type.Optional(Type.Array(goalCheckSchema, { minItems: 1 })), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), maxTurns: Type.Integer({ minimum: 1 }) }), (args, sid, ctx, signal) => confirmGoalAttach(sid, args.object, ctx, args, signal));
   register("goal_detach", "Request removal of goal supervision without resetting execution", objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, "goal detach", state => { if (!state.goal) throw new Error("No goal"); delete state.goal; }));
 }

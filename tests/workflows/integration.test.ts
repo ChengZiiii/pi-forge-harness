@@ -16,16 +16,29 @@ const ledger = () => ({ version: 1 as const, runId: "r", owner: "a", objective: 
 describe("workflow facade", () => {
   for (const mode of ["solo", "crew", "swarm"] as const) for (const withPlan of [false, true]) for (const withGoal of [false, true]) it(`${mode} plan=${withPlan} goal=${withGoal}`, () => {
     const {w} = setup(); const s = state(); s.mode = mode; s.swarm = ledger(); if (mode === "crew") s.wave = Object.fromEntries(s.swarm.tasks.map((t, i) => [t.id, i < 2 ? 1 : 2])); if (withPlan) s.plan = plan(); if (withGoal) s.goal = { maxMinutes: 4320, elapsedMinutes: 0, maxTurns: 25, turnsUsed: 0, noProgress: 0 }; w.bind(s);
-    if (withPlan) { expect(w.dispatch("a", "run")).toEqual([]); w.decide({ id: "trusted-1", session: "a", object: "run", generation: 0, digest: w.decisionDigest("a", "run"), action: "approve" }); }
+    if (withPlan) {
+      expect(w.dispatch("a", "run")).toEqual([]);
+      w.decide({ id: "trusted-approve", session: "a", object: "run", generation: 0, digest: w.decisionDigest("a", "run"), action: "approve" });
+      expect(w.dispatch("a", "run")).toEqual([]); // approve-only starts nothing
+      const current = w.getState("a", "run");
+      w.decide({ id: "trusted-run", session: "a", object: "run", generation: current.generation, digest: w.decisionDigest("a", "run"), action: "run" });
+    }
     expect(w.dispatch("a", "run")).toHaveLength(withGoal ? 0 : mode === "solo" ? 1 : 2);
   });
   it("rejects forged and replayed decisions and isolates sessions", async () => {
     const {w, handler} = setup(); const s = state(); s.plan = plan(); w.bind(s);
     const d = { id: "forged", session: "a", object: "run", generation: 0, digest: w.decisionDigest("a", "run"), action: "approve" as const };
     expect(() => w.decide(d)).toThrow();
+    // A draft alone does not impose whole-session read-only mode.
+    expect(await handler({toolName: "bash"}, {sessionManager: {getSessionId: () => "a"}})).toBeUndefined();
+    w.setMode("a", "plan", "run");
     expect(await handler({toolName: "bash"}, {sessionManager: {getSessionId: () => "a"}})).toHaveProperty("block", true);
     expect(await handler({toolName: "bash"}, {sessionManager: {getSessionId: () => "b"}})).toBeUndefined();
-    w.decide({...d, id: "trusted-1"}); expect(() => w.decide({...d, id: "trusted-1"})).toThrow();
+    // Explicit run is refused while still in Plan Mode; exit first.
+    w.decide({...d, id: "trusted-approve"}); expect(() => w.decide({...d, id: "trusted-approve"})).toThrow();
+    expect(() => w.decide({...d, id: "trusted-run-early", generation: 1, digest: w.decisionDigest("a", "run"), action: "run"})).toThrow(/Exit Plan Mode/);
+    w.setMode("a", "normal", undefined);
+    w.decide({...d, id: "trusted-run", generation: 1, digest: w.decisionDigest("a", "run"), action: "run"});
     w.tick("a", "run", 1); const result = await w.accept("a", "run", [{criterion: "ok", pass: true, evidence: "proof"}]); expect(result.failures).toEqual([]); expect(planFile.parsePlan(result.state.plan!).status).toBe("done");
   });
   it("six tasks, two seats, refill and crew wave barrier", () => {
@@ -45,7 +58,7 @@ describe("workflow facade", () => {
       writeFileSync(join(root, "proof.txt"), "verified");
       db.createRun({runId:"r", project:canonicalClaimPath(root), parentSession:"a"}); const generation = db.acquireControl("r", "owner");
       const {w} = setup(); w.attach(db, "r", generation, "a"); const s = state(); s.mode = "solo"; s.plan = planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"proof.txt",text:"verified"}]}, new Date().toISOString()); s.goal = {maxMinutes:4320,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"proof.txt",text:"verified"}],startedAt:Date.now()}; s.goal.authorization=goalDigest(s.goal); w.bind(s);
-      w.decide({id:"trusted-1",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve"}); w.tick("a","run",1);
+      w.decide({id:"trusted-1",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve_run"}); w.tick("a","run",1);
       expect((await w.accept("a","run",[{criterion:"ok",pass:true,evidence:"proof"}])).failures).toEqual([]);
       writeFileSync(join(root, "proof.txt"), "changed"); expect((await w.completeGoal("a","run")).failures).toHaveLength(1);
       writeFileSync(join(root, "proof.txt"), "verified"); expect((await w.completeGoal("a","run")).state.goal?.completed).toBe(true);
@@ -56,7 +69,7 @@ describe("workflow facade", () => {
     const make=()=>registerWorkflows(api,{verifySnapshot:()=>true,verifyDecision:()=>true,now:()=>1000,runChecks:async()=>[{pass:true,evidence:"proof"}]});
     const w=make(), s=state(); s.plan=planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]},new Date().toISOString());
     s.goal={maxMinutes:100,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000}; s.goal.authorization=goalDigest(s.goal); s.swarm=ledger(); w.bind(s);
-    w.decide({id:"approve",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve"}); w.tick("a","run",1);
+    w.decide({id:"approve",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve_run"}); w.tick("a","run",1);
     const closed=(await w.accept("a","run",[{criterion:"ok",pass:true,evidence:"proof"}])).state;
     expect(closed.approvedDigest).toBeUndefined(); expect(w.goalDecision("a").object).toBe("run"); expect(goalPresentation(closed,1000).status).not.toBe("blocked: plan not approved");
     expect(w.dispatch("a","run")).toEqual([]); expect(()=>w.tick("a","run",1)).toThrow();
@@ -71,7 +84,7 @@ describe("workflow facade", () => {
     const api = {on() {}} as unknown as ExtensionAPI;
     const w = registerWorkflows(api,{verifyDecision: () => true, runChecks: () => new Promise(resolve => { finish = resolve; })});
     const s = state(); s.plan = planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"x"}]},new Date().toISOString()); w.bind(s);
-    w.decide({id:"x",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve"}); w.tick("a","run",1);
+    w.decide({id:"x",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve_run"}); w.tick("a","run",1);
     const pending = w.accept("a","run",[{criterion:"ok",pass:true,evidence:"proof"}]); const next = w.getState("a","run"); next.paused = true; w.replace(next,next.generation); finish([{pass:true,evidence:"ok"}]);
     await expect(pending).rejects.toThrow(/changed/); expect(planFile.parsePlan(w.getState("a","run").plan!).status).toBe("approved");
   });
@@ -156,7 +169,13 @@ describe("workflow facade", () => {
     expect(w.goalDecision("a").object).toBe("second");
     handlers.get("turn_end")({messageEntryId:"next",toolResults:[]},ctx);
     expect(w.getState("a","first").goal!.turnsUsed).toBe(0); expect(w.getState("a","second").goal!.turnsUsed).toBe(1);
-    if (action.startsWith("recovered")) { const s=w.getState("a","first"); w.decide({id:"resume",session:"a",object:"first",generation:s.generation,digest:w.decisionDigest("a","first"),action:"resume"}); expect(w.getState("a","first").goal!.completionRequested).toBeUndefined(); expect(w.goalDecision("a").object).toBe("first"); }
+    if (action.startsWith("recovered")) {
+      const s=w.getState("a","first");
+      w.decide({id:"resume",session:"a",object:"first",generation:s.generation,digest:w.decisionDigest("a","first"),action:"resume"});
+      expect(w.getState("a","first").goal!.completionRequested).toBeUndefined();
+      if (action === "recovered-pause") expect(w.goalDecision("a").object).toBe("first");
+      else { expect(w.getState("a","first").stopped).toBe(true); expect(w.goalDecision("a").object).toBe("second"); }
+    }
   });
   it("never starts an unauthorized goal", () => { const {w}=setup(); const s=state(); s.goal={maxMinutes:4320,elapsedMinutes:0,turnsUsed:0,maxTurns:5,noProgress:0}; w.bind(s); expect(w.goalDecision("a").reason).toBe("unauthorized"); });
   it("defaults to 72 hours and permits longer finite budgets", () => { expect(goalFile.DEFAULT_MAX_MINUTES).toBe(4320); expect(goalFile.validateGoalInput({goal:"g", criteria:["x"], checks:[{kind:"shell",cmd:"true"}], constraints:"c", maxMinutes:5760})).toEqual([]); });

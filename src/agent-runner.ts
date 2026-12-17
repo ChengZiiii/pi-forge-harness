@@ -15,6 +15,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "@sinclair/typebox";
+import { runForgeSearch } from "./forge/tools/index.js";
 import {
   type AgentSession,
   type AgentSessionEvent,
@@ -424,6 +426,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   isolated?: boolean;
   scopedFiles?: ReturnType<typeof prepareScopedFiles>;
+  /** Trusted host approval seam for external search roots; absent means deny. */
+  searchApproval?: (resources: string[], signal?: AbortSignal) => Promise<boolean>;
   inheritContext?: boolean;
   thinkingLevel?: ThinkingLevel;
   cwd?: string;
@@ -792,7 +796,48 @@ export async function runAgent(
       ? SessionManager.inMemory(effectiveCwd)
       : SessionManager.create(effectiveCwd, sessionDir);
 
-  const customTools = options.scopedFiles ? scopedFileTools(effectiveCwd, options.scopedFiles, toolNames) : undefined;
+  const searchSchema = Type.Object({
+    pattern: Type.String(), path: Type.Optional(Type.String()), glob: Type.Optional(Type.String()),
+    ignoreCase: Type.Optional(Type.Boolean()), literal: Type.Optional(Type.Boolean()),
+    hidden: Type.Optional(Type.Boolean()), follow: Type.Optional(Type.Boolean()),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 5000 })),
+    context: Type.Optional(Type.Integer({ minimum: 0, maximum: 50 })),
+  });
+  const searchTools: Array<ReturnType<typeof buildChildSearchTool>> = [];
+  const effectiveSearchNames = toolNames.filter(name => !deniedTools.has(name));
+  const explorationSearchNames = isReadOnly ? effectiveSearchNames.filter(name => name === "grep" || name === "find") : [];
+  const explorationSurface = explorationSearchNames.length > 0;
+  function buildChildSearchTool(name: "grep" | "find") {
+    return {
+      name,
+      label: name === "grep" ? "Search contents" : "Find files",
+      description: "Search within a directory, following links by default. External targets require explicit parent approval; unauthorized, replaced or external-without-approval targets are denied.",
+      parameters: searchSchema,
+      async execute(id: string, params: any, signal?: AbortSignal) {
+        const assert = async (raw: unknown) => {
+          const request = raw as { action: string; resources: string[] };
+          if (request.action !== "external_directory") return;
+          const approved = options.searchApproval ? await options.searchApproval([...request.resources], signal) : false;
+          if (!approved) throw new Error(`External search denied: ${request.resources.join(", ")}`);
+        };
+        const result = await runForgeSearch(
+          name === "grep" ? "grep" : "glob",
+          {
+            pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal,
+            caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit,
+            ...(name === "grep" && params.context !== undefined ? { context: params.context } : {}),
+          },
+          effectiveCwd, id, assert, signal,
+        ) as { content: string; output: unknown; metadata: Record<string, unknown> };
+        return { content: [{ type: "text" as const, text: result.content }], details: { ...result.metadata, output: result.output } };
+      },
+    };
+  }
+  if (explorationSurface) {
+    for (const name of explorationSearchNames) searchTools.push(buildChildSearchTool(name as "grep" | "find"));
+  }
+  const fileTools = options.scopedFiles ? scopedFileTools(effectiveCwd, options.scopedFiles, toolNames) : [];
+  const customTools = [...fileTools, ...searchTools];
   const sessionOpts: Parameters<typeof createAgentSession>[0] = {
     cwd: effectiveCwd,
     agentDir,
@@ -808,7 +853,7 @@ export async function runAgent(
     tools: toolNames,
     // Keep orchestration tools out of the initial active set (Pi 0.81+).
     excludeTools: [...EXCLUDED_TOOL_NAMES, ...(options.scopedFiles ? ["mcp__*"] : [])],
-    customTools,
+    ...(customTools.length ? { customTools } : {}),
     resourceLoader: loader,
   };
   if (thinkingLevel) {
@@ -837,10 +882,25 @@ export async function runAgent(
   // config must not trip a global spawn freeze. Model failures are counted on
   // prompt() (incl. soft 401 assistant errors) — see promptWithCircuitBreaker (CHE-17).
   const { session } = await createAgentSession(sessionOpts);
-  if (customTools && (customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
+  if (customTools.length && (customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
       session.getAllTools().some(tool => !toolNames.includes(tool.name)))) {
     session.dispose();
     throw new AgentRunnerError("Scoped tool isolation could not be established", "unknown");
+  }
+  if (explorationSurface) {
+    const active = session.getActiveToolNames?.() ?? session.getAllTools().map(tool => tool.name);
+    if (explorationSearchNames.some(name => !active.includes(name)) || active.some(name => !toolNames.includes(name))) {
+      session.dispose();
+      throw new AgentRunnerError("Exploration search tool surface could not be established", "unknown");
+    }
+  }
+  if (isReadOnly && !explorationSurface) {
+    const active = session.getActiveToolNames?.() ?? session.getAllTools().map(tool => tool.name);
+    const allowed = new Set(toolNames.filter(name => !deniedTools.has(name)));
+    if (active.some(name => !allowed.has(name))) {
+      session.dispose();
+      throw new AgentRunnerError("Strict reader tool isolation could not be established", "unknown");
+    }
   }
   if (thinkingLevel !== undefined && session.thinkingLevel !== thinkingLevel) {
     session.dispose();
