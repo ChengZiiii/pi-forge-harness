@@ -117,7 +117,8 @@ export default async function (pi: ExtensionAPI) {
       typeof decision.expiresAt === "number" && Number.isFinite(decision.expiresAt) && decision.expiresAt > Date.now(),
   });
   let backgroundTaskIds: () => string[] = () => [];
-  registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds());
+  registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds(),
+    (object, taskId, ctx) => reviewAccept(object, taskId, ctx));
   registerPool(pi);
   const desktop = registerDesktop(pi);
   registerForgeTools(pi);
@@ -133,30 +134,36 @@ export default async function (pi: ExtensionAPI) {
 
   let wake: WakeCoordinator | undefined;
   let workflowReconciler: WorkflowReconciler | undefined;
+  async function reviewAccept(object: string, taskId: string, ctx: ExtensionContext): Promise<{ accepted: true; object: string; task: string; mode: string }> {
+    if (!ctx.hasUI || !workflowReconciler) throw new Error("Trusted interactive review unavailable");
+    const sid = ctx.sessionManager.getSessionId();
+    const state = workflows.getState(sid, object);
+    const task = state.swarm?.tasks.find(t => t.id === taskId);
+    const attempt = task?.attempts.at(-1);
+    if (!task || task.state !== "reported" || !attempt || !task.acceptance.length) throw new Error("Task has no reviewable report and criteria");
+    const evidence: string[] = [];
+    for (const criterion of task.acceptance) {
+      const answer = await ctx.ui.input(`Independent evidence for: ${criterion}`, "Describe your verification, not the worker report");
+      if (!answer?.trim()) throw new Error("Review cancelled or evidence missing");
+      evidence.push(answer.trim());
+    }
+    const noModification = typeof attempt.checkFailure === "string" && attempt.checkFailure.startsWith("Pre-existing content already satisfied check:");
+    const warning = noModification ? `\n\nNo-modification decision: ${attempt.checkFailure}\nAccepting records an explicit trusted no-modification decision.` : "";
+    const approved = await ctx.ui.confirm(`Accept ${state.mode} ${object}/${taskId}?`, `Mode: ${state.mode}\nReport:\n${attempt.report ?? ""}\n\nCriteria and independent evidence:\n${task.acceptance.map((c, i) => `${c}: ${evidence[i]}`).join("\n")}${warning}`);
+    if (!approved) throw new Error("Acceptance cancelled by reviewer");
+    const current = workflows.getState(sid, object);
+    if (current.generation !== state.generation || current.mode !== state.mode) throw new Error("Workflow changed during review; review again");
+    workflowReconciler.accept(object, taskId, evidence, { trustedDecision: true });
+    return { accepted: true, object, task: taskId, mode: state.mode };
+  }
   pi.registerCommand("swarm-accept", {
     description: "Independently review and accept a reported swarm task",
     handler: async (args, ctx) => {
       try {
-        if (!ctx.hasUI || !workflowReconciler) throw new Error("Trusted interactive review unavailable");
         const [object, taskId] = args.trim().split(/\s+/);
         if (!object || !taskId) throw new Error("Usage: /swarm-accept <object> <task>");
-        const sid = ctx.sessionManager.getSessionId();
-        const state = workflows.getState(sid, object);
-        const task = state.swarm?.tasks.find(t => t.id === taskId);
-        const attempt = task?.attempts.at(-1);
-        if (!task || task.state !== "reported" || !attempt || !task.acceptance.length) throw new Error("Task has no reviewable report and criteria");
-        const evidence: string[] = [];
-        for (const criterion of task.acceptance) {
-          const answer = await ctx.ui.input(`Independent evidence for: ${criterion}`, "Describe your verification, not the worker report");
-          if (!answer?.trim()) throw new Error("Review cancelled or evidence missing");
-          evidence.push(answer.trim());
-        }
-        const approved = await ctx.ui.confirm(`Accept ${object}/${taskId}?`, `Report:\n${attempt.report ?? ""}\n\nCriteria and independent evidence:\n${task.acceptance.map((c, i) => `${c}: ${evidence[i]}`).join("\n")}`);
-        if (!approved) return;
-        const current = workflows.getState(sid, object);
-        if (current.generation !== state.generation) throw new Error("Workflow changed during review; review again");
-        workflowReconciler.accept(object, taskId, evidence);
-        ctx.ui.notify("Acceptance recorded", "info");
+        const result = await reviewAccept(object, taskId, ctx);
+        ctx.ui.notify(`Acceptance recorded for ${result.mode} ${result.object}/${result.task}`, "info");
       } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "error"); }
     },
   });
@@ -547,6 +554,19 @@ export default async function (pi: ExtensionAPI) {
   }
   function onExecutionChanged(session: string) {
     try {
+      // Stopping an owning object prevents refill and requests stop of its
+      // active workers; late receipts still reconcile as stopped, never revived.
+      if (control && workflowReconciler) {
+        for (const state of workflows.snapshot(session)) {
+          if (!state.swarm || state.swarm.state !== "stopped") continue;
+          for (const task of state.swarm.tasks) {
+            const attempt = task.attempts.at(-1);
+            if (attempt && (task.state === "reserved" || task.state === "running")) {
+              try { manager.abort(attempt.callId); } catch { /* receipt/stop confirmation still converges through reconciliation */ }
+            }
+          }
+        }
+      }
       workflowReconciler?.reconcile();
       queueGoalWake(session);
       wake?.request();

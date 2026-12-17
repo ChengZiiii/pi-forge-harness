@@ -5,6 +5,7 @@ import { approvalDigest, digestPlan, executionAuthorized, goalDigest, planVersio
 import { parsePlan, renderPlan, transitionStatus, type PlanInput } from "./plan-file.js";
 import { normalizeSwarmPath, type SwarmTask } from "./swarm-scheduler.js";
 import { renderGoalDashboard } from "./goal-dashboard.js";
+import { isValidType } from "../../agent-types.js";
 
 type Workflows = ReturnType<typeof registerWorkflows> & {
   replace(state: WorkflowState, expectedGeneration: number): unknown;
@@ -35,6 +36,7 @@ export function registerWorkflowCommands(
   goalChanged?: (session: string) => void,
   executionChanged?: (session: string) => void,
   backgroundTaskIds?: () => string[],
+  manualAccept?: (object: string, taskId: string, ctx: ExtensionCommandContext) => Promise<unknown>,
 ): void {
   const session = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
   const find = (sid: string, object: string) => workflows.getState(sid, object);
@@ -141,6 +143,47 @@ export function registerWorkflowCommands(
     if (!await ctx.ui.confirm(title, body)) return { cancelled: true };
     checkBoundary(sid, object, ctx, snap, started, expiresAt);
     const saved = applyDecision(makeDecision(sid, object, action, snap, expiresAt, extra));
+    if (action === "pause" || action === "resume" || action === "stop") executionChanged?.(sid);
+    return saved;
+  };
+  const authorizeRework = async (name: "crew" | "swarm", object: string, taskId: string, budgetArg: string | undefined, ctx: any) => {
+    validateId(object, "object id");
+    validateId(taskId, "task id");
+    const sid = session(ctx), state = find(sid, object), snap = boundary(sid, object);
+    requireTrusted(ctx);
+    if (!state.swarm) throw new Error(`No ${name} execution bound to ${object}`);
+    if (state.mode !== name) throw new Error(`/${name} rework only operates on ${name} executions; ${object} is ${state.mode}`);
+    if (state.stopped || state.swarm.state === "stopped") throw new Error("Stopped execution cannot authorize rework; resume with a new trusted execution decision first");
+    const task = state.swarm.tasks.find(t => t.id === taskId);
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (task.state === "accepted") throw new Error("Accepted tasks cannot be reworked");
+    if (!task.attempts.length) throw new Error("Task has no failed attempt to rework");
+    if (task.state !== "failed" && task.state !== "reported") throw new Error(`Task is not awaiting a rework decision (state: ${task.state})`);
+    const prior = task.attempts.at(-1)!;
+    if (task.state === "reported" && !prior.checkFailure) throw new Error("Task has no failed acceptance evidence to rework");
+    if (prior.checkFailure?.startsWith("Pre-existing content already satisfied check: ")) throw new Error("Task requires a trusted no-modification decision, not rework");
+    const budget = budgetArg === undefined ? 1 : Number(budgetArg);
+    if (!Number.isSafeInteger(budget) || budget < 1 || budget > 8) throw new Error("Rework budget must be an integer between 1 and 8");
+    const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
+    const body = [
+      `Session: ${sid}`, `Mode: ${getMode(sid).mode}${getMode(sid).selectedObject ? ` (${getMode(sid).selectedObject})` : ""}`,
+      `Generation: ${snap.generation}`, `Version: ${snap.version}`, `Digest: ${snap.digest}`,
+      `Task: ${taskId} (state ${task.state}, attempts ${task.attempts.length})`,
+      `Rework budget: ${budget} new attempt(s). Old attempts and failure evidence are preserved and never replayed as acceptance.`,
+      `Latest failure: ${prior.checkFailure ?? prior.report ?? "(none)"}`,
+      "This explicit trusted decision authorizes bounded rework only for this task and this version. No new attempt is created while the previous writer stop is unconfirmed; accepted tasks and dependencies are not rerun.",
+    ].join("\n");
+    if (!await ctx.ui.confirm(`Workflow rework: ${object}/${taskId}`, body)) return { cancelled: true };
+    checkBoundary(sid, object, ctx, snap, started, expiresAt);
+    const current = find(sid, object);
+    if (current.stopped || current.mode !== name) throw new Error("Execution changed during confirmation");
+    const currentTask = current.swarm?.tasks.find(t => t.id === taskId);
+    if (!currentTask || currentTask.state === "accepted" || (currentTask.state !== "failed" && currentTask.state !== "reported")) throw new Error("Task changed during confirmation");
+    currentTask.rework = { budget, used: 0, decisionId: randomUUID(), authorizedAt: started };
+    currentTask.state = "ready";
+    delete currentTask.decision; delete currentTask.waitReason;
+    const saved = save(current, snap.generation);
+    executionChanged?.(sid);
     return saved;
   };
   const approve = async (object: string, ctx: ExtensionCommandContext, combined: boolean) => {
@@ -266,6 +309,18 @@ export function registerWorkflowCommands(
         const tokens = args.trim() ? args.trim().split(/\s+/) : [];
         let [action = name === "plan" ? "entry" : "list", object, ...rest] = tokens;
         if (name === "plan" && action === "help") { ctx.ui.notify(PLAN_HELP, "info"); return; }
+        if ((name === "crew" || name === "swarm") && action === "help") {
+          ctx.ui.notify([
+            `${name} control:`,
+            `  /${name} list | show <object> inspect without switching or dispatching`,
+            `  /${name} begin <object> {json-proposal} create the execution plan with trusted confirmation`,
+            `  /${name} pause|resume|stop <object> operate only the specified ${name} execution`,
+            `  /${name} accept <object> <task> independently review and accept a reported task`,
+            `  /${name} rework <object> <task> [budget] authorize bounded rework of a failed task`,
+            `  /${name} close <object> close the execution after every task is accepted and stopped`,
+          ].join("\n"), "info");
+          return;
+        }
         if (name === "plan" && action === "entry") {
           const sid = session(ctx);
           ctx.ui.notify(JSON.stringify({ mode: getMode(sid), objects: workflows.snapshot(sid).map(s => s.object), help: PLAN_HELP }, null, 2), "info");
@@ -296,10 +351,18 @@ export function registerWorkflowCommands(
           ctx.ui.notify(JSON.stringify(result, null, 2), "info");
           return;
         }
-        if (name === "plan" && ["pause", "resume", "stop", "discard", "reopen"].includes(action)) {
+        if ((name === "crew" || name === "swarm") && action === "rework") {
+          if (!object || !rest[0]) throw new Error(`Usage: /${name} rework <object> <task> [budget]`);
+          const result = await authorizeRework(name, object, rest[0], rest[1], ctx);
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          return;
+        }
+        const controlAction = (name === "plan" || name === "crew" || name === "swarm") && ["pause", "resume", "stop"].includes(action);
+        if (controlAction || (name === "plan" && ["discard", "reopen"].includes(action))) {
           const sid = session(ctx);
           const target = object ?? await selectObject(sid, ctx, action);
           const mode = getMode(sid);
+          if (name !== "plan" && find(sid, target).mode !== name) throw new Error(`/${name} ${action} only operates on ${name} executions; ${target} is ${find(sid, target).mode}`);
           const detail = action === "reopen" ? "Reopen creates a new UNAUTHORIZED version; old execution must be quiescent." : action === "stop" ? "Stop terminates only the specified execution and does not authorize anything." : action === "resume" ? "Resume operates only the specified execution and never restores a stopped or unapproved version." : "";
           let result: any;
           if (action === "discard" || action === "reopen") {
@@ -314,6 +377,19 @@ export function registerWorkflowCommands(
             result = await controlDecision(action as Decision["action"], target, ctx, { scope: action }, detail);
           }
           ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          return;
+        }
+        if ((name === "crew" || name === "swarm") && action === "accept") {
+          const sid = session(ctx);
+          if (!manualAccept) throw new Error("Trusted interactive acceptance unavailable");
+          if (!object || !rest[0]) throw new Error(`Usage: /${name} accept <object> <task>`);
+          validateId(object, "object id");
+          validateId(rest[0], "task id");
+          const state = find(sid, object);
+          if (!state.swarm) throw new Error(`No ${name} execution bound to ${object}`);
+          if (state.mode !== name) throw new Error(`/${name} accept only operates on ${name} executions; ${object} is ${state.mode}`);
+          const result = await manualAccept(object, rest[0], ctx);
+          ctx.ui.notify(JSON.stringify(result ?? { accepted: true, object, task: rest[0], mode: state.mode }, null, 2), "info");
           return;
         }
         if (!object && name === "plan" && ["show", "status", "check"].includes(action)) object = await selectObject(session(ctx), ctx, action);
@@ -421,29 +497,40 @@ export function registerWorkflowCommands(
     goalChanged?.(sid);
     return saved;
   };
-  const taskSchema = Type.Object({ id: Type.String({ minLength: 1 }), description: Type.String({ minLength: 1 }), dependencies: Type.Array(Type.String()), claims: Type.Array(Type.Object({ path: Type.String(), mode: Type.Union([Type.Literal("read"), Type.Literal("write"), Type.Literal("exclusive")]) })), acceptance: Type.Array(Type.String()), checks: Type.Optional(Type.Array(Type.Object({ kind: Type.Literal("contains"), file: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1 }) }), { minItems: 1 })), wave: Type.Optional(Type.Integer({ minimum: 1 })) });
+  const taskSchema = Type.Object({ id: Type.String({ minLength: 1 }), description: Type.String({ minLength: 1 }), dependencies: Type.Array(Type.String()), claims: Type.Optional(Type.Array(Type.Object({ path: Type.String({ minLength: 1 }), mode: Type.Union([Type.Literal("read"), Type.Literal("write"), Type.Literal("exclusive")]) }))), acceptance: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }), checks: Type.Optional(Type.Array(Type.Object({ kind: Type.Literal("contains"), file: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1 }) }), { minItems: 1 })), wave: Type.Optional(Type.Integer({ minimum: 1 })), agent: Type.Optional(Type.String({ minLength: 1 })), isolation: Type.Optional(Type.Literal("worktree")) });
   const beginSchema = Type.Object({ object: Type.String({ minLength: 1 }), objective: Type.String({ minLength: 1 }), seats: Type.Optional(Type.Integer({ minimum: 1 })), tasks: Type.Array(taskSchema, { minItems: 1 }) });
+  const defaultTaskAgent = (claims: Array<{ mode: string }>) =>
+    claims.length > 0 && claims.every(c => c.mode === "read") ? "Explore" : "general-purpose";
   const begin = (sid: string, args: any, mode: "crew" | "swarm", state: WorkflowState) => {
     if (state.mode !== "solo" || state.swarm) throw new Error("Execution mode already active");
     if (!args.objective?.trim() || !Array.isArray(args.tasks) || !args.tasks.length || !Number.isSafeInteger(args.seats ?? 4) || (args.seats ?? 4) < 1) throw new Error("Invalid execution plan");
     const ids = new Set<string>();
+    const normalized: Array<{ task: any; claims: any[]; agent: string }> = [];
     for (const task of args.tasks) {
       validateId(task.id, "task id");
-      if (ids.has(task.id) || !task.description?.trim() || !Array.isArray(task.dependencies) || !Array.isArray(task.claims) || !Array.isArray(task.acceptance) || (mode === "crew" && (!Number.isSafeInteger(task.wave) || task.wave < 1))) throw new Error("Invalid or duplicate task");
+      if (ids.has(task.id) || !task.description?.trim() || !Array.isArray(task.dependencies) || !Array.isArray(task.acceptance) || !task.acceptance.length || task.acceptance.some((criterion: any) => typeof criterion !== "string" || !criterion.trim()) || (mode === "crew" && (!Number.isSafeInteger(task.wave) || task.wave < 1))) throw new Error("Invalid or duplicate task");
+      const claims = task.claims ?? [];
+      if (!Array.isArray(claims)) throw new Error("Invalid task claims");
       ids.add(task.id);
-      for (const claim of task.claims) { normalizeSwarmPath(claim.path); if (!["read", "write", "exclusive"].includes(claim.mode)) throw new Error("Invalid claim mode"); }
+      for (const claim of claims) { normalizeSwarmPath(claim.path); if (!["read", "write", "exclusive"].includes(claim.mode)) throw new Error("Invalid claim mode"); }
+      if (task.agent !== undefined) {
+        if (typeof task.agent !== "string" || !task.agent.trim()) throw new Error("Invalid task agent");
+        if (!isValidType(task.agent)) throw new Error(`Unavailable role: ${task.agent}`);
+      }
+      if (task.isolation !== undefined && task.isolation !== "worktree") throw new Error("Invalid isolation: only worktree is supported");
       if (task.checks !== undefined) {
         if (!Array.isArray(task.checks) || !task.checks.length || task.checks.length !== task.acceptance.length) throw new Error("Checks must cover every acceptance criterion");
         for (const check of task.checks) {
           if (check.kind !== "contains" || typeof check.file !== "string" || typeof check.text !== "string" || !check.text.length || !normalizeSwarmPath(check.file)) throw new Error("Invalid contains check");
         }
       }
+      normalized.push({ task, claims, agent: task.agent ?? defaultTaskAgent(claims) });
     }
     for (const task of args.tasks) if (task.dependencies.some((id: string) => !ids.has(id) || id === task.id || (mode === "crew" && args.tasks.find((t: any) => t.id === id).wave > task.wave))) throw new Error("Invalid dependency");
     const visit = (id: string, trail: Set<string>) => { if (trail.has(id)) throw new Error("Cyclic dependencies"); const next = new Set(trail).add(id); for (const dep of args.tasks.find((t: any) => t.id === id).dependencies) visit(dep, next); };
     for (const id of ids) visit(id, new Set());
     state.mode = mode;
-    state.swarm = { version: 1, runId: state.object, owner: sid, objective: args.objective, revision: 1, seats: args.seats ?? 4, state: "active", tasks: args.tasks.map((t: any): SwarmTask => ({ id: t.id, description: t.description, dependencies: [...t.dependencies], claims: structuredClone(t.claims), acceptance: [...t.acceptance], ...(t.checks ? { checks: structuredClone(t.checks) } : {}), state: "ready", attempts: [] })), ownedChildren: [] };
+    state.swarm = { version: 1, runId: state.object, owner: sid, objective: args.objective, revision: 1, seats: args.seats ?? 4, state: "active", tasks: normalized.map(({ task: t, claims, agent }): SwarmTask => ({ id: t.id, description: t.description, dependencies: [...t.dependencies], claims: structuredClone(claims), acceptance: [...t.acceptance], agent, ...(t.checks ? { checks: structuredClone(t.checks) } : {}), ...(t.isolation ? { isolation: t.isolation } : {}), state: "ready", attempts: [] })), ownedChildren: [] };
     if (mode === "crew") state.wave = Object.fromEntries(args.tasks.map((t: any) => [t.id, t.wave]));
   };
   const confirmBegin = async (sid: string, args: any, mode: "crew" | "swarm", ctx: any) => {
@@ -483,7 +570,7 @@ export function registerWorkflowCommands(
   for (const action of ["pause", "resume", "stop"] as const) register(`plan_${action}`, `Request trusted ${action} for the specified execution`, objectSchema, (args, _sid, ctx) => controlDecision(action, args.object, ctx, { scope: action }));
   register("plan_handoff", "Hand off a workflow object to another trusted session", Type.Object({ object: Type.String({ minLength: 1 }), targetSession: Type.String({ minLength: 1 }) }), (args, sid, ctx) => confirmHandoff(sid, args.object, args.targetSession, ctx));
   register("plan_tick", "Mark an approved plan task complete", Type.Object({ object: Type.String(), task: Type.Integer({ minimum: 1 }) }), (args, sid) => workflows.tick(sid, args.object, args.task));
-  register("plan_close", "Run frozen checks and validate acceptance evidence", Type.Object({ object: Type.String(), evidence: Type.Array(Type.Object({ criterion: Type.String(), pass: Type.Boolean(), evidence: Type.String() })) }), (args, sid) => workflows.accept(sid, args.object, args.evidence));
+  register("plan_close", "Run frozen checks and validate acceptance evidence", Type.Object({ object: Type.String(), evidence: Type.Array(Type.Object({ criterion: Type.String(), pass: Type.Boolean(), evidence: Type.String() })) }), (args, sid, _ctx, signal) => workflows.accept(sid, args.object, args.evidence, signal));
   register("plan_reopen", "Reopen a quiescent workflow as an unauthorized new version", objectSchema, async (args, _sid, ctx) => {
     const sid = session(ctx), state = find(sid, args.object), snap = boundary(sid, args.object), mode = getMode(sid);
     requireTrusted(ctx); const started = Date.now(), expiresAt = started + DECISION_TTL_MS;

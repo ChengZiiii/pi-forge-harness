@@ -20,7 +20,7 @@ const requests = [], events = [], childRequests = []; let serverError, stderr = 
 let releaseFirst; const slow = new Promise(resolve => { releaseFirst = resolve; });
 const ids = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
 const seen = [];
-const task = (id, i) => ({ id, description: `swarm-fixture-${id}`, dependencies: i === 5 ? ['second'] : [], ...(mode === 'crew' ? { wave: i < 3 ? 1 : 2 } : {}), claims: [{ path: 'proof.txt', mode: 'read' }], acceptance: ['independent proof'], checks: [{ kind: 'contains', file: i === 1 ? 'retry.txt' : 'proof.txt', text: 'independent fixture proof' }] });
+const task = (id, i) => ({ id, description: `swarm-fixture-${id}`, dependencies: i === 5 ? ['second'] : [], ...(mode === 'crew' ? { wave: i < 3 ? 1 : 2 } : {}), claims: [{ path: 'proof.txt', mode: 'read' }], acceptance: ['independent proof'], checks: [{ kind: 'contains', file: i === 1 ? 'retry.txt' : `out-${id}.txt`, text: 'independent fixture proof' }] });
 writeFileSync(path.join(work, 'retry.txt'), 'initial mismatch');
 const server = createServer(async (req, res) => {
   try {
@@ -50,6 +50,7 @@ const server = createServer(async (req, res) => {
       if (name === 'first') await slow;
       if (name === 'third') releaseFirst();
       if (name === 'second' && seen.filter(x => x === name).length === 2) writeFileSync(path.join(work, 'retry.txt'), 'independent fixture proof');
+      if (name !== 'second') writeFileSync(path.join(work, `out-${name}.txt`), 'independent fixture proof');
       response = { text: `${name}-worker-returned` };
     }
     const id = `fixture-${requests.length}`;

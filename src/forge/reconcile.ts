@@ -8,9 +8,51 @@ import type { AgentManager } from "../agent-manager.js";
 import type { AgentRecord } from "../types.js";
 import type { ForgeLedger } from "./ledger.js";
 import type { registerWorkflows } from "./workflows/index.js";
-import { normalizeSwarmPath, selectSwarmReady, type SwarmLedger, type SwarmTask } from "./workflows/swarm-scheduler.js";
+import { normalizeSwarmPath, selectSwarmReady, type ContainsCheck, type SwarmLedger, type SwarmTask } from "./workflows/swarm-scheduler.js";
 
 class ContainsCheckFailed extends Error {}
+const PRE_EXISTING_PREFIX = "Pre-existing content already satisfied check: ";
+
+/** Bounded identity-checked digest of a workspace-relative check target; null when absent. */
+function digestRegularFile(root: string, file: string): string | null {
+  const parts = file.replace(/\\/g, "/").split("/");
+  if (parts.some(part => part === "..")) throw new Error("Check path escapes workspace");
+  let target = root;
+  for (const part of parts.filter(p => p && p !== ".")) {
+    target = path.join(target, part);
+    let entry;
+    try { entry = lstatSync(target); } catch (error: any) {
+      if (error?.code === "ENOENT") return null;
+      throw error;
+    }
+    if (entry.isSymbolicLink()) throw new Error("Symlinks are not permitted in check paths");
+  }
+  const real = realpathSync(target), relative = path.relative(root, real);
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error("Check path outside workspace");
+  const before = lstatSync(target, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n) throw new Error("Check target must be a single-link regular file");
+  if (before.size > 4n * 1024n * 1024n) throw new Error("Check target exceeds 4 MiB");
+  const fd = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== before.dev || stat.ino !== before.ino) throw new Error("Check target changed during open");
+    const buffer = Buffer.alloc(4 * 1024 * 1024 + 1);
+    let length = 0, count: number;
+    while (length < buffer.length && (count = readSync(fd, buffer, length, buffer.length - length, null)) > 0) length += count;
+    if (length > 4 * 1024 * 1024) throw new Error("Check target exceeds 4 MiB");
+    return createHash("sha256").update(buffer.subarray(0, length)).digest("hex");
+  } finally { closeSync(fd); }
+}
+
+function captureBaseline(root: string, checks: ContainsCheck[] | undefined): Record<string, string | null> | undefined {
+  if (!checks?.length) return undefined;
+  const baseline: Record<string, string | null> = {};
+  for (const check of checks) {
+    if (check.kind !== "contains" || !check.text || Object.prototype.hasOwnProperty.call(baseline, check.file)) continue;
+    try { baseline[check.file] = digestRegularFile(root, check.file); } catch { baseline[check.file] = null; }
+  }
+  return Object.keys(baseline).length ? baseline : undefined;
+}
 
 function boundedText(value: unknown, max = 600): string {
   const text = typeof value === "string" ? value : String(value ?? "");
@@ -24,7 +66,9 @@ export function buildWorkerPrompt(
 ): string {
   const deps = (task.dependencies ?? []).map(depId => {
     const dep = swarm.tasks?.find(t => t.id === depId);
-    const report = dep?.attempts?.at(-1)?.report;
+    // Only an accepted dependency summary may inform downstream work; reports
+    // awaiting acceptance are neither context nor evidence.
+    const report = dep?.state === "accepted" ? dep.attempts?.at(-1)?.report : undefined;
     return `- ${depId} [${dep?.state ?? "missing"}]: ${boundedText(report ?? "no accepted summary")}`;
   });
   const claims = (task.claims ?? []).map(c => `- ${c.mode}: ${c.path}`);
@@ -69,7 +113,10 @@ export class WorkflowReconciler {
   }
 
   private attemptControlled(row: Readonly<Record<string, unknown>>, dispatchId: string): boolean {
-    if (row.run_id === this.runId) return row.generation === this.generation;
+    // Original attempt generations are immutable history. The current
+    // controller generation lives on the run row and authorizes takeover of
+    // already-stopped historical attempts in the same run after restart.
+    if (row.run_id === this.runId) return row.current_generation === this.generation;
     return this.ledger.canControlAttempt(dispatchId, this.runId, this.generation);
   }
   /** Passive history reconciliation; never spawns a worker. */
@@ -100,10 +147,28 @@ export class WorkflowReconciler {
               const t = s.swarm?.tasks.find(x => x.id === task.id);
               const a = t?.attempts.at(-1);
               if (!t || !a || a.callId !== attempt.callId || !["reserved", "running", "unknown"].includes(t.state)) return false;
-              const success = result.status === "completed" && (result.outcome === undefined || result.outcome === "executed");
-              t.state = success ? "reported" : "failed";
-              a.status = success ? "reported" : "failed";
-              a.report = success ? (result.result ?? "") : (result.error || result.outcomeReason || `Worker ended: ${result.status ?? "unknown"}`);
+              const success = result.status === "completed" && result.outcome === "executed" && !result.error;
+              if (success) {
+                t.state = "reported";
+                delete t.decision; delete t.waitReason;
+                a.status = "reported";
+                a.report = result.result ?? "";
+              } else {
+                a.status = "failed";
+                a.report = result.error || result.outcomeReason || `Worker ended: ${result.status ?? "unknown"}`;
+                const stopConfirmed = row.stopped === 1 && row.observation_state !== "unknown";
+                if (!stopConfirmed) {
+                  t.state = "failed"; t.decision = "unknown";
+                  t.waitReason = "Worker stop is not confirmed; automatic writable rework blocked";
+                } else if (t.rework && t.rework.used < t.rework.budget) {
+                  t.state = "ready"; t.decision = "retryable"; delete t.waitReason;
+                } else {
+                  t.state = "failed"; t.decision = "needs-decision";
+                  t.waitReason = t.rework && t.rework.used >= t.rework.budget
+                    ? "Rework budget exhausted; explicit authorization required"
+                    : "Explicit rework authorization required";
+                }
+              }
               return true;
             });
           } else if (row.state === "not-started") {
@@ -112,13 +177,32 @@ export class WorkflowReconciler {
             this.update(state.object, s => {
               const t = s.swarm?.tasks.find(x => x.id === task.id), a = t?.attempts.at(-1);
               if (!t || !a || a.callId !== attempt.callId || t.state === "unknown") return false;
-              t.state = "unknown"; a.status = "unknown"; a.report = "Worker state is unknown; reconciliation required"; return true;
+              t.state = "unknown"; t.decision = "unknown";
+              t.waitReason = "Worker state is unknown; reconciliation required";
+              a.status = "unknown"; a.report = "Worker state is unknown; reconciliation required"; return true;
             });
           }
         }
         const current = this.workflows.getState(this.session, state.object);
         if (!current.paused && !current.stopped) {
-          for (const task of current.swarm?.tasks ?? []) if (task.state === "reported") this.checkReported(state.object, task.id);
+          // Rehydrate an acceptance committed to the durable ledger before a
+          // crash/workflow-state update. Never re-accept or re-check committed evidence.
+          for (const task of current.swarm?.tasks ?? []) {
+            if (task.state !== "reported") continue;
+            const attempt = task.attempts.at(-1);
+            if (!attempt) continue;
+            let row: Readonly<Record<string, unknown>>;
+            try { row = this.ledger.getAttempt(attempt.callId); } catch { continue; }
+            if (row.accepted !== 1 || !this.attemptControlled(row, attempt.callId)
+              || row.task_id !== JSON.stringify([state.object, task.id]) || row.attempt !== attempt.number) continue;
+            let evidence: unknown;
+            try { evidence = JSON.parse(String(row.evidence ?? "")); } catch { continue; }
+            if (!Array.isArray(evidence) || evidence.some(e => typeof e !== "string")) continue;
+            try { this.accept(state.object, task.id, evidence as string[], { trustedDecision: true }); }
+            catch { /* checks/fresh reconciliation below must still decide refusal */ }
+          }
+          const refreshed = this.workflows.getState(this.session, state.object);
+          for (const task of refreshed.swarm?.tasks ?? []) if (task.state === "reported") this.checkReported(state.object, task.id);
         }
         if (options.allowDispatch !== false) {
           for (const proposed of this.workflows.dispatch(this.session, state.object)) this.start(state.object, proposed.id);
@@ -144,7 +228,12 @@ export class WorkflowReconciler {
         let target = root;
         for (const part of parts.filter(p => p && p !== ".")) {
           target = path.join(target, part);
-          if (lstatSync(target).isSymbolicLink()) throw new Error("Symlinks are not permitted in check paths");
+          let entry;
+          try { entry = lstatSync(target); } catch (error: any) {
+            if (error?.code === "ENOENT") throw new ContainsCheckFailed(`Contains check failed: ${check.file}`);
+            throw error;
+          }
+          if (entry.isSymbolicLink()) throw new Error("Symlinks are not permitted in check paths");
         }
         const real = realpathSync(target), relative = path.relative(root, real);
         if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error("Check path outside workspace");
@@ -163,8 +252,14 @@ export class WorkflowReconciler {
           const final = fstatSync(fd, { bigint: true }), current = lstatSync(target, { bigint: true });
           if (final.nlink !== 1n || current.isSymbolicLink() || current.nlink !== 1n || current.dev !== stat.dev || current.ino !== stat.ino || realpathSync(target) !== real) throw new Error("Check target changed during read");
           const data = buffer.subarray(0, length);
+          const digest = createHash("sha256").update(data).digest("hex");
           if (!data.toString("utf8").includes(check.text)) throw new ContainsCheckFailed(`Contains check failed: ${check.file}`);
-          return `contains ${JSON.stringify(check.file)} ${JSON.stringify(check.text)}; sha256=${createHash("sha256").update(data).digest("hex")}`;
+          // Existing content that already satisfied this check before the
+          // attempt does not prove execution; it needs independent evidence.
+          if (attempt.baseline && Object.prototype.hasOwnProperty.call(attempt.baseline, check.file) && attempt.baseline[check.file] === digest) {
+            throw new Error(`${PRE_EXISTING_PREFIX}${check.file}; independent evidence of no modification required`);
+          }
+          return `contains ${JSON.stringify(check.file)} ${JSON.stringify(check.text)}; sha256=${digest}`;
         } finally { closeSync(fd); }
       });
       // A fresh successful check supersedes an earlier failed-check marker.
@@ -182,8 +277,21 @@ export class WorkflowReconciler {
         a.checkFailure = reason;
         // Only a completed, confirmed-stopped read-only attempt with an explicit
         // content mismatch is replayable. Never replay writes or unknown outcomes.
-        if (error instanceof ContainsCheckFailed && t.attempts.length === 1 && t.claims.length > 0 && t.claims.every(c => c.mode === "read")) {
-          t.state = "ready";
+        const readOnlyAutoRetry = error instanceof ContainsCheckFailed && t.attempts.length === 1 && t.claims.length > 0 && t.claims.every(c => c.mode === "read");
+        const hasReworkBudget = !!t.rework && t.rework.used < t.rework.budget;
+        if (readOnlyAutoRetry) {
+          t.state = "ready"; t.decision = "retryable"; delete t.waitReason;
+        } else if (error instanceof ContainsCheckFailed && hasReworkBudget) {
+          t.state = "ready"; t.decision = "retryable"; delete t.waitReason;
+        } else if (/stop not confirmed|worker state is unknown|identity does not match/i.test(reason)) {
+          t.decision = "unknown"; t.waitReason = reason;
+        } else {
+          t.decision = "needs-decision";
+          t.waitReason = t.rework && t.rework.used >= t.rework.budget
+            ? "Rework budget exhausted; explicit authorization required"
+            : error instanceof ContainsCheckFailed
+              ? "Explicit rework authorization and remaining budget required"
+              : reason;
         }
         return true;
       });
@@ -194,7 +302,8 @@ export class WorkflowReconciler {
     this.update(object, s => {
       const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
       if (!t || !a || a.callId !== callId || !["reserved", "running"].includes(t.state)) return false;
-      t.state = "failed"; a.status = "failed"; a.report = reason; return true;
+      t.state = "failed"; t.decision = "needs-decision"; t.waitReason = "Explicit rework authorization required";
+      a.status = "failed"; a.report = reason; return true;
     });
   }
 
@@ -202,18 +311,61 @@ export class WorkflowReconciler {
     // Re-evaluate admission after every reservation, not against a stale batch.
     const candidate = this.workflows.dispatch(this.session, object).find(t => t.id === taskId);
     if (!candidate) return;
+    const prior = candidate.attempts.at(-1);
+    if (candidate.state === "accepted") return;
+    const readOnlyAutoRetry = !!prior && candidate.attempts.length === 1 && candidate.claims.length > 0
+      && candidate.claims.every(c => c.mode === "read") && typeof prior.checkFailure === "string"
+      && prior.checkFailure.startsWith("Contains check failed");
+    const requiresReworkBudget = !!prior && !readOnlyAutoRetry;
+    if (requiresReworkBudget) {
+      let previousRow: Readonly<Record<string, unknown>> | undefined;
+      try { previousRow = this.ledger.getAttempt(prior!.callId); } catch { previousRow = undefined; }
+      const stopConfirmed = !!previousRow && previousRow.stopped === 1 && previousRow.observation_state !== "unknown"
+        && !["reserved", "running", "unknown", "blocked"].includes(String(previousRow.state));
+      if (!stopConfirmed) {
+        this.update(object, s => {
+          const t = s.swarm?.tasks.find(x => x.id === taskId);
+          if (!t || t.state !== "ready") return false;
+          t.state = prior!.status === "reported" ? "reported" : "failed";
+          t.decision = "unknown"; t.waitReason = "Previous writer stop is not confirmed; rework blocked";
+          return true;
+        });
+        return;
+      }
+      if (!candidate.rework || candidate.rework.used >= candidate.rework.budget) {
+        this.update(object, s => {
+          const t = s.swarm?.tasks.find(x => x.id === taskId);
+          if (!t || t.state !== "ready") return false;
+          t.state = prior!.status === "reported" ? "reported" : "failed";
+          t.decision = "needs-decision";
+          t.waitReason = candidate.rework && candidate.rework.used >= candidate.rework.budget
+            ? "Rework budget exhausted; explicit authorization required"
+            : "Explicit rework authorization required";
+          return true;
+        });
+        return;
+      }
+    }
     const id = randomUUID(), number = Math.max(0, ...candidate.attempts.map(a => a.number)) + 1;
-    const role = candidate.agent ?? (candidate.claims.every(c => c.mode === "read") ? "Explore" : "general-purpose");
+    const candidateClaims = candidate.claims ?? [];
+    const role = candidate.agent ?? (candidateClaims.length > 0 && candidateClaims.every(c => c.mode === "read") ? "Explore" : "general-purpose");
+    let baseline: Record<string, string | null> | undefined;
+    try { baseline = captureBaseline(realpathSync(this.ctx.cwd), candidate.checks); } catch { baseline = undefined; }
     const reserved = this.update(object, s => {
       const t = s.swarm?.tasks.find(x => x.id === taskId);
       if (!t || t.state !== "ready") return false;
-      t.state = "reserved"; t.attempts.push({ number, callId: id, agent: role, status: "reserved", ...(t.checks ? { checks: structuredClone(t.checks) } : {}) }); return true;
+      if (requiresReworkBudget) {
+        if (!t.rework || t.rework.used >= t.rework.budget) return false;
+        t.rework.used += 1;
+      }
+      t.state = "reserved"; delete t.decision; delete t.waitReason;
+      t.attempts.push({ number, callId: id, agent: role, status: "reserved", ...(t.checks ? { checks: structuredClone(t.checks) } : {}), ...(baseline ? { baseline } : {}) }); return true;
     });
     if (!reserved) return;
     let spawned = false;
     try {
       if (!isValidType(role)) throw new Error(`Worker role unavailable: ${role}`);
-      const claims = candidate.claims.map(c => {
+      const claims = candidateClaims.map(c => {
         normalizeSwarmPath(c.path); // Validate without lowercasing a case-sensitive filesystem path.
         return { path: path.resolve(this.ctx.cwd, c.path.replace(/\\/g, "/")), mode: c.mode };
       });
@@ -246,7 +398,9 @@ export class WorkflowReconciler {
         this.update(object, s => {
           const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
           if (!t || !a || a.callId !== id || t.state !== "reserved") return false;
-          t.state = "ready"; t.waitReason = reason; t.attempts.pop(); return true;
+          t.state = "ready"; t.waitReason = reason; t.attempts.pop();
+          if (requiresReworkBudget && t.rework) t.rework.used = Math.max(0, t.rework.used - 1);
+          return true;
         });
       } else this.fail(object, taskId, id, reason);
     }
@@ -254,13 +408,37 @@ export class WorkflowReconciler {
 
   completed(_record: AgentRecord): void { this.reconcile(); }
 
+  private unchangedCheckFiles(attempt: { checks?: ContainsCheck[]; baseline?: Record<string, string | null> }): string[] {
+    if (!attempt.checks?.length || !attempt.baseline) return [];
+    const root = realpathSync(this.ctx.cwd), files: string[] = [];
+    for (const check of attempt.checks) {
+      if (check.kind !== "contains" || !Object.prototype.hasOwnProperty.call(attempt.baseline, check.file)) continue;
+      try {
+        if (digestRegularFile(root, check.file) === attempt.baseline[check.file]) files.push(check.file);
+      } catch { /* Invalid targets fail the frozen check path separately. */ }
+    }
+    return files;
+  }
+
   /** Independent evidence, never a worker report, is required to unlock dependencies. */
-  accept(object: string, taskId: string, evidence: string[]): void {
+  accept(object: string, taskId: string, evidence: string[], options: { trustedDecision?: boolean } = {}): void {
     const state = this.workflows.getState(this.session, object);
     const task = state.swarm?.tasks.find(t => t.id === taskId), attempt = task?.attempts.at(-1);
-    if (!task || task.state !== "reported" || !attempt || attempt.status !== "reported") throw new Error("Task has no report awaiting acceptance");
+    if (!task || !attempt) throw new Error("Task has no report awaiting acceptance");
+    if (task.state === "accepted") {
+      if (JSON.stringify(attempt.evidence) !== JSON.stringify(evidence)) throw new Error("Task already accepted with different evidence");
+      const row = this.ledger.getAttempt(attempt.callId);
+      if (!row.accepted || row.evidence !== JSON.stringify(evidence)) throw new Error("Task acceptance is not recorded in the durable ledger");
+      return;
+    }
+    if (task.state !== "reported" || attempt.status !== "reported") throw new Error("Task has no report awaiting acceptance");
     if (!task.acceptance.length || evidence.length !== task.acceptance.length || evidence.some(e => !e.trim() || e === attempt.report)) throw new Error("Independent evidence required for every acceptance criterion");
-    if (attempt.checkFailure) throw new Error(`Frozen checks failed: ${attempt.checkFailure}`);
+    const preExisting = typeof attempt.checkFailure === "string" && attempt.checkFailure.startsWith(PRE_EXISTING_PREFIX);
+    if (attempt.checkFailure && !preExisting) throw new Error(`Frozen checks failed: ${attempt.checkFailure}`);
+    const unchanged = this.unchangedCheckFiles(attempt);
+    if ((preExisting || unchanged.length > 0) && !options.trustedDecision) {
+      throw new Error("Pre-existing content already satisfied the frozen checks; independent trusted no-modification decision required");
+    }
     const row = this.ledger.getAttempt(attempt.callId);
     if (!this.attemptControlled(row, attempt.callId) || row.state !== "reported") throw new Error("Receipt does not match current attempt");
     if (row.task_id !== JSON.stringify([object, taskId]) || row.attempt !== attempt.number || !row.child_id) throw new Error("Attempt identity does not match task");
@@ -271,7 +449,16 @@ export class WorkflowReconciler {
     this.update(object, s => {
       const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
       if (!t || !a || t.state !== "reported" || a.callId !== attempt.callId) throw new Error("Task changed during acceptance");
-      t.state = "accepted"; a.evidence = [...evidence]; delete a.checkFailure; return true;
+      t.state = "accepted"; delete t.decision; delete t.waitReason; a.evidence = [...evidence]; delete a.checkFailure;
+      if (preExisting || unchanged.length > 0) {
+        a.noModification = {
+          reason: preExisting ? attempt.checkFailure! : `Frozen check targets unchanged since before the attempt: ${unchanged.join(", ")}`,
+          evidence: [...evidence],
+          checks: unchanged.length ? unchanged : (a.checks ?? []).map(c => c.file),
+          trusted: true,
+        };
+      }
+      return true;
     });
     this.reconcile();
   }

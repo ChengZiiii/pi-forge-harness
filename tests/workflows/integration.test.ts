@@ -68,7 +68,7 @@ describe("workflow facade", () => {
     const api={on() {}} as unknown as ExtensionAPI;
     const make=()=>registerWorkflows(api,{verifySnapshot:()=>true,verifyDecision:()=>true,now:()=>1000,runChecks:async()=>[{pass:true,evidence:"proof"}]});
     const w=make(), s=state(); s.plan=planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]},new Date().toISOString());
-    s.goal={maxMinutes:100,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000}; s.goal.authorization=goalDigest(s.goal); s.swarm=ledger(); w.bind(s);
+    s.goal={maxMinutes:100,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000}; s.goal.authorization=goalDigest(s.goal); s.swarm=ledger(); s.swarm.tasks.forEach(t=>{t.state="accepted";}); s.swarm.state="closed"; w.bind(s);
     w.decide({id:"approve",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve_run"}); w.tick("a","run",1);
     const closed=(await w.accept("a","run",[{criterion:"ok",pass:true,evidence:"proof"}])).state;
     expect(closed.approvedDigest).toBeUndefined(); expect(w.goalDecision("a").object).toBe("run"); expect(goalPresentation(closed,1000).status).not.toBe("blocked: plan not approved");
@@ -76,6 +76,7 @@ describe("workflow facade", () => {
     const variants: Array<(s: WorkflowState)=>void>=[s=>{delete s.planCompletion;},s=>{s.planCompletion!.digest="bad";},s=>{s.plan += "\nchanged";},s=>{s.planCompletion!.checks[0]!.pass=false;},s=>{s.planCompletion!.checks=[];},s=>{s.planCompletion!.evidence[0]!.evidence=" ";},s=>{s.planCompletion!.evidence=[];}];
     for (const corrupt of variants) { const bad=structuredClone(closed); corrupt(bad); const other=make(); other.bind(bad); expect(other.goalDecision("a").reason).toBe("plan-not-approved"); expect(goalPresentation(other.getState("a","run"),1000).status).toBe("blocked: plan not approved"); expect(()=>other.requestGoalCompletion("a","run")).toThrow(); await expect(other.completeGoal("a","run")).rejects.toThrow(/evidence/); expect(other.dispatch("a","run")).toEqual([]); }
     const before=w.getState("a","run").plan; w.requestGoalCompletion("a","run");
+    const unclosed=w.getState("a","run"); unclosed.swarm=ledger(); w.replace(unclosed,unclosed.generation);
     const completed=await w.completeGoal("a","run").catch(error=>error); expect(String(completed)).toMatch(/execution not verified complete/);
     const next=w.getState("a","run"); next.swarm=undefined; w.replace(next,next.generation); expect((await w.completeGoal("a","run")).state.goal?.completed).toBe(true); expect(w.getState("a","run").plan).toBe(before);
   });
@@ -205,5 +206,87 @@ describe("workflow facade", () => {
     const rb = runIdFor("p","b"); const genb = db.acquireControl(rb,"ownerB"); const {w: wb} = setup(); wb.attach(db,rb,genb,"b");
     expect(wb.getState("b","run").session).toBe("b");
     db.close();
+  });
+  it("keeps early tick/close from completing the plan or stopping dispatch and closes lower layers first", async () => {
+    const api = {on() {}} as unknown as ExtensionAPI;
+    const w = registerWorkflows(api, {verifySnapshot:()=>true, verifyDecision:()=>true, now:()=>1000, runChecks:async()=>[{pass:true,evidence:"check"}]});
+    const s = state(); s.mode = "swarm";
+    s.plan = planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t1","t2"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]}, new Date().toISOString());
+    const swarm = ledger(); swarm.seats = 2; swarm.tasks = swarm.tasks.slice(0, 2).map(t => ({ ...t, claims: [], acceptance: ["done"] }));
+    s.swarm = swarm; s.wave = { "0": 1, "1": 1 };
+    const goal: any = {maxMinutes:100,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000};
+    goal.authorization = goalDigest(goal); s.goal = goal;
+    w.bind(s);
+    w.decide({id:"approve-run",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve_run"});
+    // Early tick while tasks are still ready: progress mark only, plan not done, dispatch intact.
+    w.tick("a", "run", 1);
+    let current = w.getState("a", "run");
+    expect(planFile.parsePlan(current.plan!).status).toBe("approved");
+    expect(w.dispatch("a", "run").map(t => t.id)).toEqual(["0", "1"]);
+    const early = await w.accept("a", "run", [{criterion:"ok",pass:true,evidence:"premature"}]);
+    expect(early.failures).toEqual(expect.arrayContaining(["Execution layer is not closed", "Execution tasks are not all accepted"]));
+    current = w.getState("a", "run");
+    expect(planFile.parsePlan(current.plan!).status).toBe("approved");
+    expect(current.planCompletion).toBeUndefined();
+    expect(w.dispatch("a", "run").map(t => t.id)).toEqual(["0", "1"]);
+    // Legal close order: all tasks accepted -> execution close -> tick -> plan close -> goal close.
+    const finishing = await (async () => {
+      const stateNow = w.getState("a", "run");
+      stateNow.swarm!.tasks.forEach(t => { t.state = "accepted"; });
+      w.replace(stateNow, stateNow.generation);
+      return w.closeExecution("a", "run", "swarm");
+    })();
+    expect(finishing.swarm!.state).toBe("closed");
+    w.tick("a", "run", 2);
+    const accepted = await w.accept("a", "run", [{criterion:"ok",pass:true,evidence:"independent"}]);
+    expect(accepted.failures).toEqual([]);
+    expect(planFile.parsePlan(accepted.state.plan!).status).toBe("done");
+    expect(accepted.state.planCompletion).toBeDefined();
+    w.requestGoalCompletion("a", "run");
+    const completed = await w.completeGoal("a", "run");
+    expect(completed.failures).toEqual([]);
+    expect(completed.state.goal?.completed).toBe(true);
+  });
+  it("allows lower-layer execution close while goal settlement checks are pending", () => {
+    const api = {on() {}} as unknown as ExtensionAPI;
+    const w = registerWorkflows(api, {verifySnapshot:()=>true, verifyDecision:()=>true, now:()=>1000});
+    const s = state(); s.mode = "swarm"; s.swarm = ledger();
+    s.swarm.tasks.forEach(t => { t.state = "accepted"; });
+    s.goal = {maxMinutes:100,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000,completionRequested:true} as any;
+    s.goal.authorization = goalDigest(s.goal!);
+    w.bind(s);
+    const closed = w.closeExecution("a", "run", "swarm");
+    expect(closed.swarm!.state).toBe("closed");
+  });
+  it("preserves gaps on cancelled or failed frozen checks without false completion", async () => {
+    const api = {on() {}} as unknown as ExtensionAPI;
+    let finish!: (value: Array<{pass:boolean;evidence:string}>) => void;
+    let signalSeen: AbortSignal | undefined;
+    const cancelling = registerWorkflows(api, {verifySnapshot:()=>true, verifyDecision:()=>true, now:()=>1000,
+      runChecks:(_checks, signal) => { signalSeen = signal; return new Promise(resolve => { finish = resolve; signal?.addEventListener("abort", () => finish([{pass:true,evidence:"late pass"}])); }); }});
+    const s = state(); s.mode = "solo";
+    s.plan = planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]}, new Date().toISOString());
+    cancelling.bind(s);
+    cancelling.decide({id:"approve",session:"a",object:"run",generation:0,digest:cancelling.decisionDigest("a","run"),action:"approve_run"});
+    cancelling.tick("a", "run", 1);
+    const controller = new AbortController();
+    const pending = cancelling.accept("a", "run", [{criterion:"ok",pass:true,evidence:"proof"}], controller.signal);
+    controller.abort();
+    finish([{pass:true,evidence:"late pass"}]);
+    await expect(pending).rejects.toThrow(/cancelled/);
+    expect(signalSeen?.aborted).toBe(true);
+    const afterCancel = cancelling.getState("a", "run");
+    expect(planFile.parsePlan(afterCancel.plan!).status).toBe("approved");
+    expect(afterCancel.planCompletion).toBeUndefined();
+    const failing = registerWorkflows(api, {verifySnapshot:()=>true, verifyDecision:()=>true, now:()=>1000, runChecks:async()=>[{pass:false,evidence:"bad"}]});
+    const f = state(); f.mode = "solo";
+    f.plan = planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]}, new Date().toISOString());
+    failing.bind(f);
+    failing.decide({id:"approve",session:"a",object:"run",generation:0,digest:failing.decisionDigest("a","run"),action:"approve_run"});
+    failing.tick("a", "run", 1);
+    const failed = await failing.accept("a", "run", [{criterion:"ok",pass:true,evidence:"proof"}]);
+    expect(failed.failures).toContain("frozen checks failed or missing evidence");
+    expect(planFile.parsePlan(failing.getState("a", "run").plan!).status).toBe("approved");
+    expect(failing.getState("a", "run").planCompletion).toBeUndefined();
   });
 });

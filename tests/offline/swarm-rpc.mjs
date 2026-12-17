@@ -41,6 +41,9 @@ const server = createServer(async (req, res) => {
         const db = new DatabaseSync(path.join(root, 'forge', 'ledger.sqlite'), { readOnly: true });
         try { const rows = db.prepare('SELECT * FROM attempts ORDER BY rowid').all(); assert.equal(rows.length, 2); assert.equal(rows[0].accepted, 1, 'dependent started before predecessor acceptance'); assert.equal(rows[0].stopped, 1); assert.match(rows[0].evidence, /contains.*sha256=/); } finally { db.close(); }
       }
+      // Simulate each worker's observable output so a pre-existing file cannot
+      // satisfy the frozen contains check without execution.
+      writeFileSync(path.join(work, 'proof.txt'), `independent fixture proof ${input.includes('swarm-fixture-first') ? 'first' : 'second'}`);
       response = { text: input.includes('swarm-fixture-first') ? 'first-worker-returned' : 'second-worker-returned' };
     }
     const id = `fixture-${requests.length}`;

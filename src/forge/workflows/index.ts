@@ -80,35 +80,46 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (scope.project !== attached.project || canonicalClaimPath(scope.project) !== attached.project) throw new Error("workflow project changed during checks");
     }
   };
-  const checkPlan = async (before: WorkflowState, checks: PlanCheck[]) => {
+  const checkPlan = async (before: WorkflowState, checks: PlanCheck[], signal?: AbortSignal) => {
     if (!checks.length) return [];
+    if (signal?.aborted) throw new Error("frozen checks cancelled; result is not acceptable");
     if (checks.length > MAX_FROZEN_CHECKS) throw new Error(`frozen checks exceed limit (${MAX_FROZEN_CHECKS})`);
     const plannedMs = checks.reduce((total, check) => total + (check.kind === "shell" ? Math.min(Math.max(1, check.timeoutSec ?? 120), 600) * 1000 : 0), 0);
     if (plannedMs > MAX_TOTAL_CHECK_MS) throw new Error(`frozen shell check budget exceeds ${MAX_TOTAL_CHECK_MS / 1000}s`);
-    if (dependencies.runChecks) return dependencies.runChecks(structuredClone(checks));
+    if (dependencies.runChecks) {
+      const results = await (dependencies.runChecks as (checks: readonly PlanCheck[], signal?: AbortSignal) => Promise<Array<{ pass: boolean; evidence: string }>>)(structuredClone(checks), signal);
+      if (signal?.aborted) throw new Error("frozen checks cancelled; result is not acceptable");
+      return results;
+    }
     if (!attached || !isAbsolute(attached.project) || canonicalClaimPath(attached.project) !== attached.project) throw new Error("frozen checks unavailable: no canonical project binding");
     const results: Array<{ pass: boolean; evidence: string }> = [];
     const started = Date.now();
     for (const check of checks) {
+      if (signal?.aborted) throw new Error("frozen checks cancelled; result is not acceptable");
       checkState(before);
       const remaining = MAX_TOTAL_CHECK_MS - (Date.now() - started);
       if (remaining <= 0) throw new Error("frozen check total time budget exhausted");
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), remaining);
+      const onAbort = () => controller.abort();
+      signal?.addEventListener("abort", onAbort, { once: true });
       timer.unref?.();
       try {
         const result = await runCheck(check, attached.project, controller.signal);
-        if (controller.signal.aborted) throw new Error("frozen check total time budget exhausted or cancelled; result is not acceptable");
+        if (signal?.aborted || controller.signal.aborted) throw new Error("frozen check total time budget exhausted or cancelled; result is not acceptable");
         results.push({ pass: result.ok, evidence: result.detail });
-      } finally { clearTimeout(timer); }
+      } finally { signal?.removeEventListener("abort", onAbort); clearTimeout(timer); }
+      if (signal?.aborted) throw new Error("frozen checks cancelled; result is not acceptable");
       checkState(before);
     }
     return results;
   };
   // Handoff/close are only safe for quiescent objects: in-flight attempts,
   // unstopped writers, unknown work and pending completion checks must block.
-  const quiescenceIssue = (s: WorkflowState): string | undefined => {
-    if (s.goal?.completionRequested) return "goal completion checks are still pending";
+  // The execution layer close ignores goal settlement checks so a pending
+  // upper-layer goal check can never block the lower-layer close it depends on.
+  const quiescenceIssue = (s: WorkflowState, ignoreGoalPending = false): string | undefined => {
+    if (!ignoreGoalPending && s.goal?.completionRequested) return "goal completion checks are still pending";
     for (const task of s.swarm?.tasks ?? []) {
       if (["reserved", "running", "unknown", "blocked"].includes(task.state)) return `task ${task.id} is ${task.state}`;
       for (const attempt of task.attempts ?? []) {
@@ -356,9 +367,10 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       }
       if (decision.action === "pause") s.paused = true;
       if (decision.action === "resume") { s.paused = false; }
-      if (decision.action === "stop") { s.stopped = true; delete s.executionAuthorization; }
+      if (decision.action === "stop") { s.stopped = true; delete s.executionAuthorization; if (s.swarm) s.swarm.state = "stopped"; }
       if (decision.action === "discard") {
         s.stopped = true; delete s.executionAuthorization; delete s.approvedDigest;
+        if (s.swarm) s.swarm.state = "stopped";
         if (s.plan) {
           const status = parsePlan(s.plan).status;
           if (status === "draft" || status === "approved") s.plan = transitionStatus(s.plan, "abandoned", stamp);
@@ -392,23 +404,31 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     closeExecution(session: string, object: string, mode: "crew" | "swarm") {
       const s = get(session, object), ledger = s.swarm;
       if (s.mode !== mode || !ledger || ledger.state === "closed" || ledger.tasks.some(t => t.state !== "accepted") || ledger.ownedChildren.length) throw new Error("Execution has unfinished tasks or unconfirmed children");
-      const blocked = quiescenceIssue(s);
+      const blocked = quiescenceIssue(s, true);
       if (blocked) throw new Error(`Execution close refused: object is not quiescent (${blocked})`);
       const before = snapshot(s);
       s.swarm!.state = "closed"; s.generation++;
       persist(before, s);
       return get(session, object);
     },
-    async accept(session: string, object: string, evidence: CloseCheck[]) {
+    async accept(session: string, object: string, evidence: CloseCheck[], signal?: AbortSignal) {
       const s = get(session, object);
       if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digest(s) || parsePlan(s.plan).status !== "approved" || !executionAuthorized(s)) throw new Error("plan not approved or execution not authorized");
       const before = snapshot(s);
       const doc = parsePlan(s.plan);
       const failures = closeCheckFailures(doc, evidence);
       for (const item of evidence) if (item.pass && !item.evidence.trim()) failures.push(`missing evidence: ${item.criterion}`);
+      if (s.swarm) {
+        if (s.swarm.state !== "closed") failures.push("Execution layer is not closed");
+        if (s.swarm.tasks.some(t => t.state !== "accepted")) failures.push("Execution tasks are not all accepted");
+        if (s.swarm.ownedChildren.length) failures.push("Execution has unconfirmed children");
+      }
+      if (failures.length) return { failures, state: snapshot(s) };
+      if (signal?.aborted) throw new Error("workflow acceptance cancelled");
       let results: Array<{pass: boolean; evidence: string}> = [];
       if (doc.checks.length) {
-        results = await checkPlan(before, doc.checks);
+        results = await checkPlan(before, doc.checks, signal);
+        if (signal?.aborted) throw new Error("workflow acceptance cancelled");
         if (results.length !== doc.checks.length || results.some(r => !r.pass || !r.evidence?.trim())) failures.push("frozen checks failed or missing evidence");
       }
       checkState(before);
@@ -429,14 +449,15 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (!s.goal?.completionRequested) return;
       delete s.goal.completionRequested; s.goal.completionFailures = [error]; s.paused = true; s.generation++; persist(before, s); reconcile(session);
     },
-    async completeGoal(session: string, object: string) {
+    async completeGoal(session: string, object: string, signal?: AbortSignal) {
       const s = get(session, object), before = snapshot(s);
       if (!s.goal || s.goal.completed || s.paused || s.stopped) throw new Error("active goal required");
       if (goalAuthorized(s.goal)) {
         if (s.plan && !verifiedPlanCompletion(s)) throw new Error("verified plan completion evidence required");
         if (s.swarm && (s.swarm.state !== "closed" || s.swarm.tasks.some(t => t.state !== "accepted") || s.swarm.ownedChildren.length)) throw new Error("execution not verified complete");
         if (s.plan && parsePlan(s.plan).status !== "done") throw new Error("plan not complete");
-        const checks = s.goal.checks!; const results = await checkPlan(before, checks); checkState(before);
+        if (signal?.aborted) throw new Error("goal completion cancelled");
+        const checks = s.goal.checks!; const results = await checkPlan(before, checks, signal); if (signal?.aborted) throw new Error("goal completion cancelled"); checkState(before);
         if (results.length !== checks.length || results.some(r => !r.pass || !r.evidence?.trim())) {
           if (s.goal.completionRequested) { delete s.goal.completionRequested; s.goal.completionFailures = ["frozen checks failed or missing evidence"]; s.paused = true; s.generation++; persist(before, s); reconcile(session); }
           return { failures: ["frozen checks failed or missing evidence"], state: snapshot(s) };
