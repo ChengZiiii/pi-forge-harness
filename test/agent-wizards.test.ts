@@ -38,6 +38,18 @@ vi.mock("./agent-file-helpers.js", () => ({
   projectAgentsDir: vi.fn(() => "/project/.pi/agents"),
 }));
 
+// Mock only the host skill-discovery seam of the SDK: the wizard's Skills step
+// must not depend on the real ~/.pi/skills contents (machine-state drift).
+// parseFrontmatter stays real so validateRoleContent keeps exercising it.
+vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@earendil-works/pi-coding-agent")>();
+  return {
+    ...actual,
+    getAgentDir: () => "/home/user/.pi",
+    loadSkillsFromDir: () => ({ skills: [] }),
+  };
+});
+
 const { showCreateWizard, showManualWizard, showGenerateWizard } = await import("../src/ui/agent-wizards.js");
 
 function makeCtx(overrides: Partial<{
@@ -92,10 +104,14 @@ describe("showManualWizard", () => {
     // Should have called select but not written a file
   });
 
+  // New wizard sequence (stage 7): name → description → Tools select →
+  // Model input/select → Thinking select → Skills select → prompt editor →
+  // Preview select. These tests drive it without a modelRegistry, so the
+  // Model step is the free-text input ("" = inherit).
   it("writes file with 'all' tools", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "My agent", "", undefined, "System prompt here"],
-      selectChoices: ["all", "inherit (parent model)", "inherit"],
+      inputValues: ["agent1", "My agent", "", "System prompt here"],
+      selectChoices: ["all (...)", "inherit", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -109,8 +125,8 @@ describe("showManualWizard", () => {
 
   it("writes file with 'none' tools", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "Read-only agent", "", undefined, ""],
-      selectChoices: ["none", "inherit (parent model)", "inherit"],
+      inputValues: ["agent1", "Read-only agent", "", ""],
+      selectChoices: ["none", "inherit", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -124,8 +140,8 @@ describe("showManualWizard", () => {
 
   it("writes file with 'read-only' tools", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "Read-only agent", "", undefined, ""],
-      selectChoices: ["read-only (read, grep, find, ls)", "inherit (parent model)", "inherit"],
+      inputValues: ["agent1", "Read-only agent", "", ""],
+      selectChoices: ["read-only (...)", "inherit", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -137,25 +153,27 @@ describe("showManualWizard", () => {
     );
   });
 
-  it("handles custom tools input", async () => {
+  it("handles custom tools via the toggle loop", async () => {
+    // Custom tools is now a checkbox toggle loop (read → write → bash → Done);
+    // the written line lists the picked tools in canonical sorted order.
     const ctx = makeCtx({
-      inputValues: ["agent1", "Custom agent", "read, write, bash", "# My System Prompt"],
-      selectChoices: ["custom...", "inherit (parent model)", "inherit"],
+      inputValues: ["agent1", "Custom agent", "", "# My System Prompt"],
+      selectChoices: ["custom...", "read", "write", "bash", "Done (3 selected)", "inherit", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
     const { writeFileSync } = await import("node:fs");
     expect(writeFileSync).toHaveBeenCalledWith(
       "/test/dir/agent1.md",
-      expect.stringContaining("tools: read, write, bash"),
+      expect.stringContaining("tools: bash, read, write"),
       { encoding: "utf-8", flag: "wx" },
     );
   });
 
-  it("adds model line when specific model chosen", async () => {
+  it("adds model line when a provider/modelId is typed", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", undefined, ""],
-      selectChoices: ["all", "haiku", "inherit"],
+      inputValues: ["agent1", "Agent", "anthropic/claude-haiku-4-5-20251001", "", ""],
+      selectChoices: ["all (...)", "inherit", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -169,8 +187,8 @@ describe("showManualWizard", () => {
 
   it("adds thinking line when xhigh chosen", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", undefined, ""],
-      selectChoices: ["all", "inherit (parent model)", "xhigh"],
+      inputValues: ["agent1", "Agent", "", "", ""],
+      selectChoices: ["all (...)", "xhigh", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -184,8 +202,8 @@ describe("showManualWizard", () => {
 
   it("adds thinking line when max chosen", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", undefined, ""],
-      selectChoices: ["all", "inherit (parent model)", "max"],
+      inputValues: ["agent1", "Agent", "", "", ""],
+      selectChoices: ["all (...)", "max", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -199,8 +217,8 @@ describe("showManualWizard", () => {
 
   it("adds thinking line when non-inherit chosen", async () => {
     const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", undefined, ""],
-      selectChoices: ["all", "inherit (parent model)", "high"],
+      inputValues: ["agent1", "Agent", "", "", ""],
+      selectChoices: ["all (...)", "high", "inherit all", "Save"],
     });
     await showManualWizard(ctx, "/test/dir");
 
@@ -212,10 +230,53 @@ describe("showManualWizard", () => {
     );
   });
 
+  it("adds skills: false when 'none (no skills)' chosen", async () => {
+    const ctx = makeCtx({
+      inputValues: ["agent1", "Agent", "", "", ""],
+      selectChoices: ["all (...)", "inherit", "none (no skills)", "Save"],
+    });
+    await showManualWizard(ctx, "/test/dir");
+
+    const { writeFileSync } = await import("node:fs");
+    expect(writeFileSync).toHaveBeenCalledWith(
+      "/test/dir/agent1.md",
+      expect.stringContaining("skills: false"),
+      { encoding: "utf-8", flag: "wx" },
+    );
+  });
+
+  it("saves from preview; cancel writes nothing", async () => {
+    const { writeFileSync } = await import("node:fs");
+    // The fs mock accumulates across tests in this file; clear before the
+    // negative assertion so only this wizard's calls are visible.
+    vi.mocked(writeFileSync).mockClear();
+
+    // Cancel branch of the new preview step (zero writes).
+    const cancelled = makeCtx({
+      inputValues: ["agent1", "Agent", "", ""],
+      selectChoices: ["all (...)", "inherit", "inherit all", "Cancel (zero writes)"],
+    });
+    await showManualWizard(cancelled, "/test/dir");
+    expect(writeFileSync).not.toHaveBeenCalled();
+
+    // Save branch persists exactly the wizard-rendered frontmatter.
+    vi.mocked(writeFileSync).mockClear();
+    const saved = makeCtx({
+      inputValues: ["agent1", "Agent", "", ""],
+      selectChoices: ["all (...)", "inherit", "inherit all", "Save"],
+    });
+    await showManualWizard(saved, "/test/dir");
+    expect(writeFileSync).toHaveBeenCalledWith(
+      "/test/dir/agent1.md",
+      expect.stringContaining("prompt_mode: replace"),
+      { encoding: "utf-8", flag: "wx" },
+    );
+  });
+
   it("cancels when model selection is cancelled", async () => {
     const ctx = makeCtx({
       inputValues: ["agent1", "Agent"],
-      selectChoices: ["all", undefined],
+      selectChoices: ["all (...)", undefined],
     });
     await showManualWizard(ctx, "/test/dir");
     // Should stop early — just verify wizard flow didn't crash

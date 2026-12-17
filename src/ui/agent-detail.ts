@@ -57,14 +57,14 @@ export async function showAgentPermissions(ctx: ExtensionCommandContext, record:
   }, { overlay: true, overlayOptions: { width: "70%" } });
 }
 
-export async function showAgentDetail(ctx: ExtensionCommandContext, name: string): Promise<void> {
+export async function showAgentDetail(ctx: ExtensionCommandContext, name: string, fileOverride?: { path: string; location: "project" | "personal" }): Promise<void> {
   const cfg = getAgentConfig(name);
   if (!cfg) {
     ctx.ui.notify(`Agent config not found for "${name}".`, "warning");
     return;
   }
 
-  const file = findAgentFile(name);
+  const file = fileOverride ?? findAgentFile(name);
   const isDefault = cfg.isDefault === true;
   const disabled = cfg.enabled === false;
 
@@ -91,11 +91,36 @@ export async function showAgentDetail(ctx: ExtensionCommandContext, name: string
   if (choice === "Edit" && file) {
     const content = await readFile(file.path, "utf-8");
     const edited = await ctx.ui.editor(`Edit ${name}`, content);
-    if (edited !== undefined && edited !== content) {
+    if (edited === undefined) {
+      // Cancel = zero writes; the on-disk role is untouched.
+    } else if (edited !== content) {
+      // Re-read so a concurrent external edit between open and save is
+      // detected by replaceRoleFile's compare, not silently overwritten.
+      const currentOnDisk = await readFile(file.path, "utf-8").catch(() => content);
+      const baseline = currentOnDisk === content ? content : currentOnDisk;
+      if (currentOnDisk !== content) {
+        const proceed = await ctx.ui.confirm(
+          "Role changed on disk",
+          `${file.path} was modified outside this editor while you were editing. Overwrite with your version, or reload theirs?`,
+        );
+        if (!proceed) {
+          ctx.ui.notify("Kept the on-disk version; your edit was not written.", "info");
+          return;
+        }
+      }
       try {
-        await replaceRoleFile(file.path, content, edited);
-        await reloadCustomAgents();
-        ctx.ui.notify(`Updated and reloaded ${file.path}`, "info");
+        await replaceRoleFile(file.path, baseline, edited);
+        let reloadResult = "reload failed";
+        try {
+          await reloadCustomAgents();
+          reloadResult = "reloaded";
+        } catch (reloadError) {
+          reloadResult = `reload FAILED: ${reloadError instanceof Error ? reloadError.message : String(reloadError)}`;
+        }
+        ctx.ui.notify(
+          `Saved ${file.path} (${edited.length - content.length >= 0 ? "+" : ""}${edited.length - content.length} chars); ${reloadResult}.`,
+          reloadResult.includes("FAILED") ? "warning" : "info",
+        );
       } catch (error) {
         ctx.ui.notify(`Edit rejected: ${error instanceof Error ? error.message : String(error)}`, "error");
       }

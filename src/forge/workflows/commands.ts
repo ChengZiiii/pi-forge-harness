@@ -29,6 +29,51 @@ const PLAN_HELP = [
   "Plan Mode allows read/grep/find/ls, proven read-only investigation, result receipts, status and bounded draft edits; Shell, writes, Desktop, recursive/writable agents, RPC and new scheduled writes are blocked.",
 ].join("\n");
 
+/**
+ * Human-readable workflow panel for /plan|crew|swarm show (stage 7.4, U03).
+ * Every line is derived from the persisted WorkflowState so the panel and the
+ * database cannot disagree; it is a projection, never a second state store.
+ * Distinct labels for reported vs stopped vs accepted — no shared green check.
+ */
+export function renderWorkflowPanel(state: WorkflowState, now = Date.now()): string {
+  const lines: string[] = [];
+  const status = state.stopped ? "stopped" : state.paused ? "paused" : executionAuthorized(state) ? "authorized" : state.plan ? parsePlan(state.plan).status : "no plan";
+  lines.push(`Workflow ${state.object} — mode ${state.mode}, generation ${state.generation}, ${status}`);
+  if (state.plan) {
+    const plan = parsePlan(state.plan);
+    lines.push(`Plan: ${plan.status}, approval digest ${approvalDigest(state).slice(0, 12)}…`);
+  }
+  if (state.swarm) {
+    const seats = state.swarm.seats ?? "(default)";
+    lines.push(`Execution: ${state.mode}, seats ${seats}, ${state.swarm.tasks.length} tasks`);
+    for (const task of state.swarm.tasks) {
+      const attempt = task.attempts.at(-1);
+      const dep = task.dependencies.length ? `, deps ${task.dependencies.join("+")}` : "";
+      const wave = state.wave?.[task.id] !== undefined ? `, wave ${state.wave[task.id]}` : "";
+      // State, stop and acceptance are three different facts; show all three.
+      const flags = [
+        attempt ? attempt.status : "no attempt",
+        attempt?.status === "reported" || attempt?.status === "unknown" ? "stop unknown" : "not stopped",
+        task.state === "accepted" ? "accepted" : "not accepted",
+      ];
+      const rework = task.rework ? `, rework used ${task.rework.used}/${task.rework.budget}` : "";
+      lines.push(`  ${task.id}: ${task.state}${wave}${dep} [${flags.join(", ")}]${rework}`);
+      if (task.agent) lines.push(`    role: ${task.agent}`);
+      if (attempt?.evidence?.length) lines.push(`    evidence: ${attempt.evidence.join("; ").slice(0, 160)}`);
+    }
+  } else {
+    lines.push("Execution: solo (no task graph)");
+  }
+  if (state.goal) {
+    const goal = state.goal;
+    const elapsed = goal.elapsedMinutes + (goal.activeSince === undefined ? 0 : Math.max(0, now - goal.activeSince) / 60000);
+    lines.push(`Goal: turns ${goal.turnsUsed}/${goal.maxTurns}, minutes ${elapsed.toFixed(1)}/${goal.maxMinutes}, no-progress ${goal.noProgress}${goal.completionRequested ? ", completion pending checks" : ""}`);
+  }
+  if (state.paused) lines.push("Paused: dispatch is held; in-flight work still accounts.");
+  if (state.stopped) lines.push("Stopped: late approvals, receipts or goals cannot revive it.");
+  return lines.join("\n");
+}
+
 /** Command wiring requires a transactional replace implementation from the host. */
 export function registerWorkflowCommands(
   pi: ExtensionAPI,
@@ -232,6 +277,24 @@ export function registerWorkflowCommands(
       if (requestedMode === "solo" && !state.swarm) { /* already solo */ }
       else throw new Error(`Execution mode change to ${requestedMode} changes the approved scope; build the concrete proposal and obtain a separate approval decision.`);
     }
+    // Interactive direct selection of the execution proposal (stage 7.4):
+    // mode and Goal mount are picked explicitly instead of typed as JSON.
+    // Selections outside the approved scope are refused by the same scope
+    // checks — the menu proposes; only the displayed proposal is consumed.
+    if (!requestedMode && typeof ctx?.ui?.select === "function") {
+      const modeChoice = await ctx.ui.select(`Execution mode for ${object}`, ["solo", "crew", "swarm"]);
+      if (!modeChoice) return { cancelled: true };
+      if (modeChoice !== state.mode) {
+        throw new Error(`Execution mode ${modeChoice} differs from approved scope (${state.mode}); build the concrete proposal (e.g. /${modeChoice} begin ${object} {json-proposal}) and obtain a matching approval decision first.`);
+      }
+      if (!state.goal) {
+        const goalChoice = await ctx.ui.select(`Attach Goal supervision to ${object}?`, ["no goal", "attach goal"]);
+        if (!goalChoice) return { cancelled: true };
+        if (goalChoice === "attach goal") {
+          throw new Error(`Attaching a Goal is a scope change to the approved proposal; use /goal attach ${object} <turns> [minutes] so the change is displayed and confirmed on its own decision.`);
+        }
+      }
+    }
     const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
     const body = [
       `Session: ${sid}`, `Mode: ${mode.mode}`,
@@ -396,7 +459,11 @@ export function registerWorkflowCommands(
         if (!object && name === "plan" && ["show", "status", "check"].includes(action)) object = await selectObject(session(ctx), ctx, action);
         if (!object) throw new Error(`Usage: /${name} <show|approve|reopen|pause|resume|stop|discard> <object>`);
         validateId(object, "object id");
-        if (action === "show" || action === "status" || action === "check") { ctx.ui.notify(JSON.stringify(find(session(ctx), object), null, 2), "info"); return; }
+        if (action === "show" || action === "status" || action === "check") {
+          const state = find(session(ctx), object);
+          ctx.ui.notify(name === "goal" ? renderGoalDashboard([state]) : renderWorkflowPanel(state), "info");
+          return;
+        }
         if (name === "goal" && (action === "attach" || action === "detach")) {
           const proposal = action === "attach" ? { maxTurns: Number(rest[0]), maxMinutes: rest[1] === undefined ? undefined : Number(rest[1]) } : undefined;
           const result = action === "attach"

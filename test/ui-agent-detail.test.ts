@@ -70,7 +70,7 @@ describe("showAgentDetail", () => {
     expect(ctx.ui.editor).toHaveBeenCalledWith("Edit custom-agent", "original content");
     expect(replaceRoleFile).toHaveBeenCalledWith("/agents/custom-agent.md", "original content", "updated content");
     expect(reloadCustomAgents).toHaveBeenCalledTimes(1);
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Updated and reloaded /agents/custom-agent.md", "info");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Saved /agents/custom-agent.md (-1 chars); reloaded.", "info");
   });
 
   it("deletes custom agent files with async file I/O", async () => {

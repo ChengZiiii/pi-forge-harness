@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import type { AgentManager } from "../agent-manager.js";
 import { reloadCustomAgents } from "../agent-registry.js";
 import { replaceRoleFile, validateRoleContent } from "../forge/pool/validation.js";
 import { BUILTIN_TOOL_NAMES, getAgentConfig } from "../agent-types.js";
 import type { SubagentScheduler } from "../schedule.js";
+import { THINKING_LEVELS } from "../types.js";
 import {
   type AgentArchitectureMode,
   type AgentAutonomyProfile,
@@ -473,6 +475,169 @@ export async function showGenerateWizard(
   }
 }
 
+/**
+ * Real provider → model → reasoning cascade from the host model registry.
+ * Returns the frontmatter `model:` value, or undefined for inherit.
+ * Unavailable models are labeled and a model that fails registry lookup is
+ * rejected with the actual reason instead of being silently saved.
+ */
+async function selectModelForRole(
+  ctx: ExtensionCommandContext,
+): Promise<string | undefined> {
+  const registry = ctx.modelRegistry;
+  if (!registry) {
+    const custom = await ctx.ui.input("Model (provider/modelId, empty = inherit)", "");
+    if (custom === undefined) return undefined; // user cancel
+    const trimmed = custom.trim();
+    return trimmed || ""; // "" = inherit (writes no model line)
+  }
+  const available = registry.getAvailable();
+  const byProvider = new Map<string, typeof available>();
+  for (const model of available) {
+    const list = byProvider.get(model.provider) ?? [];
+    list.push(model);
+    byProvider.set(model.provider, list);
+  }
+  const providers = [...byProvider.keys()].sort();
+  const providerChoice = await ctx.ui.select(
+    "Provider",
+    [...providers, "inherit (parent model)"],
+  );
+  if (!providerChoice) return undefined;
+  // "" = inherit (writes no model line); only null/undefined cancels.
+  if (providerChoice.startsWith("inherit")) return "";
+  const models = byProvider.get(providerChoice) ?? [];
+  const modelLabels = models.map(m => `${m.id}${m.reasoning ? "" : " (no reasoning)"}`);
+  const modelChoice = await ctx.ui.select(`Model — ${providerChoice}`, modelLabels);
+  if (!modelChoice) return undefined;
+  const picked = models[modelLabels.indexOf(modelChoice)];
+  if (!picked) return undefined;
+  return `${picked.provider}/${picked.id}`;
+}
+
+/**
+ * Thinking levels the picked model actually supports. `inherit` keeps the
+ * parent shell level; `off` is always offered (explicit disable — distinct
+ * from inherit). Levels the model cannot map are shown but marked
+ * "(unsupported)" and rejected on selection instead of silently downgraded.
+ */
+async function selectThinkingForRole(
+  ctx: ExtensionCommandContext,
+  modelRef: string | undefined,
+): Promise<string | undefined> {
+  let supported: Set<string> | undefined;
+  if (modelRef) {
+    const registry = ctx.modelRegistry;
+    const model = registry && typeof modelRef === "string"
+      ? registry.find(modelRef.slice(0, modelRef.indexOf("/")), modelRef.slice(modelRef.indexOf("/") + 1))
+      : undefined;
+    if (model && model.reasoning === false) {
+      // inherit stays allowed: it writes no thinking line and defers to the
+      // host session at dispatch; only explicit reasoning levels are denied.
+      supported = new Set(["off"]);
+    } else if (model?.thinkingLevelMap) {
+      supported = new Set(
+        Object.entries(model.thinkingLevelMap)
+          .filter(([, v]) => v !== null)
+          .map(([k]) => k),
+      );
+      supported.add("off");
+      supported.add("inherit");
+    }
+  }
+  // inherit is always a valid choice (no thinking line written); explicit
+  // reasoning levels follow the model's actual capability map.
+  const options = ["inherit", ...THINKING_LEVELS.filter(l => !supported || supported.has(l) || l === "off")];
+  const labels = options.map(level => {
+    if (!supported) return level;
+    if (level === "inherit") return level;
+    return supported.has(level) ? level : `${level} (unsupported by ${modelRef})`;
+  });
+  const choice = await ctx.ui.select("Thinking level (off = explicit disable)", labels);
+  if (!choice) return undefined;
+  const level = choice.replace(/ \(.*\)$/, "");
+  if (supported && level !== "inherit" && !supported.has(level)) {
+    ctx.ui.notify(`Thinking level ${level} is not supported by ${modelRef ?? "this model"}; nothing was saved.`, "warning");
+    return undefined;
+  }
+  return level;
+}
+
+/** Tools multi-select: checkboxes over the builtin tool allowlist. */
+async function selectToolsForRole(ctx: ExtensionCommandContext): Promise<string | undefined> {
+  const presets = [
+    `all (${BUILTIN_TOOL_NAMES.join(", ")})`,
+    "none",
+    `read-only (${BUILTIN_TOOL_NAMES.filter(t => ["read", "grep", "find", "ls"].includes(t)).join(", ")})`,
+    "custom...",
+  ];
+  const preset = await ctx.ui.select("Tools", presets);
+  if (!preset) return undefined;
+  if (preset === "none") return "none";
+  if (preset.startsWith("all")) return BUILTIN_TOOL_NAMES.join(", ");
+  if (preset.startsWith("read-only")) return BUILTIN_TOOL_NAMES.filter(t => ["read", "grep", "find", "ls"].includes(t)).join(", ");
+  const picked = new Set<string>();
+  for (;;) {
+    const items = BUILTIN_TOOL_NAMES.map(t => `${picked.has(t) ? "[x]" : "[ ]"} ${t}`);
+    const toggle = await ctx.ui.select(
+      `Tools (${picked.size} selected) — pick one to toggle, then Done`,
+      [...items, `Done (${picked.size} selected)`],
+    );
+    if (!toggle) return undefined;
+    if (toggle.startsWith("Done")) break;
+    const tool = toggle.replace(/^\[[x ]\]\s*/, "");
+    if (picked.has(tool)) picked.delete(tool);
+    else picked.add(tool);
+  }
+  return [...picked].sort().join(", ") || "none";
+}
+
+/** Skills multi-select from the real loaded skill list (host discovery rules). */
+async function selectSkillsForRole(ctx: ExtensionCommandContext): Promise<string | undefined> {
+  let names: string[] = [];
+  try {
+    // Project + agent-dir roots only: the wizard must not depend on (or
+    // touch) the real user HOME; the dispatch-time loader re-validates.
+    const merged = new Map<string, string>();
+    for (const [dir, source] of [[join(process.cwd(), ".pi", "skills"), "project"], [join(getAgentDir(), "skills"), "agent-dir"]] as const) {
+      if (!existsSync(dir)) continue;
+      for (const skill of loadSkillsFromDir({ dir, source }).skills) merged.set(skill.name, skill.filePath);
+    }
+    names = [...merged.keys()].sort();
+  } catch {
+    // Skill discovery is best-effort for the wizard; selection falls back to
+    // free text and the loader re-validates at dispatch time.
+  }
+  const mode = await ctx.ui.select("Skills", [
+    names.length ? `inherit all discovered (${names.length})` : "inherit all",
+    "none (no skills)",
+    ...(names.length ? ["pick specific..."] : []),
+    "type manually...",
+  ]);
+  if (!mode) return undefined;
+  // "" = inherit (writes no skills line); only null/undefined cancels.
+  if (mode.startsWith("inherit all")) return "";
+  if (mode === "none (no skills)") return "false-marker";
+  if (mode === "type manually...") {
+    const manual = await ctx.ui.input("Skills (comma-separated)", names.slice(0, 4).join(", "));
+    return manual === undefined ? undefined : (manual.trim() || "false-marker");
+  }
+  const picked = new Set<string>();
+  for (;;) {
+    const items = names.map(n => `${picked.has(n) ? "[x]" : "[ ]"} ${n}`);
+    const toggle = await ctx.ui.select(
+      `Skills (${picked.size} picked) — pick one to toggle`,
+      [...items, `Done (${picked.size} picked)`],
+    );
+    if (!toggle) return undefined;
+    if (toggle.startsWith("Done")) break;
+    const skill = toggle.replace(/^\[[x ]\]\s*/, "");
+    if (picked.has(skill)) picked.delete(skill);
+    else picked.add(skill);
+  }
+  return [...picked].sort().join(", ") || "none";
+}
+
 export async function showManualWizard(ctx: ExtensionCommandContext, targetDir: string): Promise<void> {
   const rawName = await ctx.ui.input("Agent name (filename, no spaces)");
   if (!rawName) return;
@@ -487,68 +652,40 @@ export async function showManualWizard(ctx: ExtensionCommandContext, targetDir: 
   const description = await ctx.ui.input("Description (one line)");
   if (!description) return;
 
-  const readOnlyTools = BUILTIN_TOOL_NAMES.filter((tool) => ["read", "grep", "find", "ls"].includes(tool));
-  const readOnlyLabel = `read-only (${readOnlyTools.join(", ")})`;
-  const toolChoice = await ctx.ui.select("Tools", ["all", "none", readOnlyLabel, "custom..."]);
-  if (!toolChoice) return;
+  const tools = await selectToolsForRole(ctx);
+  if (tools === undefined) return;
 
-  let tools: string;
-  if (toolChoice === "all") tools = BUILTIN_TOOL_NAMES.join(", ");
-  else if (toolChoice === "none") tools = "none";
-  else if (toolChoice === readOnlyLabel) tools = readOnlyTools.join(", ");
-  else {
-    const customTools = await ctx.ui.input("Tools (comma-separated)", BUILTIN_TOOL_NAMES.join(", "));
-    if (!customTools) return;
-    tools = customTools;
-  }
+  const model = await selectModelForRole(ctx);
+  if (model === undefined) return;
+  const thinking = await selectThinkingForRole(ctx, model || undefined);
+  if (thinking === undefined) return;
 
-  const modelChoice = await ctx.ui.select("Model", [
-    "inherit (parent model)",
-    "haiku",
-    "sonnet",
-    "opus",
-    "custom...",
-  ]);
-  if (!modelChoice) return;
-  let modelLine = "";
-  if (modelChoice === "haiku") modelLine = "\nmodel: anthropic/claude-haiku-4-5-20251001";
-  else if (modelChoice === "sonnet") modelLine = "\nmodel: anthropic/claude-sonnet-4-6";
-  else if (modelChoice === "opus") modelLine = "\nmodel: anthropic/claude-opus-4-6";
-  else if (modelChoice === "custom...") {
-    const customModel = await ctx.ui.input("Model (provider/modelId)");
-    if (customModel) modelLine = `\nmodel: ${customModel}`;
-  }
-
-  const thinkingChoice = await ctx.ui.select("Thinking level", [
-    "inherit",
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-  ]);
-  if (!thinkingChoice) return;
-  if (thinkingChoice === "max") {
-    const confirmed = await ctx.ui.confirm(
-      "Thinking level: max",
-      "max requires a supporting model (GPT-5.6 / adaptive Claude). Unsupported models will be rejected. Continue?",
-    );
-    if (!confirmed) return;
-  }
-  const thinkingLine = thinkingChoice === "inherit" ? "" : `\nthinking: ${thinkingChoice}`;
+  const skillsRaw = await selectSkillsForRole(ctx);
+  if (skillsRaw === undefined) return;
+  const skillsLine = skillsRaw === "false-marker"
+    ? "\nskills: false"
+    : skillsRaw
+      ? `\nskills: ${skillsRaw}`
+      : "";
 
   const systemPrompt = await ctx.ui.editor("System prompt", "");
   if (systemPrompt === undefined) return;
   const content = `---
 description: ${description}
-tools: ${tools}${modelLine}${thinkingLine}
+tools: ${tools}${model ? `\nmodel: ${model}` : ""}${thinking !== "inherit" ? `\nthinking: ${thinking}` : ""}${skillsLine}
 prompt_mode: replace
 ---
 
 ${systemPrompt}
 `;
+
+  // Preview before anything touches the filesystem (stage 7.3).
+  const preview = `Path: ${join(targetDir, `${name}.md`)}\n\n${content}`;
+  const previewChoice = await ctx.ui.select("Preview — confirm before save", ["Save", "Edit again", "Cancel (zero writes)"]);
+  if (!previewChoice || previewChoice.startsWith("Cancel")) {
+    if (previewChoice) ctx.ui.notify("Cancelled; no files were written.", "info");
+    return;
+  }
 
   try {
     validateRoleContent(content);
@@ -566,6 +703,12 @@ ${systemPrompt}
   } else {
     writeFileSync(targetPath, content, { encoding: "utf-8", flag: "wx" });
   }
-  await reloadCustomAgents();
-  ctx.ui.notify(`Created ${targetPath}`, "info");
+  let reloadNote = "";
+  try {
+    await reloadCustomAgents();
+    reloadNote = "Reloaded from project overrides first.";
+  } catch (error) {
+    reloadNote = `File saved but reload FAILED: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  ctx.ui.notify(`Saved ${targetPath}. ${reloadNote}`, reloadNote.includes("FAILED") ? "warning" : "info");
 }
