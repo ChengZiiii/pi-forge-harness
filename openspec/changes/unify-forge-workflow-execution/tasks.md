@@ -6,10 +6,14 @@
 
 ## 1. 基线与复现
 
-- [ ] 1.1 核实项目、分支、工作树、前置加固差量与旧 D6；记录实际 HEAD、构建来源和正式/候选包完整哈希，证明无混用。按 §21 核对实施与本地提交授权，在独立分支核实已有或单独保存未勾的七份约定文件，记录不可变基线完整提交号，运行只读核对；未获对应授权不要代为提交。
-- [ ] 1.2 建立可复用的临时 HOME、Pi agent 目录、数据根、工作目录、脚本 provider 与网络守卫；运行一次空会话，断言无真实推理、无外发、无真实配置写入。
-- [ ] 1.3 记录 typecheck、三组无重试 Vitest、Node 测试和现有离线链路的基线；逐项区分已有失败、跳过和新增预期失败，确保夹具读取本轮构建。
-- [ ] 1.4 固化 R01/R02、A01/A02、P01、F02/F03、G01/G02 的最小反例；逐例记录实际错误或已修复的证据，不能以历史报告代替。每个命中预期的失败指向 2.8、3.12、4.6、5.8 或 6.6 对应复验关口。
+- [x] 1.1 核实项目、分支、工作树、前置加固差量与旧 D6；记录实际 HEAD、构建来源和正式/候选包完整哈希，证明无混用。按 §21 核对实施与本地提交授权，在独立分支核实已有或单独保存未勾的七份约定文件，记录不可变基线完整提交号，运行只读核对；未获对应授权不要代为提交。
+  证据：基线/分支/构建=ddf99db → feat/unify-forge-workflow-execution / 正式39a6a88ab274629f069f23fab6df1ddaa722ed505c0893a88cab52c4ffc0c1b8 / 候选7aac27b30beb514fd7f728d18c9de81b1b38d33db9fd6e6dde9453e4610c63e9 | 范围=七份约定文件（docs/forge-integration-design.md + openspec/changes/unify-forge-workflow-execution/） | 命令=git rev-parse --show-toplevel; git status --short -uall; sha256sum artifacts/*.tgz | 观测=项目根正确、基线提交791c8b5保存未勾七文件，工作树仅此文件；包哈希与文件名一致 | 定位=本行、791c8b5 | 后续=1.2
+- [x] 1.2 建立可复用的临时 HOME、Pi agent 目录、数据根、工作目录、脚本 provider 与网络守卫；运行一次空会话，断言无真实推理、无外发、无真实配置写入。
+  证据：基线/分支/构建=feat/unify-forge-workflow-execution / Node 24.14 / Pi 1.10.0 | 范围=tests/offline/empty-session.mjs（复用 hardened-env.mjs + provider.js + network-guard.cjs） | 命令=node tests/offline/empty-session.mjs → exit 0 | 观测=offline-script 2 messages、totalTokens=0、outbound=0、真实 ~/.pi/agent/settings.json 哈希 unchanged | 定位=empty-session.mjs | 后续=1.3
+- [x] 1.3 记录 typecheck、三组无重试 Vitest、Node 测试和现有离线链路的基线；逐项区分已有失败、跳过和新增预期失败，确保夹具读取本轮构建。
+  证据：基线/分支/构建=791c8b5 / feat/unify-forge-workflow-execution | 范围=基线回归 | 命令=npm run typecheck → 0；vitest root --retry=0 → 118 files 1932 passed 6 skipped；forge-tools → 19 passed；workflows → 36 passed；node --test tests/*.test.mjs → 62 pass | 观测=全部通过，无新增预期失败；本轮新夹具读取 src 或先 npm run build 的 dist | 定位=/tmp/vitest-root.log、/tmp/node-test.log | 后续=1.4
+- [x] 1.4 固化 R01/R02、A01/A02、P01、F02/F03、G01/G02 的最小反例；逐例记录实际错误或已修复的证据，不能以历史报告代替。每个命中预期的失败指向 2.8、3.12、4.6、5.8 或 6.6 对应复验关口。
+  证据：基线/分支/构建=791c8b5 / feat/unify-forge-workflow-execution / dist 构建 | 范围=archive/2026-12-17-unify-execution/baseline-repro.mjs | 命令=node archive/2026-12-17-unify-execution/baseline-repro.mjs → 0 | 观测=A01 auto→crew/crew→crew/swarm→swarm；P01 AgentBlocked=true；F02 completed+not_executed 且原文命中→accepted；F03 单任务 tick 后 plan_close→done 且 dispatchAfter=0；G01 first/second dispatch 均=1；G02 两次 get_subagent_result→noProgress 1→2；A02/R01/R02 基线受限部分在 3.4/2.5 用真实角色夹具补齐 | 定位=baseline-repro.mjs 输出、dist/forge/reconcile.js、dist/extension-main.js:637-639 | 后续=分别转 2.8/3.12/4.6/5.8/6.6
 
 ## 2. 账本、恢复和数据兼容
 
