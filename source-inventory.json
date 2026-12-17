@@ -8132,5 +8132,144 @@
     "legacyEntries": 19,
     "oldMaterialInertTest": "tests/offline/matrix-isolation.mjs",
     "paseo": "user-owned acceptance; agent does not connect to production daemon"
+  },
+  "hardening20261217": {
+    "date": "2026-12-17",
+    "scope": "Hardening round S0->P2 per docs/hardening-plan.md. No version bump, no npm publish, original release artifact artifacts/pi-forge-harness-0.1.0-39a6...tgz untouched.",
+    "provenanceTool": "tests/offline/provenance-check.mjs",
+    "provenanceBaseline": "openspec/changes/harden-pi-forge-runtime-safety/provenance-baseline.json",
+    "provenanceSummary": {
+      "baselineFiles": 141,
+      "currentFiles": 145,
+      "changed": 21,
+      "added": 4,
+      "removed": 0
+    },
+    "originalMigrationHashesPreserved": true,
+    "upstreamUnchangedBefore_modified": {
+      "src/agent-registry.ts": {
+        "oldSha256": "d9a3aea9a6020436b2b4c77ab8447139254af014e2133bc3ec21ea7769fd6f51",
+        "newSha256": "3294ebab8bb217c58bd0c12f5348fca676b5e972e32a6a7cd3911be91e07d2de",
+        "reason": "P1-D registry snapshot: enforce per-call validation/authorization of agent tool arguments (trusted-resolve + scoped checks) before dispatch."
+      },
+      "src/custom-agents.ts": {
+        "oldSha256": "c35798ad4b53f4e34c00d2d060ca54d794f2d9361bc093f92f55d4da8d90d3d6",
+        "newSha256": "67aa32d1dc016e66bef6418964b4bba9bf01feda1677bbe64bea7eedb16afc4b",
+        "reason": "P1-D: route custom agent tool surfaces through the same argument validation/trust checks as built-ins so reader agents cannot regain write tools."
+      },
+      "src/debug-capture.ts": {
+        "oldSha256": "1877d344222d78a8b8944084bee22c3dddf44c9bea3d45a6f3f953869f288a3c",
+        "newSha256": "f8b7eb325fe22f3cece6413661177a25749ec795444206e542d1608aa85bd42b",
+        "reason": "P0/P1 logging redaction: debug captures must not persist tool arguments/results containing credentials or desktop screenshots."
+      },
+      "src/schedule.ts": {
+        "oldSha256": "184492ebe0c5eb70c2231a12c41d385279e5b54463c0ce4f3827b99efd793631",
+        "newSha256": "2c7e9a12552d54ac8a71c5df5472a5cb4ceb0b412350a787247cdfe1addf5502",
+        "reason": "P2-A schedule authorization + wake hygiene: persist authorization records, dedupe wakes, avoid loading all workflow JSON on each tick."
+      },
+      "src/settings.ts": {
+        "oldSha256": "ac00f739cc552fc712fcb120cf151d3fd77585dc3e15db195d548b36485d0767",
+        "newSha256": "a1ac8857f1dfc3a0e33e2026f0d2debc15324702dc65e7c19118806109825b54",
+        "reason": "S0/P1: master-switch (ForgeRuntime.enabled) coordination and safe defaults; settings edits must not defeat desktop/ledger gating."
+      }
+    },
+    "upstreamAlreadyModified_furtherChanged": {
+      "src/agent-manager.ts": {
+        "preHardeningSha256": "edae8325b2c8cb9ae0aede906ee58d5118c2ab939d3b0f7c10613aced7c1881e",
+        "newSha256": "445afebcab99b5eb27d0e3593b8160b1cece97b4eabb51ce77b7748750b011f2"
+      },
+      "src/agent-types.ts": {
+        "preHardeningSha256": "4ee131feb40bf72176d37acd39aaf2a10d21475c9687d27b3a4339b2ed5a2342",
+        "newSha256": "f7f7da7371214139cbe8082a29d5dbd71766441e255f3a3aa7adc5c878355429"
+      },
+      "src/index.ts": {
+        "preHardeningSha256": "ec01be7a21d667153ff416c052f1d31e027d7c2c6353b39d6323cb0ba1ec4c0b",
+        "newSha256": "4f46ec5b2c15dfa26e7a6628f739e6e50a52ca72262bbbdd1ce0e5c50cddbbdf"
+      },
+      "src/tools/agent.ts": {
+        "preHardeningSha256": "4faf9a1aa2a867109028158b46c8d3482390acb59590d3395fc4d44ed630eae0",
+        "newSha256": "baa92330f371fd6bb9a8fba2ee925670a4778cbf230f1f661e8d9b6786022ec9"
+      }
+    },
+    "forgeLayerChanged": {
+      "src/forge/desktop/contract.ts": {
+        "preHardeningSha256": "56dccb31caa91c75cc329c22a57a87daea6a92ccb2bfbeab6d54c1c8bfe386bb",
+        "newSha256": "43717f597adf6aeef8eac72aa332cc525cad68dce1886d526de260f6626b451a",
+        "reason": "P1-F: split computer:read permission class from computer/computer:foreground; per-action confirm titles; contract version fields."
+      },
+      "src/forge/desktop/index.ts": {
+        "preHardeningSha256": "19ec279a62fe76c3f1f53a9d47a57f36f1bdb3a549c3bc9872a023cb906f3886",
+        "newSha256": "1d5a89700b34fad9e143cd84318242ae383c631f0573655b4411fe856338c7db",
+        "reason": "P1-F + enable flow: register computer with defaultActive=false, activate via setActiveTools after enable; trusted-driver confirm; revoke/close paths."
+      },
+      "src/forge/desktop/lock.ts": {
+        "preHardeningSha256": "3e7e4c5f3dc48fedc4417950782618cda80ced7d79afada619c9956e660ed4ac",
+        "newSha256": "7401fc74ea56b565ac206b5a1c94f659c170eea9f0f1e0fff95075f5f8590946",
+        "reason": "S0: lazy node:sqlite loading (createRequire) so master-switch-off path never loads sqlite; singleton lock retained."
+      },
+      "src/forge/desktop/tool.ts": {
+        "preHardeningSha256": "515f82508b000fd0d6497d245f59985efe31ce0425404d06f552768de0a8d9f2",
+        "newSha256": "f2770800486d04d04ef1b2e587b870631ecc8b92c939eea866106d1513987705",
+        "reason": "P1-F: per-action authorization confirms (read class vs input classes), target identity (pid/window) checks, verify_fresh_state hints, screenshot redaction in ledger."
+      },
+      "src/forge/ledger.ts": {
+        "preHardeningSha256": "d450db209c0f8d3d8e83450ebd5e41ce2e1c0c33f11c245557df59891d954810",
+        "newSha256": "f29b04ce4bb251137af14bcf1c08a5973d18338ee5fe0109f7f5384392966a5b",
+        "reason": "S0: lazy node:sqlite loading; P2-B retentionDryRun/backupTo/stats helpers; indexes for runs/attempts/claims."
+      },
+      "src/forge/reconcile.ts": {
+        "preHardeningSha256": "52feac6c5849b902cffd7041fb63b0ac86d821a5d7bd9e507c5ed0f06034957c",
+        "newSha256": "0de67a2dd333475cc87042b7dfbc2783135210d448e94ef5c941929ae2abaf86",
+        "reason": "P2-B: reconcile uses retention dry-run semantics; no destructive prune without explicit config."
+      },
+      "src/forge/scoped-files.ts": {
+        "preHardeningSha256": "3cbaec8966fda9dfe05521994fb7aca5984dfd0eabfc6d2221410fc3a7c70fb8",
+        "newSha256": "67839f5402455353185f744f6c5bcd6d704f66a9a6b36cba0063922a2d800bd8",
+        "reason": "P1-B: scope checks hardened (path canonicalization, denied ancestors) for forge file tools."
+      },
+      "src/forge/tools/index.ts": {
+        "preHardeningSha256": "4780ee9afee6cfd041c1d1b5e9a6a177332f413052306a3f187e4ffb1b1c753b",
+        "newSha256": "0b3d4919937c1317df80da8b1d1da78eefdb2de1f05c3affa75b76e5945a3b7a",
+        "reason": "P0-B: tools registered with defaultActive=false and activated per-surface; runtime readiness/epoch gating."
+      },
+      "src/forge/tools/run-check.ts": {
+        "preHardeningSha256": "117f7d3ab8250b825487cac013b4de18d9d193e4478a3149d0ce38786b3f514e",
+        "newSha256": "69dda8883a9cf2f1b0a40b6e6dbffbfe8103328ccdc1f1b9ef0a6bb383ab4d66",
+        "reason": "P1-C: run-check cancellation must confirm descendant processes; timeout budget split read/write."
+      },
+      "src/forge/tools/search-authorized.ts": {
+        "preHardeningSha256": "9ff5d6c2320b4e7a8155a527b6106fb60d603ef4be5cdb638b9de94c3438a127",
+        "newSha256": "5e967060cccb3ac90f1c39116dac17497a09fc2f53213baeb13b8e804d65ab12",
+        "reason": "P1-B: authorization-scoped search; canonical path checks; no symlink escape."
+      },
+      "src/forge/workflows/commands.ts": {
+        "preHardeningSha256": "8b8ae686e2424e875bd24b454d57905f9c829b5b911937acd7e7c6871ca957c9",
+        "newSha256": "2ae25a991744d32c3762f2b454bf55e323f28762ee6ce24c4caaa7ed03c7fb4e",
+        "reason": "P2-C: /forge workflow commands report version/status fields; draft approval + undo wired to ledger."
+      },
+      "src/forge/workflows/index.ts": {
+        "preHardeningSha256": "2faf1810145cc1df381dcaa0a425d396de0e3c8188c83fa09fb2a4e9048033a7",
+        "newSha256": "4c29ba8bec832e49e27bcb5d4157112399e525c6cddd0899b899ad658bc173c6",
+        "reason": "P2-A: workflow tick avoids loading all workflow JSON; wake dedupe; authorization records."
+      }
+    },
+    "added": {
+      "src/extension-main.ts": {
+        "sha256": "175dca43411905954fa54fb9fc322e64bdda15e9884ddccae5a122cb7433111a",
+        "reason": "S0: split from src/index.ts so master-switch check happens before loading the rest of the extension (lazy sqlite, fewer loads when disabled)."
+      },
+      "src/forge/desktop/trusted-resolve.ts": {
+        "sha256": "1e70388913fd8c1a1e6f7daaf4a75260ffa17a48102d860ead71711a248a38f3",
+        "reason": "P1-F: trusted resolution of driver command (no PATH injection from project dirs; non-standard location requires confirm)."
+      },
+      "src/forge/runtime.ts": {
+        "sha256": "21532d3030355d3f1c5670c7db0f45ddacde24e424ca2315a3f6286f489b74c8",
+        "reason": "S0: ForgeRuntime master switch + readiness/epoch fencing shared by tools, commands and dispatch."
+      },
+      "src/project-trust.ts": {
+        "sha256": "a017c3e3550dcbf73cffe76d615c7df5bfce46f29970318c35a114d00f90d321",
+        "reason": "S0/P1: project trust state (defaultProjectTrust always in fixtures; trusted prompts only interactive)."
+      }
+    }
   }
 }
