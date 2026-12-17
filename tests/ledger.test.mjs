@@ -25,11 +25,12 @@ test('receipt delivery, acceptance and resource stopping remain separate', t => 
   assert.equal(l.recordResult('d',g,'child','receipt','result'),true);
   assert.equal(l.recordResult('d',g,'child','receipt','result'),false);
   assert.throws(() => l.recordResult('d',g,'child','receipt','other'), /collision/);
-  l.accept('d',g,['checked']); assert.throws(() => l.reserve(reservation('e',g),claim),/conflict/);
+  assert.throws(() => l.accept('d',g,['checked']),/confirmed stop/);
+  assert.throws(() => l.reserve(reservation('e',g),claim),/conflict/);
   const observer = new ForgeLedger(file); assert.equal(observer.openRun({runId:'r',project:dir,parentSession:'parent'}),g);
   assert.equal(observer.pending('r').length,1); assert.throws(() => observer.ack('receipt','r'),/control/); observer.close();
   assert.equal(l.ack('receipt','r'),true); assert.equal(l.ack('receipt','r'),false);
-  l.confirmStopped('d'); l.reserve(reservation('e',g),claim);
+  l.confirmStopped('d'); l.accept('d',g,['checked']); l.reserve(reservation('e',g),claim);
 });
 
 test('recovery fences old writes, retains old result as fact and preserves locks', t => {

@@ -37,8 +37,16 @@ export class WorkflowReconciler {
     return true;
   }
 
+  private attemptControlled(row: Readonly<Record<string, unknown>>, dispatchId: string): boolean {
+    if (row.run_id === this.runId) return row.generation === this.generation;
+    return this.ledger.canControlAttempt(dispatchId, this.runId, this.generation);
+  }
+  /** Passive history reconciliation; never spawns a worker. */
+  reconcileReadOnly(): void { this.reconcile({ allowDispatch: false }); }
+  /** Admit already-authorized candidates only after runtime readiness and dispatch are enabled. */
+  admitReady(): void { this.reconcile({ allowDispatch: true }); }
   /** Reconcile committed receipts first. Delivery is separate from acceptance. */
-  reconcile(): void {
+  reconcile(options: { allowDispatch?: boolean } = {}): void {
     if (this.active) return;
     this.active = true;
     try {
@@ -49,17 +57,19 @@ export class WorkflowReconciler {
           if (!attempt || !["reserved", "running", "unknown"].includes(task.state)) continue;
           let row: Readonly<Record<string, unknown>>;
           try { row = this.ledger.getAttempt(attempt.callId); } catch { continue; }
-          if (row.run_id !== this.runId) continue;
+          if (!this.attemptControlled(row, attempt.callId)) continue;
           if (row.state === "reported") {
-            const receipt = this.ledger.receiptForDispatch(this.runId, attempt.callId);
+            const receipt = row.run_id === this.runId
+              ? this.ledger.receiptForDispatch(this.runId, attempt.callId)
+              : this.ledger.receiptForHistoricalAttempt(attempt.callId, this.runId, this.generation);
             if (!receipt) continue;
-            let result: { status?: string; result?: string; error?: string; outcomeReason?: string };
+            let result: { status?: string; outcome?: string; result?: string; error?: string; outcomeReason?: string };
             try { result = JSON.parse(receipt); } catch { continue; }
             this.update(state.object, s => {
               const t = s.swarm?.tasks.find(x => x.id === task.id);
               const a = t?.attempts.at(-1);
               if (!t || !a || a.callId !== attempt.callId || !["reserved", "running", "unknown"].includes(t.state)) return false;
-              const success = result.status === "completed";
+              const success = result.status === "completed" && (result.outcome === undefined || result.outcome === "executed");
               t.state = success ? "reported" : "failed";
               a.status = success ? "reported" : "failed";
               a.report = success ? (result.result ?? "") : (result.error || result.outcomeReason || `Worker ended: ${result.status ?? "unknown"}`);
@@ -79,7 +89,9 @@ export class WorkflowReconciler {
         if (!current.paused && !current.stopped) {
           for (const task of current.swarm?.tasks ?? []) if (task.state === "reported") this.checkReported(state.object, task.id);
         }
-        for (const proposed of this.workflows.dispatch(this.session, state.object)) this.start(state.object, proposed.id);
+        if (options.allowDispatch !== false) {
+          for (const proposed of this.workflows.dispatch(this.session, state.object)) this.start(state.object, proposed.id);
+        }
       }
     } finally { this.active = false; }
   }
@@ -91,7 +103,7 @@ export class WorkflowReconciler {
     try {
       if (attempt.checks.length !== task.acceptance.length || JSON.stringify(attempt.checks) !== JSON.stringify(task.checks)) throw new Error("Frozen acceptance criteria changed");
       const row = this.ledger.getAttempt(attempt.callId);
-      if (row.run_id !== this.runId || row.generation !== this.generation || row.state !== "reported" || row.task_id !== JSON.stringify([object, taskId]) || row.attempt !== attempt.number || !row.child_id) throw new Error("Attempt identity does not match task");
+      if (!this.attemptControlled(row, attempt.callId) || row.state !== "reported" || row.task_id !== JSON.stringify([object, taskId]) || row.attempt !== attempt.number || !row.child_id) throw new Error("Attempt identity does not match task");
       if (row.stopped !== 1) throw new Error("Worker stop not confirmed; checks deferred");
       const root = realpathSync(this.ctx.cwd);
       const evidence = attempt.checks.map(check => {
@@ -160,7 +172,7 @@ export class WorkflowReconciler {
     const candidate = this.workflows.dispatch(this.session, object).find(t => t.id === taskId);
     if (!candidate) return;
     const id = randomUUID(), number = Math.max(0, ...candidate.attempts.map(a => a.number)) + 1;
-    const role = candidate.claims.every(c => c.mode === "read") ? "Explore" : "general-purpose";
+    const role = candidate.agent ?? (candidate.claims.every(c => c.mode === "read") ? "Explore" : "general-purpose");
     const reserved = this.update(object, s => {
       const t = s.swarm?.tasks.find(x => x.id === taskId);
       if (!t || t.state !== "ready") return false;
@@ -169,7 +181,6 @@ export class WorkflowReconciler {
     if (!reserved) return;
     let spawned = false;
     try {
-      if (!candidate.claims.length) throw new Error("Task requires explicit resource claims");
       if (!isValidType(role)) throw new Error(`Worker role unavailable: ${role}`);
       const claims = candidate.claims.map(c => {
         normalizeSwarmPath(c.path); // Validate without lowercasing a case-sensitive filesystem path.
@@ -186,7 +197,14 @@ export class WorkflowReconciler {
     } catch (error) {
       // Once spawn returns, a CAS failure cannot prove the child did not run.
       if (spawned) throw error;
-      this.fail(object, taskId, id, error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/dispatch disabled|capacity|resource conflict|role unavailable/i.test(reason)) {
+        this.update(object, s => {
+          const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
+          if (!t || !a || a.callId !== id || t.state !== "reserved") return false;
+          t.state = "ready"; t.waitReason = reason; t.attempts.pop(); return true;
+        });
+      } else this.fail(object, taskId, id, reason);
     }
   }
 
@@ -200,12 +218,12 @@ export class WorkflowReconciler {
     if (!task.acceptance.length || evidence.length !== task.acceptance.length || evidence.some(e => !e.trim() || e === attempt.report)) throw new Error("Independent evidence required for every acceptance criterion");
     if (attempt.checkFailure) throw new Error(`Frozen checks failed: ${attempt.checkFailure}`);
     const row = this.ledger.getAttempt(attempt.callId);
-    if (row.run_id !== this.runId || row.generation !== this.generation || row.state !== "reported") throw new Error("Receipt does not match current attempt");
+    if (!this.attemptControlled(row, attempt.callId) || row.state !== "reported") throw new Error("Receipt does not match current attempt");
     if (row.task_id !== JSON.stringify([object, taskId]) || row.attempt !== attempt.number || !row.child_id) throw new Error("Attempt identity does not match task");
     if (row.stopped !== 1) throw new Error("Worker stop is not confirmed; acceptance refused and claims retained");
     if (row.accepted) {
       if (row.evidence !== JSON.stringify(evidence)) throw new Error("Acceptance evidence differs from durable record");
-    } else this.ledger.accept(attempt.callId, this.generation, evidence);
+    } else this.ledger.accept(attempt.callId, this.generation, evidence, this.runId);
     this.update(object, s => {
       const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
       if (!t || !a || t.state !== "reported" || a.callId !== attempt.callId) throw new Error("Task changed during acceptance");

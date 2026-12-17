@@ -635,8 +635,9 @@ export default async function (pi: ExtensionAPI) {
         try { return JSON.parse(result).background === true; } catch { return false; }
       });
       workflowReconciler = new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
-      workflowReconciler.reconcile();
+      workflowReconciler.reconcileReadOnly();
       manager.enableDispatch();
+      workflowReconciler.admitReady();
       if (autoWakeEnabled()) wake.request();
       manager.clearCompleted();
       manager.resetSessionUsage();
@@ -1059,7 +1060,10 @@ export default async function (pi: ExtensionAPI) {
           manager.clearPersistence();
           manager.setPersistence(ledger, runId, generation);
           if (!runtime.markReady(epoch)) throw new Error("Runtime could not become ready after recovery");
+          workflowReconciler ??= new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
+          workflowReconciler.reconcileReadOnly();
           manager.enableDispatch();
+          workflowReconciler.admitReady();
           reply({
             recovered: "control", runId, owner: newOwner, generation, evidence,
             runtime: runtime.status(),
