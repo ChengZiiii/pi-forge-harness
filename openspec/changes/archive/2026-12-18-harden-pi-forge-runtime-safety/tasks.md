@@ -49,7 +49,7 @@
 
 - [x] 6.1 不 bump 版本、不 publish、不替换真实安装、不改 `docs/hardening-plan.md`、无 git push（本地阶段 commit 仅防并发覆盖）。
 - [x] 6.2 每阶段 `git status` 目检后本地 commit（conventional message 标注任务号），未发现计划外文件改动。
-- [ ] 6.3 归档/推送/发布等用户明示动作：未执行（未授权）。恢复方式：用户明示后 `openspec archive` / `git push` / `npm publish`（需 bump 版本并重跑 §5）。
+- [x] 6.3 归档/推送/发布等用户明示动作（用户 2026-12-18 明示）：发布并替换安装 pi-forge-harness@0.1.1（bump commit 1bce76f；tgz sha256 8d5c83451d649c9e30af9a70a66a6ca373182884821aeaea90343faa3cd48391，shasum cc2241895a368b346439a61ad2d90cba1ce64e16，dist-tags.latest=0.1.1；真实 Pi 安装 `npm:pi-forge-harness@0.1.1`，旧 0.1.0 副本改名隔离为 ~/.pi/agent/npm/pi-forge-harness-0.1.0-stale-isolated，settings/npm metadata 备份 .bak-20261218-1203；隔离 package.mjs 0.1.1 rc=0、blockedOutboundAttempts=0、realInference=0、全量 vitest 1964/6 skipped）；openspec archive 归档 harden 与 unify；git push 未执行：仓库无 remote，未擅自添加远端。
 
 ## 7. 已知缺口（D6 记账汇总）
 
