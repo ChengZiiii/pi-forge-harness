@@ -516,10 +516,13 @@ async function selectModelForRole(
 }
 
 /**
- * Thinking levels the picked model actually supports. `inherit` keeps the
- * parent shell level; `off` is always offered (explicit disable — distinct
- * from inherit). Levels the model cannot map are shown but marked
- * "(unsupported)" and rejected on selection instead of silently downgraded.
+ * Thinking levels presented for the picked model. `inherit` keeps the parent
+ * shell level; `off` is explicit disable (distinct from inherit). `off` is
+ * only supported when the model's capability map maps it to a real level
+ * (thinkingLevelMap.off !== null) — models that always reason (off: null)
+ * must not accept `thinking: off`, or dispatch fails later. Levels the model
+ * cannot map are shown but marked "(unsupported by ...)" and rejected on
+ * selection instead of silently saved or downgraded.
  */
 async function selectThinkingForRole(
   ctx: ExtensionCommandContext,
@@ -541,17 +544,14 @@ async function selectThinkingForRole(
           .filter(([, v]) => v !== null)
           .map(([k]) => k),
       );
-      supported.add("off");
-      supported.add("inherit");
     }
   }
-  // inherit is always a valid choice (no thinking line written); explicit
-  // reasoning levels follow the model's actual capability map.
-  const options = ["inherit", ...THINKING_LEVELS.filter(l => !supported || supported.has(l) || l === "off")];
+  // inherit is always a valid choice (no thinking line written); every
+  // explicit level is shown, with model-unsupported ones marked and rejected.
+  const options = ["inherit", ...THINKING_LEVELS];
   const labels = options.map(level => {
-    if (!supported) return level;
-    if (level === "inherit") return level;
-    return supported.has(level) ? level : `${level} (unsupported by ${modelRef})`;
+    if (!supported || level === "inherit" || supported.has(level)) return level;
+    return `${level} (unsupported by ${modelRef})`;
   });
   const choice = await ctx.ui.select("Thinking level (off = explicit disable)", labels);
   if (!choice) return undefined;
@@ -668,9 +668,15 @@ export async function showManualWizard(ctx: ExtensionCommandContext, targetDir: 
       ? `\nskills: ${skillsRaw}`
       : "";
 
-  const systemPrompt = await ctx.ui.editor("System prompt", "");
+  let systemPrompt = await ctx.ui.editor("System prompt", "");
   if (systemPrompt === undefined) return;
-  const content = `---
+
+  // Preview before anything touches the filesystem (stage 7.3). The preview
+  // body is part of the dialog title so the user actually sees the content
+  // (path + frontmatter + prompt) before choosing Save / Edit again / Cancel.
+  let content: string;
+  for (;;) {
+    content = `---
 description: ${description}
 tools: ${tools}${model ? `\nmodel: ${model}` : ""}${thinking !== "inherit" ? `\nthinking: ${thinking}` : ""}${skillsLine}
 prompt_mode: replace
@@ -678,13 +684,25 @@ prompt_mode: replace
 
 ${systemPrompt}
 `;
-
-  // Preview before anything touches the filesystem (stage 7.3).
-  const preview = `Path: ${join(targetDir, `${name}.md`)}\n\n${content}`;
-  const previewChoice = await ctx.ui.select("Preview — confirm before save", ["Save", "Edit again", "Cancel (zero writes)"]);
-  if (!previewChoice || previewChoice.startsWith("Cancel")) {
-    if (previewChoice) ctx.ui.notify("Cancelled; no files were written.", "info");
-    return;
+    const preview = `Path: ${join(targetDir, `${name}.md`)}\n\n${content}`;
+    const previewChoice = await ctx.ui.select(
+      `Preview — confirm before save\n\n${preview}`,
+      ["Save", "Edit again", "Cancel (zero writes)"],
+    );
+    if (!previewChoice || previewChoice.startsWith("Cancel")) {
+      if (previewChoice) ctx.ui.notify("Cancelled; no files were written.", "info");
+      return;
+    }
+    if (previewChoice.startsWith("Edit again")) {
+      const edited = await ctx.ui.editor("System prompt", systemPrompt);
+      if (edited === undefined) {
+        ctx.ui.notify("Cancelled; no files were written.", "info");
+        return;
+      }
+      systemPrompt = edited;
+      continue;
+    }
+    break;
   }
 
   try {

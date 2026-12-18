@@ -56,11 +56,13 @@ function makeCtx(overrides: Partial<{
   selectChoices: string[];
   inputValues: string[];
   confirmValue: boolean;
+  modelRegistry: { getAvailable: () => any[]; find: (provider: string, id: string) => any };
 }> = {}): ExtensionCommandContext {
   let selectIdx = 0;
   let inputIdx = 0;
 
   return {
+    modelRegistry: overrides.modelRegistry,
     ui: {
       select: vi.fn(async (_title: string, _options: string[]) => {
         const val = overrides.selectChoices?.[selectIdx++];
@@ -269,6 +271,99 @@ describe("showManualWizard", () => {
     expect(writeFileSync).toHaveBeenCalledWith(
       "/test/dir/agent1.md",
       expect.stringContaining("prompt_mode: replace"),
+      { encoding: "utf-8", flag: "wx" },
+    );
+  });
+
+  it("rejects unsupported thinking off when the model's map has off: null", async () => {
+    const { writeFileSync } = await import("node:fs");
+    vi.mocked(writeFileSync).mockClear();
+    const model = {
+      provider: "magpie",
+      id: "group/flash",
+      reasoning: true,
+      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", max: "max", xhigh: null },
+    };
+    const ctx = makeCtx({
+      modelRegistry: { getAvailable: () => [model], find: (p: string, i: string) => (p === "magpie" && i === "group/flash" ? model : undefined) },
+      inputValues: ["agent1", "Agent"],
+      selectChoices: ["all (...)", "magpie", "group/flash", "off (unsupported by magpie/group/flash)"],
+    });
+    await showManualWizard(ctx, "/test/dir");
+    const thinkingCall = vi.mocked(ctx.ui.select).mock.calls.find(([title]) => /Thinking level/.test(title as string));
+    expect(thinkingCall?.[1]).toContain("off (unsupported by magpie/group/flash)");
+    expect(thinkingCall?.[1]).not.toContain("off");
+    expect(thinkingCall?.[1]).toContain("low");
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringMatching(/Thinking level off is not supported by magpie\/group\/flash/), "warning");
+    expect(writeFileSync).not.toHaveBeenCalled();
+  });
+
+  it("saves a supported reasoning level for a model whose off is null", async () => {
+    const { writeFileSync } = await import("node:fs");
+    vi.mocked(writeFileSync).mockClear();
+    const model = {
+      provider: "magpie",
+      id: "group/flash",
+      reasoning: true,
+      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", max: "max", xhigh: null },
+    };
+    const ctx = makeCtx({
+      modelRegistry: { getAvailable: () => [model], find: (p: string, i: string) => (p === "magpie" && i === "group/flash" ? model : undefined) },
+      inputValues: ["agent1", "Agent", "", "Prompt"],
+      selectChoices: ["all (...)", "magpie", "group/flash", "low", "inherit all", "Save"],
+    });
+    await showManualWizard(ctx, "/test/dir");
+    expect(writeFileSync).toHaveBeenCalledWith(
+      "/test/dir/agent1.md",
+      expect.stringContaining("thinking: low"),
+      { encoding: "utf-8", flag: "wx" },
+    );
+  });
+
+  it("offers plain off only when the model maps off to a real level", async () => {
+    const { writeFileSync } = await import("node:fs");
+    vi.mocked(writeFileSync).mockClear();
+    const model = {
+      provider: "cpa",
+      id: "gpt-off",
+      reasoning: true,
+      thinkingLevelMap: { off: "none", minimal: null, low: "low", medium: null, high: "high", max: null, xhigh: null },
+    };
+    const ctx = makeCtx({
+      modelRegistry: { getAvailable: () => [model], find: (p: string, i: string) => (p === "cpa" && i === "gpt-off" ? model : undefined) },
+      inputValues: ["agent1", "Agent", "", "Prompt"],
+      selectChoices: ["all (...)", "cpa", "gpt-off", "off", "inherit all", "Save"],
+    });
+    await showManualWizard(ctx, "/test/dir");
+    const thinkingCall = vi.mocked(ctx.ui.select).mock.calls.find(([title]) => /Thinking level/.test(title as string));
+    expect(thinkingCall?.[1]).toContain("off");
+    expect(writeFileSync).toHaveBeenCalledWith(
+      "/test/dir/agent1.md",
+      expect.stringContaining("thinking: off"),
+      { encoding: "utf-8", flag: "wx" },
+    );
+  });
+
+  it("shows the preview content and Edit again reopens the prompt editor", async () => {
+    const { writeFileSync } = await import("node:fs");
+    vi.mocked(writeFileSync).mockClear();
+    const ctx = makeCtx({
+      inputValues: ["agent1", "Agent", "", "first prompt", "edited prompt"],
+      selectChoices: ["all (...)", "inherit", "inherit all", "Edit again", "Save"],
+    });
+    await showManualWizard(ctx, "/test/dir");
+    const previewTitles = vi.mocked(ctx.ui.select).mock.calls
+      .map(([title]) => title as string)
+      .filter(title => /Preview — confirm before save/.test(title));
+    expect(previewTitles).toHaveLength(2);
+    expect(previewTitles[0]).toContain("Path: /test/dir/agent1.md");
+    expect(previewTitles[0]).toContain("description: Agent");
+    expect(previewTitles[0]).toContain("first prompt");
+    expect(previewTitles[1]).toContain("edited prompt");
+    expect(ctx.ui.editor).toHaveBeenNthCalledWith(2, "System prompt", "first prompt");
+    expect(writeFileSync).toHaveBeenCalledWith(
+      "/test/dir/agent1.md",
+      expect.stringContaining("edited prompt"),
       { encoding: "utf-8", flag: "wx" },
     );
   });
