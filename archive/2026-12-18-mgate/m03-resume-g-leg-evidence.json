@@ -1,0 +1,49 @@
+{
+  "capturedAt": "2026-12-18T07:27:16.528Z",
+  "scenario": "M03 G leg (authorized explicit resume after natural completion, real Group Flash)",
+  "screenshots": [
+    "archive/2026-12-18-mgate/screenshots/m03-resume-mid.png"
+  ],
+  "parent_prompt": "dispatch m01-worker \"M03 resume probe\" joinMode async, task echo M03-ORIGINAL-TASK; wait for completion via get_subagent_result(wait); then send_subagent_message(resume_if_ended=true, echo M03-RESUMED-MARK); report original id, completion status, receipt fields, new agent id",
+  "observed": {
+    "original_agent_id": "eecd66c3-7c65-434",
+    "completed_before_resume": true,
+    "original_result": "M03-ORIGINAL-TASK",
+    "resume_receipt": {
+      "status": "accepted",
+      "phase": "observed",
+      "delivery": "resumed_background (route, not read confirmation)",
+      "successor_agent_id": "632e165a-5dfb-4ae",
+      "reason": "queued: waiting for successor admission",
+      "message_id": "12e916ae-9003-41b2-8aaf-fe2ea8815f91"
+    },
+    "successor": {
+      "agent_id": "632e165a-5dfb-4ae",
+      "result": "M03-RESUMED-MARK",
+      "child_transcript": "forge/sessions/.../2026-12-18T07-25-38-965Z_01a2880a-cd15-737b-96e7-8b41eba3f43d.jsonl",
+      "usage": "2 tool uses, 849 tokens, 3.2s"
+    },
+    "notification_count_for_successor": 1,
+    "notification": {
+      "task-id": "632e165a-5dfb-4ae",
+      "status": "Done",
+      "outcome": "executed",
+      "summary": "Agent \"Resume eecd66c3-7c65-434\" completed",
+      "result": "M03-RESUMED-MARK",
+      "ts": "2026-12-18T07:25:47.149Z"
+    },
+    "forge_wake_entries_in_parent_transcript": 0,
+    "tui": "purple source banner \"Resume eecd66c3-7c65-434 completed / 2 tool uses... M03-RESUMED-MARK\" + parent ack line, no user-visible re-request"
+  },
+  "ledger_row": {
+    "message_id": "12e916ae-9003-41b2-8aaf-fe2ea8815f91",
+    "direction": "down",
+    "agent_id": "eecd66c3-7c65-434",
+    "successor_agent_id": "632e165a-5dfb-4ae",
+    "seq": 1,
+    "phase": "observed",
+    "delivery": "resumed_background",
+    "reason": "queued: waiting for successor admission"
+  },
+  "verdict": "PASS - real new background id, old result queryable (wait returned M03-ORIGINAL-TASK pre-resume), exactly one new notification; no forge-wake injection; successor independent result"
+}

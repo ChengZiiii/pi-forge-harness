@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-19",
+  "head": "dc791dd7121fc040e4b2a6ef6a023e2f4325325c",
+  "branch": "feat/unify-forge-workflow-execution",
+  "packageVersion": "0.1.1",
+  "distSha256": "f6587e3070d78da380b99d808dfb6cc02277c9c7e2feb3e1d846f3e9bb72254d",
+  "host": { "pi": "1.10.0", "sdk": "1.10.0" },
+  "prerequisiteArchives": {
+    "2026-12-19-add-agents-overview-frostpi": true,
+    "2026-12-19-add-todo-list": true
+  },
+  "openspecValidateAll": "6 passed, 0 failed (spec/desktop-use, spec/forge-workflows, spec/pi-execution, spec/todo-list, change/native-computer-use, change/rpc-workers-widget)",
+  "worktree": { "porcelainEntries": 121, "note": "pre-existing modified/untracked work retained; no source/test edits made by this probe stage" },
+  "changesApproved": ["native-computer-use", "rpc-workers-widget"],
+  "baselineSurfaceFixture": {
+    "command": "node tests/offline/surface.mjs",
+    "exit": 0,
+    "output": "12-surface-baseline.json",
+    "observed": {
+      "extensionCommands": ["plan","goal","crew","swarm","forge-desktop","swarm-accept","agents","agent","hooks","agents templates","forge","todos"],
+      "restrictedTools": "grep,find,computer_status",
+      "computerStatusResult": "desktop is not enabled; not probed",
+      "blockedOutboundAttempts": 0,
+      "tokens": 0
+    }
+  }
+}

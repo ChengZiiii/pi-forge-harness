@@ -38,6 +38,7 @@ const phaseDone = new Map(); // STAGE5 tag -> provider emitted final text for it
 let confirmations = 0, commandCounter = 0, serverError = '', stderr = '', scenario = 'setup';
 let releaseFirst = false; // A: release the slow first worker after early close
 let pauseIssued = false; // B: release the in-flight worker after pause committed
+let crewPauseIssued = false; // C: release the crew in-flight worker after /crew pause
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 // While the child pi holds the WAL ledger, a readOnly open can transiently
@@ -133,6 +134,12 @@ const server = createServer(async (req, res) => {
         assert(pauseIssued, 'ctrl worker released by pause');
         writeFileSync(path.join(work, 'ctrl-output.txt'), 'stage5 fixture proof');
         response = { text: 'ctrl-worker-returned' };
+      } else if (input.includes('STAGE5-WORKER-CREW')) {
+        const until = Date.now() + 30000;
+        while (!crewPauseIssued && Date.now() < until) await sleep(50);
+        assert(crewPauseIssued, 'crew worker released by crew pause');
+        writeFileSync(path.join(work, 'crew-output.txt'), 'stage5 fixture proof');
+        response = { text: 'crew-worker-returned' };
       } else if (input.includes('STAGE5-WORKER-OTHER')) {
         response = { text: 'other-worker-returned' };
       } else {
@@ -185,6 +192,17 @@ const server = createServer(async (req, res) => {
       } else if (tag === 'B-LATE') {
         if (!called.has('plan_approve_run')) response = toolCall('plan_approve_run', { object: 'ctrl' });
         else response = { text: 'late-done' };
+      } else if (tag === 'C-SETUP') {
+        // Crew-owned object: crew_begin (not swarm_begin) binds the crew
+        // execution layer so /crew control commands own it.
+        if (!called.has('plan_write')) response = toolCall('plan_write', { object: 'crewobj', plan: { goal: 'stage5c', context: 'controls', approach: 'single', tasks: ['work'], risks: 'none', acceptance: ['proof'], checks: [{ kind: 'contains', file: 'crew-output.txt', text: 'stage5 fixture proof' }] } });
+        else if (!called.has('crew_begin')) response = toolCall('crew_begin', { object: 'crewobj', objective: 'stage5 crew control', seats: 1, tasks: [
+          { id: 'crew-slow', description: 'STAGE5-WORKER-CREW hold until crew pause', dependencies: [], wave: 1, claims: [{ path: 'proof.txt', mode: 'read' }], acceptance: ['proof'], checks: [{ kind: 'contains', file: 'crew-output.txt', text: 'stage5 fixture proof' }] },
+        ] });
+        else response = { text: 'c-setup-done' };
+      } else if (tag === 'C-RUN') {
+        if (!called.has('plan_approve_run')) response = toolCall('plan_approve_run', { object: 'crewobj' });
+        else response = { text: 'c-run-done' };
       } else {
         response = { text: 'idle' };
       }
@@ -346,10 +364,39 @@ try {
     const stoppedAgain = await stateForRetry('ctrl');
     assert.equal(stoppedAgain?.stopped, true);
     assert.equal(stoppedAgain?.executionAuthorization, undefined);
+
+    // ---- Scenario C: crew-owned object pause/resume/stop positive case ----
+    scenario = 'C';
+    await sendPrompt('pC1', 'STAGE5:C-SETUP draft and crew for crewobj');
+    const crewMode = (await stateForRetry('crewobj'))?.mode;
+    assert.equal(crewMode, 'crew', `crew_begin did not bind crew mode: ${crewMode}`);
+    await sendPrompt('pC2', 'STAGE5:C-RUN approve and run crewobj');
+    await waitFor(() => stateFor('crewobj')?.swarm?.tasks?.[0]?.state === 'running', 30000, 'crew-slow running');
+    // /swarm must refuse the crew object (mirror of B's /crew-on-swarm refusal).
+    const beforeCrewReject = await stateForRetry('crewobj');
+    await sendSlash('/swarm pause crewobj', (notices) => notices.some(n => /only operates on swarm executions/.test(n.message || '')), 'swarm ownership rejection on crew object');
+    assert.equal((await stateForRetry('crewobj')).generation, beforeCrewReject.generation, 'foreign command mutated the crew object');
+    // Pause via the owning /crew command.
+    await sendSlash('/crew pause crewobj', () => stateFor('crewobj')?.paused === true, 'crew pause');
+    crewPauseIssued = true;
+    await waitFor(() => stateFor('crewobj')?.swarm?.tasks?.[0]?.state === 'reported', 30000, 'paused crew in-flight receipt recorded');
+    const crewPausedAttempts = (await readWithRetry("SELECT * FROM attempts WHERE task_id LIKE '%crew-slow%' ORDER BY rowid", 'crew paused attempts')).length;
+    assert.equal(crewPausedAttempts, 1, 'crew paused state accepted or refilled work');
+    assert.equal(existsSync(path.join(work, 'crew-output.txt')), true, 'in-flight crew worker did not complete its output');
+    // Resume accepts without rerunning.
+    await sendSlash('/crew resume crewobj', () => stateFor('crewobj')?.swarm?.tasks?.[0]?.state === 'accepted', 'crew resume accepts reported task');
+    const crewResumedAttempts = (await readWithRetry("SELECT * FROM attempts WHERE task_id LIKE '%crew-slow%' ORDER BY rowid", 'crew resumed attempts')).length;
+    assert.equal(crewResumedAttempts, crewPausedAttempts, 'crew resume re-dispatched work');
+    // Stop is scoped and revokes authorization.
+    await sendSlash('/crew stop crewobj', () => stateFor('crewobj')?.stopped === true && stateFor('crewobj')?.swarm?.state === 'stopped', 'crew stop');
+    const crewStopped = await stateForRetry('crewobj');
+    assert.equal(crewStopped?.executionAuthorization, undefined, 'crew stop must revoke execution authorization');
+    assert.equal((await stateForRetry('ctrl'))?.stopped, true, 'crew stop leaked into other stopped object');
+    assert.equal((await stateForRetry('other'))?.stopped, false, 'crew stop leaked into active other object');
     clearTimeout(timer);
 
     const finalAttempts = await readWithRetry('SELECT * FROM attempts ORDER BY rowid', 'final attempts');
-    assert(finalAttempts.length >= 4, 'expected attempts for first, second, other and ctrl');
+    assert(finalAttempts.length >= 5, 'expected attempts for first, second, other, ctrl and crew');
     assert(finalAttempts.every(a => a.stopped === 1 && a.state === 'reported'), 'unconfirmed or unsettled attempt left behind');
 
     const network = existsSync(networkLog) ? readFileSync(networkLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
@@ -371,6 +418,7 @@ try {
     const summary = {
       scenarioA: { earlyCloseBlocked: true, planNotDone: true, dispatchPreserved: true, legalCloseDone: true, acceptedDigestsCarried: true },
       scenarioB: { pauseRecordedInFlight: true, resumeNoRerun: true, ownershipRejected: true, stopScoped: true, stopRevoked: true, lateApproveRefused: true, helpMatched: true },
+      scenarioC: { crewPauseRecordedInFlight: true, crewResumeNoRerun: true, crewOwnershipMirrorRejected: true, crewStopRevoked: true },
       confirms: confirmations, childRequests: childRequests.length, prompts: prompts.length,
       localConnections: network.length, outboundAttempts: 0, tokens: 0, versions, executedSdk: executedSdk.map(m => ({ name: m.name, version: m.version, calls: m.calls })),
     };

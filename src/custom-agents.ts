@@ -2,11 +2,12 @@
  * custom-agents.ts — Load user-defined agents from project (.pi/agents/) and global ($PI_CODING_AGENT_DIR/agents/, default ~/.pi/agent/agents/) locations.
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { BUILTIN_TOOL_NAMES, getDefaultAgentNames } from "./agent-types.js";
+import { DEFAULT_AGENTS } from "./default-agents.js";
 import { emitTelemetry, hashContentSync } from "./telemetry.js";
 import { type AgentConfig, type MemoryScope, type PromptCompressionLevel, parseThinkingLevel, } from "./types.js";
 
@@ -48,7 +49,7 @@ function validateAgentConfig(name: string, config: Partial<AgentConfig>): string
     errors.push(`Agent name exceeds maximum length of ${MAX_NAME_LENGTH} characters`);
 } else if (UNSAFE_NAME_PATTERN.test(name)) errors.push(`Agent name contains unsafe characters: ${name}`);
   // Prevent overriding built-in agents with wildcard tools
-  const builtinNames = new Set(getDefaultAgentNames());
+  const builtinNames = new Set(DEFAULT_AGENTS.keys());
   if (builtinNames.has(name) && config.builtinToolNames?.includes('*')) {
     errors.push(`Cannot override built-in agent "${name}" with wildcard (*) tools`);
   }
@@ -114,9 +115,9 @@ function validateAgentConfig(name: string, config: Partial<AgentConfig>): string
  */
 export async function loadCustomAgents(
   cwd: string,
-  options: { projectTrusted?: boolean } = {},
+  options: { projectTrusted?: boolean; agentDir?: string } = {},
 ): Promise<Map<string, AgentConfig>> {
-  const globalDir = join(getAgentDir(), "agents");
+  const globalDir = join(options.agentDir ?? getAgentDir(), "agents");
   const projectDir = join(cwd, ".pi", "agents");
   const agents = new Map<string, AgentConfig>();
   await loadFromDir(globalDir, agents, "global");   // lower priority
@@ -128,18 +129,127 @@ export async function loadCustomAgents(
   }
   return agents;
 }
-/** Load agent configs from a directory into the map. */
-async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source: "project" | "global"): Promise<void> {
-  if (!existsSync(dir)) return;
-  let files: string[];
-  try {
-    const dirents = readdirSync(dir, { withFileTypes: true });
-    files = dirents
-      .filter(f => !f.isDirectory() && !f.isSymbolicLink() && f.name.endsWith(".md"))
-      .map(f => f.name);
-  } catch {
-    return;
+/** One parsed role file/config copy with its source identity and validation state. */
+export interface AgentSourceCopy {
+  name: string;
+  source: "project" | "global" | "builtin";
+  config: AgentConfig;
+  /** Real path (internal only; never send to completion values/labels). */
+  path?: string;
+  contentHash: string;
+  /** Validation failures that make this copy invalid/disabled. */
+  errors: string[];
+}
+
+/** All role copies by precedence bucket, including shadowed/disabled/invalid copies. */
+export interface AgentSourceCopies {
+  project: AgentSourceCopy[];
+  global: AgentSourceCopy[];
+  builtin: AgentSourceCopy[];
+}
+
+function parseAgentContent(name: string, content: string, source: "project" | "global", filePath?: string): AgentSourceCopy {
+  const { frontmatter: fm, body } = parseFrontmatter<Record<string, unknown>>(content);
+  const config: AgentConfig = {
+    name,
+    displayName: parseString(fm.display_name),
+    description: parseString(fm.description) ?? name,
+    builtinToolNames: parseCsvList(fm.tools, BUILTIN_TOOL_NAMES),
+    toolsSpecified: fm.tools !== undefined && fm.tools !== null && String(fm.tools).trim() !== "" && String(fm.tools).trim() !== "*",
+    disallowedTools: parseCsvListOptional(fm.disallowed_tools),
+    extensions: parseInheritField(fm.extensions ?? fm.inherit_extensions),
+    skills: parseInheritField(fm.skills ?? fm.inherit_skills),
+    model: parseString(fm.model),
+    thinking: parseThinkingLevel(parseString(fm.thinking)),
+    maxTurns: parseNonNegativeInt(fm.max_turns),
+    systemPrompt: body.trim(),
+    promptMode: fm.prompt_mode === "append" ? "append" : "replace",
+    inheritContext: parseBooleanOptional(fm.inherit_context),
+    runInBackground: parseBooleanOptional(fm.run_in_background),
+    isolated: parseBooleanOptional(fm.isolated),
+    memory: parseMemory(fm.memory),
+    isolation: fm.isolation === "worktree" ? "worktree" : undefined,
+    handoff: parseBooleanWithDefault(fm.handoff, false),
+    computerUse: parseBooleanWithDefault(fm.computer_use, true),
+    promptCompressionLevel: parseCompressionLevel(fm.prompt_compression),
+    validators: parseValidators(fm.validators),
+    enabled: parseBooleanWithDefault(fm.enabled, true),
+    version: parseString(fm.version),
+    template: parseBooleanWithDefault(fm.template, false),
+    source,
+  };
+  // CVE-002 FIX: Validate agent config before adding
+  const validationErrors = validateAgentConfig(name, config);
+  if (validationErrors.length > 0) {
+    const safeName = typeof name === 'string' ? truncateUnicode(name, MAX_NAME_LENGTH) : String(name);
+    // Redact sensitive payload content from error messages
+    // We log the type of error, but redact any appended untrusted data
+    const redactedErrors = validationErrors.map(e => {
+      // Strip out the user data which is typically appended after a colon
+      const colonIndex = e.indexOf(': ');
+      if (colonIndex !== -1) {
+        return `${e.substring(0, colonIndex)}: [REDACTED]`;
+      }
+      return e;
+    });
+    emitTelemetry("agent:validation-failed", { name: safeName, errors: redactedErrors });
+    // Disable agent with validation errors (don't skip entirely - let user see it)
+    config.enabled = false;
   }
+
+  // Emit telemetry for every loaded agent with content hash
+  const contentHash = hashContentSync(content);
+  const safeNameLoaded = typeof name === 'string' ? truncateUnicode(name, MAX_NAME_LENGTH) : String(name);
+  emitTelemetry("agent:loaded", { 
+    name: safeNameLoaded,
+    source, 
+    hash: contentHash, 
+    enabled: config.enabled ?? true 
+  });
+
+  return {
+    name,
+    source,
+    config,
+    ...(filePath ? { path: filePath } : {}),
+    contentHash,
+    errors: validationErrors,
+  };
+}
+
+/** Convert one raw role file into a copy; malformed files invalidate only that copy. */
+function copyFromContent(name: string, content: string, source: "project" | "global", filePath: string): AgentSourceCopy {
+  try {
+    return parseAgentContent(name, content, source, filePath);
+  } catch {
+    // Malformed frontmatter/fields invalidate only this copy; discovery never
+    // fails the whole directory and never exposes the raw file content.
+    return {
+      name,
+      source,
+      config: { name, description: name, systemPrompt: "", enabled: false, source, extensions: true, skills: true, promptMode: "replace" },
+      path: filePath,
+      contentHash: hashContentSync(content),
+      errors: ["invalid role file syntax or field values"],
+    };
+  }
+}
+
+function listRoleFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter(f => !f.isDirectory() && !f.isSymbolicLink() && f.name.endsWith(".md"))
+      .map(f => f.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Scan one role directory without merging; returns copies in sorted filename order. */
+export async function scanAgentDir(dir: string, source: "project" | "global"): Promise<AgentSourceCopy[]> {
+  const files = listRoleFiles(dir);
   const fileContents = await Promise.all(files.map(async (file) => {
     try {
       return { file, content: await readFile(join(dir, file), "utf-8") };
@@ -147,68 +257,73 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
       return null;
     }
   }));
-
+  const copies: AgentSourceCopy[] = [];
   for (const result of fileContents) {
     if (!result) continue;
-    const { file, content } = result;
-    const name = basename(file, ".md");
-    const { frontmatter: fm, body } = parseFrontmatter<Record<string, unknown>>(content);
-    const config: AgentConfig = {
-      name,
-      displayName: parseString(fm.display_name),
-      description: parseString(fm.description) ?? name,
-      builtinToolNames: parseCsvList(fm.tools, BUILTIN_TOOL_NAMES),
-      disallowedTools: parseCsvListOptional(fm.disallowed_tools),
-      extensions: parseInheritField(fm.extensions ?? fm.inherit_extensions),
-      skills: parseInheritField(fm.skills ?? fm.inherit_skills),
-      model: parseString(fm.model),
-      thinking: parseThinkingLevel(parseString(fm.thinking)),
-      maxTurns: parseNonNegativeInt(fm.max_turns),
-      systemPrompt: body.trim(),
-      promptMode: fm.prompt_mode === "append" ? "append" : "replace",
-      inheritContext: parseBooleanOptional(fm.inherit_context),
-      runInBackground: parseBooleanOptional(fm.run_in_background),
-      isolated: parseBooleanOptional(fm.isolated),
-      memory: parseMemory(fm.memory),
-      isolation: fm.isolation === "worktree" ? "worktree" : undefined,
-      handoff: parseBooleanWithDefault(fm.handoff, false),
-      promptCompressionLevel: parseCompressionLevel(fm.prompt_compression),
-      validators: parseValidators(fm.validators),
-      enabled: parseBooleanWithDefault(fm.enabled, true),
-      version: parseString(fm.version),
-      template: parseBooleanWithDefault(fm.template, false),
-      source,
-    };
-    // CVE-002 FIX: Validate agent config before adding
-    const validationErrors = validateAgentConfig(name, config);
-    if (validationErrors.length > 0) {
-      const safeName = typeof name === 'string' ? truncateUnicode(name, MAX_NAME_LENGTH) : String(name);
-      // Redact sensitive payload content from error messages
-      // We log the type of error, but redact any appended untrusted data
-      const redactedErrors = validationErrors.map(e => {
-        // Strip out the user data which is typically appended after a colon
-        const colonIndex = e.indexOf(': ');
-        if (colonIndex !== -1) {
-          return `${e.substring(0, colonIndex)}: [REDACTED]`;
-        }
-        return e;
-      });
-      emitTelemetry("agent:validation-failed", { name: safeName, errors: redactedErrors });
-      // Disable agent with validation errors (don't skip entirely - let user see it)
-      config.enabled = false;
+    copies.push(copyFromContent(basename(result.file, ".md"), result.content, source, join(dir, result.file)));
+  }
+  return copies;
+}
+
+/** Synchronous variant used at dispatch/dequeue boundaries for drift checks. */
+export function scanAgentDirSync(dir: string, source: "project" | "global"): AgentSourceCopy[] {
+  const files = listRoleFiles(dir);
+  const copies: AgentSourceCopy[] = [];
+  for (const file of files) {
+    try {
+      const content = readFileSync(join(dir, file), "utf-8");
+      copies.push(copyFromContent(basename(file, ".md"), content, source, join(dir, file)));
+    } catch {
+      // Unreadable file is skipped; a concurrent removal is not a valid role copy.
     }
+  }
+  return copies;
+}
 
-    // Emit telemetry for every loaded agent with content hash
-    const contentHash = hashContentSync(content);
-    const safeNameLoaded = typeof name === 'string' ? truncateUnicode(name, MAX_NAME_LENGTH) : String(name);
-    emitTelemetry("agent:loaded", { 
-      name: safeNameLoaded,
-      source, 
-      hash: contentHash, 
-      enabled: config.enabled ?? true 
-    });
+function builtinSourceCopies(): AgentSourceCopy[] {
+  const builtin: AgentSourceCopy[] = [];
+  for (const [name, baseConfig] of DEFAULT_AGENTS) {
+    const config: AgentConfig = { ...baseConfig, source: baseConfig.source ?? "default" };
+    const hashInput = JSON.stringify([name, config.description, config.displayName, config.builtinToolNames, config.disallowedTools, config.model, config.systemPrompt]);
+    builtin.push({ name, source: "builtin", config, contentHash: hashContentSync(hashInput), errors: [] });
+  }
+  return builtin;
+}
 
-    agents.set(name, config);
+/**
+ * Enumerate built-in, global, and (only when trusted) project role copies
+ * without merging. Read-only; untrusted projects are never read.
+ */
+export async function loadAgentSourceCopies(
+  cwd: string,
+  options: { projectTrusted?: boolean; agentDir?: string } = {},
+): Promise<AgentSourceCopies> {
+  const builtin = builtinSourceCopies();
+  const globalDir = join(options.agentDir ?? getAgentDir(), "agents");
+  const global = await scanAgentDir(globalDir, "global");
+  const projectTrusted = options.projectTrusted === true;
+  const project = projectTrusted ? await scanAgentDir(join(cwd, ".pi", "agents"), "project") : [];
+  return { project, global, builtin };
+}
+
+/** Synchronous read-only projection input for pre-start/dequeue revalidation. */
+export function loadAgentSourceCopiesSync(
+  cwd: string,
+  options: { projectTrusted?: boolean; agentDir?: string } = {},
+): AgentSourceCopies {
+  const builtin = builtinSourceCopies();
+  const globalDir = join(options.agentDir ?? getAgentDir(), "agents");
+  const global = scanAgentDirSync(globalDir, "global");
+  const projectTrusted = options.projectTrusted === true;
+  const project = projectTrusted ? scanAgentDirSync(join(cwd, ".pi", "agents"), "project") : [];
+  return { project, global, builtin };
+}
+
+/** Load agent configs from a directory into the map (legacy merged view). */
+async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source: "project" | "global"): Promise<void> {
+  const copies = await scanAgentDir(dir, source);
+  for (const copy of copies) {
+    agents.set(copy.name, copy.config);
   }
 }
 

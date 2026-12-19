@@ -7,7 +7,7 @@ export default function (pi) {
     ['computer', { action: 'list_windows' }],
     ['computer', { action: 'capture', pid, mode: 'ax' }],
     ['computer', { action: 'capture', pid, mode: 'vision' }],
-    ['computer', { action: 'zoom', x: 0, y: 0, w: 100, h: 80 }],
+    ['computer', { action: 'zoom', x: 0, y: 0, w: 200, h: 120 }],
     ['computer', { action: 'type', text: 'forge desktop smoke', delivery_mode: 'foreground' }],
     ['computer', { action: 'key', keys: 'ctrl+s', delivery_mode: 'foreground' }],
     ['computer', { action: 'capture', pid, mode: 'ax' }],
@@ -18,10 +18,6 @@ export default function (pi) {
     streamSimple(model) {
       const count = calls++;
       appendFileSync(process.env.OFFLINE_PROVIDER_LOG, JSON.stringify({ count }) + '\n');
-      // The first turn only primes the session while desktop is not yet enabled;
-      // tool calls are reserved for the post-enable fixture turn.
-      const prime = count === 0;
-      const scriptIndex = prime ? -1 : count - 1;
       let resolve, wake, ended = false;
       const result = new Promise(r => { resolve = r; }), queue = [];
       const stream = {
@@ -34,8 +30,8 @@ export default function (pi) {
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: 'pending', timestamp: Date.now() };
       queueMicrotask(() => {
         stream.push({ type: 'start', partial: message });
-        if (!prime && scriptIndex >= 0 && scriptIndex < script.length) {
-          const [name, args] = script[scriptIndex];
+        if (count < script.length) {
+          const [name, args] = script[count];
           const toolCall = { type: 'toolCall', id: `desktop-${count}`, name, arguments: args };
           message.content.push(toolCall);
           stream.push({ type: 'toolcall_start', contentIndex: 0, partial: message });

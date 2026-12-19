@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-19",
+  "binary": "C:\Users\Soren\AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe",
+  "version": "0.28.2",
+  "size": 30922064,
+  "sha256": "dbbd52d75759900155fbf3d5f0a13c759a12d06ef17338b88b3f2b8b9c1ef8dc",
+  "locationClass": "standard per-user install directory",
+  "envOverride": "OPENCODE_CUA_DRIVER_CMD unset",
+  "legacyLocation": "%USERPROFILE%/.pi/cua-driver absent",
+  "contract": { "min": "0.28.0", "testedAgainst": "0.28.2" },
+  "manifest": {
+    "schema_version": "1",
+    "binary_path": "C:\Users\Soren\AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe",
+    "binary_version": "0.28.2",
+    "mcp_invocation": { "command": "C:\Users\Soren\AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe", "args": ["mcp"] },
+    "mcpDeclaresDirectFlag": true,
+    "mcpFlags": ["--socket","--direct","--claude-code-computer-use-compat","--embedded","--host-bundle-id","--grant"]
+  },
+  "manifestFile": "cua-driver-manifest.json",
+  "note": "No download/install; no direct mcp invocation performed during probe stage."
+}

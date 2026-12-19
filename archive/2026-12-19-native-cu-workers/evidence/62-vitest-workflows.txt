@@ -1,0 +1,15 @@
+
+ RUN  v4.1.11 C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge
+
+(node:62012) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:36784) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:12192) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+ Test Files  3 passed (3)
+      Tests  53 passed (53)
+   Start at  16:12:29
+   Duration  625ms (transform 372ms, setup 0ms, import 644ms, tests 231ms, environment 0ms)
+

@@ -69,6 +69,8 @@ export interface AgentConfig {
     displayName?: string;
     description: string;
     builtinToolNames?: readonly string[];
+    /** True when the role file explicitly restricts its built-in tool list. */
+    toolsSpecified?: boolean;
     /** Tool denylist — these tools are removed even if `builtinToolNames` or extensions include them. */
     disallowedTools?: readonly string[];
     /** true = inherit all, string[] = only listed, false = none */
@@ -107,6 +109,8 @@ export interface AgentConfig {
     source?: "default" | "project" | "global";
     /** true = produce a structured JSON handoff at end of response for chain-of-agents */
     handoff?: boolean;
+    /** Worker desktop tools (computer + computer_status) enabled; default true. */
+    computerUse?: boolean;
     /** Maximum age in ms of a previously-built context before it is considered stale. 0 = always rebuild. */
     contextStalenessMs?: number;
     /** Per-agent override for MAX_MEMORY_LINES. Falls back to global default (200). */
@@ -147,6 +151,8 @@ export interface AgentRoleSnapshot {
   maxTurns?: number;
   isolation?: string;
   memory?: unknown;
+  /** Worker desktop tools enabled by this role (default true, subtractive). */
+  computerUse?: boolean;
   description?: string;
   displayName?: string;
   version?: string;

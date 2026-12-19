@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIsolatedEnv, assertLoopbackOnly } from './hardened-env.mjs';
 import { checkVersions } from './version-check.mjs';
-import { ForgeLedger, canonicalClaimPath, runIdFor } from '../../src/forge/ledger.ts';
+import { ForgeLedger, LEDGER_SCHEMA_VERSION, canonicalClaimPath, runIdFor } from '../../src/forge/ledger.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
@@ -108,7 +108,7 @@ try {
   const firstRequests = requests.length;
   assert.equal(firstAttempt.snap.attempts.length, 1, 'expected exactly one attempt on normal startup');
   assert.equal(requests.filter(r => !r.parent).length, 1, 'expected exactly one worker provider request');
-  assert.equal(firstAttempt.snap.schema, '1');
+  assert.equal(firstAttempt.snap.schema, String(LEDGER_SCHEMA_VERSION), 'ledger schema version must match the current build');
   assert(!first.records.some(r => r.type === 'extension_error'), `extension error: ${JSON.stringify(first.records)} ${first.stderr}`);
   const firstRunId = firstAttempt.row.run_id;
   await close(first);

@@ -1,0 +1,208 @@
+{
+  "probe": "0.2",
+  "ranAt": "2026-12-18T11:37:42.817Z",
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "stages": [
+    "startup",
+    "select-input-editor",
+    "custom-close",
+    "focus-restored"
+  ],
+  "observed": {
+    "inputPlaceholderVisible": false,
+    "selectCancel": "<undefined>",
+    "selectPick": "beta",
+    "inputCancel": "<undefined>",
+    "inputValue": "input-value",
+    "editorCancel": "<undefined>",
+    "editorValue": "editor-value",
+    "customEscResult": "esc:esc",
+    "customEnterResult": "enter-repeat:enter",
+    "focusSelect": "restored",
+    "customTotalInputFrames": 2,
+    "customEnterFrames": 1,
+    "customEnterDoneEvents": 1,
+    "customEventSequence": [
+      {
+        "step": "customInput",
+        "label": "esc",
+        "count": 1,
+        "data": "\"x\"",
+        "state": "initial"
+      },
+      {
+        "step": "customInput",
+        "label": "esc",
+        "count": 2,
+        "data": "\"\\u001b\"",
+        "state": "changed"
+      },
+      {
+        "step": "customDone",
+        "label": "esc",
+        "via": "esc"
+      },
+      {
+        "step": "customResolved",
+        "label": "esc",
+        "result": "esc:esc",
+        "handleCount": 2
+      },
+      {
+        "step": "customEscResult",
+        "value": "esc:esc"
+      },
+      {
+        "step": "customInput",
+        "label": "enter-repeat",
+        "count": 1,
+        "data": "\"x\"",
+        "state": "initial"
+      },
+      {
+        "step": "customInput",
+        "label": "enter-repeat",
+        "count": 2,
+        "data": "\"\\r\"",
+        "state": "changed"
+      },
+      {
+        "step": "customDone",
+        "label": "enter-repeat",
+        "via": "enter"
+      },
+      {
+        "step": "customResolved",
+        "label": "enter-repeat",
+        "result": "enter-repeat:enter",
+        "handleCount": 2
+      },
+      {
+        "step": "customEnterResult",
+        "value": "enter-repeat:enter"
+      },
+      {
+        "step": "customClosedWaitDone"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": "start",
+      "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-02-k6sBs4\\work",
+      "methodTypes": {
+        "select": "function",
+        "input": "function",
+        "editor": "function",
+        "custom": "function"
+      }
+    },
+    {
+      "step": "selectCancel",
+      "value": "<undefined>"
+    },
+    {
+      "step": "selectPick",
+      "value": "beta"
+    },
+    {
+      "step": "inputCancel",
+      "value": "<undefined>"
+    },
+    {
+      "step": "inputValue",
+      "value": "input-value"
+    },
+    {
+      "step": "editorCancel",
+      "value": "<undefined>"
+    },
+    {
+      "step": "editorValue",
+      "value": "editor-value"
+    },
+    {
+      "step": "customInput",
+      "label": "esc",
+      "count": 1,
+      "data": "\"x\"",
+      "state": "initial"
+    },
+    {
+      "step": "customInput",
+      "label": "esc",
+      "count": 2,
+      "data": "\"\\u001b\"",
+      "state": "changed"
+    },
+    {
+      "step": "customDone",
+      "label": "esc",
+      "via": "esc"
+    },
+    {
+      "step": "customResolved",
+      "label": "esc",
+      "result": "esc:esc",
+      "handleCount": 2
+    },
+    {
+      "step": "customEscResult",
+      "value": "esc:esc"
+    },
+    {
+      "step": "customInput",
+      "label": "enter-repeat",
+      "count": 1,
+      "data": "\"x\"",
+      "state": "initial"
+    },
+    {
+      "step": "customInput",
+      "label": "enter-repeat",
+      "count": 2,
+      "data": "\"\\r\"",
+      "state": "changed"
+    },
+    {
+      "step": "customDone",
+      "label": "enter-repeat",
+      "via": "enter"
+    },
+    {
+      "step": "customResolved",
+      "label": "enter-repeat",
+      "result": "enter-repeat:enter",
+      "handleCount": 2
+    },
+    {
+      "step": "customEnterResult",
+      "value": "enter-repeat:enter"
+    },
+    {
+      "step": "customClosedWaitDone"
+    },
+    {
+      "step": "focusSelect",
+      "value": "restored"
+    },
+    {
+      "step": "complete"
+    }
+  ],
+  "screenTail": "\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n~\\work\n0.0%/8.2k (auto)                                                                                                  script",
+  "providerCalls": 0,
+  "networkAttempts": 0,
+  "rawBytesCaptured": 19311,
+  "stderrSanitized": "",
+  "notes": [
+    "All calls are real ctx.ui calls executed by installed Pi 1.10.0 in an isolated temp HOME.",
+    "Esc cancellation was driven by literal Escape keyframes; Enter by CR. ctx.ui.input second argument behaved as placeholder (not visible/prefilled in dialog), while ctx.ui.editor prefill was visible.",
+    "A duplicate Enter written in one chunk while custom was mounted resulted in one delivered Enter frame to the still-mounted component and one close resolution; focus select returned restored after custom close.",
+    "No model/provider call or network attempt occurred."
+  ]
+}

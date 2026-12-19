@@ -161,7 +161,7 @@ export class ComputerSession {
         if (missing.length) {
           client.dispose()
           throw new Error(
-            `cua-driver is connected but lacks required MCP tools: ${missing.join(", ")}. The installed driver does not match this plugin's integration; upgrade cua-driver with the user install command and restart opencode. The plugin will not operate partially.`,
+            `cua-driver is connected but lacks required MCP tools: ${missing.join(", ")}. The installed driver does not match this plugin's integration; upgrade cua-driver with the user install command and restart Pi. The plugin will not operate partially.`,
           )
         }
         this.client = client

@@ -1,0 +1,38 @@
+=== native-computer-use --strict ===
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+Change 'native-computer-use' is valid
+exit=0
+=== rpc-workers-widget --strict ===
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+Change 'rpc-workers-widget' is valid
+exit=0
+=== --all ===
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+- Validating...
+✓ spec/desktop-use
+✓ spec/forge-workflows
+✓ change/native-computer-use
+✓ spec/pi-execution
+✓ change/rpc-workers-widget
+✓ spec/todo-list
+Totals: 6 passed, 0 failed (6 items)
+exit=0
+=== rpc-workers-widget --strict ===
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+Change 'rpc-workers-widget' is valid
+exit=0
+=== --all ===
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+- Validating...
+✓ spec/desktop-use
+✓ spec/forge-workflows
+✓ change/native-computer-use
+✓ spec/pi-execution
+✓ change/rpc-workers-widget
+✓ spec/todo-list
+Totals: 6 passed, 0 failed (6 items)
+exit=0
+=== native-computer-use --strict (post 58) ===
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+Change 'native-computer-use' is valid
+exit=0

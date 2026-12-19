@@ -1,0 +1,38 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "stages": [
+    "main-startup-120x40",
+    "empty-todos-readonly-overlay",
+    "create-two-widget-progress",
+    "update-in-progress-activeform-widget",
+    "conflict-rejected-widget-unchanged",
+    "todos-full-readonly-overlay",
+    "overview-cancel-keeps-todo-widget",
+    "narrow-startup-60x24",
+    "restart-restores-widget-narrow-60x24",
+    "narrow-hidden-count-and-truncation",
+    "narrow-todos-paging-full-table",
+    "all-completed-withdraw-widget-history-readable",
+    "same-file-branch-restore-widget",
+    "branch-return-restores-original-leaf",
+    "zero-network-scripted-provider-only"
+  ],
+  "providerTurns": 10,
+  "blockedOutboundAttempts": 0,
+  "narrow": {
+    "cols": 60,
+    "rows": 24,
+    "longTasks": 27
+  },
+  "readOnlyChecks": {
+    "emptyTodos": true,
+    "fullTodos": true,
+    "overviewCancelKeepsWidget": true
+  },
+  "evidence": "Real Pi TUI todo fixture: persistent session, widget progress/hidden count, read-only /todos overlay with paging, overview cancellation preserves widget, restart restores branch, all-completed withdraws widget, same-file branch navigateTree restores history."
+}

@@ -74,11 +74,30 @@ async function selectDescription(target) {
   }
   throw new Error(`Could not select ${target}\n${(await screenLines()).join('\n')}`);
 }
+async function pickOption(substring, label, max = 20) {
+  for (let i = 0; i <= max; i++) {
+    const lines = await screenLines();
+    if (lines.some(line => /^\s*→\s/.test(line) && line.includes(substring))) { await send('\r'); return; }
+    await send('\u001b[B');
+  }
+  throw new Error(`could not select option containing "${substring}" (${label})\n${(await screenLines()).join('\n')}`);
+}
+const flat = text => text.replace(/\s+/g, ' ');
 async function ensureDashboard() {
   let text = await screenText();
   if (text.includes('PI ORCHESTRATOR')) return text;
-  await waitFor(/Create new agent/, 'Agents menu');
-  await send('\x1b[B\r');
+  if (!text.includes('运行管理') || !text.includes('顶部统计栏')) {
+    await send('/agents\r');
+    await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏'), 'overview menu');
+    text = await screenText();
+  }
+  if (!text.includes('运行管理') || text.includes('运行中与排队列表')) {
+    await send('\u001b');
+    await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏'), 'overview after runs category');
+  }
+  await pickOption('运行管理', 'open runs category');
+  await waitFor(t => t.includes('运行中与排队列表') && t.includes('仪表盘'), 'runs category');
+  await pickOption('仪表盘', 'open dashboard');
   return waitFor(/PI ORCHESTRATOR/, 'dashboard reopen');
 }
 
@@ -205,15 +224,17 @@ try {
   await delay(600); // batch settle (smart join mode)
   stages.push('dispatch-alpha-running-beta-gamma-queued');
 
-  // /agents menu
+  // /agents overview
   await send('/agents\r');
-  const menu = await waitFor(/Create new agent/, '/agents menu');
-  assert.match(menu, /Running agents \(3\)/, `menu missing running agents row:\n${menu}`);
-  assert.match(menu, /Interactive dashboard/, `menu missing dashboard row:\n${menu}`);
-  stages.push('menu-shows-running-agents-and-dashboard');
+  const menu = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), '/agents overview');
+  assert.match(flat(menu), /Pi Forge/, `overview title missing Pi Forge:\n${menu}`);
+  assert.match(flat(menu), /子代理 运行1 排队2/, `overview running/queued counts missing:\n${menu}`);
+  stages.push('overview-shows-running-counts-and-categories');
 
-  // Open dashboard (Running agents is entry 0, dashboard entry 1).
-  await send('\u001b[B\r');
+  // Open dashboard through 运行管理 -> 仪表盘.
+  await pickOption('运行管理', 'open runs category');
+  await waitFor(t => t.includes('运行中与排队列表') && t.includes('仪表盘') && t.includes('执行树'), 'runs category');
+  await pickOption('仪表盘', 'open dashboard');
   let screen = await waitFor(/PI ORCHESTRATOR/, 'dashboard');
   assert.match(screen, /1 running/);
   assert.match(screen, /2 queued/);
@@ -240,9 +261,7 @@ try {
   await delay(700);
   screen = await screenText();
   if (!screen.includes('PI ORCHESTRATOR')) {
-    await waitFor(/Create new agent/, 'menu after swarm action');
-    await send('\u001b[B\r');
-    screen = await waitFor(/PI ORCHESTRATOR/, 'dashboard after swarm action');
+    screen = await ensureDashboard();
   }
   assert.match(screen, /SWARMS/, `swarm section missing from dashboard:\n${screen}`);
   assert.match(screen, /1 swarms/, `swarm count missing:\n${screen}`);
@@ -301,17 +320,17 @@ try {
   await send('q');
   await delay(300);
   screen = await screenText();
-  if (screen.includes('Create new agent')) await send('\u001b');
-  await waitFor(t => !t.includes('Create new agent') && !t.includes('PI ORCHESTRATOR'), 'prompt after closing menus', 8000);
+  if (screen.includes('运行管理') && screen.includes('顶部统计栏')) await send('\u001b');
+  await waitFor(t => !t.includes('运行管理') && !t.includes('顶部统计栏') && !t.includes('PI ORCHESTRATOR'), 'prompt after closing menus', 8000);
   await send('/reload\r');
   await waitLog(e => e.event === 'child-stream-abort' && e.task === 'gamma', 'gamma abort on reload', 20000);
   await waitFor(/Reloaded keybindings/, 'reload complete', 20000);
   await delay(2500);
   await send('/agents\r');
-  screen = await waitFor(/Create new agent/, '/agents after reload', 20000);
+  screen = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('顶部统计栏'), '/agents overview after reload', 20000);
+  assert.match(flat(screen), /子代理 运行0 排队0/, `overview should show zero agents after reload:\n${screen}`);
   assert.doesNotMatch(screen, /Running agents/, `stale Running agents after reload:\n${screen}`);
   assert.doesNotMatch(screen, /Interactive dashboard/, `stale dashboard entry after reload:\n${screen}`);
-  assert.match(screen, /Agent types/, `Agent types entry missing after reload:\n${screen}`);
   stages.push('reload-clears-agents');
 
   const networkEntries = readLog(network);

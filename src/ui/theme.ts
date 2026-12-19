@@ -1,5 +1,5 @@
 import { getUiStyle } from "../agent-registry.js";
-import { getAnsiSequenceLength, truncateToWidth } from "./tui-shim.js";
+import { getAnsiSequenceLength, truncateToWidth, visibleWidth } from "./tui-shim.js";
 
 export type Theme = {
   fg(color: string, text: string): string;
@@ -90,50 +90,18 @@ export function activeTheme(theme: Theme): Theme {
 }
 
 export function padVisible(content: string, width: number): string {
-  let visLen = 0;
-  let i = 0;
-  while (i < content.length) {
-    const ansiLen = getAnsiSequenceLength(content, i);
-    if (ansiLen > 0) {
-      i += ansiLen;
-      continue;
-    }
-    visLen++;
-    i++;
-  }
-  return content + " ".repeat(Math.max(0, width - visLen));
+  return content + " ".repeat(Math.max(0, width - visibleWidth(content)));
 }
 
 /** Skip expensive truncateToWidth when the string already fits. */
 export function fastTruncate(str: string, maxWidth: number): string {
-  let visLen = 0;
-  let i = 0;
-  while (i < str.length) {
-    const ansiLen = getAnsiSequenceLength(str, i);
-    if (ansiLen > 0) {
-      i += ansiLen;
-      continue;
-    }
-    visLen++;
-    if (visLen > maxWidth) return truncateToWidth(str, maxWidth);
-    i++;
-  }
-  return str;
+  if (visibleWidth(str) <= maxWidth) return str;
+  return truncateToWidth(str, maxWidth);
 }
 
 export function padAndTruncate(str: string, targetWidth: number): string {
-  let visLen = 0;
-  let i = 0;
-  while (i < str.length) {
-    const ansiLen = getAnsiSequenceLength(str, i);
-    if (ansiLen > 0) {
-      i += ansiLen;
-      continue;
-    }
-    visLen++;
-    if (visLen > targetWidth) return truncateToWidth(str, targetWidth);
-    i++;
-  }
+  const visLen = visibleWidth(str);
+  if (visLen > targetWidth) return truncateToWidth(str, targetWidth);
   if (visLen === targetWidth) return str;
   return str + " ".repeat(targetWidth - visLen);
 }

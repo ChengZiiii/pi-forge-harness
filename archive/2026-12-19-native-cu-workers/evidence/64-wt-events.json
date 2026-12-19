@@ -1,0 +1,287 @@
+{
+  "targetPid": 93664,
+  "smokeFile": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\archive\\2026-12-19-native-cu-workers\\probes\\.wt-grant-PoMkyC\\smoke.txt",
+  "providerLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\archive\\2026-12-19-native-cu-workers\\probes\\.wt-grant-PoMkyC\\provider.jsonl",
+  "events": [
+    {
+      "type": "turn",
+      "turn": 1,
+      "user": "RUN",
+      "toolIndex": 0,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 2,
+      "user": "RUN",
+      "toolIndex": 1,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 3,
+      "user": "RUN",
+      "toolIndex": 2,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 4,
+      "user": "RUN",
+      "toolIndex": 3,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 5,
+      "user": "RUN",
+      "toolIndex": 4,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 6,
+      "user": "RUN",
+      "toolIndex": 5,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 7,
+      "user": "RUN",
+      "toolIndex": 6,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 8,
+      "user": "RUN",
+      "toolIndex": 7,
+      "reply": "text"
+    },
+    {
+      "type": "turn",
+      "turn": 9,
+      "user": "RUN",
+      "toolIndex": 0,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 10,
+      "user": "RUN",
+      "toolIndex": 1,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 11,
+      "user": "RUN",
+      "toolIndex": 2,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 12,
+      "user": "RUN",
+      "toolIndex": 3,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 13,
+      "user": "RUN",
+      "toolIndex": 4,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 14,
+      "user": "RUN",
+      "toolIndex": 5,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 15,
+      "user": "RUN",
+      "toolIndex": 6,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 16,
+      "user": "RUN",
+      "toolIndex": 7,
+      "reply": "text"
+    },
+    {
+      "type": "turn",
+      "turn": 17,
+      "user": "RUN",
+      "toolIndex": 0,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 18,
+      "user": "RUN",
+      "toolIndex": 1,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 19,
+      "user": "RUN",
+      "toolIndex": 2,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 20,
+      "user": "RUN",
+      "toolIndex": 3,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 21,
+      "user": "RUN",
+      "toolIndex": 4,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 22,
+      "user": "RUN",
+      "toolIndex": 5,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 23,
+      "user": "RUN",
+      "toolIndex": 6,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 24,
+      "user": "RUN",
+      "toolIndex": 7,
+      "reply": "text"
+    },
+    {
+      "type": "turn",
+      "turn": 25,
+      "user": "RUN",
+      "toolIndex": 0,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 26,
+      "user": "RUN",
+      "toolIndex": 1,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 27,
+      "user": "RUN",
+      "toolIndex": 2,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 28,
+      "user": "RUN",
+      "toolIndex": 3,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 29,
+      "user": "RUN",
+      "toolIndex": 4,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 30,
+      "user": "RUN",
+      "toolIndex": 5,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 31,
+      "user": "RUN",
+      "toolIndex": 6,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 32,
+      "user": "RUN",
+      "toolIndex": 7,
+      "reply": "text"
+    },
+    {
+      "type": "turn",
+      "turn": 33,
+      "user": "RUN",
+      "toolIndex": 0,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 34,
+      "user": "RUN",
+      "toolIndex": 1,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 35,
+      "user": "RUN",
+      "toolIndex": 2,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 36,
+      "user": "RUN",
+      "toolIndex": 3,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 37,
+      "user": "RUN",
+      "toolIndex": 4,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 38,
+      "user": "RUN",
+      "toolIndex": 5,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 39,
+      "user": "RUN",
+      "toolIndex": 6,
+      "reply": "computer"
+    },
+    {
+      "type": "turn",
+      "turn": 40,
+      "user": "RUN",
+      "toolIndex": 7,
+      "reply": "text"
+    }
+  ]
+}

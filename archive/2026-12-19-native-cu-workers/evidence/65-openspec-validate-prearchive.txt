@@ -1,0 +1,9 @@
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+- Validating...
+✓ spec/desktop-use
+✓ spec/forge-workflows
+✓ change/native-computer-use
+✓ spec/pi-execution
+✓ change/rpc-workers-widget
+✓ spec/todo-list
+Totals: 6 passed, 0 failed (6 items)

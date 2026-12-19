@@ -1,0 +1,169 @@
+{
+  "probe": "pi-input-event-provenance",
+  "piVersion": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "scenarios": {
+    "rpc-typed": {
+      "transport": "rpc",
+      "messageLength": 17,
+      "inputEvents": [
+        {
+          "seq": 0,
+          "at": 1797632346143,
+          "source": "rpc",
+          "textPrefix": "允许前台 computer use",
+          "textLength": 17,
+          "streamingBehavior": null,
+          "mode": "rpc",
+          "hasUI": true,
+          "isIdle": true,
+          "sessionId": "01a28b3c-c7a0-7749-bd89-3e6814ada4c9"
+        }
+      ],
+      "providerCalls": 1,
+      "providerLastUserPrefix": "允许前台 computer use"
+    },
+    "rpc-transform": {
+      "transport": "rpc",
+      "messageLength": 12,
+      "inputEvents": [
+        {
+          "seq": 0,
+          "at": 1797632347573,
+          "source": "rpc",
+          "textPrefix": "允许前台 computer use",
+          "textLength": 17,
+          "streamingBehavior": null,
+          "mode": "rpc",
+          "hasUI": true,
+          "isIdle": true,
+          "sessionId": "01a28b3c-cd45-7783-9c5b-669e3e6970c1"
+        }
+      ],
+      "providerCalls": 1,
+      "providerLastUserPrefix": "允许前台 computer use"
+    },
+    "tui-startup-arg": {
+      "transport": "tui-interactive",
+      "startupMessage": {
+        "length": 17
+      },
+      "typedCount": 0,
+      "inputEvents": [
+        {
+          "seq": 0,
+          "at": 1797632349433,
+          "source": "interactive",
+          "textPrefix": "允许前台 computer use",
+          "textLength": 17,
+          "streamingBehavior": null,
+          "mode": "tui",
+          "hasUI": true,
+          "isIdle": true,
+          "sessionId": "01a28b3c-d3a8-7362-86e9-b854d90273b3"
+        }
+      ],
+      "providerCalls": 1,
+      "providerUserPrefixes": [
+        "允许前台 computer use"
+      ],
+      "networkEvents": 0,
+      "stderrTail": "",
+      "expectedCalls": 1
+    },
+    "tui-typed": {
+      "transport": "tui-interactive",
+      "startupMessage": null,
+      "typedCount": 1,
+      "inputEvents": [
+        {
+          "seq": 0,
+          "at": 1797632354331,
+          "source": "interactive",
+          "textPrefix": "允许前台 computer use",
+          "textLength": 17,
+          "streamingBehavior": null,
+          "mode": "tui",
+          "hasUI": true,
+          "isIdle": true,
+          "sessionId": "01a28b3c-e0df-7445-bdf0-cf86e02fa9d2"
+        }
+      ],
+      "providerCalls": 1,
+      "providerUserPrefixes": [
+        "允许前台 computer use"
+      ],
+      "networkEvents": 0,
+      "stderrTail": "",
+      "expectedCalls": 1
+    },
+    "tui-transform": {
+      "transport": "tui-interactive",
+      "startupMessage": null,
+      "typedCount": 1,
+      "inputEvents": [
+        {
+          "seq": 0,
+          "at": 1797632358292,
+          "source": "interactive",
+          "textPrefix": "允许前台 computer use",
+          "textLength": 17,
+          "streamingBehavior": null,
+          "mode": "tui",
+          "hasUI": true,
+          "isIdle": true,
+          "sessionId": "01a28b3c-f03d-7317-aa19-934acf521a4c"
+        }
+      ],
+      "providerCalls": 1,
+      "providerUserPrefixes": [
+        "允许前台 computer use"
+      ],
+      "networkEvents": 0,
+      "stderrTail": "",
+      "expectedCalls": 1
+    },
+    "tui-queued-steer": {
+      "transport": "tui-interactive",
+      "startupMessage": null,
+      "typedCount": 2,
+      "inputEvents": [
+        {
+          "seq": 0,
+          "at": 1797632362275,
+          "source": "interactive",
+          "textPrefix": "slow first",
+          "textLength": 10,
+          "streamingBehavior": null,
+          "mode": "tui",
+          "hasUI": true,
+          "isIdle": true,
+          "sessionId": "01a28b3c-ffce-70f9-ae80-48705536534e"
+        },
+        {
+          "seq": 1,
+          "at": 1797632363593,
+          "source": "interactive",
+          "textPrefix": "允许前台 computer use",
+          "textLength": 17,
+          "streamingBehavior": "steer",
+          "mode": "tui",
+          "hasUI": true,
+          "isIdle": false,
+          "sessionId": "01a28b3c-ffce-70f9-ae80-48705536534e"
+        }
+      ],
+      "providerCalls": 2,
+      "providerUserPrefixes": [
+        "slow first",
+        "允许前台 computer use"
+      ],
+      "networkEvents": 0,
+      "stderrTail": "",
+      "expectedCalls": 2
+    }
+  }
+}

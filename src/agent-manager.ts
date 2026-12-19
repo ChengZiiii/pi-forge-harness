@@ -25,7 +25,8 @@ import {
   type ParentRestrictions,
   type RoleSnapshot,
 } from "./forge/role-resolution.js";
-import { ForgeLedger, type Claim } from "./forge/ledger.js";
+import { ForgeLedger, canonicalClaimPath, type Claim } from "./forge/ledger.js";
+import type { CoordinatorMessaging, ReplyEligibility } from "./messaging/service.js";
 import { prepareScopedFiles } from "./forge/scoped-files.js";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import { type HookRegistry } from "./hooks.js";
@@ -33,6 +34,10 @@ import { outcomeFromRunnerErrorCode, totalTokens } from "./spend.js";
 import type { AgentInvocation, AgentRecord, IsolationMode, SubagentType, ThinkingLevel } from "./types.js";
 import { addUsage } from "./usage.js";
 import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js";
+import type { DesktopBinding, DesktopConfirmRequest, DesktopController } from "./forge/desktop/index.js";
+import { desktopServerDisabled } from "./forge/desktop/index.js";
+import { selectWorkerDesktopTools } from "./forge/desktop/worker-policy.js";
+import { resolveProjectTrust } from "./project-trust.js";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
@@ -91,7 +96,7 @@ export type SpawnPolicyInfo = {
 };
 export type SpawnPolicyResult = { ok: boolean; reason?: string } | string | boolean | undefined;
 
-interface SpawnOptions {
+export interface SpawnOptions {
   description: string;
   model?: Model<any>;
   maxTurns?: number;
@@ -149,6 +154,12 @@ interface SpawnOptions {
   origin?: SpawnOrigin;
   /** Set only by the workflow reconciler for already-authorized internal refill. */
   authorizedWorkflow?: boolean;
+  /**
+   * Optional synchronous revalidation run at the actual start boundary
+   * (immediate or dequeued). Returning a reason blocks the start without
+   * creating an attempt or session.
+   */
+  preStartCheck?: () => string | void;
 }
 
 interface CompletionGate {
@@ -156,6 +167,26 @@ interface CompletionGate {
   resolve: (value: string) => void;
   reject: (reason?: unknown) => void;
   settled: boolean;
+}
+
+interface WorkerDesktopRun {
+  token: string;
+  driverSessionId: string;
+  mainSessionId: string;
+  spawnCtx: ExtensionContext;
+  mainCtx: ExtensionContext;
+  ownerKey: string;
+  mainOwnerKey: string;
+  label: string;
+  toolInput: {
+    agentId: string;
+    type: SubagentType;
+    toolNames: string[];
+    isReadOnly: boolean;
+    toolsSpecified: boolean;
+    scopedFiles: boolean;
+  };
+  released: boolean;
 }
 
 export type DispatchGuardResult = { ok: boolean; reason?: string } | string | undefined | boolean;
@@ -174,7 +205,9 @@ export class AgentManager {
   /** Whether an agent record belongs to the given session/host context. */
   ownsAgent(id: string, ctx: ExtensionContext | undefined): boolean {
     const owner = this.agentOwners.get(id);
-    return !owner || owner === ctx;
+    if (!owner) return false;
+    const key = this.ownerKey(ctx);
+    return Boolean(key && key === owner);
   }
 
   /** Fence new work before aborting or tearing down the current runtime. */
@@ -310,7 +343,255 @@ export class AgentManager {
   private queuedRequests = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; requestId: string }>();
   /** Host context needed to resume a durable attempt after its original spawn returned. */
   private agentContexts = new Map<string, { pi: ExtensionAPI; ctx: ExtensionContext }>();
-  private agentOwners = new Map<string, ExtensionContext>();
+  private agentOwners = new Map<string, string>();
+  private messaging?: CoordinatorMessaging;
+  private desktopController?: DesktopController;
+  private desktopGetSessionMode?: (sessionId: string) => string | undefined;
+  private activeDesktopRuns = new Map<string, WorkerDesktopRun>();
+  private desktopConfirmQueues = new Map<string, Promise<void>>();
+
+  /** Attach the shared desktop controller and optional host mode lookup. */
+  setDesktopController(
+    controller: DesktopController | undefined,
+    options: { getSessionMode?: (sessionId: string) => string | undefined } = {},
+  ): void {
+    this.desktopController = controller;
+    this.desktopGetSessionMode = options.getSessionMode;
+  }
+
+  /** Release a worker's desktop driver session without touching siblings or main. */
+  private releaseWorkerDesktop(id: string): void {
+    const run = this.activeDesktopRuns.get(id);
+    if (!run) return;
+    this.activeDesktopRuns.delete(id);
+    run.released = true;
+    try { this.desktopController?.releaseDriverSession(run.driverSessionId); } catch { /* best-effort */ }
+  }
+
+  private mainContextFor(record: AgentRecord, fallback: ExtensionContext): ExtensionContext {
+    let current: AgentRecord | undefined = record;
+    const visited = new Set<string>();
+    while (current?.parentId && !visited.has(current.id)) {
+      visited.add(current.id);
+      const parentCtx = this.agentContexts.get(current.parentId)?.ctx;
+      if (parentCtx?.hasUI === true && typeof parentCtx.ui?.confirm === "function") return parentCtx;
+      current = this.agents.get(current.parentId);
+    }
+    return fallback;
+  }
+
+  private workerDesktopEligibility(
+    record: AgentRecord,
+    run: WorkerDesktopRun,
+    fallback: { agentId?: string; type: string; toolNames: string[]; isReadOnly: boolean; toolsSpecified: boolean; scopedFiles: boolean },
+  ): { ok: true; tools: string[] } | { ok: false; reason: string } {
+    try {
+      if (!this.desktopController) return { ok: false, reason: "desktop controller unavailable" };
+      if (!run || run.released || this.activeDesktopRuns.get(record.id) !== run) return { ok: false, reason: "Worker desktop run is no longer active" };
+      if (this.agents.get(record.id) !== record) return { ok: false, reason: "Worker is no longer tracked" };
+      if (record.status !== "running") return { ok: false, reason: "Worker is not running" };
+      if (this.agentOwners.get(record.id) !== run.ownerKey) return { ok: false, reason: "Worker ownership changed" };
+      const stored = this.agentContexts.get(record.id);
+      if (!stored || stored.ctx !== run.spawnCtx) return { ok: false, reason: "Worker host context is unavailable" };
+      const denied = this.dispatchDeniedReason();
+      if (denied) return { ok: false, reason: `Forge runtime not ready: ${denied}` };
+      const main = run.mainCtx;
+      if (!main || main.hasUI !== true || typeof main.ui?.confirm !== "function") return { ok: false, reason: "owning main session has no trusted confirmation UI" };
+      if (!resolveProjectTrust(main)) return { ok: false, reason: "desktop can only be used in a trusted project" };
+      let mainSessionId = "";
+      try { mainSessionId = main.sessionManager.getSessionId(); } catch { /* fail closed */ }
+      if (!run.mainSessionId || mainSessionId !== run.mainSessionId) return { ok: false, reason: "owning main session changed" };
+      if (this.ownerKey(main) !== run.mainOwnerKey) return { ok: false, reason: "owning main session ownership changed" };
+      const mode = this.desktopGetSessionMode?.(mainSessionId);
+      if (mode === "plan" || mode === "corrupt") return { ok: false, reason: `desktop is not allowed while the session mode is ${mode}` };
+      const freshConfig = typeof getAgentConfig === "function" ? getAgentConfig(record.type) : undefined;
+      if (!freshConfig || freshConfig.enabled === false) return { ok: false, reason: `role "${record.type}" is unavailable` };
+      if (record.roleSnapshot?.computerUse === false) return { ok: false, reason: `role "${record.type}" disables desktop tools` };
+      const parent = record.parentId ? this.agents.get(record.parentId) : undefined;
+      const parentConfig = parent && typeof getAgentConfig === "function" ? getAgentConfig(parent.type) : undefined;
+      if (parentConfig?.enabled === false || parentConfig?.computerUse === false) return { ok: false, reason: "parent role forbids desktop tools" };
+      const disallowed = [
+        ...(freshConfig.disallowedTools ?? []),
+        ...(parentConfig?.disallowedTools ?? []),
+      ];
+      const tools = selectWorkerDesktopTools({
+        computerUse: freshConfig.computerUse !== false,
+        toolNames: fallback.toolNames,
+        toolsSpecified: fallback.toolsSpecified,
+        disallowedTools: disallowed,
+        isReadOnly: fallback.isReadOnly,
+        scopedFiles: fallback.scopedFiles,
+      }).filter((name) => !desktopServerDisabled() || name === "computer_status");
+      if (!tools.includes("computer")) return { ok: false, reason: `role "${record.type}" or its tool restrictions do not allow computer use` };
+      return { ok: true, tools };
+    } catch {
+      return { ok: false, reason: "Worker desktop eligibility could not be verified" };
+    }
+  }
+
+  private createWorkerDesktopTools(
+    id: string,
+    record: AgentRecord,
+    ctx: ExtensionContext,
+    input: { agentId?: string; type: string; toolNames: string[]; isReadOnly: boolean; toolsSpecified: boolean; scopedFiles: boolean; agentConfig?: { computerUse?: boolean; disallowedTools?: readonly string[] } },
+  ): Array<{ name: string; tool: any }> | undefined {
+    const controller = this.desktopController;
+    if (!controller || input.agentId !== id) return undefined;
+    if (this.agents.get(id) !== record || record.status !== "running") return undefined;
+    const freshConfig = typeof getAgentConfig === "function" ? getAgentConfig(input.type) : undefined;
+    if (!freshConfig || freshConfig.enabled === false) return undefined;
+    if (input.agentConfig?.computerUse === false || freshConfig.computerUse === false || record.roleSnapshot?.computerUse === false) return undefined;
+    const parent = record.parentId ? this.agents.get(record.parentId) : undefined;
+    const parentConfig = parent && typeof getAgentConfig === "function" ? getAgentConfig(parent.type) : undefined;
+    if (parentConfig?.enabled === false || parentConfig?.computerUse === false) return undefined;
+    const disallowed = [
+      ...(input.agentConfig?.disallowedTools ?? []),
+      ...(freshConfig.disallowedTools ?? []),
+      ...(parentConfig?.disallowedTools ?? []),
+    ];
+    const selected = selectWorkerDesktopTools({
+      computerUse: true,
+      toolNames: input.toolNames,
+      toolsSpecified: input.toolsSpecified,
+      disallowedTools: disallowed,
+      isReadOnly: input.isReadOnly,
+      scopedFiles: input.scopedFiles,
+    }).filter((name) => !desktopServerDisabled() || name === "computer_status");
+    if (selected.length === 0) return undefined;
+    const mainCtx = this.mainContextFor(record, ctx);
+    if (mainCtx.hasUI !== true || typeof mainCtx.ui?.confirm !== "function") return undefined;
+    if (!resolveProjectTrust(mainCtx)) return undefined;
+    const mode = this.desktopGetSessionMode?.(mainCtx.sessionManager?.getSessionId?.() ?? "");
+    if (mode === "plan" || mode === "corrupt") return undefined;
+    let mainSessionId = "";
+    try { mainSessionId = mainCtx.sessionManager.getSessionId(); } catch { return undefined; }
+    if (!mainSessionId) return undefined;
+    const ownerKey = this.ownerKey(ctx);
+    if (!ownerKey) return undefined;
+    const mainOwnerKey = this.ownerKey(mainCtx);
+    if (!mainOwnerKey) return undefined;
+    const token = randomUUID().slice(0, 8);
+    const driverSessionId = `worker:${mainSessionId}:${id}:${token}`;
+    const run: WorkerDesktopRun = {
+      token,
+      driverSessionId,
+      mainSessionId,
+      spawnCtx: ctx,
+      mainCtx,
+      ownerKey,
+      mainOwnerKey,
+      label: `worker ${input.type} #${id.slice(0, 8)}`,
+      toolInput: {
+        agentId: id,
+        type: input.type,
+        toolNames: [...input.toolNames],
+        isReadOnly: input.isReadOnly,
+        toolsSpecified: input.toolsSpecified,
+        scopedFiles: input.scopedFiles,
+      },
+      released: false,
+    };
+    const binding: DesktopBinding = {
+      kind: "worker",
+      mainSessionId,
+      driverSessionId,
+      root: typeof mainCtx.cwd === "string" ? mainCtx.cwd : undefined,
+      label: run.label,
+      checkEligible: () => {
+        const result = this.workerDesktopEligibility(record, run, run.toolInput);
+        return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+      },
+      confirm: (request) => this.confirmWorkerDesktop(record, run, request),
+    };
+    let toolSet;
+    try {
+      toolSet = controller.createToolsForBinding(binding);
+    } catch {
+      return undefined;
+    }
+    this.activeDesktopRuns.set(id, run);
+    const result: Array<{ name: string; tool: any }> = [];
+    if (selected.includes("computer")) result.push({ name: "computer", tool: toolSet.computer });
+    if (selected.includes("computer_status")) result.push({ name: "computer_status", tool: toolSet.computer_status });
+    return result.length > 0 ? result : undefined;
+  }
+
+  private serializeDesktopConfirm(ownerKey: string, task: () => Promise<boolean>): Promise<boolean> {
+    const previous = this.desktopConfirmQueues.get(ownerKey) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => { release = resolveGate; });
+    const queued = previous.catch(() => {}).then(() => gate);
+    this.desktopConfirmQueues.set(ownerKey, queued);
+    return (async () => {
+      await previous.catch(() => {});
+      try {
+        return await task();
+      } finally {
+        release();
+        if (this.desktopConfirmQueues.get(ownerKey) === queued) this.desktopConfirmQueues.delete(ownerKey);
+      }
+    })();
+  }
+
+  private async confirmWorkerDesktop(record: AgentRecord, run: WorkerDesktopRun, request: DesktopConfirmRequest): Promise<boolean> {
+    const main = run.mainCtx;
+    const initial = this.workerDesktopEligibility(record, run, run.toolInput);
+    if (!initial.ok) return false;
+    const deadline = Date.now() + Math.max(1, request.timeoutMs);
+    const cancellation = new AbortController();
+    const forwardAbort = (source: AbortSignal | undefined) => {
+      if (!source) return () => {};
+      if (source.aborted) { cancellation.abort(); return () => {}; }
+      const onAbort = () => cancellation.abort();
+      source.addEventListener("abort", onAbort, { once: true });
+      return () => source.removeEventListener("abort", onAbort);
+    };
+    const detachRequest = forwardAbort(request.signal);
+    const detachRecord = forwardAbort(record.abortController?.signal);
+    const signal = cancellation.signal;
+    const race = <T>(promise: Promise<T>, fallback: T) => new Promise<T>((resolveRace) => {
+      if (signal.aborted || Date.now() >= deadline) { resolveRace(fallback); return; }
+      let settled = false;
+      const done = (value: T) => { if (settled) return; settled = true; clearTimeout(timer); signal.removeEventListener("abort", onAbort); resolveRace(value); };
+      const onAbort = () => done(fallback);
+      const timer = setTimeout(() => done(fallback), Math.max(1, deadline - Date.now()));
+      timer.unref?.();
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then((value) => done(value), () => done(fallback));
+    });
+    const task = async (): Promise<boolean> => {
+      if (signal.aborted || Date.now() >= deadline) return false;
+      const eligible = this.workerDesktopEligibility(record, run, run.toolInput);
+      if (!eligible.ok) return false;
+      try {
+        const remaining = Math.max(1, deadline - Date.now());
+        const pending = main.ui.confirm(request.title, request.detail, { timeout: remaining, signal });
+        const approved = await race(Promise.resolve(pending), false);
+        if (!approved || signal.aborted || Date.now() > deadline) return false;
+        return this.workerDesktopEligibility(record, run, run.toolInput).ok;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      return await race(this.serializeDesktopConfirm(run.mainOwnerKey, task), false);
+    } finally {
+      detachRequest();
+      detachRecord();
+    }
+  }
+
+  /** Attach or detach the session-scoped coordinator messaging router. */
+  setMessaging(messaging: CoordinatorMessaging | undefined): void { this.messaging = messaging; }
+
+  /** Stable owner identity: canonical project + host session id when present. Missing owners deny. */
+  private ownerKey(ctx: ExtensionContext | undefined): string | undefined {
+    if (!ctx || typeof (ctx as any).cwd !== "string") return undefined;
+    let project: string;
+    try { project = canonicalClaimPath((ctx as any).cwd); } catch { return undefined; }
+    const sid = (ctx as any).sessionManager?.getSessionId?.();
+    return `${project}|${typeof sid === "string" ? sid : ""}`;
+  }
   /**
    * Spawn-time completion gates. Every record gets one promise before `spawn()`
    * returns; start/abort/startup-failure paths settle it exactly once.
@@ -685,7 +966,9 @@ export class AgentManager {
     };
     this.agents.set(id, record);
     this.agentContexts.set(id, { pi, ctx });
-    this.agentOwners.set(id, ctx);
+    const owner = this.ownerKey(ctx);
+    if (owner) this.agentOwners.set(id, owner);
+    this.messaging?.registerSpawn(record, options as Record<string, any>, prompt);
     this.sessionUsage.spawnedAgents++;
 
     // Dispatch subagent:spawn hook (non-blocking, fire-and-forget)
@@ -842,6 +1125,13 @@ export class AgentManager {
     const releaseSlot = () => {
       if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
     };
+    // Caller-supplied final admission check at the real start boundary.
+    if (options.preStartCheck) {
+      let blocked: string | void;
+      try { blocked = options.preStartCheck(); }
+      catch (error) { blocked = error instanceof Error ? error.message : String(error); }
+      if (blocked) { releaseSlot(); throw new Error(blocked); }
+    }
     // Wire parent abort before any await so Esc during worktree setup is observed.
     let detachParentSignal: (() => void) | undefined;
     if (options.signal) {
@@ -946,6 +1236,7 @@ export class AgentManager {
         quotas: options.maxSpendTokens ? { maxTokens: options.maxSpendTokens } : undefined,
         isolated: options.isolated,
         scopedFiles,
+        desktopToolsFor: (input) => this.createWorkerDesktopTools(id, record, ctx, input),
         searchApproval: async (resources, signal) => {
           if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
           try { return await ctx.ui.confirm("Allow external search?", `Read external target: ${resources.join(", ")}`); }
@@ -959,6 +1250,7 @@ export class AgentManager {
         partitions: childPartitions ? [...childPartitions] : undefined,
         correlationId: record.correlationId,
         resumeSessionFile: options.resumeSessionFile,
+        isolation: options.isolation ?? (options.resumeSessionFile ? "resume" : undefined),
         cwd: worktreeCwd,
         signal: record.abortController!.signal,
         hooks: this.hooks,
@@ -1002,28 +1294,25 @@ export class AgentManager {
           this.onCompact?.(record, info);
           options.onCompaction?.(info);
         },
-        onBeforePrompt: (session) => {
+        onBeforePrompt: async (session) => {
           this.assertDispatchAllowed();
           const d = this.durable.get(id);
-          if (!d) return;
-          const childId = session.sessionId;
-          if (!childId) throw new Error("child session identity unavailable");
-          d.ledger.bind(id, d.generation, childId);
-          d.childId = childId;
-          d.ledger.start(id, d.generation);
-          d.started = true;
+          if (d) {
+            const childId = session.sessionId;
+            if (!childId) throw new Error("child session identity unavailable");
+            d.ledger.bind(id, d.generation, childId);
+            d.childId = childId;
+            d.ledger.start(id, d.generation);
+            d.started = true;
+          }
+          await this.messaging?.onBeforePrompt(id, session);
         },
         onSessionCreated: (session) => {
           record.session = session;
-          // Flush any steers that arrived before the session was ready
-          if (record.pendingSteers?.length) {
-            for (const msg of record.pendingSteers) {
-              session.steer(msg).catch(() => {});
-            }
-            record.pendingSteers = undefined;
-          }
+          this.messaging?.onSessionCreated(id, session);
           options.onSessionCreated?.(session);
         },
+        messaging: this.messaging ? { createReplyTool: (input: ReplyEligibility) => this.messaging!.createReplyTool(input) } : undefined,
       });
     })
       .then(async ({ responseText, session, aborted, timedOut, steered, validationResults, validated, error, outcome, outcomeReason }) => {
@@ -1132,6 +1421,7 @@ export class AgentManager {
     status?: "completed" | "aborted" | "steered" | "error",
     error?: string,
   ): Promise<void> {
+    this.releaseWorkerDesktop(record.id);
     // Don't overwrite status if externally stopped via abort()
     if (record.status !== "stopped" && status) {
       record.status = status;
@@ -1170,6 +1460,8 @@ export class AgentManager {
       record.error = `durable persistence failed: ${error instanceof Error ? error.message : String(error)}`;
       record.completedAt = Date.now();
     }
+
+    try { this.messaging?.onFinalized(record.id, record); } catch { /* messaging audit must not hide completion */ }
 
     // Background agent bookkeeping
     if (isBackground) {
@@ -1293,15 +1585,24 @@ export class AgentManager {
       if (this.roleRegistryReady() && !this.roleAvailable(record.type)) throw new Error(`Cannot safely resume: role "${record.type}" is unavailable or disabled`);
       if (!prompt.trim()) throw new Error("Cannot safely resume: replacement prompt is required");
       const description = `Resume ${id}`;
-      const newId = this.spawn(host.pi, host.ctx, record.type, prompt, {
-        description,
-        isBackground: false,
-        signal,
-        currentLevel: record.currentLevel,
-        resumeSessionFile: sessionFile,
-        resumeFromId: id,
-        origin: "agent",
-      } as SpawnOptions);
+      const newId = randomUUID().slice(0, 17);
+      oldDurable.ledger.claimContinuation(oldDurable.runId, oldDurable.generation, id, newId, "agent-resume");
+      try {
+        const spawnedId = this.spawn(host.pi, host.ctx, record.type, prompt, {
+          description,
+          isBackground: false,
+          signal,
+          currentLevel: record.currentLevel,
+          resumeSessionFile: sessionFile,
+          resumeFromId: id,
+          origin: "agent",
+          dispatchId: newId,
+        } as SpawnOptions);
+        if (spawnedId !== newId) throw new Error("continuation dispatch identity mismatch");
+      } catch (error) {
+        try { oldDurable.ledger.releaseContinuationClaim(oldDurable.runId, oldDurable.generation, id, newId); } catch { /* ignore */ }
+        throw error;
+      }
       const fresh = this.agents.get(newId)!;
       await fresh.promise;
       return fresh;
@@ -1388,17 +1689,21 @@ export class AgentManager {
       record.status = "stopped";
       record.waitReason = undefined;
       record.completedAt = Date.now();
+      try { this.messaging?.onStopping(id, "cancelled while queued"); } catch { /* ignore */ }
       this.releaseQueuedRequest(id, "cancelled", "cancelled while queued");
       // Queued agents never start, so finalizeAgent/onComplete would not run.
       this.finishDurable(record);
+      try { this.messaging?.onFinalized(id, record); } catch { /* ignore */ }
       this.resolveCompletion(id, "");
       try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
       return true;
     }
     if (record.status === "running") {
+      try { this.messaging?.onStopping(id, "cancelled by coordinator"); } catch { /* ignore */ }
       record.abortController?.abort();
       record.status = "stopped";
       record.completedAt = Date.now();
+      this.releaseWorkerDesktop(id);
       // If runAgent has not been wired yet (worktree setup), the startAgent
       // abandon path settles the gate. Once the run promise exists, it settles.
       return true;
@@ -1411,6 +1716,7 @@ export class AgentManager {
 
   /** Dispose a record's session and remove it from the map. */
   private removeRecord(id: string, record: AgentRecord): void {
+    this.releaseWorkerDesktop(id);
     record.session?.dispose?.();
     record.session = undefined;
     this.agents.delete(id);
@@ -1418,6 +1724,7 @@ export class AgentManager {
     this.agentContexts.delete(id);
     this.lastTurnCounts.delete(id);
     this.completionGates.delete(id);
+    try { this.messaging?.onRemoved(id); } catch { /* ignore */ }
     // Notify external observers (e.g. index.ts) so they can purge agentActivity
     this.onRecordRemoved?.(id);
   }
@@ -1521,16 +1828,20 @@ export class AgentManager {
         record.status = "stopped";
         record.waitReason = undefined;
         record.completedAt = Date.now();
+        try { this.messaging?.onStopping(record.id, "aborted while queued"); } catch { /* ignore */ }
         this.releaseQueuedRequest(record.id, "cancelled", "cancelled while queued");
         this.finishDurable(record);
+        try { this.messaging?.onFinalized(record.id, record); } catch { /* ignore */ }
         this.resolveCompletion(record.id, "");
         try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
         count++;
       } else if (record.status === "running") {
         // onComplete fires via finalizeAgent when the run settles
+        try { this.messaging?.onStopping(record.id, "aborted"); } catch { /* ignore */ }
         record.abortController?.abort();
         record.status = "stopped";
         record.completedAt = Date.now();
+        this.releaseWorkerDesktop(record.id);
         count++;
       }
     }
@@ -1567,8 +1878,10 @@ export class AgentManager {
         record.completedAt = Date.now();
         this.resolveCompletion(id, record.result ?? "");
       }
+      this.releaseWorkerDesktop(id);
       record.session?.dispose();
     }
+    for (const id of [...this.activeDesktopRuns.keys()]) this.releaseWorkerDesktop(id);
     this.agents.clear();
     this.lastTurnCounts.clear();
     this.completionGates.clear();

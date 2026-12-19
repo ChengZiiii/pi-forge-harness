@@ -536,7 +536,8 @@ Guidelines:
 - Agent results are returned as text — summarize them for the user.
 - Use run_in_background for work you don't need immediately. You will be notified when it completes.
 - Use resume with an agent ID to continue a previous agent's work.
-- Use steer_subagent to send mid-run messages to a running background agent.
+- Use send_subagent_message to send live coordinator messages to a running, starting, or queued agent (with a structured summary; set resume_if_ended=true only for controlled continuation of a naturally completed ordinary background agent). Messages are agent-authored custom envelopes, never user input or approval; use get_subagent_result(agent_id, message_id) for delivery metadata.
+- steer_subagent remains a running-only two-argument compatibility path using a fixed summary.
 - Use model to specify a different model (as "provider/modelId", or fuzzy e.g. "haiku", "sonnet").
 - Use thinking to control extended thinking level.
 - Use inherit_context if the agent needs the parent conversation history.
@@ -918,7 +919,7 @@ Guidelines:
           (record?.outputFile ? `Output file: ${record.outputFile}\n` : "") +
           (isQueued ? `Position: queued (max ${manager.getMaxConcurrent()} concurrent)\n` : "") +
           `\nYou will be notified when this agent completes.\n` +
-          `Use get_subagent_result to retrieve full results, or steer_subagent to send it messages.\n` +
+          `Use get_subagent_result to retrieve full results, send_subagent_message to send live coordinator messages, or steer_subagent for running-only compatibility steering.\n` +
           `Do not duplicate this agent's work.`,
           { ...detailBase, toolUses: 0, tokens: "", durationMs: 0, status: "background" as const, agentId: id },
         );

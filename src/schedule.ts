@@ -115,6 +115,20 @@ export class SubagentScheduler {
     return this.store?.list() ?? [];
   }
 
+  /** Read-only store load verdict; undefined when no session store is bound. */
+  getStoreLoadStatus(): { readable: boolean; reason?: string } | undefined {
+    return this.store?.getLoadStatus();
+  }
+
+  /** Session id of the active binding, used to reject stale overview reads. */
+  getBoundSessionId(): string | undefined {
+    try {
+      return this.ctx?.sessionManager?.getSessionId?.();
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * CVE-005 FIX: Validate schedule input bounds.
    * Returns array of error messages (empty if valid).

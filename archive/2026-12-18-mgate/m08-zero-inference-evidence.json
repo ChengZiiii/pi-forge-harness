@@ -1,0 +1,170 @@
+{
+  "capturedAt": "2026-12-18T08:04:25.274Z",
+  "scenario": "M08 Z leg: completion-reminder window, group notification, verbose, duplicate observation, compaction/retry, receipt query (scripted offline provider + unit suites; zero real inference)",
+  "branch": "feat/unify-forge-workflow-execution @ dc791dd + uncommitted working tree",
+  "unit": {
+    "command": "npx --no-install vitest run test/messaging-{protocol,ledger,service,tools,runner}.test.ts test/tools-get-result.test.ts test/batch-orchestrator.test.ts test/group-join.test.ts --retry=0",
+    "exit": 0,
+    "files": 8,
+    "tests": 92,
+    "mapping": {
+      "completion-reminder window / cancel+concurrent consume no lost or duplicate nudge": "test/tools-get-result.test.ts: recovers exactly one terminal nudge when every concurrent waiter aborts; test/batch-orchestrator.test.ts debounce 200ms pending flush",
+      "group notification": "test/batch-orchestrator.test.ts group join/swarm partial missingMembers + test/group-join.test.ts",
+      "verbose source display": "test/tools-get-result.test.ts: execute includes verbose conversation when requested; messaging-runner.test.ts transcript source labeling (Coordinator Message / Subagent Reply / Custom other vs [User])",
+      "duplicate observation / one-way transitions": "test/messaging-service.test.ts duplicate/stale message_end cannot regress phase; test/messaging-ledger.test.ts stale observations cannot regress, pending vs host-touched reconcile",
+      "dedupe keys independent (progress vs result)": "test/messaging-ledger.test.ts call_key dedupe + directional seq; test/messaging-tools.test.ts message_id branch mutually exclusive with wait/verbose, read-only does not consume/nudge",
+      "receipt query zero inference": "test/messaging-tools.test.ts queries read-only without touching wait/consumption/nudges/result delivery; identical unavailable text for missing/unauthorized"
+    }
+  },
+  "realHostOffline": {
+    "pi": "1.10.0 real host, scripted offline provider over loopback, network guard",
+    "compact_wake": [
+      {
+        "passed": true,
+        "realInference": 0,
+        "localConnections": 2,
+        "receiptConsumed": 1,
+        "wakeStates": [
+          "settled",
+          "settled",
+          "settled"
+        ],
+        "versions": "1.10.0"
+      }
+    ],
+    "retry_wake": [
+      {
+        "passed": true,
+        "realInference": 0,
+        "localConnections": 2,
+        "receiptConsumed": 1,
+        "wakeStates": [
+          "settled",
+          "settled",
+          "settled"
+        ],
+        "versions": "1.10.0"
+      }
+    ],
+    "messaging_e2e": {
+      "versions": {
+        "hostVersion": "1.10.0",
+        "localSdkVersion": "1.10.0",
+        "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+      },
+      "agentId": "28964e91-d032-4fc",
+      "parentTools": [
+        "read",
+        "write",
+        "edit",
+        "bash",
+        "Agent",
+        "get_subagent_result",
+        "steer_subagent",
+        "send_subagent_message",
+        "computer_status"
+      ],
+      "childTools": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "grep",
+        "respond_to_coordinator"
+      ],
+      "toolSequence": [
+        "Agent",
+        "send_subagent_message",
+        "read",
+        "get_subagent_result",
+        "get_subagent_result"
+      ],
+      "down": {
+        "messageId": "b4b3da4c-a0d1-4598-afc7-65337529b75b",
+        "seq": 1,
+        "phase": "observed",
+        "delivery": "steered"
+      },
+      "up": {
+        "messageId": "f3787914-7f68-41c1-8ea3-5bae532dadd4",
+        "seq": 1,
+        "phase": "observed",
+        "delivery": "steered",
+        "inReplyTo": "b4b3da4c-a0d1-4598-afc7-65337529b75b"
+      },
+      "providerRequests": 10,
+      "parentRequests": 7,
+      "childRequests": 3,
+      "realModelRequests": 0,
+      "tokens": 0,
+      "outboundNonLoopback": 0
+    },
+    "messaging_lifecycle_e2e": {
+      "versions": {
+        "hostVersion": "1.10.0",
+        "localSdkVersion": "1.10.0",
+        "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+      },
+      "agentId": "45b8cae8-9e3b-400",
+      "toolSequence": [
+        "Agent",
+        "Agent",
+        "send_subagent_message",
+        "get_subagent_result",
+        "get_subagent_result",
+        "get_subagent_result",
+        "get_subagent_result",
+        "send_subagent_message",
+        "get_subagent_result",
+        "Agent",
+        "send_subagent_message",
+        "get_subagent_result",
+        "get_subagent_result"
+      ],
+      "queued": {
+        "phase": "observed",
+        "delivery": "queued"
+      },
+      "resume": {
+        "phase": "observed",
+        "delivery": "resumed_background",
+        "successor": "59ed94f4-d961-4f7"
+      },
+      "stop": {
+        "phase": "unknown",
+        "reason": "unknown: target stopped before delivery could be proven"
+      },
+      "providerRequests": 18,
+      "parentRequests": 14,
+      "childRequests": 4,
+      "realModelRequests": 0,
+      "tokens": 0,
+      "outboundNonLoopback": 0
+    },
+    "wake_race": [
+      {
+        "scenario": "queued-user",
+        "passed": true,
+        "realInference": 0,
+        "localConnections": 2,
+        "wakeStates": [
+          "settled",
+          "pending",
+          "settled"
+        ]
+      },
+      {
+        "scenario": "abort-delayed-worker",
+        "passed": true,
+        "realInference": 0,
+        "localConnections": 3,
+        "wakeStates": [
+          "settled",
+          "pending",
+          "settled"
+        ]
+      }
+    ]
+  },
+  "verdict": "PASS - compaction/retry wake received with scripted provider; duplicate observation cannot regress; queued input + late delayed worker receipt not consumed and not woken after abort; terminal nudge exactly once across concurrent waiters; verbose conversation source-labeled; receipt query read-only, mutually exclusive, and made zero model requests (realModelRequests=0, providerRequests only scripted fixture)"
+}

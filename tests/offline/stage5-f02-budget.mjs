@@ -191,8 +191,10 @@ try {
     assert.match(taskState.attempts[0].report, /Session turn limit reached/);
     assert.equal(existsSync(path.join(work, 'budget-output.txt')), false);
 
-    const notify = await sendSlash('/swarm-accept f02b budget-abort', (notices) => notices.find(n => /no reviewable report/.test(n.message || '')), 'budget manual refusal');
+    const notify = await sendSlash('/swarm accept f02b budget-abort', (notices) => notices.find(n => /no reviewable report/.test(n.message || '')), 'budget manual refusal');
     assert.match(notify.message, /Task has no reviewable report/);
+    const afterBudgetRefusal = await readWithRetry("SELECT accepted FROM attempts WHERE task_id = '[\"f02b\",\"budget-abort\"]'", 'budget refusal ledger');
+    assert.equal(Number(afterBudgetRefusal[0].accepted), 0, 'refused budget task must remain unaccepted');
     const afterReject = await waitUntil(() => {
       const s = stateFor('f02b'); const t = s?.swarm?.tasks?.[0];
       return t?.state === 'failed' && t.attempts[0].evidence === undefined ? s : false;

@@ -173,7 +173,8 @@ try {
     const sessionId = randomUUID();
     const state = launch(envInfo, sessionId);
     const commands = await command(state, 'commands', 'get_commands');
-    assert((commands?.data?.commands ?? []).some(c => c.name === 'forge-desktop'), 'desktop command missing');
+    const names = (commands?.data?.commands ?? []).filter(c => c.source === 'extension').map(c => c.name);
+    assert(!names.includes('forge-desktop') && !names.includes('swarm-accept'), `removed commands still registered: ${JSON.stringify(names)}`);
     const events = await prompt(state, 'ask-desktop-status');
     assert(!events.some(e => e.type === 'extension_error'), JSON.stringify(events));
     const statusEnd = events.find(e => e.type === 'tool_execution_end' && e.toolName === 'computer_status');

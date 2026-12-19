@@ -265,8 +265,15 @@ try {
       assert.equal(taskOf(afterD, 'B')?.state, 'reported', 'B accepted before manual review');
       assert(!startEvents.some(s => s.id === 'C'), 'C unlocked before B acceptance; D accepted with free seat');
       // Trusted acceptance of B unlocks C while A is still running.
-      const bNotify = await sendSlash('/swarm-accept f01 B', (notices) => notices.find(n => /Acceptance recorded/.test(n.message || '')), 'B trusted acceptance');
-      assert.match(bNotify.message, /Acceptance recorded for swarm f01\/B/);
+      const acceptPredicate = (notices) => notices.find(n => {
+        try { const j = JSON.parse(n.message || ''); return j.accepted === true && j.object === 'f01' && j.task === 'B' && j.mode === 'swarm'; } catch { return false; }
+      });
+      const bNotify = await sendSlash('/swarm accept f01 B', acceptPredicate, 'B trusted acceptance');
+      const bAccepted = JSON.parse(bNotify.message);
+      assert.equal(bAccepted.accepted, true); assert.equal(bAccepted.object, 'f01'); assert.equal(bAccepted.task, 'B'); assert.equal(bAccepted.mode, 'swarm');
+      const bLedger = (await ledgerSnapshot()).find(a => a.task_id === JSON.stringify(['f01', 'B']));
+      assert.equal(bLedger?.accepted, 1, 'B acceptance must be recorded in the ledger');
+      assert.equal(bLedger.stopped, 1);
       await waitUntil(() => taskOf(stateFor('f01'), 'C')?.state === 'running' && startEvents.some(e => e.id === 'C') ? true : false, 30000, 'Swarm C starts after B accepted while A running');
       const cStart = startEvents.find(s => s.id === 'C');
       assert(taskOf(stateFor('f01'), 'A')?.state === 'running', 'C started only after A');
@@ -292,8 +299,15 @@ try {
       const crewAfterB = stateFor('f01');
       assert(!startEvents.some(s => s.id === 'C' || s.id === 'D' || s.id === 'E' || s.id === 'F'), 'Crew crossed wave before wave1 cleared');
       assert.equal(taskOf(crewAfterB, 'D')?.state !== 'running', true);
-      const bNotify = await sendSlash('/swarm-accept f01 B', (notices) => notices.find(n => /Acceptance recorded/.test(n.message || '')), 'B accepted while A running');
-      assert.match(bNotify.message, /Acceptance recorded for crew f01\/B/);
+      const acceptPredicate = (notices) => notices.find(n => {
+        try { const j = JSON.parse(n.message || ''); return j.accepted === true && j.object === 'f01' && j.task === 'B' && j.mode === 'crew'; } catch { return false; }
+      });
+      const bNotify = await sendSlash('/crew accept f01 B', acceptPredicate, 'B accepted while A running');
+      const bAccepted = JSON.parse(bNotify.message);
+      assert.equal(bAccepted.accepted, true); assert.equal(bAccepted.object, 'f01'); assert.equal(bAccepted.task, 'B'); assert.equal(bAccepted.mode, 'crew');
+      const bLedger = (await ledgerSnapshot()).find(a => a.task_id === JSON.stringify(['f01', 'B']));
+      assert.equal(bLedger?.accepted, 1, 'B crew acceptance must be recorded in the ledger');
+      assert.equal(bLedger.stopped, 1);
       const crewAfterAccept = await waitUntil(() => taskOf(stateFor('f01'), 'B')?.state === 'accepted' ? stateFor('f01') : false, 15000, 'B accepted');
       assert.equal(taskOf(crewAfterAccept, 'A')?.state, 'running');
       assert(!startEvents.some(s => ['C', 'D', 'E', 'F'].includes(s.id)), 'Crew crossed wave while A still running');

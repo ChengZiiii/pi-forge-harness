@@ -713,6 +713,23 @@ test("revalidation accepts a freshly resolved snapshot as current resolution", (
   assert.equal(result.snapshot?.digest, queued.digest);
 });
 
+test("computerUse defaults true, validates booleans, participates in digest and revalidation", () => {
+  const enabled = resolveRole({ role: "worker", sources: { builtin: [makeRole("worker")] } });
+  assert.equal(enabled.computerUse, true);
+  const disabled = resolveRole({ role: "worker", sources: { builtin: [makeRole("worker", { computerUse: false })] } });
+  assert.equal(disabled.computerUse, false);
+  assert.notEqual(disabled.digest, enabled.digest);
+  assert.notEqual(disabled.configDigest, enabled.configDigest);
+  const changed = revalidateRoleSnapshot(disabled, enabled);
+  assert.equal(changed.ok, false);
+  assert.deepEqual(changed.changed, ["computerUse"]);
+  assert.match(changed.reason, /computerUse|desktop tools/i);
+  assert.throws(
+    () => resolveRole({ role: "worker", sources: { builtin: [makeRole("worker", { computerUse: "no" })] } }),
+    /computerUse must be a boolean/,
+  );
+});
+
 // ---- async loader support ----
 
 test("supports async loader callbacks without real I/O or model calls", async () => {

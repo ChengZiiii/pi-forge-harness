@@ -1,0 +1,5 @@
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+
+> pi-forge-harness@0.1.1 build
+> node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc
+

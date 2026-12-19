@@ -1,0 +1,101 @@
+{
+  "change": "add-subagent-bidirectional-messaging",
+  "generatedAt": "2026-12-18T17:10:00+08:00",
+  "workspace": {
+    "branch": "feat/unify-forge-workflow-execution",
+    "head": "dc791dd",
+    "workingTree": "uncommitted",
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "realPiDirTouched": false
+  },
+  "docs": {
+    "task": "5.1",
+    "files": ["README.md"],
+    "covered": [
+      "/agent single native entry, completion/selector trust shadowing and preview/confirm default Cancel",
+      "one ordinary background agent and returned Agent ID",
+      "send_subagent_message four-argument receipt and resume_if_ended limits",
+      "legacy steer_subagent running-only semantics",
+      "respond_to_coordinator availability and in_reply_to validation",
+      "get_subagent_result message query exclusivity and uniform not-found",
+      "receipt states not read receipts; unknown remains verifiable rather than auto-resent",
+      "successorAgentId, no automatic approval/resume, Plan/workflow/plan-bound blocks"
+    ]
+  },
+  "gates": {
+    "task": "5.2",
+    "commands": [
+      { "command": "npm run typecheck", "exit": 0 },
+      { "command": "npm run build", "exit": 0 },
+      { "command": "npx --no-install vitest run --retry=0", "exit": 0, "files": 129, "passed": 2007, "skipped": 6, "total": 2013 },
+      { "command": "npx --no-install vitest run --config tests/forge-tools-vitest.config.ts --retry=0", "exit": 0, "files": 2, "passed": 21 },
+      { "command": "npx --no-install vitest run --config tests/workflows/vitest.config.ts --retry=0", "exit": 0, "files": 3, "passed": 53 },
+      { "command": "node --test tests/*.test.mjs", "exit": 0, "tests": 106, "passed": 106, "failed": 0 }
+    ],
+    "redToGreen": [
+      "first full vitest exposed four assertions in test/index.test.ts and test/print-mode.test.ts that assumed only the old session_start/session_before_switch/one-handler map shape; tests were hardened to account for /agent snapshot binding and multi-handler shutdown while preserving non-destructive lifecycle behavior; rerun exit 0"
+    ]
+  },
+  "realHostReruns": {
+    "task": "5.3",
+    "allUnderIsolatedTempHomesLoopbackGuards": true,
+    "runs": [
+      { "command": "node tests/offline/messaging-e2e.mjs", "exit": 0, "providerRequests": 10, "parentRequests": 7, "childRequests": 3, "realModelRequests": 0, "outboundNonLoopback": 0, "down": "observed/steered", "up": "observed/steered with inReplyTo" },
+      { "command": "node tests/offline/messaging-lifecycle-e2e.mjs", "exit": 0, "providerRequests": 18, "parentRequests": 14, "childRequests": 4, "realModelRequests": 0, "outboundNonLoopback": 0, "queued": "observed/queued", "resume": "observed/resumed_background with successor", "stop": "unknown for unproven target stopped delivery" },
+      { "command": "node tests/offline/compact-wake.mjs", "exit": 0, "passed": true, "realInference": 0 },
+      { "command": "node tests/offline/retry-wake.mjs", "exit": 0, "passed": true, "realInference": 0 },
+      { "command": "node tests/offline/wake-race.mjs", "exit": 0, "passed": true, "scenarios": ["queued-user", "abort-delayed-worker"], "realInference": 0 },
+      { "command": "node tests/offline/tui-agents.mjs", "exit": 0, "providerCalls": 0, "blockedOutboundAttempts": 0 },
+      { "command": "node tests/offline/tui-agents-dashboard.mjs", "exit": 0, "providerEvents": 12, "localLoopbackRequests": 3, "blockedOutboundAttempts": 0 },
+      { "command": "node tests/offline/u03-panel-consistency.mjs", "exit": 0, "providerCalls": 3, "tokens": 0, "blockedOutboundAttempts": 0 },
+      { "command": "node tests/offline/plan-rpc.mjs", "exit": 0, "streams": 7, "tokens": 0, "blockedOutboundAttempts": 0 },
+      { "command": "node tests/offline/goal-rpc.mjs", "exit": 0, "streams": 5, "tokens": 0, "blockedOutboundAttempts": 0 },
+      { "command": "node tests/offline/swarm-rpc.mjs", "exit": 0, "children": 2, "confirmations": 1, "tokens": 0 },
+      { "command": "node tests/offline/swarm-rpc.mjs --crew", "exit": 0, "children": 2, "confirmations": 1, "tokens": 0 },
+      { "command": "node tests/offline/wake-batches.mjs", "exit": 0, "passed": true, "settles": 3, "receiptCount": 6, "realInference": 0 },
+      { "command": "node tests/offline/wake-ledger.mjs", "exit": 0 }
+    ],
+    "fixtureMaintenance": "tests/offline/u03-panel-consistency.mjs now closes its loopback server in finally; before this the successful assertions printed but the process stayed alive on the open listener. The rerun above shows clean exit 0."
+  },
+  "evidenceReview": {
+    "mandatoryMatrix": "M01-M08 and S01-S04 completed in prior real-terminal/host evidence, with G Group Flash legs and Z zero-real-inference legs; S01-S04 screenshots archived",
+    "mGateEvidenceFiles": 9,
+    "sGateEvidenceFiles": 1,
+    "totalArchivedEvidenceFiles": 83,
+    "screenshots": "archive/2026-12-18-mgate/screenshots and archive/2026-12-18-sgate/screenshots",
+    "jsonParseCheck": "9/9 valid",
+    "credentialScan": "no credential patterns found",
+    "redGreenChecklist": [
+      "child reply port exclusion from Pi excludeTools was found red in earlier implementation tests and fixed to green",
+      "default smart join mode blocked ordinary resume in lifecycle fixture; explicit ordinary async join mode green",
+      "idle coordinator append reply can remain unknown/queued after display/query; documented D6 known limit, not hidden or auto-resent"
+    ],
+    "specClausesReview": "D1-D7 covered by unit suites, messaging real-host e2e, lifecycle e2e, wake/compact/retry races, S01-S04 terminal evidence, and README behavioral docs; no mandatory gap outstanding"
+  },
+  "openspecValidation": {
+    "task": "5.4",
+    "commands": [
+      { "command": "openspec validate add-subagent-bidirectional-messaging --strict", "exit": 0 },
+      { "command": "openspec validate refine-pi-forge-role-config-tui --strict", "exit": 0 },
+      { "command": "openspec validate --all", "exit": 1, "reason": "unrelated concurrently created untracked openspec/changes/add-todo-list has only .openspec.yaml and no delta; both target changes and all specs pass" }
+    ],
+    "note": "add-todo-list was created outside this session at 17:02 and was left untouched per concurrent-change discipline"
+  },
+  "handoffAndHygiene": {
+    "task": "5.5",
+    "probesArchivedFrom": "scripts/probes",
+    "probesArchivedTo": "archive/2026-12-18-probes",
+    "taskReferencesUpdated": true,
+    "strayRootLauncherArchivedAs": "archive/2026-12-18-probes/transient-broken-launcher.cmd",
+    "probeTempDirsRemoved": true,
+    "orphanedProbeProcessesTerminated": true,
+    "credentialsInArchive": false,
+    "realUserConfigModified": false,
+    "tuiStartupTriggeredAutomatically": false,
+    "publishPerformed": false,
+    "officialInstallPerformed": false,
+    "openspecArchivePerformed": false,
+    "gitCommitOrPushPerformed": false
+  }
+}

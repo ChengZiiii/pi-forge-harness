@@ -1,6 +1,6 @@
 # Legacy Forge entry mapping (2026-12-17)
 
-All 19 old entry names from the migration design are accounted for. Tool names are registered in `src/forge/workflows/commands.ts`; commands are `/plan`, `/goal`, `/crew`, `/swarm` plus `/agents`, `/forge-pool`, `/hooks`, `/agents templates`, `/swarm-accept`.
+All 19 old entry names from the migration design are accounted for. Tool names are registered in `src/forge/workflows/commands.ts`; commands are `/plan`, `/goal`, `/crew`, `/swarm` (acceptance uses `/crew accept <object> <task>` or `/swarm accept <object> <task>` in the matching mode) plus `/agents` (four-category overview; the Role Pool lives under 角色与模板), `/hooks`, `/agents templates`, `/forge`, and `/todos`. The standalone `/forge-pool` command and legacy `/swarm-accept` / `/forge-desktop` entries were removed; open the Role Pool through `/agents` → 角色与模板 → Role Pool.
 
 | # | Old entry | Pi Forge replacement | Behavior / regression evidence |
 | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ All 19 old entry names from the migration design are accounted for. Tool names a
 | 16 | `swarm_update` | `swarm_update` tool; `/swarm update` | Read-only projection; task transitions require authoritative manager receipts; `swarm-rpc.mjs`, `integration.test.ts` |
 | 17 | `swarm_status` | `swarm_status` tool; `/swarm status` | Shows state and admissible ready tasks; `swarm-rpc.mjs`, `swarm-card`/dashboard tests |
 | 18 | `swarm_close` | `swarm_close` tool; `/swarm close` | Only after accepted tasks and confirmed stops; `swarm-rpc.mjs`, `six-task-rpc.mjs` |
-| 19 | `forge_sync` | Not registered; replaced by Pi `/forge-pool` reload, `/agents templates`, `/hooks`, and Pi settings reload/effective feedback | No old config RPC or second config file is activated. `test/forge-pool.test.ts`, `tests/offline/pool-worker.mjs`, `surface.mjs`, `tui-agents.mjs` |
+| 19 | `forge_sync` | Not registered; replaced by role reload from the `/agents` Role Pool (formerly `/forge-pool`, removed 2026-12-19), `/agents templates`, `/hooks`, and Pi settings reload/effective feedback | No old config RPC or second config file is activated. `test/forge-pool.test.ts`, `tests/offline/pool-worker.mjs`, `surface.mjs`, `tui-agents.mjs` |
 
 ## Additional Forge entries
 
@@ -30,8 +30,8 @@ All 19 old entry names from the migration design are accounted for. Tool names a
 - Goal attach/detach/approve: `goal_attach`, `goal_detach`, `goal_approve`; `matrix-rpc.mjs` 12 combinations, supervision preservation tests.
 - Search overrides: same-name `grep` and `find` tools registered on Pi; dual engine, hidden, external approval, dedupe, selected root, invalid pattern, cancel, timeout. `tests/forge-tools-search.test.ts`, `tests/offline/search-matrix.mjs`, `surface.mjs`.
 - Bounded check: `src/forge/tools/run-check.ts`; timeout/cancel/nonzero/missing interpreter/escape rejection in `tests/forge-tools-check.test.ts`.
-- Desktop: `computer_status` and `computer` actions (17 actions), Skill `skills/computer-use/SKILL.md`; `tests/desktop*.test.mjs`, `tests/offline/desktop-real.mjs`.
-- Agent pool/TUI: `Agent`, `get_subagent_result`, `steer_subagent`, `/agents` dashboard/templates, `/forge-pool`, `/hooks`, `/swarm-accept`; Pi TUI and worker tests.
+- Desktop: native `computer_status` and `computer` tools (17 actions) registered by default with no enable command; first qualified request prepares the driver on demand, status is inert, and failures are not auto-retried. `PI_FORGE_DESKTOP_ENABLED=0` hides `computer`. Roles use `computer_use: false` (default true, subject to read-only/scope/denial limits); Workers relay approvals to the owning main UI. Session-scoped preauthorization uses the `/forge computer-use allow | limit [read|background] | revoke` subcommands with an interactive confirmation dialog (in-memory, per main session, revocable). Skill `skills/computer-use/SKILL.md`; `tests/desktop*.test.mjs`, `tests/offline/desktop-real.mjs`.
+- Agent pool/TUI: `Agent`, `get_subagent_result`, `steer_subagent`, `/agents` overview/dashboard/templates, `/hooks`, `/crew accept`, `/swarm accept`, and the `pi-forge-workers` rpc-only workers widget; Pi TUI and worker tests. `/forge-pool` standalone entry removed 2026-12-19; `/swarm-accept` and `/forge-desktop` removed by the native-computer-use / rpc-workers-widget changes.
 
 ## Search old-fixture mapping (task 3.3)
 

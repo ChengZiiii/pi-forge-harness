@@ -1,0 +1,77 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "frames": {
+    "direct": {
+      "lines": [
+        "Forge 子代理  运行 1  排队 0",
+        "运行 fixture-reader 00:00"
+      ],
+      "clearedAfterAbort": true
+    },
+    "four": {
+      "lines": [
+        "Forge 子代理  运行 3  排队 1",
+        "运行 fixture-reader 00:00",
+        "运行 fixture-reader 00:00",
+        "运行 fixture-reader 00:00",
+        "另有 1 名未显示"
+      ]
+    },
+    "transition": {
+      "lines": [
+        "Forge 子代理  运行 3  排队 0",
+        "运行 fixture-reader 00:01",
+        "运行 fixture-reader 00:01",
+        "运行 fixture-reader 00:00"
+      ]
+    },
+    "coexist": {
+      "beforeTodoClear": {
+        "workers": [
+          "Forge 子代理  运行 3  排队 0",
+          "运行 fixture-reader 00:01",
+          "运行 fixture-reader 00:01",
+          "运行 fixture-reader 00:00"
+        ],
+        "todo": [
+          "Todos: 0/1 completed",
+          "  #1 [pending] 待办与子代理共存"
+        ]
+      },
+      "todoClearedFirst": true,
+      "workersClearedFirst": true
+    },
+    "switch": {
+      "cleared": true,
+      "remainingChildren": 0
+    }
+  },
+  "providers": {},
+  "hosts": {
+    "print": {
+      "exit": 0,
+      "stdoutBytes": 15
+    },
+    "json": {
+      "exit": 0,
+      "stdoutBytes": 100190
+    }
+  },
+  "main": {
+    "exitCode": 0,
+    "workerFrames": 8,
+    "requests": 22,
+    "children": 7,
+    "loopback": 6
+  },
+  "network": {
+    "loopback": 6,
+    "outboundAttempts": 0
+  },
+  "realInference": 0
+}

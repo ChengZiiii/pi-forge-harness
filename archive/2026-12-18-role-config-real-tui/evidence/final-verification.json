@@ -1,0 +1,417 @@
+{
+  "change": "refine-pi-forge-role-config-tui",
+  "generatedAt": "2026-12-18T14:57:18Z",
+  "baseline": {
+    "branch": "feat/unify-forge-workflow-execution",
+    "head": "dc791dd7121fc040e4b2a6ef6a023e2f4325325c",
+    "package": "pi-forge-harness@0.1.1",
+    "piVersion": "1.10.0",
+    "dependencyOrder": [
+      "add-subagent-bidirectional-messaging"
+    ]
+  },
+  "scope": {
+    "batchesCompleted": [
+      "A",
+      "B"
+    ],
+    "unresolvedUserDecisionTasks": [],
+    "userDecisions": {
+      "U1": {
+        "date": "2026-12-19",
+        "decision": "No unified configuration center in this change; /agents lightweight overview and /forge-pool removal are handled in a separate change. This change remains batch A+B."
+      },
+      "U2": {
+        "date": "2026-12-19",
+        "decision": "Option B: when model catalog verification is unavailable, advanced mode may save an unverified config after explicit confirmation without claiming dispatchability; known unsupported model/thinking combinations must still be blocked."
+      }
+    },
+    "note": "tasks.md section 10 U1/U2 recorded as user decisions on 2026-12-19 and checked; existing implementation/spec align with option B. U1 scope was executed as the approved two-batch change."
+  },
+  "build": {
+    "commands": [
+      {
+        "command": "npm run typecheck",
+        "exitCode": 0
+      },
+      {
+        "command": "npm run build",
+        "exitCode": 0
+      }
+    ],
+    "artifacts": {
+      "dist/index.js": {
+        "bytes": 199,
+        "sha256": "f6587e3070d78da380b99d808dfb6cc02277c9c7e2feb3e1d846f3e9bb72254d"
+      },
+      "dist/ui/role-config-ui.js": {
+        "bytes": 74529,
+        "sha256": "f032d8ca60cd668d90bb9c9c0cfd3dfdeddb012b4c9a19782a67549d27a30287"
+      },
+      "dist/ui/role-operations.js": {
+        "bytes": 41360,
+        "sha256": "fca6926432202653f0a2ec6e03b0ca370261be314ca52a97429b5f0395a47d32"
+      },
+      "dist/forge/pool/role-draft.js": {
+        "bytes": 39649,
+        "sha256": "3eae65e6e809f28cb0d2faaa76ea8123f2049d76ccab6d955029daf0524944f2"
+      },
+      "dist/forge/pool/role-store.js": {
+        "bytes": 17892,
+        "sha256": "518e0681f56129f374336215b886b0ae722a3556d0faed56fd579e62128555c5"
+      }
+    },
+    "sources": {
+      "src/ui/role-config-ui.ts": {
+        "bytes": 74555,
+        "sha256": "60280b608c3417f9f808b285d847645501ab95c2a14bb4b3ac2d26ab31d25e1c"
+      },
+      "src/ui/role-operations.ts": {
+        "bytes": 43649,
+        "sha256": "04917bb9dacb2a189bac047c00e59025eb3a6c63964d483cf541972d3c824ef3"
+      },
+      "src/forge/pool/role-draft.ts": {
+        "bytes": 42180,
+        "sha256": "5c525c268f9c2c9cac13d1ee2defa309522ad875c50a03b3949e2a6d3fe9f43f"
+      },
+      "package.json": {
+        "bytes": 1865,
+        "sha256": "23b1625474bed2e073ce683be114d6c2d5b09f41a13e4eb1013c343f7224d68f"
+      }
+    }
+  },
+  "gates": [
+    {
+      "name": "main-vitest-no-retry",
+      "command": "npx --no-install vitest run --retry=0",
+      "exitCode": 0,
+      "files": 142,
+      "passed": 2130,
+      "skipped": 6,
+      "total": 2136
+    },
+    {
+      "name": "forge-tools-vitest-no-retry",
+      "command": "npx --no-install vitest run --config tests/forge-tools-vitest.config.ts --retry=0",
+      "exitCode": 0,
+      "files": 2,
+      "passed": 21
+    },
+    {
+      "name": "workflows-vitest-no-retry",
+      "command": "npx --no-install vitest run --config tests/workflows/vitest.config.ts --retry=0",
+      "exitCode": 0,
+      "files": 3,
+      "passed": 53
+    },
+    {
+      "name": "node-test",
+      "command": "node --test tests/*.test.mjs",
+      "exitCode": 0,
+      "tests": 106,
+      "passed": 106,
+      "failed": 0
+    },
+    {
+      "name": "offline-tui-agents",
+      "command": "node tests/offline/tui-agents.mjs",
+      "exitCode": 0,
+      "summary": "13 stages passed; zero-model-zero-network"
+    },
+    {
+      "name": "offline-tui-u02",
+      "command": "node tests/offline/tui-u02.mjs",
+      "exitCode": 0,
+      "summary": "8 stages passed"
+    },
+    {
+      "name": "offline-tui-u-edge",
+      "command": "node tests/offline/tui-u-edge.mjs",
+      "exitCode": 0,
+      "summary": "6 stages passed at 60x24; zero provider calls and zero network"
+    },
+    {
+      "name": "offline-tui-agents-dashboard",
+      "command": "node tests/offline/tui-agents-dashboard.mjs",
+      "exitCode": 0,
+      "summary": "providerEvents 12; localLoopbackRequests 4; blockedOutboundAttempts 0"
+    },
+    {
+      "name": "offline-u03-panel-consistency",
+      "command": "node tests/offline/u03-panel-consistency.mjs",
+      "exitCode": 0,
+      "summary": "9 stages passed"
+    },
+    {
+      "name": "offline-plan-rpc",
+      "command": "node tests/offline/plan-rpc.mjs",
+      "exitCode": 0,
+      "summary": "streams 7; tokens 0; blockedOutboundAttempts 0"
+    },
+    {
+      "name": "offline-swarm-rpc",
+      "command": "node tests/offline/swarm-rpc.mjs",
+      "exitCode": 0
+    },
+    {
+      "name": "offline-swarm-rpc-crew",
+      "command": "node tests/offline/swarm-rpc.mjs --crew",
+      "exitCode": 0
+    },
+    {
+      "name": "offline-surface",
+      "command": "node tests/offline/surface.mjs",
+      "exitCode": 0
+    },
+    {
+      "name": "offline-package",
+      "command": "node tests/offline/package.mjs",
+      "exitCode": 0,
+      "summary": "packed artifact placed under ignored artifacts/; no publish/install"
+    },
+    {
+      "name": "openspec-validate-change",
+      "command": "openspec validate refine-pi-forge-role-config-tui --strict",
+      "exitCode": 0
+    },
+    {
+      "name": "openspec-validate-dependency",
+      "command": "openspec validate add-subagent-bidirectional-messaging --strict",
+      "exitCode": 0
+    },
+    {
+      "name": "openspec-validate-all",
+      "command": "openspec validate --all",
+      "exitCode": 0,
+      "summary": "6 passed, 0 failed (includes unrelated concurrently created add-todo-list)"
+    }
+  ],
+  "probeArchive": {
+    "path": "archive/2026-12-18-role-config-probes/",
+    "readme": "archive/2026-12-18-role-config-probes/README.md",
+    "results": [
+      {
+        "task": "0.1",
+        "script": "probe-0.1-baseline.mjs",
+        "evidence": "evidence/probe-0.1-baseline.json",
+        "exitCode": 0
+      },
+      {
+        "task": "0.2",
+        "script": "probe-0.2-ui-primitives.mjs",
+        "evidence": "evidence/probe-0.2-ui-primitives.json",
+        "exitCode": 0
+      },
+      {
+        "task": "0.3",
+        "script": "probe-0.3-parsing-baseline.mjs",
+        "evidence": "evidence/probe-0.3-parsing-baseline.json",
+        "exitCode": 0
+      },
+      {
+        "task": "0.4",
+        "script": "probe-0.4-windows-races.mjs",
+        "evidence": "evidence/probe-0.4-windows-races.json",
+        "exitCode": 0
+      },
+      {
+        "task": "0.5",
+        "script": "probe-0.5-p0-repros.mjs",
+        "evidence": "evidence/probe-0.5-p0-repros.json",
+        "exitCode": 0
+      }
+    ]
+  },
+  "tuiEvidence": {
+    "archive": "archive/2026-12-18-role-config-real-tui/",
+    "readme": "archive/2026-12-18-role-config-real-tui/README.md",
+    "screenshotCount": 243,
+    "screenshotLocations": {
+      "screenshots/": "00-56 plus 02b (58 PNGs)",
+      "archive root": "57-240 plus 205b (185 PNGs)"
+    },
+    "environment": "Real Windows Terminal + Pi CLI 1.10.0 full-screen TUI; isolated %TEMP%\\pi-forge-role-config-* fixture roots with isolated HOME/USERPROFILE/APPDATA/LOCALAPPDATA/TEMP/TMP/XDG/PI_CODING_AGENT_DIR/PI_CODING_AGENT_SESSION_DIR/PI_FORGE_DATA_DIR. Real ~/.pi was not modified.",
+    "provenance": {
+      "00-216": "Captured after main implementation and before the final three small fixes (duplicate preview capability warning dedupe, draft self-target collision false positive, manual wizard rejected-name prefill retention).",
+      "217-240": "T11 and T18 rerun after rebuilding dist with the first two fixes.",
+      "finalBuild": "Adds only the manual-wizard rejected-name prefill fix; T11/T18 flows are unaffected. All final gates and offline drivers passed on this final build; only test-only offline driver label assertions changed afterward."
+    },
+    "scenarioMapping": {
+      "T01": ["00-03", "27", "51-53"],
+      "T02": ["04-16"],
+      "T03": ["189-216", "205b"],
+      "T04": ["17-26"],
+      "T05": ["28-38"],
+      "T06": ["40-45", "78-82"],
+      "T07": ["99-110"],
+      "T08": ["111-120"],
+      "T09": ["63-68"],
+      "T10": ["69", "72-77"],
+      "T11": ["217-233"],
+      "T12": ["54-62"],
+      "T13": ["121-124"],
+      "T14": ["39", "46-50", "76", "125-128"],
+      "T15": ["83-89"],
+      "T16": ["70-71", "90-98"],
+      "T17": ["140-188"],
+      "T18": ["234-240"],
+      "T19": ["129-139"]
+    },
+    "evidenceFiles": {
+      "t03BeforeHashes": "evidence/t03-before-hashes.json",
+      "t03Verification": "evidence/t03-verification.json",
+      "t11T18BeforeHashes": "evidence/t11-t18-before-hashes.json",
+      "t11AfterThinkSave": "evidence/t11-after-think-save.json",
+      "t11Verification": "evidence/t11-verification.json",
+      "t18Verification": "evidence/t18-verification.json",
+      "cleanup": "evidence/cleanup.json"
+    },
+    "t11": {
+      "verification": {
+        "passed": true,
+        "observedSupportedThinking": ["low", "high", "max"],
+        "observedUnsupportedThinking": ["off", "minimal", "medium", "xhigh"],
+        "firstSave": {
+          "bytes": 180,
+          "sha256": "a11e502baeb825969f941b14ff3e71f01f20392092c11202c3f0263ac4cd9263",
+          "reload": "succeeded",
+          "effectiveSource": "project",
+          "modelStatus": "available"
+        },
+        "finalSave": {
+          "bytes": 154,
+          "sha256": "2f8ce862a24ed25c5f0cdaf2c0620f5fb1a9922ea9907d6ff533886b2c3cdc26",
+          "reload": "succeeded",
+          "effectiveSource": "project",
+          "modelStatus": "inherit"
+        },
+        "zeroModelDispatch": {
+          "request_intents": 0,
+          "attempts": 0,
+          "messages": 0,
+          "tasks": 0,
+          "workflows": 0,
+          "receipts": 0,
+          "runs": 1,
+          "runsNote": "single host scope registration row; no session request log written"
+        }
+      }
+    },
+    "t18": {
+      "verification": {
+        "passed": true,
+        "outputBytes": 3929,
+        "outputFiles": 1,
+        "workFiles": [
+          ".pi/agents/t18-readonly-proof.md",
+          ".pi/settings.json",
+          "proof.txt"
+        ],
+        "requests": 2,
+        "provider": "magpie",
+        "model": "group/flash",
+        "thinkingLevel": "low",
+        "toolCalls": [
+          {"name": "read", "arguments": {"path": "proof.txt"}},
+          {"name": "read", "arguments": {"path": "forbidden.txt"}}
+        ],
+        "proofContent": "t18-proof-7f3a9c\n",
+        "forbiddenFileExists": false,
+        "writeToolsCalled": 0,
+        "ledger": {
+          "runs": 1,
+          "tasks": 1,
+          "attempts": 1,
+          "attemptState": "reported",
+          "stopped": 1,
+          "requestState": "reported",
+          "receipts": 1,
+          "receiptStatus": "completed",
+          "resultHasProof": true,
+          "workflows": 0,
+          "transfers": 0,
+          "messages": 0,
+          "claims": 0
+        }
+      }
+    }
+  },
+  "lateFixes": [
+    {
+      "area": "src/ui/role-operations.ts prepareDraftPreview",
+      "issue": "capability warnings duplicated in preview",
+      "fix": "use only evaluateDraft() folded/deduped warnings list",
+      "regressionTest": "test/role-operations.test.ts (lists each capability warning once in the draft preview)"
+    },
+    {
+      "area": "src/forge/pool/role-draft.ts nameAvailabilityDiagnostics",
+      "issue": "draft's own target falsely reported as same-name collision",
+      "fix": "exclude draft target using targetsReferToSameFile",
+      "regressionTest": "existing role-draft/role-operations suites passed"
+    },
+    {
+      "area": "src/ui/role-config-ui.ts runNewRoleFlow",
+      "issue": "invalid submitted name was not retained for prefill on retry",
+      "fix": "track rejectedName and interpret blank submit as keep current name",
+      "regressionTest": "test/agent-wizards.test.ts 17/17 passed; full vitest 2130 passed"
+    },
+    {
+      "area": "tests/offline/tui-agents.mjs, tests/offline/tui-u02.mjs, tests/offline/tui-u-edge.mjs",
+      "issue": "offline assertions referenced removed compact-header text/old labels",
+      "fix": "align assertions to current compact header and option labels without weakening business checks",
+      "regressionTest": "all three offline drivers exited 0"
+    }
+  ],
+  "d6": {
+    "T03": {
+      "missingLeg": "live mid-edit project trust revocation inside one real Pi TUI modal session",
+      "reason": "Stable Pi CLI 1.10.0 exposes no live trust mutation while the role editor holds the modal UI. Startup trust prompt runs before TUI; /trust only saves a decision for next start and does not mutate live settingsManager.projectTrusted; /reload preserves trust.",
+      "coverage": [
+        "test/role-target.test.ts:72 rejects untrusted project content and excludes it from listing",
+        "test/role-store.test.ts:176-186 trust-changed and untrusted-project write guards",
+        "test/role-operations.test.ts:210 stale preview after host context change; project trust move cannot save",
+        "test/role-operations.test.ts:588-638 untrusted guards for delete/reset/enable/disable/builtin",
+        "test/role-config-ui.test.ts:376 new-role flow offers only Global when untrusted",
+        "test/role-config-ui.test.ts:673 confirmation invalidated when trust/cwd changes after preview"
+      ],
+      "rerun": "Use isolated HOME with startup prompt selecting Do not trust (or --no-approve / trust.json false) and repeat the untrusted scenario. To exercise stale confirmation, enter preview, exit modal, change trust for project in isolated trust.json, restart, and confirm old preview is rejected and requires reread.",
+      "evidence": "evidence/t03-verification.json"
+    },
+    "T13": {
+      "missingLeg": "deterministic reload-failure injection inside one real TUI session",
+      "reason": "Production extension has no fault-injection hook; inducing reload failure without modifying config/trust is not possible through the stable host UI.",
+      "coverage": [
+        "test/role-receipt.test.ts:39 saved-but-failed-reload receipt",
+        "test/role-receipt.test.ts:71 retry reload only verifies active and never rewrites",
+        "test/role-receipt.test.ts:105 refuses retry after third-party modification/deletion",
+        "test/role-receipt.test.ts:152 noop receipt version",
+        "test/role-config-flows.test.ts:353 retries reload only then returns/re-enters editing",
+        "src/forge/pool/role-receipt.ts reload failure logic"
+      ],
+      "rerun": "npx --no-install vitest run test/role-receipt.test.ts test/role-config-flows.test.ts --retry=0",
+      "realTuiCoverage": "Screenshots 121-124 cover dual copies, global disabled/shadowed draft, preview and receipt."
+    }
+  },
+  "credentialCleanup": {
+    "evidence": "evidence/cleanup.json",
+    "tempBaseLabel": "%TEMP%",
+    "remainingFixtureDirs": [],
+    "errors": [],
+    "copiedCredentialBackupsRemoved": true,
+    "archiveCredentialFilesPresent": [],
+    "note": "Only pi-forge-role-config-* temp fixture dirs were deleted; real ~/.pi was never modified. No credential contents were logged or archived. Current clipboard was preserved."
+  },
+  "boundaries": {
+    "realPiConfigTouched": false,
+    "paseoOrProductionDaemonTouched": false,
+    "npmPublishExecuted": false,
+    "formalInstallExecuted": false,
+    "gitCommitExecuted": false,
+    "gitPushExecuted": false,
+    "openspecArchiveExecuted": false,
+    "unrelatedAddTodoListTouched": false,
+    "configFlowModelRequests": 0,
+    "t11ModelRequests": 0,
+    "t18ModelRequests": 2
+  }
+}

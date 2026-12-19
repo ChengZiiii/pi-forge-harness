@@ -14,8 +14,8 @@ export type Claim = { path: string; mode: "read" | "write" | "exclusive" };
 export type RunScope = { runId: string; project: string; parentSession: string };
 export type Reservation = { runId: string; taskId: string; attempt: number; dispatchId: string; generation: number; requestId?: string; requestDigest?: string };
 
-/** Current durable schema version. Version 0 is an unversioned legacy ledger. */
-export const LEDGER_SCHEMA_VERSION = 1;
+/** Current durable schema version. Version 0 is an unversioned legacy ledger. Version 2 adds bidirectional message audit and continuation claims. */
+export const LEDGER_SCHEMA_VERSION = 2;
 
 /** Resolve existing ancestors so symlinks and Windows aliases share a lock namespace. */
 export function canonicalClaimPath(input: string): string {
@@ -91,6 +91,8 @@ export class ForgeLedger {
         if (!tables.includes("attempts")) throw new Error("unsupported legacy ledger: missing attempts table");
         const active = (probe.prepare("SELECT count(*) AS n FROM attempts WHERE stopped=0").get() as { n: number }).n;
         if (active > 0) throw new Error(`legacy ledger has ${active} unstopped attempt(s); preserving state without migration`);
+      }
+      if (version < LEDGER_SCHEMA_VERSION) {
         const target = options.migrationBackupPath ?? `${filename}.backup-v${version}-${this.nowFn()}-${process.pid}.sqlite`;
         if (existsSync(target)) throw new Error("migration backup target already exists");
         try {
@@ -147,6 +149,10 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS request_intents(run_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, task_id TEXT NOT NULL, dispatch_id TEXT, state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(run_id,request_id));
       CREATE TABLE IF NOT EXISTS decisions(decision_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL, shown_version TEXT NOT NULL, session_id TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, source TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, consumed_at INTEGER, expires_at INTEGER);
       CREATE TABLE IF NOT EXISTS session_modes(project TEXT NOT NULL, session_id TEXT NOT NULL, mode TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, selected_object TEXT, corrupt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project,session_id));
+      CREATE TABLE IF NOT EXISTS messages(message_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), parent_session TEXT NOT NULL, direction TEXT NOT NULL, sender_instance TEXT NOT NULL, call_key TEXT NOT NULL, payload_hash TEXT NOT NULL, seq INTEGER NOT NULL, agent_id TEXT NOT NULL, attempt INTEGER NOT NULL, phase TEXT NOT NULL, delivery TEXT, in_reply_to TEXT, successor_agent_id TEXT, reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(run_id,direction,sender_instance,call_key), UNIQUE(run_id,direction,agent_id,attempt,seq));
+      CREATE TABLE IF NOT EXISTS continuation_claims(run_id TEXT NOT NULL REFERENCES runs(run_id), predecessor_id TEXT NOT NULL, successor_id TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(run_id,predecessor_id));
+      CREATE INDEX IF NOT EXISTS idx_messages_run_agent_attempt ON messages(run_id,direction,agent_id,attempt,seq);
+      CREATE INDEX IF NOT EXISTS idx_messages_run_phase ON messages(run_id,phase);
       CREATE INDEX IF NOT EXISTS idx_attempts_run_state ON attempts(run_id,state,stopped);
       CREATE INDEX IF NOT EXISTS idx_claims_dispatch ON claims(dispatch_id);
       CREATE INDEX IF NOT EXISTS idx_receipts_dispatch ON receipts(dispatch_id);
@@ -283,6 +289,56 @@ export class ForgeLedger {
   workflowSnapshot(runId: string, generation: number, session: string): string[] {
     this.controller(runId, generation);
     return (this.db.prepare("SELECT state FROM workflows WHERE run_id=? AND session_id=? ORDER BY object_id").all(runId, session) as Array<{state: string}>).map(row => row.state);
+  }
+  /** Bounded read-only snapshot for overview summaries: checks size before loading rows. */
+  workflowSnapshotBounded(
+    runId: string,
+    generation: number,
+    session: string,
+    limits: { maxObjects: number; maxBytes: number },
+  ): string[] {
+    if (
+      !limits ||
+      !Number.isSafeInteger(limits.maxObjects) ||
+      limits.maxObjects < 0 ||
+      !Number.isSafeInteger(limits.maxBytes) ||
+      limits.maxBytes < 0
+    ) {
+      throw new Error("workflow snapshot limits must be non-negative safe integers");
+    }
+    this.workflowScope(runId, generation, session);
+    const measure = (): { count: number; bytes: number } => {
+      const totals = this.db.prepare(
+        "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(state AS BLOB))),0) AS bytes FROM workflows WHERE run_id=? AND session_id=?",
+      ).get(runId, session) as { count: number; bytes: number } | undefined;
+      const count = Number(totals?.count ?? 0);
+      const bytes = Number(totals?.bytes ?? 0);
+      if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(bytes) || bytes < 0) {
+        throw new Error("workflow snapshot size is unavailable");
+      }
+      return { count, bytes };
+    };
+    const initial = measure();
+    if (initial.count > limits.maxObjects || initial.bytes > limits.maxBytes) {
+      throw new Error(`workflow snapshot exceeds read budget (${initial.count} objects, ${initial.bytes} bytes)`);
+    }
+    this.controller(runId, generation);
+    const rows = this.db.prepare(
+      "SELECT state FROM workflows WHERE run_id=? AND session_id=? ORDER BY object_id LIMIT ?",
+    ).all(runId, session, limits.maxObjects) as Array<{ state: string }>;
+    this.controller(runId, generation);
+    const final = measure();
+    const selectedBytes = rows.reduce((sum, row) => sum + Buffer.byteLength(String(row.state), "utf8"), 0);
+    if (
+      rows.length !== initial.count ||
+      final.count !== initial.count ||
+      final.bytes !== initial.bytes ||
+      selectedBytes !== initial.bytes ||
+      selectedBytes > limits.maxBytes
+    ) {
+      throw new Error("workflow snapshot changed during bounded read");
+    }
+    return rows.map(row => row.state);
   }
   private controller(runId: string, generation?: number): void {
     const control = this.controls.get(runId);
@@ -775,6 +831,110 @@ export class ForgeLedger {
     return this.db.prepare("SELECT * FROM control_recoveries WHERE run_id=? ORDER BY rowid").all(runId) as Array<Record<string, unknown>>;
   }
 
+  // ---- Bidirectional message audit (metadata only; bodies stay in session memory) ----
+  createMessage(runId: string, generation: number, input: {
+    messageId: string; parentSession: string; direction: "down" | "up"; senderInstance: string; callKey: string;
+    payloadHash: string; agentId: string; attempt: number; delivery?: string | null; inReplyTo?: string | null; reason?: string | null;
+  }): Readonly<Record<string, any>> & { created: boolean } {
+    this.writable();
+    for (const [key, value] of Object.entries({ messageId: input.messageId, parentSession: input.parentSession, direction: input.direction, senderInstance: input.senderInstance, callKey: input.callKey, payloadHash: input.payloadHash, agentId: input.agentId })) text(String(value), key);
+    if (input.direction !== "down" && input.direction !== "up") throw new Error("invalid message direction");
+    if (!Number.isSafeInteger(input.attempt) || input.attempt < 1) throw new Error("invalid message attempt");
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const run: any = this.db.prepare("SELECT parent_session FROM runs WHERE run_id=?").get(runId);
+      if (!run || run.parent_session !== input.parentSession) throw new Error("message run/session mismatch");
+      const existing: any = this.db.prepare("SELECT * FROM messages WHERE run_id=? AND direction=? AND sender_instance=? AND call_key=?").get(runId, input.direction, input.senderInstance, input.callKey);
+      if (existing) {
+        if (existing.payload_hash !== input.payloadHash) { const e: any = new Error("message call key payload conflict"); e.code = "call_key_conflict"; throw e; }
+        return { ...existing, created: false };
+      }
+      const scopeCount = (this.db.prepare("SELECT count(*) AS n FROM messages WHERE run_id=? AND direction=? AND agent_id=? AND attempt=? AND phase IN ('pending','submitting','submitted','queued','unknown')").get(runId, input.direction, input.agentId, input.attempt) as { n: number }).n;
+      const sessionCount = (this.db.prepare("SELECT count(*) AS n FROM messages WHERE run_id=? AND phase IN ('pending','submitting','submitted','queued','unknown')").get(runId) as { n: number }).n;
+      if (scopeCount >= 32 || sessionCount >= 256) { const e: any = new Error("message queue full"); e.code = "queue_full"; throw e; }
+      const seq = ((this.db.prepare("SELECT COALESCE(MAX(seq),0) AS n FROM messages WHERE run_id=? AND direction=? AND agent_id=? AND attempt=?").get(runId, input.direction, input.agentId, input.attempt) as { n: number }).n) + 1;
+      const now = this.now();
+      this.db.prepare("INSERT INTO messages(message_id,run_id,parent_session,direction,sender_instance,call_key,payload_hash,seq,agent_id,attempt,phase,delivery,in_reply_to,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)").run(input.messageId, runId, input.parentSession, input.direction, input.senderInstance, input.callKey, input.payloadHash, seq, input.agentId, input.attempt, input.delivery ?? null, input.inReplyTo ?? null, input.reason ?? null, now, now);
+      return { ...(this.db.prepare("SELECT * FROM messages WHERE message_id=?").get(input.messageId) as any), created: true };
+    });
+  }
+  transitionMessage(messageId: string, runId: string, generation: number, toPhase: string, fields: { delivery?: string | null; successorAgentId?: string | null; reason?: string | null } = {}): Readonly<Record<string, any>> | undefined {
+    this.writable();
+    const allowed: Record<string, readonly string[]> = {
+      pending: ["submitting", "queued", "cancelled", "rejected", "unknown"],
+      submitting: ["submitted", "queued", "observed", "notice", "unknown", "rejected"],
+      submitted: ["observed", "notice", "unknown"],
+      queued: ["submitting", "observed", "notice", "unknown", "submitted", "cancelled", "rejected"],
+      unknown: ["observed"],
+      observed: [],
+      notice: [],
+      cancelled: [],
+      rejected: [],
+    };
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const row: any = this.db.prepare("SELECT * FROM messages WHERE message_id=? AND run_id=?").get(messageId, runId);
+      if (!row) throw new Error("unknown message");
+      if (row.phase === toPhase) {
+        if (fields.reason === undefined && fields.delivery === undefined && fields.successorAgentId === undefined) return row;
+        const now = this.now();
+        this.db.prepare("UPDATE messages SET delivery=COALESCE(?,delivery),successor_agent_id=COALESCE(?,successor_agent_id),reason=COALESCE(?,reason),updated_at=? WHERE message_id=?").run(fields.delivery ?? null, fields.successorAgentId ?? null, fields.reason ?? null, now, messageId);
+        return this.db.prepare("SELECT * FROM messages WHERE message_id=?").get(messageId) as any;
+      }
+      if (!allowed[row.phase]?.includes(toPhase)) {
+        if (["observed", "notice", "cancelled", "rejected"].includes(row.phase)) return row;
+        const e: any = new Error(`invalid message transition ${row.phase} -> ${toPhase}`); e.code = "stale_transition"; throw e;
+      }
+      const now = this.now();
+      this.db.prepare("UPDATE messages SET phase=?,delivery=COALESCE(?,delivery),successor_agent_id=COALESCE(?,successor_agent_id),reason=COALESCE(?,reason),updated_at=? WHERE message_id=?").run(toPhase, fields.delivery ?? null, fields.successorAgentId ?? null, fields.reason ?? null, now, messageId);
+      return this.db.prepare("SELECT * FROM messages WHERE message_id=?").get(messageId) as any;
+    });
+  }
+  /** On control re-open: prove-unsubmitted items cancel; host-touch uncertainty stays unknown. */
+  reconcileMessages(runId: string, generation: number): Readonly<{ cancelled: number; unknown: number }> {
+    this.writable();
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const now = this.now();
+      const cancelled = this.db.prepare("UPDATE messages SET phase='cancelled',reason=COALESCE(reason,'cancelled: process restarted before submission'),updated_at=? WHERE run_id=? AND phase='pending'").run(now, runId).changes;
+      const unknown = this.db.prepare("UPDATE messages SET phase='unknown',reason=COALESCE(reason,'unknown: process restarted before delivery observation'),updated_at=? WHERE run_id=? AND phase IN ('submitting','submitted','queued')").run(now, runId).changes;
+      return { cancelled: Number(cancelled), unknown: Number(unknown) };
+    });
+  }
+  getMessage(runId: string, messageId: string): Readonly<Record<string, any>> | undefined {
+    return this.db.prepare("SELECT * FROM messages WHERE run_id=? AND message_id=?").get(runId, messageId) as any;
+  }
+  getMessageByCall(runId: string, direction: string, senderInstance: string, callKey: string): Readonly<Record<string, any>> | undefined {
+    return this.db.prepare("SELECT * FROM messages WHERE run_id=? AND direction=? AND sender_instance=? AND call_key=?").get(runId, direction, senderInstance, callKey) as any;
+  }
+  messagesForRun(runId: string): ReadonlyArray<Record<string, any>> {
+    text(runId, "run");
+    return this.db.prepare("SELECT * FROM messages WHERE run_id=? ORDER BY rowid").all(runId) as Array<Record<string, unknown>>;
+  }
+  claimContinuation(runId: string, generation: number, predecessorId: string, successorId: string, kind: string): boolean {
+    this.writable(); text(predecessorId, "predecessor"); text(successorId, "successor"); text(kind, "kind");
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const prior: any = this.db.prepare("SELECT * FROM continuation_claims WHERE run_id=? AND predecessor_id=?").get(runId, predecessorId);
+      if (prior) {
+        if (prior.successor_id === successorId && prior.kind === kind) return false;
+        const e: any = new Error("continuation claim already held for predecessor"); e.code = "continuation_conflict"; throw e;
+      }
+      this.db.prepare("INSERT INTO continuation_claims(run_id,predecessor_id,successor_id,kind,created_at) VALUES(?,?,?,?,?)").run(runId, predecessorId, successorId, kind, this.now());
+      return true;
+    });
+  }
+  releaseContinuationClaim(runId: string, generation: number, predecessorId: string, successorId: string): void {
+    this.writable();
+    this.tx(() => {
+      this.controller(runId, generation);
+      this.db.prepare("DELETE FROM continuation_claims WHERE run_id=? AND predecessor_id=? AND successor_id=?").run(runId, predecessorId, successorId);
+    });
+  }
+  getContinuationClaim(runId: string, predecessorId: string): Readonly<Record<string, unknown>> | undefined {
+    return this.db.prepare("SELECT * FROM continuation_claims WHERE run_id=? AND predecessor_id=?").get(runId, predecessorId) as any;
+  }
+
   /** Read-only inventory for diagnostics; never mutates or begins a write transaction. */
   stats(): Readonly<Record<string, unknown>> {
     const get = (sql: string) => { try { return (this.db.prepare(sql).get() as any)?.n ?? 0; } catch { return 0; } };
@@ -799,6 +959,8 @@ export class ForgeLedger {
       workflowTransfers: get("SELECT count(*) AS n FROM workflow_transfers"),
       requestIntents: get("SELECT count(*) AS n FROM request_intents"),
       decisions: get("SELECT count(*) AS n FROM decisions"),
+      messages: get("SELECT count(*) AS n FROM messages"),
+      continuationClaims: get("SELECT count(*) AS n FROM continuation_claims"),
       earliestRunRow: earliest?.id ?? null,
     };
   }

@@ -1,0 +1,58 @@
+{
+  "generatedAt": "2026-12-18T14:26:21.005Z",
+  "tempBase": "C:\\Users\\Soren\\AppData\\Local\\Temp",
+  "credentialSource": {
+    "directory": "C:\\Users\\Soren\\.pi\\agent",
+    "copiedFiles": [
+      "models.json",
+      "auth.json"
+    ],
+    "note": "Copied to isolated temp agent dirs only; not hashed, logged, or archived; removed after evidence capture."
+  },
+  "t11": {
+    "root": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-role-config-real-t11",
+    "files": {
+      "work/.pi/settings.json": {
+        "exists": true,
+        "bytes": 3,
+        "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      },
+      "work/.pi/agents/t11-thinking-role.md": {
+        "exists": true,
+        "bytes": 181,
+        "sha256": "9dbe6539ff616937b6e289a116287ac12a3f936c9119016690edc53b6b65ca3d"
+      }
+    },
+    "commands": [
+      "node t11-verify.mjs",
+      "node t11-t18-cleanup.mjs"
+    ]
+  },
+  "t18": {
+    "root": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-role-config-real-t18",
+    "files": {
+      "work/.pi/settings.json": {
+        "exists": true,
+        "bytes": 3,
+        "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      },
+      "work/.pi/agents/t18-readonly-proof.md": {
+        "exists": true,
+        "bytes": 380,
+        "sha256": "8d7dc060c72d9d65baa209604010a5ce7082bfcfaaf674916a91c742e9a76d63"
+      },
+      "work/proof.txt": {
+        "exists": true,
+        "bytes": 17,
+        "sha256": "df351ed7b7631cc35cdb388cce54805cbc51d95503ee2aeaa253b700e8a6522a"
+      },
+      "work/forbidden.txt": {
+        "exists": false
+      }
+    },
+    "commands": [
+      "node t18-verify.mjs",
+      "node t11-t18-cleanup.mjs"
+    ]
+  }
+}

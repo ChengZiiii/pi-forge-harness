@@ -1,0 +1,114 @@
+{
+  "capturedAt": "2026-12-18T07:25:03.863Z",
+  "env": "pi-forge-mgate-20261218-150203 (isolated HOME, npm:pi-forge-harness@0.1.1 + working-tree dist overlay, magpie/group/flash, subagents.json {maxConcurrent:1, defaultJoinMode:async})",
+  "m01": {
+    "runD_agent": "a92ec31c-4c4a-43d...",
+    "result": "PASS - two down observed/steered, two up replies with exact in_reply_to linkage, parent TUI banner shown before child final result, child final independent"
+  },
+  "m02": {
+    "baseline": "default maxConcurrent=3: three agents dispatched and all DONE (screenshot m02-three-dispatched.png)",
+    "queue": "maxConcurrent=1: alpha2 ran, beta2 queued then ran FIFO (m02-queue-state.png); delta dispatched during beta2 stayed queued, ran immediately after beta2 done (no slot steal)",
+    "delta_down": {
+      "message_id": "e3d9ac1a-eeb6-426d-b45d-4d79b13a5292",
+      "final": "observed/steered",
+      "note": "sent after delta had already started (beta2 finished first) -> steer route; child transcript custom_message line 11; parent receipt submitted/steered"
+    },
+    "delta_up": {
+      "message_id": "e13e22a3-8431-45b3-a591-bcfe71984d9d",
+      "in_reply_to": "e3d9ac1a",
+      "final": "unknown/queued",
+      "reason": "unknown: target ended before delivery could be proven"
+    },
+    "delta_up_analysis": [
+      "parent idle at reply time -> drainParentQueue routed idle_append, pi.sendMessage(triggerTurn:false) (service.ts:730-734), receipt submitted/queued \"appended to idle coordinator; awaiting observation\"",
+      "envelope appended to parent session (transcript line 64, timestamp 07:16:17.876Z) and displayed in TUI (screenshot m02-queued-receipt.png) BEFORE child finalize (07:16:23.727)",
+      "no run active -> host fires no message_end for the appended envelope -> observeParentMessage never runs (extension-main.ts:987 wires observation to message_end only)",
+      "child finalize (onFinalized service.ts:429-433) transitions submitted -> unknown, reason \"unknown: target ended before delivery could be proven\"",
+      "recovery probe turn (07:23:04Z, user prompt -> assistant M02-RECOVERY-PROBE, cacheRead 18048 proves envelope in model context) did NOT change ledger: history replay fires no message_end; unknown->observed edge (ledger.ts:818) has no live trigger for idle-append case",
+      "verdict: documented D6 semantics (design.md: cannot prove delivery -> keep verifiable state instead of blind retry; events are not model-read), not a defect. Receipt nextAction: verify delivery via query; do not assume delivery or resend automatically",
+      "known limitation recorded: after idle-append + child finalize, no later path re-observes the envelope; row rests at unknown with queryable reason even though TUI displayed it and the next turn context included it"
+    ]
+  },
+  "ledger_rows": [
+    {
+      "message_id": "f903439c-3dc0-49c6-801b-dc0719a38a89",
+      "direction": "down",
+      "agent_id": "a00aabbb-1878-49d",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null
+    },
+    {
+      "message_id": "e85c46b0-d5d5-4b16-9133-349ba6660841",
+      "direction": "down",
+      "agent_id": "a00aabbb-1878-49d",
+      "seq": 2,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null
+    },
+    {
+      "message_id": "edce2f11-ba28-4e06-919e-b030dd4029ac",
+      "direction": "down",
+      "agent_id": "a92ec31c-4c4a-43d",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null
+    },
+    {
+      "message_id": "27762106-be8a-4a63-b724-11e3631b59a0",
+      "direction": "down",
+      "agent_id": "a92ec31c-4c4a-43d",
+      "seq": 2,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null
+    },
+    {
+      "message_id": "0d112245-905d-4553-a90b-06ffe479777f",
+      "direction": "up",
+      "agent_id": "a92ec31c-4c4a-43d",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": "queued: submitted to active coordinator run; awaiting observation",
+      "in_reply_to": "edce2f11-ba28-4e06-919e-b030dd4029ac"
+    },
+    {
+      "message_id": "2d5d2509-0e04-4808-9551-4333b498757c",
+      "direction": "up",
+      "agent_id": "a92ec31c-4c4a-43d",
+      "seq": 2,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": "queued: submitted to active coordinator run; awaiting observation",
+      "in_reply_to": "27762106-be8a-4a63-b724-11e3631b59a0"
+    },
+    {
+      "message_id": "e3d9ac1a-eeb6-426d-b45d-4d79b13a5292",
+      "direction": "down",
+      "agent_id": "810d06d1-90c6-4d6",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null
+    },
+    {
+      "message_id": "e13e22a3-8431-45b3-a591-bcfe71984d9d",
+      "direction": "up",
+      "agent_id": "810d06d1-90c6-4d6",
+      "seq": 1,
+      "phase": "unknown",
+      "delivery": "queued",
+      "reason": "unknown: target ended before delivery could be proven",
+      "in_reply_to": "e3d9ac1a-eeb6-426d-b45d-4d79b13a5292"
+    }
+  ]
+}

@@ -1,0 +1,243 @@
+{
+  "probe": "0.4",
+  "ranAt": "2026-12-18T11:37:07.546Z",
+  "root": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-04-nhhQBq",
+  "platform": "win32",
+  "release": "10.0.26200",
+  "results": {
+    "same-name-concurrent-create": {
+      "first": {
+        "ok": true,
+        "value": {
+          "status": "written",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\race-create.md",
+          "version": "10df2d665f5decf38f61a812fba7fc0deb0e4a544f81c78319ebec4e4311f19f",
+          "bytes": 56
+        }
+      },
+      "second": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "exists",
+          "message": "Role file already exists at C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\race-create.md.",
+          "currentVersion": "10df2d665f5decf38f61a812fba7fc0deb0e4a544f81c78319ebec4e4311f19f"
+        }
+      },
+      "state": {
+        "exists": true,
+        "sha256": "10df2d665f5decf38f61a812fba7fc0deb0e4a544f81c78319ebec4e4311f19f",
+        "raw": "---\ndescription: create A\ntools: read\n---\ncreate A body\n",
+        "temps": []
+      },
+      "oneWinnerOneExists": true,
+      "tempLeftovers": 0
+    },
+    "in-process-concurrent-update": {
+      "first": {
+        "ok": true,
+        "value": {
+          "status": "written",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\race-update.md",
+          "version": "bde3892ef11518306430733abd0667ccf2510e9aea8da2da168fc8ce7761de10",
+          "bytes": 56
+        }
+      },
+      "second": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "version-conflict",
+          "message": "Role file changed on disk while editing; reload and review before saving.",
+          "currentVersion": "bde3892ef11518306430733abd0667ccf2510e9aea8da2da168fc8ce7761de10"
+        }
+      },
+      "state": {
+        "exists": true,
+        "sha256": "bde3892ef11518306430733abd0667ccf2510e9aea8da2da168fc8ce7761de10",
+        "raw": "---\ndescription: update A\ntools: read\n---\nupdate A body\n",
+        "temps": []
+      },
+      "oneWinnerOneConflict": true,
+      "tempLeftovers": 0
+    },
+    "external-change-before-update": {
+      "update": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "version-conflict",
+          "message": "Role file changed on disk while editing; reload and review before saving.",
+          "currentVersion": "4233b37c95b0d8b52f5cb8fa5634943420e8cf82ba3cb44c3b4ecdb403fe01e3"
+        }
+      },
+      "state": {
+        "exists": true,
+        "sha256": "4233b37c95b0d8b52f5cb8fa5634943420e8cf82ba3cb44c3b4ecdb403fe01e3",
+        "raw": "---\ndescription: external writer\ntools: read\n---\nexternal writer body\n",
+        "temps": []
+      },
+      "externalPreserved": true,
+      "conflict": true
+    },
+    "external-replace-before-delete": {
+      "deleteResult": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "version-conflict",
+          "message": "Role file changed on disk before deletion; refusing stale delete.",
+          "currentVersion": "19f3562e26bbd2c36baeae00946999180de3aa4d3fcd49c39f748ecbda86fd43"
+        }
+      },
+      "state": {
+        "exists": true,
+        "sha256": "19f3562e26bbd2c36baeae00946999180de3aa4d3fcd49c39f748ecbda86fd43",
+        "raw": "---\ndescription: external replacement\ntools: read\n---\nexternal replacement body\n",
+        "temps": []
+      },
+      "replacementPreserved": true,
+      "conflict": true
+    },
+    "occupied-file": {
+      "locked": true,
+      "update": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "unsafe-path",
+          "message": "unable to inspect role target: EBUSY: resource busy or locked, open 'C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\occupied-file.md'"
+        }
+      },
+      "rawReadError": {
+        "code": "EBUSY",
+        "message": "EBUSY: resource busy or locked, open 'C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\occupied-file.md'"
+      },
+      "originalIntactAfterRelease": true,
+      "tempAfterAttempt": [],
+      "recovery": {
+        "ok": true,
+        "value": {
+          "status": "written",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\occupied-file.md",
+          "version": "c14d802c4758df284c5b171a18fdd9f19118882dd1bc2bd6050445e952dbb5e3",
+          "bytes": 76
+        }
+      },
+      "finalState": {
+        "exists": true,
+        "sha256": "c14d802c4758df284c5b171a18fdd9f19118882dd1bc2bd6050445e952dbb5e3",
+        "raw": "---\ndescription: occupied recovered\ntools: read\n---\noccupied recovered body\n",
+        "temps": []
+      },
+      "tempLeftovers": 0
+    },
+    "junction-rejection": {
+      "mkExit": 0,
+      "junctionCreated": true,
+      "lstatIsSymbolicLink": true,
+      "createAttempt": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "symlink",
+          "message": "Role directory is a symbolic link/junction."
+        }
+      },
+      "updateAttempt": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "symlink",
+          "message": "Role directory is a symbolic link/junction; refusing to write."
+        }
+      },
+      "realFileUnchanged": true,
+      "externalDirEntries": [
+        "junction-existing.md"
+      ]
+    },
+    "case-alias": {
+      "targetKey": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-04-nhhqbq/project/.pi/agents/caserole.md",
+      "aliasKey": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-04-nhhqbq/project/.pi/agents/caserole.md",
+      "keyEqual": true,
+      "sameFileHelper": true,
+      "duplicateCreate": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "exists",
+          "message": "Role file already exists at C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\caserole.md.",
+          "currentVersion": "4d6dbbf64a4048dbad9e212f91e65eab1b87670ce8ffc628021a97323cf3deef"
+        }
+      },
+      "aliasUpdate": {
+        "ok": true,
+        "value": {
+          "status": "written",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\caserole.md",
+          "version": "1538d18b7727824bafccc779ec6071d0535bea3a00459ecb5b95bd0ee858bd62",
+          "bytes": 64
+        }
+      },
+      "state": {
+        "exists": true,
+        "sha256": "1538d18b7727824bafccc779ec6071d0535bea3a00459ecb5b95bd0ee858bd62",
+        "raw": "---\ndescription: case updated\ntools: read\n---\ncase updated body\n",
+        "temps": []
+      },
+      "matchingEntries": [
+        "caserole.md"
+      ],
+      "tempLeftovers": 0
+    },
+    "concurrent-update-delete": {
+      "update": {
+        "ok": true,
+        "value": {
+          "status": "written",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-04-nhhQBq\\project\\.pi\\agents\\race-update-delete.md",
+          "version": "5932bf1ae00e504a1488930a7d2af7e1e5725d05030a9a7f19aba9ec07ffd8d3",
+          "bytes": 64
+        }
+      },
+      "delete": {
+        "ok": false,
+        "error": {
+          "name": "RoleStoreError",
+          "code": "version-conflict",
+          "message": "Role file changed on disk before deletion; refusing stale delete.",
+          "currentVersion": "5932bf1ae00e504a1488930a7d2af7e1e5725d05030a9a7f19aba9ec07ffd8d3"
+        }
+      },
+      "state": {
+        "exists": true,
+        "sha256": "5932bf1ae00e504a1488930a7d2af7e1e5725d05030a9a7f19aba9ec07ffd8d3",
+        "raw": "---\ndescription: update wins?\ntools: read\n---\nupdate wins? body\n",
+        "temps": []
+      },
+      "exactlyOneSuccess": true,
+      "tempLeftovers": 0
+    }
+  },
+  "boundaries": {
+    "guaranteed": [
+      "In-process operations for the same normalized target key serialize through withRoleStoreLock.",
+      "Create uses exclusive open('wx') after existence recheck; never overwrites an existing copy.",
+      "Update rechecks environment, target identity, roots/reparse points, raw-byte version before and immediately before same-directory temp rename; verify-after-write detects mismatches.",
+      "External changes/replacements detected through raw SHA-256 version baseline produce version-conflict and preserve external bytes.",
+      "Windows junction/reparse points at root are rejected through lstat/realpath checks; case aliases normalize to the same key/full path.",
+      "Failure paths clean unique .tmp files and re-verify or report failure without truncating original file."
+    ],
+    "notGuaranteed": [
+      "No OS-level cross-process lock or kernel compare-and-swap transaction; a non-cooperating process could race between the last version recheck and rename/unlink (small TOCTOU window), and cross-process writers must rely on version-conflict detection plus retry.",
+      "No durability guarantee across power loss beyond FileHandle.sync on temp content (read-back verification is application-level; directory metadata sync is not separately forced).",
+      "No guarantee for network filesystems/cloud-sync placeholder behavior or permission/ACL denial classification beyond surfacing a RoleStoreError carrying the underlying filesystem error message.",
+      "Symlink creation may require Windows privileges; junction behavior tested as the available reparse-point case. A reparse-point swap between final lstat and open/rename is not prevented by Node APIs."
+    ]
+  },
+  "notes": [
+    "FileShare.None occupied-file attempt observed; see update.error and intact original; recovery after lock release documented.",
+    "All operations ran on isolated temporary directories; no ~/.pi access."
+  ]
+}

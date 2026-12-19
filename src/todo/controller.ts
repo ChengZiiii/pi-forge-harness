@@ -1,0 +1,580 @@
+/**
+ * Host session controller for the single `todo` tool and the read-only
+ * `pi-forge-todos` widget. The canonical snapshot always comes from the current
+ * Pi branch; this class only caches a display copy and never writes sidecars.
+ */
+import { matchesKey } from "../ui/keys.js";
+import {
+  applyTodoAction,
+  encodeTodoDetails,
+  formatTodoListLines,
+  formatTodoProgressLines,
+  formatTodoResultText,
+  isTodoAction,
+  recoverTodoFromBranch,
+  truncateTodoLine,
+  type TodoRecoveryResult,
+  type TodoSnapshot,
+  type TodoToolDetailsV1,
+} from "./index.js";
+
+export const TODO_WIDGET_KEY = "pi-forge-todos";
+export const TODO_WIDGET_PLACEMENT = "aboveEditor" as const;
+
+export interface TodoRuntimeView {
+  state: string;
+  epoch: number;
+  sessionId?: string;
+  ledgerOpen: boolean;
+  reason?: string;
+}
+
+export interface TodoControllerDeps {
+  status(): TodoRuntimeView;
+  isReady(): boolean;
+  isCurrent(epoch: number): boolean;
+  getMode(sessionId: string): { mode: string; epoch?: number };
+  log?(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface TodoToolOutcome {
+  isError: boolean;
+  text: string;
+  details: unknown;
+}
+
+interface TodoFailureDetails {
+  source: "pi-forge";
+  version: 1;
+  action?: string;
+  error: { code: string; message: string };
+}
+
+function sessionIdOf(ctx: any): string | undefined {
+  try {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    return typeof id === "string" && id.length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function modeOf(ctx: any): string | undefined {
+  const mode = ctx?.mode;
+  return typeof mode === "string" ? mode : undefined;
+}
+
+function uiNotify(ctx: any, message: string, level: "info" | "warning" | "error" = "info"): void {
+  try {
+    ctx?.ui?.notify?.(message, level);
+  } catch {
+    /* optional UI channel */
+  }
+}
+
+function readBranch(ctx: any): unknown {
+  const manager = ctx?.sessionManager;
+  if (!manager || typeof manager.getBranch !== "function") {
+    throw new Error("session branch reader unavailable");
+  }
+  return manager.getBranch();
+}
+
+function diagnosticSummary(recovery: TodoRecoveryResult): string | undefined {
+  const diagnostics = Array.isArray(recovery.diagnostics) ? recovery.diagnostics : [];
+  if (diagnostics.length === 0) return undefined;
+  const codes = Array.from(new Set(diagnostics.map(d => d.code))).join(", ");
+  return `Skipped ${diagnostics.length} invalid or failed todo record(s) (${codes}).`;
+}
+
+function widgetKeyLines(snapshot: TodoSnapshot, width?: number): string[] | undefined {
+  return formatTodoProgressLines(snapshot, {
+    maxVisible: 3,
+    ...(typeof width === "number" ? { maxWidth: width } : {}),
+  });
+}
+
+function visibleLineWidth(text: string): number {
+  let width = 0;
+  for (const ch of Array.from(text)) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const wide =
+      (cp >= 0x1100 && cp <= 0x115f) ||
+      (cp >= 0x2e80 && cp <= 0xa4cf) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe10 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x1f300 && cp <= 0x1f64f) ||
+      (cp >= 0x1f900 && cp <= 0x1f9ff) ||
+      (cp >= 0x20000 && cp <= 0x3fffd);
+    width += wide ? 2 : 1;
+  }
+  return width;
+}
+
+function tuiWidgetLines(snapshot: TodoSnapshot, width: number): string[] {
+  const lines = widgetKeyLines(snapshot, width);
+  if (!lines) return [];
+  const hint = "/todos";
+  const hintLine = truncateTodoLine(hint, Math.max(1, width));
+  return [...lines, hintLine];
+}
+
+/** Read-only interactive `/todos` viewer with line scrolling and Esc exit. */
+async function showInteractiveTodoList(ctx: any, lines: readonly string[]): Promise<void> {
+  const all = lines.slice();
+  await ctx.ui.custom(
+    (tui: any, _theme: unknown, _kb: unknown, done: (result: undefined) => void) => {
+      let offset = 0;
+      const pageHeight = () => {
+        const rows = Number(tui?.terminal?.rows);
+        return Number.isFinite(rows) && rows > 1 ? Math.floor(rows) - 1 : 20;
+      };
+      const maxOffset = () => Math.max(0, all.length - pageHeight());
+      const clamp = () => {
+        offset = Math.min(Math.max(0, offset), maxOffset());
+      };
+      return {
+        render(width: number) {
+          const safeWidth = Number.isFinite(width) && width > 0 ? Math.floor(width) : 80;
+          clamp();
+          const height = pageHeight();
+          const start = offset;
+          const end = Math.min(all.length, start + height);
+          const visible = all.slice(start, end).map(line => truncateTodoLine(line, safeWidth));
+          const first = all.length === 0 ? 0 : start + 1;
+          const fullFooter = `Lines ${first}-${end} of ${all.length} · ↑/↓ PgUp/PgDn · Esc close`;
+          const compactFooter = `${first}-${end}/${all.length} · ↑↓ PgUp/PgDn · Esc close`;
+          const footer = truncateTodoLine(
+            visibleLineWidth(compactFooter) <= safeWidth ? compactFooter : fullFooter,
+            safeWidth,
+          );
+          return [...visible, footer];
+        },
+        handleInput(data: string) {
+          if (matchesKey(data, "escape")) {
+            done(undefined);
+            return;
+          }
+          if (matchesKey(data, "up") || matchesKey(data, "k")) {
+            offset -= 1;
+          } else if (matchesKey(data, "down") || matchesKey(data, "j")) {
+            offset += 1;
+          } else if (matchesKey(data, "pageup")) {
+            offset -= pageHeight();
+          } else if (matchesKey(data, "pagedown")) {
+            offset += pageHeight();
+          } else if (matchesKey(data, "home")) {
+            offset = 0;
+          } else if (matchesKey(data, "end")) {
+            offset = maxOffset();
+          } else {
+            return;
+          }
+          clamp();
+          try {
+            tui?.requestRender?.();
+          } catch {
+            /* render best-effort */
+          }
+        },
+        invalidate() {
+          /* no cache */
+        },
+      };
+    },
+    { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left", margin: 0 } },
+  );
+}
+
+export class TodoController {
+  private bound: { sessionId: string; epoch: number; generation: number } | undefined;
+  private snapshot: TodoSnapshot | undefined;
+  private blockedReason: string | undefined;
+  private conflictReason: string | undefined;
+  private dirty = false;
+  private generation = 0;
+
+  // Per-widget-local state; clearing only ever touches TODO_WIDGET_KEY.
+  private widgetCtx: any;
+  private widgetActive = false;
+  private widgetIsFactory = false;
+  private widgetSnapshot: TodoSnapshot | undefined;
+  private tuiRef: { requestRender?: () => void } | undefined;
+
+  constructor(private readonly deps: TodoControllerDeps) {}
+
+  setConflict(reason: string | undefined): void {
+    this.conflictReason = reason;
+    if (reason) {
+      this.withdrawWidget();
+    }
+  }
+
+  getConflict(): string | undefined {
+    return this.conflictReason;
+  }
+
+  getSnapshot(): TodoSnapshot | undefined {
+    return this.snapshot;
+  }
+
+  getBlockedReason(): string | undefined {
+    return this.blockedReason;
+  }
+
+  /**
+   * Pi creates a fresh extension context object per event, so widget ownership
+   * is keyed by the live session/UI/mode rather than object reference.
+   */
+  private sameWidgetOwner(ctx: any): boolean {
+    if (!this.widgetCtx) return false;
+    return (
+      sessionIdOf(this.widgetCtx) === sessionIdOf(ctx) &&
+      this.widgetCtx?.ui === ctx?.ui &&
+      modeOf(this.widgetCtx) === modeOf(ctx)
+    );
+  }
+
+  /** Bind to a session and restore the snapshot from its current branch. */
+  bindSession(ctx: any, options: { notifyDiagnostics?: boolean } = {}): void {
+    this.generation++;
+    this.dirty = false;
+    if (this.widgetCtx && !this.sameWidgetOwner(ctx)) {
+      this.withdrawWidget();
+    }
+    const sessionId = sessionIdOf(ctx);
+    const status = this.deps.status();
+    if (!sessionId) {
+      this.bound = undefined;
+      this.snapshot = undefined;
+      this.blockedReason = "session identity unavailable";
+      this.withdrawWidget();
+      return;
+    }
+    this.bound = { sessionId, epoch: status.epoch, generation: this.generation };
+    const recovery = this.recover(ctx);
+    this.applyRecovery(recovery);
+    this.refreshWidget(ctx, recovery);
+    if (options.notifyDiagnostics !== false) {
+      const summary = diagnosticSummary(recovery);
+      if (summary) uiNotify(ctx, `Forge todo history: ${summary}`, "warning");
+    }
+  }
+
+  /** Re-read the current branch after visible commits, branch moves or compaction. */
+  reconcile(ctx: any): void {
+    const sessionId = sessionIdOf(ctx);
+    if (!sessionId) return;
+    if (!this.bound || this.bound.sessionId !== sessionId) return;
+    const generation = this.generation;
+    const recovery = this.recover(ctx);
+    if (generation !== this.generation) return;
+    if (sessionIdOf(ctx) !== this.bound?.sessionId) return;
+    this.applyRecovery(recovery);
+    this.dirty = false;
+    this.refreshWidget(ctx, recovery);
+  }
+
+  handleTurnEnd(event: any, ctx: any): void {
+    if (!this.dirty) return;
+    const results = Array.isArray(event?.toolResults) ? event.toolResults : [];
+    const hasForgeTodo = results.some((result: any) => {
+      if (!result || result.toolName !== "todo" || result.isError === true) return false;
+      const details = result.details;
+      return Boolean(details && details.source === "pi-forge" && details.version === 1);
+    });
+    if (!hasForgeTodo) return;
+    this.reconcile(ctx);
+  }
+
+  handleAgentSettled(ctx: any): void {
+    if (!this.dirty) return;
+    this.reconcile(ctx);
+  }
+
+  shutdown(ctx?: any): void {
+    this.generation++;
+    this.withdrawWidget(ctx);
+    this.widgetCtx = undefined;
+    this.bound = undefined;
+    this.snapshot = undefined;
+    this.blockedReason = undefined;
+    this.dirty = false;
+  }
+
+  executeTool(rawParams: unknown, ctx: any, signal?: AbortSignal): TodoToolOutcome {
+    const fail = (code: string, message: string): TodoToolOutcome => {
+      const action = (rawParams as any)?.action;
+      const details: TodoFailureDetails = {
+        source: "pi-forge",
+        version: 1,
+        ...(isTodoAction(action) ? { action } : {}),
+        error: { code, message },
+      };
+      return { isError: true, text: `Todo failed: ${message}`, details };
+    };
+
+    if (signal?.aborted) return fail("aborted", "Operation aborted before commit");
+    if (this.conflictReason) return fail("conflict", this.conflictReason);
+
+    const sessionId = sessionIdOf(ctx);
+    if (!sessionId) return fail("not_ready", "Session identity unavailable");
+    if (!this.bound || this.bound.sessionId !== sessionId) {
+      return fail("not_ready", "Todo session is not initialized for this session");
+    }
+    const epoch = this.bound.epoch;
+    const allowed = this.checkToolAllowed(sessionId, epoch);
+    if (!allowed.ok) return fail(allowed.code, allowed.message);
+
+    // Always re-read the current branch: a prior blocked state may have been
+    // repaired by a visible reload/branch move, and an unsupported snapshot
+    // must report that specific reason instead of a generic blocked code.
+    const recovery = this.recover(ctx);
+    if (recovery.status !== "ok") {
+      this.applyRecovery(recovery);
+      this.refreshWidget(ctx, recovery);
+      const message = recovery.status === "unsupported"
+        ? "Todo history uses an unsupported pi-forge todo version; reload or upgrade pi-forge before changing the list."
+        : "Todo history is unreadable; reload the session before changing the list.";
+      return fail(recovery.status === "unsupported" ? "unsupported_version" : "unreadable_branch", message);
+    }
+
+    const result = applyTodoAction(recovery.snapshot, rawParams, signal ? { signal } : {});
+    if (!result.ok) {
+      return fail(result.error.code, result.error.message);
+    }
+
+    if (signal?.aborted) return fail("aborted", "Operation aborted before commit");
+    const recheck = this.checkToolAllowed(sessionId, epoch);
+    if (!recheck.ok) return fail(recheck.code, recheck.message);
+    if (sessionIdOf(ctx) !== sessionId) {
+      return fail("stale", "Session changed before commit");
+    }
+
+    this.snapshot = result.snapshot;
+    this.blockedReason = undefined;
+    this.dirty = true;
+    const details: TodoToolDetailsV1 = encodeTodoDetails(result.params, result.snapshot);
+    return {
+      isError: false,
+      text: formatTodoResultText(result.params, result.snapshot),
+      details,
+    };
+  }
+
+  /** Read-only `/todos`: never mutates the list, mode, widget or session. */
+  async handleCommand(ctx: any): Promise<void> {
+    if (this.conflictReason) {
+      uiNotify(ctx, `Forge todo unavailable: ${this.conflictReason}`, "warning");
+      return;
+    }
+    const recovery = this.readForDisplay(ctx);
+    let lines: string[];
+    let diagnosticNote: string | undefined;
+    if (recovery.status === "ok") {
+      lines = formatTodoListLines(recovery.snapshot);
+      diagnosticNote = diagnosticSummary(recovery);
+    } else if (recovery.status === "unsupported") {
+      lines = [
+        "Todo list unavailable: this branch uses an unsupported pi-forge todo history version.",
+        "Reload or upgrade pi-forge before using /todos again.",
+      ];
+      diagnosticNote = diagnosticSummary(recovery);
+    } else {
+      lines = [
+        "Todo list unavailable: the current session branch could not be read.",
+        "Reload the session and try /todos again.",
+      ];
+      diagnosticNote = diagnosticSummary(recovery);
+    }
+    if (diagnosticNote) lines = [...lines, `Note: ${diagnosticNote}`];
+
+    const mode = modeOf(ctx);
+    if (mode === "print" || mode === "json") return;
+
+    if (mode === "tui" && typeof ctx?.ui?.custom === "function") {
+      try {
+        await showInteractiveTodoList(ctx, lines);
+        return;
+      } catch {
+        /* fall through to non-blocking text feedback */
+      }
+    }
+    uiNotify(ctx, lines.join("\n"), "info");
+  }
+
+  private readForDisplay(ctx: any): TodoRecoveryResult {
+    const sessionId = sessionIdOf(ctx);
+    if (!sessionId) {
+      return {
+        status: "unreadable",
+        diagnostics: [{ code: "unreadable_branch", message: "Session identity unavailable" }],
+      };
+    }
+    return this.recover(ctx);
+  }
+
+  private recover(ctx: any): TodoRecoveryResult {
+    return recoverTodoFromBranch(() => readBranch(ctx));
+  }
+
+  private applyRecovery(recovery: TodoRecoveryResult): void {
+    if (recovery.status === "ok") {
+      this.snapshot = recovery.snapshot;
+      this.blockedReason = undefined;
+    } else if (recovery.status === "unsupported") {
+      this.snapshot = undefined;
+      this.blockedReason = "Todo history uses an unsupported pi-forge todo version; reload or upgrade pi-forge before using todo.";
+    } else {
+      this.snapshot = undefined;
+      this.blockedReason = "Todo history is unreadable; reload the session before using todo.";
+    }
+  }
+
+  private checkToolAllowed(
+    sessionId: string,
+    epoch: number,
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    const status = this.deps.status();
+    if (!status.sessionId || status.sessionId !== sessionId) {
+      return { ok: false, code: "not_ready", message: "Forge runtime belongs to another session" };
+    }
+    if (!this.deps.isReady() || status.state !== "ready" || !status.ledgerOpen) {
+      const reason = status.reason ? `: ${status.reason}` : "";
+      return { ok: false, code: "not_ready", message: `Forge runtime not ready (${status.state}${reason})` };
+    }
+    if (status.epoch !== epoch || !this.deps.isCurrent(epoch)) {
+      return { ok: false, code: "stale", message: "Forge runtime generation is stale" };
+    }
+    let mode: { mode: string } | undefined;
+    try {
+      mode = this.deps.getMode(sessionId);
+    } catch {
+      return {
+        ok: false,
+        code: "corrupt_mode",
+        message: "Explicit session mode record is corrupt; todo is blocked until the trusted user explicitly chooses a mode.",
+      };
+    }
+    if (!mode || typeof mode.mode !== "string") {
+      return {
+        ok: false,
+        code: "corrupt_mode",
+        message: "Explicit session mode record is corrupt; todo is blocked until the trusted user explicitly chooses a mode.",
+      };
+    }
+    if (mode.mode === "corrupt") {
+      return {
+        ok: false,
+        code: "corrupt_mode",
+        message: "Explicit session mode record is corrupt; todo is blocked until the trusted user explicitly chooses a mode.",
+      };
+    }
+    if (mode.mode !== "normal") {
+      return {
+        ok: false,
+        code: "plan_mode",
+        message: "Plan Mode is read-only: todo (including list and get) is blocked until the trusted user exits Plan Mode.",
+      };
+    }
+    return { ok: true };
+  }
+
+  private refreshWidget(ctx: any, recovery?: TodoRecoveryResult): void {
+    if (this.conflictReason || !this.snapshot || recovery?.status === "unsupported" || recovery?.status === "unreadable") {
+      if (this.widgetCtx === ctx || !this.widgetCtx) this.widgetCtx = ctx;
+      this.withdrawWidget(ctx);
+      return;
+    }
+    const snapshot = this.snapshot;
+    const rpcLines = widgetKeyLines(snapshot);
+    if (!rpcLines) {
+      if (this.widgetCtx === ctx || !this.widgetCtx) this.widgetCtx = ctx;
+      this.withdrawWidget(ctx);
+      return;
+    }
+
+    const mode = modeOf(ctx);
+    if (mode === "print" || mode === "json") return;
+    const ui = ctx?.ui;
+    if (!ui || typeof ui.setWidget !== "function") return;
+    if (mode === "rpc" && ctx?.hasUI === false) return;
+
+    if (this.widgetCtx && !this.sameWidgetOwner(ctx)) {
+      this.withdrawWidget();
+    }
+    this.widgetCtx = ctx;
+
+    try {
+      if (mode === "tui") {
+        this.widgetSnapshot = snapshot;
+        if (!this.widgetActive || !this.widgetIsFactory) {
+          ui.setWidget(
+            TODO_WIDGET_KEY,
+            (tui: any) => {
+              this.tuiRef = tui;
+              return {
+                render: (renderWidth?: number) => {
+                  const requested = Number(renderWidth);
+                  const terminalWidth = Number(tui?.terminal?.columns);
+                  const width = Number.isFinite(requested) && requested > 0
+                    ? requested
+                    : Number.isFinite(terminalWidth) && terminalWidth > 0
+                      ? terminalWidth
+                      : 80;
+                  const safeWidth = Math.floor(width);
+                  return this.widgetSnapshot ? tuiWidgetLines(this.widgetSnapshot, safeWidth) : [];
+                },
+                invalidate() {
+                  /* render reads the live snapshot */
+                },
+              };
+            },
+            { placement: TODO_WIDGET_PLACEMENT },
+          );
+          this.widgetActive = true;
+          this.widgetIsFactory = true;
+        } else {
+          try {
+            this.tuiRef?.requestRender?.();
+          } catch {
+            /* best-effort redraw */
+          }
+        }
+        return;
+      }
+
+      // RPC and other hosts that support the generic text-array widget. RPC
+      // clears with `undefined`, never `[]`.
+      ui.setWidget(TODO_WIDGET_KEY, rpcLines, { placement: TODO_WIDGET_PLACEMENT });
+      this.widgetActive = true;
+      this.widgetIsFactory = false;
+    } catch {
+      /* UI failure never blocks tool state */
+    }
+  }
+
+  private withdrawWidget(ctx?: any): void {
+    const target = ctx ?? this.widgetCtx;
+    if (!this.widgetActive) {
+      this.tuiRef = undefined;
+      this.widgetIsFactory = false;
+      return;
+    }
+    try {
+      const ui = target?.ui;
+      if (ui && typeof ui.setWidget === "function") {
+        ui.setWidget(TODO_WIDGET_KEY, undefined);
+      }
+    } catch {
+      /* widget removal is best-effort */
+    }
+    this.widgetActive = false;
+    this.widgetIsFactory = false;
+    this.tuiRef = undefined;
+    this.widgetSnapshot = undefined;
+  }
+}

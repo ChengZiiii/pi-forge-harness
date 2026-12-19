@@ -4,64 +4,163 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { checkVersions } from './version-check.mjs';
+import { createIsolatedEnv, readJsonl } from './hardened-env.mjs';
 
+// Real Pi RPC surface fixture against the TypeScript source entry. It verifies
+// the current extension command set (including todo and excluding the removed
+// /forge-pool, /forge-desktop and /swarm-accept), navigates /agents -> 角色与模板 -> Role Pool through standard
+// selects, cancels each layer, and only then sends the business prompt so the
+// menu phase is provably zero model calls. The same expectations run against
+// the built dist entry in agents-overview-rpc.mjs.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
 const extension = path.resolve(here, '../../src/index.ts');
 const root = mkdtempSync(path.join(here, '.surface-'));
-const logs = p => { try { return readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+const providerLog = path.join(root, 'provider.jsonl');
 try {
-  const agent = path.join(root, 'agent'), work = path.join(root, 'work');
-  mkdirSync(agent); mkdirSync(work); mkdirSync(path.join(work, '.hidden-dir'));
+  const fsState = createIsolatedEnv(root, {
+    extra: {
+      OFFLINE_PROVIDER_LOG: providerLog,
+      OFFLINE_SCENARIO: 'tool',
+      OPENCODE_CUA_DRIVER_CMD: path.join(root, 'definitely-missing-driver.exe'),
+    },
+  });
+  const work = path.join(fsState.dir, 'work');
+  mkdirSync(work, { recursive: true });
+  mkdirSync(path.join(work, '.hidden-dir'));
   writeFileSync(path.join(work, '.hidden-file'), 'surface-needle in hidden file\n');
   writeFileSync(path.join(work, '.hidden-dir', 'inside.txt'), 'surface-needle in hidden directory\n');
-  const network = path.join(root, 'network.jsonl'), provider = path.join(root, 'provider.jsonl');
-  const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, ComSpec: process.env.ComSpec,
-    PATH: process.env.PATH, PATHEXT: process.env.PATHEXT, HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
-    TEMP: root, TMP: root, XDG_CONFIG_HOME: root, XDG_DATA_HOME: root, XDG_STATE_HOME: root, XDG_CACHE_HOME: root,
-    PI_CODING_AGENT_DIR: agent, PI_CODING_AGENT_SESSION_DIR: path.join(root, 'sessions'), PI_OFFLINE: '1',
-    OPENCODE_CUA_DRIVER_CMD: path.join(root, 'definitely-missing-driver.exe'), OFFLINE_NETWORK_LOG: network, OFFLINE_PROVIDER_LOG: provider,
-    NODE_OPTIONS: `--require="${path.join(here, 'network-guard.cjs').replaceAll('\\', '/')}"` };
+  const network = fsState.networkLog;
+  const env = fsState.env;
   const versions = checkVersions(pi, env, path.join(root, 'coverage'));
   const args = ['--mode', 'rpc', '--no-session', '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--tools', 'grep,find,computer_status', '--provider', 'offline-script', '--model', 'script', '--extension', path.join(here, 'surface-provider.js'), '--extension', extension];
   const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
   const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
-  const records = []; let buffer = '', stderr = '';
+  const records = [];
+  const selects = [];
+  const editors = [];
+  const answered = new Set();
+  let buffer = '', stderr = '', promptSent = false;
+  let overviewCount = 0, rolesCount = 0, poolCount = 0;
+  let unexpectedSelect = null;
+  const send = value => child.stdin.write(JSON.stringify(value) + '\n');
+  const respond = (event, body) => {
+    if (answered.has(event.id)) return;
+    answered.add(event.id);
+    send({ type: 'extension_ui_response', id: event.id, ...body });
+  };
+  function onEvent(event) {
+    if (event.type === 'extension_ui_request' && event.method === 'select') {
+      selects.push({ id: event.id, title: event.title, options: [...(event.options ?? [])] });
+      if (/^Pi Forge(?: · |\n)/.test(event.title ?? '')) {
+        overviewCount++;
+        if (overviewCount === 1) {
+          assert.deepEqual(event.options, ['运行管理', '角色与模板', '工作流', '设置与定时任务', '健康检查与诊断', '顶部统计栏']);
+          assert.equal(event.title.split('\n').length, 3);
+          respond(event, { value: '角色与模板' });
+        } else {
+          respond(event, { cancelled: true });
+        }
+      } else if (/^角色与模板\n/.test(event.title ?? '')) {
+        rolesCount++;
+        assert(event.options.includes('Role Pool（查看、编辑、新建）'), `roles category lost Role Pool: ${JSON.stringify(event.options)}`);
+        if (rolesCount === 1) respond(event, { value: 'Role Pool（查看、编辑、新建）' });
+        else respond(event, { cancelled: true });
+      } else if (/^Role Pool \(/.test(event.title ?? '')) {
+        poolCount++;
+        assert(event.options.some(option => option.includes('general-purpose')), `Role Pool missing builtin general-purpose: ${JSON.stringify(event.options)}`);
+        assert(!event.options.some(option => /legend/i.test(option)), 'legend must not be selectable');
+        respond(event, { cancelled: true });
+      } else if (event.title === '运行管理\n查看代理、执行树、权限并干预或停止') {
+        respond(event, { cancelled: true });
+      } else {
+        unexpectedSelect = { title: event.title, options: event.options };
+        respond(event, { cancelled: true });
+      }
+    }
+    if (event.type === 'extension_ui_request' && event.method === 'editor') {
+      editors.push({ title: event.title, prefill: event.prefill });
+      respond(event, { cancelled: true });
+    }
+    if (event.type === 'agent_settled' && promptSent) child.stdin.end();
+  }
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); reject(new Error(`timeout: ${stderr}`)); }, 45000);
-    child.on('error', reject); child.stderr.on('data', x => { stderr += x; });
-    child.stdout.on('data', x => { buffer += x.toString(); let n; while ((n = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, n).trim(); buffer = buffer.slice(n + 1); if (!line) continue;
-      try { const e = JSON.parse(line); records.push(e); if (e.type === 'extension_ui_request' && e.method === 'select') child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: e.id, value: 'Back' }) + '\n'); if (e.type === 'agent_settled') child.stdin.end(); }
-      catch { reject(new Error(`invalid RPC: ${line}`)); }
-    }});
+    const timer = setTimeout(() => { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); reject(new Error(`timeout: ${stderr}`)); }, 60000);
+    child.on('error', reject);
+    child.stderr.on('data', x => { stderr += x.toString(); });
+    child.stdout.on('data', x => {
+      buffer += x.toString();
+      let n;
+      while ((n = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, n).trim();
+        buffer = buffer.slice(n + 1);
+        if (!line) continue;
+        try {
+          const event = JSON.parse(line);
+          records.push(event);
+          onEvent(event);
+          if (event.type === 'response' && event.id === 'agents' && event.success) {
+            assert.equal(event.data?.disposition, 'handled');
+            assert(!promptSent, 'agents prompt must complete before business prompt');
+            assert.equal(selects.length, 5, `unexpected select count: ${JSON.stringify(selects)}`);
+            assert.equal(overviewCount, 2);
+            assert.equal(rolesCount, 2);
+            assert.equal(poolCount, 1);
+            assert.equal(unexpectedSelect, null, `unexpected select: ${JSON.stringify(unexpectedSelect)}`);
+            promptSent = true;
+            send({ id: 'prompt', type: 'prompt', message: 'Execute the predefined surface fixture.' });
+          }
+          if (event.type === 'response' && event.id === 'commands') {
+            assert.equal(event.success, true, `get_commands failed: ${JSON.stringify(event)}`);
+            const names = event.data.commands.filter(c => c.source === 'extension').map(c => c.name);
+            const expected = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'agents templates', 'forge', 'todos'];
+            assert.deepEqual([...names].sort(), [...expected].sort(), `extension commands mismatch: ${JSON.stringify(names)}`);
+            assert.equal(new Set(names).size, 10, `duplicate extension commands: ${JSON.stringify(names)}`);
+            assert(!names.some(name => ['forge-pool','forge-desktop','swarm-accept'].includes(name) || name.startsWith('forge-pool:') || name.startsWith('todos:')), `removed/duplicate commands: ${JSON.stringify(names)}`);
+            for (const command of event.data.commands.filter(c => c.source === 'extension')) {
+              assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} loaded from ${command.sourceInfo?.path}`);
+            }
+          }
+        } catch (error) {
+          reject(error);
+        }
+      }
+    });
     child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`exit ${code}: ${stderr}`)); });
-    child.stdin.write(JSON.stringify({ id: 'commands', type: 'get_commands' }) + '\n');
-    child.stdin.write(JSON.stringify({ id: 'pool', type: 'prompt', message: '/forge-pool' }) + '\n');
-    child.stdin.write(JSON.stringify({ id: 'prompt', type: 'prompt', message: 'Execute the predefined surface fixture.' }) + '\n');
+    send({ id: 'commands', type: 'get_commands' });
+    send({ id: 'agents', type: 'prompt', message: '/agents' });
   });
   try {
     assert.equal(records.filter(e => e.type === 'extension_error').length, 0);
     assert(!/failed to load extension|extension path does not exist|extension.*error|extensions? failed/i.test(stderr), stderr);
-    const commands = records.find(e => e.type === 'response' && e.id === 'commands');
-    const pool = commands?.data?.commands?.filter(c => c.name === 'forge-pool' && c.source === 'extension');
-    assert.equal(pool?.length, 1, 'missing or duplicate /forge-pool');
-    assert.equal(path.resolve(pool[0].sourceInfo?.path || '').toLowerCase(), extension.toLowerCase());
-    assert(records.some(e => e.type === 'extension_ui_request' && e.method === 'select' && e.title === 'Worker Pool' && e.options.includes('Back')), '/forge-pool did not open its menu');
-    assert(records.find(e => e.type === 'response' && e.id === 'pool')?.success, '/forge-pool failed');
-    assert(records.find(e => e.type === 'response' && e.id === 'prompt')?.success, 'prompt failed');
+    assert(records.find(e => e.type === 'response' && e.id === 'prompt')?.success, 'business prompt failed');
     const calls = records.filter(e => e.type === 'tool_execution_end');
     assert.deepEqual(calls.map(e => e.toolName), ['computer_status', 'grep', 'find', 'grep']);
     const text = e => JSON.stringify(e.result);
     assert.equal(calls[0].isError, false);
-    // P0-B: without an explicit /forge-desktop enable, status must not probe the
-    // driver at all (lazy registration / no side effects on a disabled surface).
-    assert.match(text(calls[0]), /desktop is not enabled; not probed/i);
+    // Desktop tools are registered by default; status is inert before the first
+    // qualified request and never probes the driver on a read-only status call.
+    assert.match(text(calls[0]), /desktop idle/i);
+    assert.match(text(calls[0]), /probed.{0,8}false/i);
+    assert.match(text(calls[0]), /first qualified computer request/i);
     for (const call of calls.slice(1, 3)) { assert.equal(call.isError, false); assert.match(text(call), /\.hidden-file/); assert.match(text(call), /\.hidden-dir/); assert.match(text(call), /forge search: (ripgrep|builtin-js)/); }
     assert.equal(calls[3].isError, true, `invalid regex must fail: ${text(calls[3])}`); assert.match(text(calls[3]), /regex|regular expression/i);
     const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);
     assert(messages.length); for (const m of messages) { assert.equal(m.provider, 'offline-script'); assert.equal(m.usage.totalTokens, 0); }
-    assert.equal(logs(provider).length, 5); assert.deepEqual(logs(network), [], 'outbound attempt blocked');
-    console.log(JSON.stringify({ versions, command: '/forge-pool', calls: calls.map(e => ({ name: e.toolName, isError: e.isError, result: e.result })), streams: logs(provider).length, blockedOutboundAttempts: 0, tokens: 0 }));
-  } catch (error) { console.error(JSON.stringify({ records, stderr, network: logs(network), provider: logs(provider) })); throw error; }
-} finally { rmSync(root, { recursive: true, force: true }); }
+    assert.equal(readJsonl(providerLog).length, 5, 'menu phase must not call the provider; business fixture uses 5 turns');
+    assert.deepEqual(readJsonl(network), [], 'outbound attempt blocked');
+    console.log(JSON.stringify({
+      versions,
+      entry: extension,
+      navigation: { selects: selects.map(s => s.title.split('\n')[0]), overviewCount, rolesCount, poolCount },
+      calls: calls.map(e => ({ name: e.toolName, isError: e.isError, result: e.result })),
+      streams: readJsonl(providerLog).length,
+      blockedOutboundAttempts: 0,
+      tokens: 0,
+    }));
+  } catch (error) { console.error(JSON.stringify({ records, stderr, network: readJsonl(network), provider: readJsonl(providerLog) })); throw error; }
+  finally { rmSync(root, { recursive: true, force: true }); }
+} catch (error) {
+  try { rmSync(root, { recursive: true, force: true }); } catch {}
+  throw error;
+}

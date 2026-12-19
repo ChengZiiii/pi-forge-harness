@@ -84,6 +84,6 @@ export function userInstallHint(platform: NodeJS.Platform = process.platform): s
   return [
     "cua-driver is a user-installed external binary; this plugin never installs or upgrades it.",
     `Install (also the upgrade command, it always fetches the latest release): ${install}`,
-    "After installing, restart opencode so the plugin re-probes. Verify any time with: cua-driver --version",
+    "After installing, restart Pi so the plugin re-probes. Verify any time with: cua-driver --version",
   ].join("\n")
 }

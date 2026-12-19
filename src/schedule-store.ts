@@ -52,10 +52,16 @@ export class ScheduleStore {
   private filePath: string;
   private lockPath: string;
   private jobs = new Map<string, ScheduledSubagent>();
+  private loadResult: { readable: boolean; reason?: string } = { readable: false, reason: "not loaded" };
 
   constructor(filePath: string) {
     this.filePath = filePath;
     this.lockPath = `${filePath}.lock`;
+  }
+
+  /** Read-only load verdict for overview/summary callers (never re-opens the file). */
+  getLoadStatus(): { readable: boolean; reason?: string } {
+    return { ...this.loadResult };
   }
 
   static async create(filePath: string): Promise<ScheduleStore> {
@@ -102,6 +108,7 @@ export class ScheduleStore {
     // Always invalidate first. A failed parse must never leave stale jobs that a
     // later mutation can write back as apparently valid state.
     this.jobs.clear();
+    this.loadResult = { readable: false, reason: "not loaded" };
     try {
       // Open once with O_NOFOLLOW so a symlink swap between lstat and read cannot win.
       const handle = await fs.open(this.filePath, OPEN_READ_FLAGS);
@@ -133,9 +140,14 @@ export class ScheduleStore {
         next.set(job.id, job);
       }
       this.jobs = next;
+      this.loadResult = { readable: true };
     } catch (error) {
       this.jobs.clear();
-      if (!isErrno(error, "ENOENT")) {
+      if (isErrno(error, "ENOENT")) {
+        // An absent backing file is the authoritative empty store for a fresh session.
+        this.loadResult = { readable: true };
+      } else {
+        this.loadResult = { readable: false, reason: error instanceof Error ? error.message : String(error) };
         logger.warn("Ignoring corrupt schedule store; next mutation will rewrite it", {
           path: this.filePath,
           error: error instanceof Error ? error.message : String(error),

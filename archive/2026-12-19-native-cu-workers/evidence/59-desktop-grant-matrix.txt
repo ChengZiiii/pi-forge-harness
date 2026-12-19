@@ -1,0 +1,246 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "driver": {
+    "path": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\tests\\offline\\.desktop-grant-dEE4k1\\Programs\\Cua\\cua-driver\\bin\\cua-driver.exe",
+    "version": "0.28.2",
+    "canonicalCopy": true
+  },
+  "target": {
+    "pid": 82428,
+    "ownedByFixture": true
+  },
+  "commandDialogs": [
+    {
+      "title": "Confirm desktop session authorization?",
+      "lines": [
+        "Session: desktop-grant",
+        "Current scope: none",
+        "New scope: read",
+        "Change: limit to read-only (read actions skip dialogs; input and foreground still ask: 4 dialogs for the seven-action sequence)",
+        "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+      ]
+    },
+    {
+      "title": "Confirm desktop session authorization?",
+      "lines": [
+        "Session: desktop-grant",
+        "Current scope: read",
+        "New scope: background-input",
+        "Change: limit to background input only (read and foreground still ask: 7 dialogs for the seven-action sequence)",
+        "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+      ]
+    },
+    {
+      "title": "Confirm desktop session authorization?",
+      "lines": [
+        "Session: desktop-grant",
+        "Current scope: background-input",
+        "New scope: all",
+        "Change: allow read, background input, and foreground (0 action dialogs for the seven-action sequence)",
+        "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+      ]
+    },
+    {
+      "title": "Revoke desktop session authorization?",
+      "lines": [
+        "Session: desktop-grant",
+        "Current scope: all",
+        "New scope: none",
+        "Change: revoke this session's desktop authorization and restore per-action confirmations",
+        "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+      ]
+    },
+    {
+      "title": "Confirm desktop session authorization?",
+      "lines": [
+        "Session: desktop-grant",
+        "Current scope: none",
+        "New scope: all",
+        "Change: allow read, background input, and foreground (0 action dialogs for the seven-action sequence)",
+        "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+      ]
+    }
+  ],
+  "deniedCommand": {
+    "cancelled": true,
+    "scope": "none"
+  },
+  "invalidUsageRejected": true,
+  "chatTextNoGrant": {
+    "scopeAfterChat": "none",
+    "commandDialogs": 0
+  },
+  "planModeRefusal": {
+    "blocked": true,
+    "dialog": 0,
+    "scopeAfter": "none"
+  },
+  "untrustedProjectRefusal": {
+    "blocked": true,
+    "dialog": 0,
+    "scopeAfter": "none"
+  },
+  "phases": [
+    {
+      "name": "none",
+      "scope": "none",
+      "dialogs": [
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer",
+        "Desktop permission: computer:read"
+      ],
+      "dialogCount": 9,
+      "waivedLines": [],
+      "command": null,
+      "statusScope": "none"
+    },
+    {
+      "name": "read",
+      "scope": "read",
+      "dialogs": [
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer"
+      ],
+      "dialogCount": 4,
+      "waivedLines": [
+        "Desktop authorization: session grant (read) waived computer:read without dialogs",
+        "Desktop authorization: session grant (read) waived computer:read without dialogs",
+        "Desktop authorization: session grant (read) waived computer:read without dialogs",
+        "Desktop authorization: session grant (read) waived computer:read without dialogs",
+        "Desktop authorization: session grant (read) waived computer:read without dialogs"
+      ],
+      "command": {
+        "title": "Confirm desktop session authorization?",
+        "messageSummary": [
+          "Session: desktop-grant",
+          "Current scope: none",
+          "New scope: read",
+          "Change: limit to read-only (read actions skip dialogs; input and foreground still ask: 4 dialogs for the seven-action sequence)",
+          "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+        ],
+        "reply": {
+          "updated": true,
+          "requested": "read",
+          "scope": "read"
+        }
+      },
+      "statusScope": "read"
+    },
+    {
+      "name": "background",
+      "scope": "background-input",
+      "dialogs": [
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer:read"
+      ],
+      "dialogCount": 7,
+      "waivedLines": [
+        "Desktop authorization: session grant (background-input) waived computer without dialogs",
+        "Desktop authorization: session grant (background-input) waived computer without dialogs"
+      ],
+      "command": {
+        "title": "Confirm desktop session authorization?",
+        "messageSummary": [
+          "Session: desktop-grant",
+          "Current scope: read",
+          "New scope: background-input",
+          "Change: limit to background input only (read and foreground still ask: 7 dialogs for the seven-action sequence)",
+          "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+        ],
+        "reply": {
+          "updated": true,
+          "requested": "background-input",
+          "scope": "background-input"
+        }
+      },
+      "statusScope": "background-input"
+    },
+    {
+      "name": "all",
+      "scope": "all",
+      "dialogs": [],
+      "dialogCount": 0,
+      "waivedLines": [
+        "Desktop authorization: session grant (all) waived computer:read without dialogs",
+        "Desktop authorization: session grant (all) waived computer:read without dialogs",
+        "Desktop authorization: session grant (all) waived computer:read without dialogs",
+        "Desktop authorization: session grant (all) waived computer:read without dialogs",
+        "Desktop authorization: session grant (all) waived computer:foreground, computer without dialogs",
+        "Desktop authorization: session grant (all) waived computer:foreground, computer without dialogs",
+        "Desktop authorization: session grant (all) waived computer:read without dialogs"
+      ],
+      "command": {
+        "title": "Confirm desktop session authorization?",
+        "messageSummary": [
+          "Session: desktop-grant",
+          "Current scope: background-input",
+          "New scope: all",
+          "Change: allow read, background input, and foreground (0 action dialogs for the seven-action sequence)",
+          "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+        ],
+        "reply": {
+          "updated": true,
+          "requested": "all",
+          "scope": "all"
+        }
+      },
+      "statusScope": "all"
+    },
+    {
+      "name": "revoked",
+      "scope": "none",
+      "dialogs": [
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:read",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer",
+        "Desktop permission: computer:foreground",
+        "Desktop permission: computer",
+        "Desktop permission: computer:read"
+      ],
+      "dialogCount": 9,
+      "waivedLines": [],
+      "command": {
+        "title": "Revoke desktop session authorization?",
+        "messageSummary": [
+          "Session: desktop-grant",
+          "Current scope: all",
+          "New scope: none",
+          "Change: revoke this session's desktop authorization and restore per-action confirmations",
+          "Applies to: this main session and its eligible Workers (live lookup, never copied)"
+        ],
+        "reply": {
+          "updated": true,
+          "requested": "none",
+          "scope": "none"
+        }
+      },
+      "statusScope": "none"
+    }
+  ],
+  "saved": "forge grant noneforge grant readforge grant backgroundforge grant allforge grant revoked",
+  "providerTurns": 41,
+  "network": [],
+  "realInference": 0,
+  "lockRows": 0
+}

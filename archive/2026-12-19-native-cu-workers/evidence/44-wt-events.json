@@ -1,0 +1,160 @@
+[
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 0,
+    "reply": "Agent"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 1,
+    "reply": "Agent"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 2,
+    "reply": "Agent"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 3,
+    "reply": "Agent"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 4,
+    "reply": "text"
+  },
+  {
+    "type": "child",
+    "tag": "held-1",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "child",
+    "tag": "held-2",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "child",
+    "tag": "held-3",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "parent",
+    "user": "TODO",
+    "toolCount": 0,
+    "reply": "todo"
+  },
+  {
+    "type": "parent",
+    "user": "TODO",
+    "toolCount": 1,
+    "reply": "text"
+  },
+  {
+    "type": "parent",
+    "user": "RELEASE",
+    "toolCount": 0,
+    "reply": "text"
+  },
+  {
+    "type": "child",
+    "tag": "held-4",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "parent",
+    "user": "RELEASE",
+    "toolCount": 0,
+    "reply": "text"
+  },
+  {
+    "type": "parent",
+    "user": "HELLO",
+    "toolCount": 0,
+    "reply": "text"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 0,
+    "reply": "Agent"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 1,
+    "reply": "Agent"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 2,
+    "reply": "Agent"
+  },
+  {
+    "type": "child",
+    "tag": "held-5",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 3,
+    "reply": "Agent"
+  },
+  {
+    "type": "child",
+    "tag": "held-6",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "parent",
+    "user": "RUN",
+    "toolCount": 4,
+    "reply": "text"
+  },
+  {
+    "type": "child",
+    "tag": "held-7",
+    "tools": [
+      "read"
+    ],
+    "prompt": "[{\"role\":\"system\",\"content\":\"<active_agent name=\\\"fixture-reader\\\"/>\\n\\nYou are a pi coding agent sub-agent.\\nYou have been invoked to handle a specific task autonomously.\\n\\n# Environment\\nWorking di"
+  },
+  {
+    "type": "parent",
+    "user": "TODO",
+    "toolCount": 0,
+    "reply": "todo"
+  },
+  {
+    "type": "parent",
+    "user": "TODO",
+    "toolCount": 1,
+    "reply": "text"
+  }
+]

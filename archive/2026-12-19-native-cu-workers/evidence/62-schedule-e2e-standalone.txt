@@ -1,0 +1,9 @@
+
+ RUN  v4.1.11 C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge
+
+
+ Test Files  1 passed (1)
+      Tests  6 passed (6)
+   Start at  16:13:12
+   Duration  1.95s (transform 68ms, setup 0ms, import 95ms, tests 1.66s, environment 0ms)
+

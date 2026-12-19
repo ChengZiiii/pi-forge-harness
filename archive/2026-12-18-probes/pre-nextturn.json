@@ -1,0 +1,677 @@
+{
+  "pi": "default",
+  "commandNames": [],
+  "hasAgentCommand": false,
+  "probe": [
+    {
+      "event": "session_start",
+      "sessionId": "01a287a4-da78-74ca-b08a-8a38fda429bc",
+      "cwd": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\tests\\offline\\.host-probe-jne76W\\work",
+      "hasUI": true,
+      "trusted": false,
+      "model": "script",
+      "at": 1797572057806
+    },
+    {
+      "event": "message_end",
+      "role": "system",
+      "content": "",
+      "at": 1797572057812
+    },
+    {
+      "event": "message_end",
+      "role": "user",
+      "at": 1797572057813
+    },
+    {
+      "event": "message_end",
+      "role": "custom",
+      "customType": "probe-envelope",
+      "content": "PRE_NEXTTURN",
+      "at": 1797572057813
+    },
+    {
+      "event": "model_input",
+      "count": 1,
+      "messages": [
+        {
+          "role": "system",
+          "content": ""
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Run the scripted probe."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PRE_NEXTTURN"
+            }
+          ]
+        }
+      ],
+      "at": 1797572057816
+    },
+    {
+      "event": "message_end",
+      "role": "assistant",
+      "at": 1797572057817
+    },
+    {
+      "event": "probe_emit",
+      "args": {
+        "mode": "steer",
+        "trigger": "omitted",
+        "text": "PROBE_STEER"
+      },
+      "options": {
+        "deliverAs": "steer"
+      },
+      "ctxKeys": [
+        "ui",
+        "mode",
+        "hasUI",
+        "cwd",
+        "sessionManager",
+        "modelRegistry",
+        "model",
+        "scopedModels",
+        "thinkingLevel",
+        "isIdle",
+        "isProjectTrusted",
+        "signal",
+        "abort",
+        "hasPendingMessages",
+        "shutdown",
+        "getContextUsage",
+        "compact",
+        "getSystemPrompt"
+      ],
+      "sessionId": "01a287a4-da78-74ca-b08a-8a38fda429bc",
+      "hasSessionManager": true,
+      "at": 1797572057820
+    },
+    {
+      "event": "message_end",
+      "role": "toolResult",
+      "at": 1797572057821
+    },
+    {
+      "event": "message_end",
+      "role": "custom",
+      "customType": "probe-envelope",
+      "content": "PROBE_STEER",
+      "at": 1797572057824
+    },
+    {
+      "event": "model_input",
+      "count": 2,
+      "messages": [
+        {
+          "role": "system",
+          "content": ""
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Run the scripted probe."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PRE_NEXTTURN"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-1",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "steer",
+                "trigger": "omitted",
+                "text": "PROBE_STEER"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PROBE_STEER"
+            }
+          ]
+        }
+      ],
+      "at": 1797572057825
+    },
+    {
+      "event": "message_end",
+      "role": "assistant",
+      "at": 1797572057826
+    },
+    {
+      "event": "probe_emit",
+      "args": {
+        "mode": "followUp",
+        "trigger": "omitted",
+        "text": "PROBE_FOLLOWUP"
+      },
+      "options": {
+        "deliverAs": "followUp"
+      },
+      "ctxKeys": [
+        "ui",
+        "mode",
+        "hasUI",
+        "cwd",
+        "sessionManager",
+        "modelRegistry",
+        "model",
+        "scopedModels",
+        "thinkingLevel",
+        "isIdle",
+        "isProjectTrusted",
+        "signal",
+        "abort",
+        "hasPendingMessages",
+        "shutdown",
+        "getContextUsage",
+        "compact",
+        "getSystemPrompt"
+      ],
+      "sessionId": "01a287a4-da78-74ca-b08a-8a38fda429bc",
+      "hasSessionManager": true,
+      "at": 1797572057826
+    },
+    {
+      "event": "message_end",
+      "role": "toolResult",
+      "at": 1797572057827
+    },
+    {
+      "event": "model_input",
+      "count": 3,
+      "messages": [
+        {
+          "role": "system",
+          "content": ""
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Run the scripted probe."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PRE_NEXTTURN"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-1",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "steer",
+                "trigger": "omitted",
+                "text": "PROBE_STEER"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PROBE_STEER"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-2",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "followUp",
+                "trigger": "omitted",
+                "text": "PROBE_FOLLOWUP"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        }
+      ],
+      "at": 1797572057829
+    },
+    {
+      "event": "message_end",
+      "role": "assistant",
+      "at": 1797572057829
+    },
+    {
+      "event": "probe_emit",
+      "args": {
+        "mode": "nextTurn",
+        "trigger": "omitted",
+        "text": "PROBE_NEXTTURN"
+      },
+      "options": {
+        "deliverAs": "nextTurn"
+      },
+      "ctxKeys": [
+        "ui",
+        "mode",
+        "hasUI",
+        "cwd",
+        "sessionManager",
+        "modelRegistry",
+        "model",
+        "scopedModels",
+        "thinkingLevel",
+        "isIdle",
+        "isProjectTrusted",
+        "signal",
+        "abort",
+        "hasPendingMessages",
+        "shutdown",
+        "getContextUsage",
+        "compact",
+        "getSystemPrompt"
+      ],
+      "sessionId": "01a287a4-da78-74ca-b08a-8a38fda429bc",
+      "hasSessionManager": true,
+      "at": 1797572057830
+    },
+    {
+      "event": "message_end",
+      "role": "toolResult",
+      "at": 1797572057830
+    },
+    {
+      "event": "model_input",
+      "count": 4,
+      "messages": [
+        {
+          "role": "system",
+          "content": ""
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Run the scripted probe."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PRE_NEXTTURN"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-1",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "steer",
+                "trigger": "omitted",
+                "text": "PROBE_STEER"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PROBE_STEER"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-2",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "followUp",
+                "trigger": "omitted",
+                "text": "PROBE_FOLLOWUP"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-3",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "nextTurn",
+                "trigger": "omitted",
+                "text": "PROBE_NEXTTURN"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        }
+      ],
+      "at": 1797572057832
+    },
+    {
+      "event": "message_end",
+      "role": "assistant",
+      "at": 1797572057833
+    },
+    {
+      "event": "message_end",
+      "role": "custom",
+      "customType": "probe-envelope",
+      "content": "PROBE_FOLLOWUP",
+      "at": 1797572057835
+    },
+    {
+      "event": "model_input",
+      "count": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": ""
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Run the scripted probe."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PRE_NEXTTURN"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-1",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "steer",
+                "trigger": "omitted",
+                "text": "PROBE_STEER"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PROBE_STEER"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-2",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "followUp",
+                "trigger": "omitted",
+                "text": "PROBE_FOLLOWUP"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "probe-call-3",
+              "name": "probe_emit",
+              "arguments": {
+                "mode": "nextTurn",
+                "trigger": "omitted",
+                "text": "PROBE_NEXTTURN"
+              }
+            }
+          ]
+        },
+        {
+          "role": "toolResult",
+          "content": [
+            {
+              "type": "text",
+              "text": "emitted"
+            }
+          ],
+          "details": {}
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "probe complete"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PROBE_FOLLOWUP"
+            }
+          ]
+        }
+      ],
+      "at": 1797572057835
+    },
+    {
+      "event": "message_end",
+      "role": "assistant",
+      "at": 1797572057836
+    }
+  ],
+  "rpcTypes": [
+    "response",
+    "response",
+    "agent_start",
+    "turn_start",
+    "message_start:system",
+    "message_end:system",
+    "message_start:user",
+    "message_end:user",
+    "message_start:custom:probe-envelope",
+    "message_end:custom:probe-envelope",
+    "message_start:assistant",
+    "message_update",
+    "message_update",
+    "message_end:assistant",
+    "tool_execution_start",
+    "tool_execution_end",
+    "message_start:toolResult",
+    "message_end:toolResult",
+    "turn_end:assistant",
+    "turn_start",
+    "message_start:custom:probe-envelope",
+    "message_end:custom:probe-envelope",
+    "message_start:assistant",
+    "message_update",
+    "message_update",
+    "message_end:assistant",
+    "tool_execution_start",
+    "tool_execution_end",
+    "message_start:toolResult",
+    "message_end:toolResult",
+    "turn_end:assistant",
+    "turn_start",
+    "message_start:assistant",
+    "message_update",
+    "message_update",
+    "message_end:assistant",
+    "tool_execution_start",
+    "tool_execution_end",
+    "message_start:toolResult",
+    "message_end:toolResult",
+    "turn_end:assistant",
+    "turn_start",
+    "message_start:assistant",
+    "message_update",
+    "message_update",
+    "message_update",
+    "message_end:assistant",
+    "turn_end:assistant",
+    "turn_start",
+    "message_start:custom:probe-envelope",
+    "message_end:custom:probe-envelope",
+    "message_start:assistant",
+    "message_update",
+    "message_update",
+    "message_update",
+    "message_end:assistant",
+    "turn_end:assistant",
+    "agent_end",
+    "agent_settled"
+  ],
+  "blockedOutbound": "",
+  "stderrTail": ""
+}

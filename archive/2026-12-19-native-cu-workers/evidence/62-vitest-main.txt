@@ -1,0 +1,100 @@
+
+ RUN  v4.1.11 C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge
+
+[BENCHMARK] buildParentContext empty 0.1µs/50.0µs 0% OK
+[BENCHMARK] buildParentContext 10 messages 2.0µs/100.0µs 2% OK
+[BENCHMARK] buildParentContext 50 messages 14.4µs/200.0µs 7% OK
+[BENCHMARK] buildParentContext 200 messages 0.0173ms/1.0000ms 2% OK
+[BENCHMARK] buildParentContext 50 compacted 5.5µs/300.0µs 2% OK
+[BENCHMARK] buildParentContext 200 compacted 0.0197ms/2.0000ms 1% OK
+[BENCHMARK] buildAgentPrompt replace-mode 0.5µs/100.0µs 1% OK
+[BENCHMARK] buildAgentPrompt append-mode 2.0µs/150.0µs 1% OK
+[BENCHMARK] buildAgentPrompt append+memory 0.4µs/200.0µs 0% OK
+[BENCHMARK] buildAgentPrompt replace+handoff+skills 0.9µs/300.0µs 0% OK
+[BENCHMARK] deferred context skip (no inherit) 0.1µs/10.0µs 1% OK
+[BENCHMARK] deferred context 10 entries 2.6µs/100.0µs 3% OK
+[BENCHMARK] deferred context 50 compacted 4.1µs/300.0µs 1% OK
+[BENCHMARK] deferred context 200 compacted 0.0139ms/2.0000ms 1% OK
+[BENCHMARK] preloadSkills 0 skills 0.3µs/100.0µs 0% OK
+[BENCHMARK] preloadSkills 5 missing 4.1416ms/100.0000ms 4% OK
+[BENCHMARK] preloadSkills 10 missing 8.1800ms/200.0000ms 4% OK
+[BENCHMARK] preloadSkills 5 found 1.6587ms/5.0000ms 33% OK
+[BENCHMARK] preloadSkills 10 found 2.9353ms/10.0000ms 29% OK
+[BENCHMARK] preloadSkills 5 dir-skill found 2.8713ms/10.0000ms 29% OK
+[BENCHMARK] preloadSkills 10 dir-skill found 5.4484ms/20.0000ms 27% OK
+[BENCHMARK] preloadSkills 5 missing w/ 50 dirs 11.7263ms/200.0000ms 6% OK
+[BENCHMARK] preloadSkills nested depth-5 found 2.4453ms/10.0000ms 24% OK
+[BENCHMARK] preloadSkills 5 dir-skill reversed-order 2.7472ms/25.0000ms 11% OK
+[BENCHMARK] preloadSkills 10 dir-skill reversed-order 5.4243ms/50.0000ms 11% OK
+(node:78584) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+(node:73604) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:99524) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:22348) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:77616) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[BENCHMARK] spawn-latency no-inherit 0.2429ms/50.0000ms 0% OK
+[BENCHMARK] telemetry-to-first-token 0.2512ms/50.0000ms 1% OK
+[BENCHMARK] spawn-latency inherit 10 0.4447ms/50.0000ms 1% OK
+[BENCHMARK] spawn-latency inherit 50 0.2695ms/60.0000ms 0% OK
+[BENCHMARK] spawn-manager foreground 3.7751ms/100.0000ms 4% OK
+[BENCHMARK] setup→session-creation 0.1789ms/20.0000ms 1% OK
+[BENCHMARK] session→prompt (wireup) 0.1164ms/10.0000ms 1% OK
+[BENCHMARK] total setup overhead 0.3068ms/20.0000ms 2% OK
+[BENCHMARK] setup→session w/ inherit 200 0.3188ms/40.0000ms 1% OK
+[BENCHMARK] total setup w/ inherit 200 0.5147ms/25.0000ms 2% OK
+[BENCHMARK] queue-spawn overhead (3 bg, maxConcurrent=1) 1.5592ms/10.0000ms 16% OK
+[BENCHMARK] queue-drain total (3 bg, maxConcurrent=1) 10.4666ms/150.0000ms 7% OK
+[BENCHMARK] spawn-manager worktree isolation 13.6166ms/150.0000ms 9% OK
+[BENCHMARK] spawn-manager normal (vs worktree) 0.7441ms/100.0000ms 1% OK
+[BENCHMARK] spawn-manager permission inheritance 0.7943ms/100.0000ms 1% OK
+[BENCHMARK] mocked-getConfig call (1000×) 800.0µs/10000.0µs 8% OK
+(node:39992) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:79756) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[BENCHMARK] renderAgentWidget 10 mixed 0.0670ms/2.0000ms 3% OK
+[BENCHMARK] renderAgentWidget 50 mixed 0.1542ms/6.0000ms 3% OK
+[BENCHMARK] renderAgentWidget 200 mixed 0.4606ms/18.0000ms 3% OK
+[BENCHMARK] renderAgentWidget 50 all-running 0.2761ms/8.0000ms 3% OK
+[BENCHMARK] renderAgentWidget 40 queued / 20 types (individual) 0.1410ms/8.0000ms 2% OK
+[BENCHMARK] renderAgentWidget 50 w/ activity 0.1865ms/7.0000ms 3% OK
+[BENCHMARK] renderAgentWidget 200 w/ activity 0.4473ms/20.0000ms 2% OK
+[BENCHMARK] buildSnapshotHash 10 agents 2.7µs/50.0µs 5% OK
+[BENCHMARK] buildSnapshotHash 50 agents 2.7µs/50.0µs 5% OK
+[BENCHMARK] buildSnapshotHash 200 agents 6.1µs/200.0µs 3% OK
+[BENCHMARK] getVisibleWindow 200 agents 2.6µs/500.0µs 1% OK
+[BENCHMARK] getVisibleWindow 1000 agents 3.9µs/3000.0µs 0% OK
+[BENCHMARK] getVisibleWindow page scroll 8.2µs/1000.0µs 1% OK
+[BENCHMARK] widget update 50 ticks 0.1621ms/3.0000ms 5% OK
+(node:11284) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[BENCHMARK] dashboard empty 0.0184ms/0.5000ms 4% OK
+[BENCHMARK] dashboard 10 mixed 0.0254ms/4.0000ms 1% OK
+[BENCHMARK] dashboard 50 mixed 0.0406ms/5.0000ms 1% OK
+[BENCHMARK] dashboard 200 mixed 0.0703ms/20.0000ms 0% OK
+[BENCHMARK] dashboard 1000 mixed 0.1493ms/40.0000ms 0% OK
+[BENCHMARK] dashboard 50 all-running 0.0575ms/8.0000ms 1% OK
+[BENCHMARK] dashboard 50 w/ activity 0.0493ms/5.0000ms 1% OK
+[BENCHMARK] dashboard 200 w/ activity 0.1195ms/20.0000ms 1% OK
+[BENCHMARK] dashboard help 50 0.0372ms/3.0000ms 1% OK
+[BENCHMARK] dashboard perf 50 0.0684ms/3.0000ms 2% OK
+[BENCHMARK] parseHandoff small 4.7µs/100.0µs 5% OK
+[BENCHMARK] parseHandoff medium v2 7.2µs/200.0µs 4% OK
+[BENCHMARK] parseHandoff large 50 v2 artifacts 0.0739ms/2.0000ms 4% OK
+[BENCHMARK] parseHandoff large 50 legacy artifacts 0.0736ms/2.0000ms 4% OK
+[BENCHMARK] parseHandoff long summary 0.3310ms/5.0000ms 7% OK
+(node:74724) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[BENCHMARK] dashboard body 50000 agents 0.9899ms/30.0000ms 3% OK
+(node:97060) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+ Test Files  155 passed (155)
+      Tests  2265 passed | 6 skipped (2271)
+   Start at  16:14:35
+   Duration  45.22s (transform 4.12s, setup 0ms, import 71.59s, tests 73.88s, environment 18ms)
+

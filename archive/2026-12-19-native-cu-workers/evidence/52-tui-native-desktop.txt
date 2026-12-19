@@ -1,0 +1,27 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "stages": [
+    "main-startup-120x40",
+    "completion-menu-no-removed-commands",
+    "cancel-completion-continue-command",
+    "cancel-select-continue-input",
+    "clean-quit",
+    "skill-startup-120x40",
+    "skill-completion-expands",
+    "narrow-startup-60x24",
+    "narrow-completion-readable",
+    "narrow-input-continues"
+  ],
+  "widths": {
+    "wide": 120,
+    "narrow": 60
+  },
+  "providerTurns": 3,
+  "blockedOutboundAttempts": 0,
+  "evidence": "Real Pi TUI keyboard fixture: completion excludes removed commands, Esc cancels completion/select then continues typed input, skill:computer-use is discovered and expands, 60x24 lines stay readable, /quit exits cleanly."
+}

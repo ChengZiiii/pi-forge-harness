@@ -145,7 +145,7 @@ export function checkContract(resolved: ResolveResult, runner: ManifestRunner = 
   return contractFromOutput(resolved.cmd, out)
 }
 
-/** Async, cancellable contract probe used by explicit Desktop activation. */
+/** Async, cancellable contract probe used by on-demand desktop preparation. */
 export function probeContractAsync(
   resolvedCmd: string,
   options: { signal?: AbortSignal; timeoutMs?: number } = {},
@@ -153,7 +153,7 @@ export function probeContractAsync(
   const timeoutMs = options.timeoutMs ?? (process.platform === "win32" ? 20000 : 8000)
   const signal = options.signal
   if (signal?.aborted) {
-    return Promise.resolve({ ready: false, resolved: resolvedCmd, version: null, reason: "desktop enable cancelled", mcpInvocation: null })
+    return Promise.resolve({ ready: false, resolved: resolvedCmd, version: null, reason: "desktop preparation cancelled", mcpInvocation: null })
   }
   return new Promise((resolvePromise) => {
     let settled = false;
@@ -172,12 +172,12 @@ export function probeContractAsync(
     const onAbort = () => {
       cancelled = true;
       try { child?.kill(); } catch { /* best-effort */ }
-      finish({ ready: false, resolved: resolvedCmd, version: null, reason: "desktop enable cancelled", mcpInvocation: null });
+      finish({ ready: false, resolved: resolvedCmd, version: null, reason: "desktop preparation cancelled", mcpInvocation: null });
     };
     const timer = setTimeout(() => {
       timedOut = true;
       try { child?.kill(); } catch { /* best-effort */ }
-      finish({ ready: false, resolved: resolvedCmd, version: null, reason: "`cua-driver manifest` timed out during desktop enable", mcpInvocation: null });
+      finish({ ready: false, resolved: resolvedCmd, version: null, reason: "`cua-driver manifest` timed out during desktop preparation", mcpInvocation: null });
     }, Math.max(1, timeoutMs));
     timer.unref?.();
     try {

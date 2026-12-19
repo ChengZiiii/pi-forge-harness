@@ -1,128 +1,144 @@
-import { existsSync } from "node:fs";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { reloadCustomAgents } from "../agent-registry.js";
 import type { AgentConfig } from "../types.js";
 import {
-  findAgentFile,
-  personalAgentsDir,
-  projectAgentsDir,
-} from "./agent-file-helpers.js";
+  findBuiltinRole,
+  listRoleTargets,
+  resolveRoleEnvironment,
+  resolveRoleTarget,
+  type RoleEnvironment,
+  type RoleTarget,
+} from "../forge/pool/role-target.js";
+import { createEjectDraft } from "../forge/pool/role-draft.js";
+import {
+  prepareBuiltinDisablePlan,
+  prepareEnableDisablePlan,
+  previewAndSubmitFilePlan,
+} from "./role-operations.js";
+import { runRoleConfigurator, openRoleTarget, showReceiptMenu } from "./role-config-ui.js";
 
-/** Eject a default agent: write its embedded config as a .md file. */
+function existingFileTargets(env: RoleEnvironment, name: string): RoleTarget[] {
+  return listRoleTargets(env).filter(
+    (target) =>
+      target.scope !== "builtin" &&
+      target.roleName.toLowerCase() === name.toLowerCase() &&
+      target.exists &&
+      !target.issue,
+  );
+}
+
+/** Eject a built-in definition into an editable override draft (safe store). */
 export async function ejectAgent(
   ctx: ExtensionCommandContext,
   name: string,
-  cfg: AgentConfig,
+  _cfg?: AgentConfig,
 ): Promise<void> {
-  const location = await ctx.ui.select("Choose location", [
-    "Project (.pi/agents/)",
-    `Personal (${personalAgentsDir()})`,
-  ]);
-  if (!location) return;
-
-  const targetDir = location.startsWith("Project")
-    ? projectAgentsDir()
-    : personalAgentsDir();
-  await mkdir(targetDir, { recursive: true });
-
-  const targetPath = join(targetDir, `${basename(name)}.md`);
-  if (existsSync(targetPath)) {
-    const overwrite = await ctx.ui.confirm(
-      "Overwrite",
-      `${targetPath} already exists. Overwrite?`,
-    );
-    if (!overwrite) return;
-  }
-
-  // Build the .md file content
-  const fmFields: string[] = [];
-  fmFields.push(`description: ${cfg.description}`);
-  if (cfg.displayName) fmFields.push(`display_name: ${cfg.displayName}`);
-  fmFields.push(`tools: ${cfg.builtinToolNames?.join(", ") || "all"}`);
-  if (cfg.model) fmFields.push(`model: ${cfg.model}`);
-  if (cfg.thinking) fmFields.push(`thinking: ${cfg.thinking}`);
-  if (cfg.maxTurns) fmFields.push(`max_turns: ${cfg.maxTurns}`);
-  fmFields.push(`prompt_mode: ${cfg.promptMode}`);
-  if (cfg.extensions === false) fmFields.push("extensions: false");
-  else if (Array.isArray(cfg.extensions))
-    fmFields.push(`extensions: ${cfg.extensions.join(", ")}`);
-  if (cfg.skills === false) fmFields.push("skills: false");
-  else if (Array.isArray(cfg.skills))
-    fmFields.push(`skills: ${cfg.skills.join(", ")}`);
-  if (cfg.disallowedTools?.length)
-    fmFields.push(`disallowed_tools: ${cfg.disallowedTools.join(", ")}`);
-  if (cfg.inheritContext) fmFields.push("inherit_context: true");
-  if (cfg.runInBackground) fmFields.push("run_in_background: true");
-  if (cfg.isolated) fmFields.push("isolated: true");
-  if (cfg.memory) fmFields.push(`memory: ${cfg.memory}`);
-  if (cfg.isolation) fmFields.push(`isolation: ${cfg.isolation}`);
-
-  const content = `---\n${fmFields.join("\n")}\n---\n\n${cfg.systemPrompt}\n`;
-
-  await writeFile(targetPath, content, "utf-8");
-  await reloadCustomAgents();
-  ctx.ui.notify(`Ejected ${name} to ${targetPath}`, "info");
-}
-
-/** Disable an agent: set enabled: false in its .md file, or create a stub for built-in defaults. */
-export async function disableAgent(
-  ctx: ExtensionCommandContext,
-  name: string,
-): Promise<void> {
-  const file = findAgentFile(name);
-  if (file) {
-    // Existing file — set enabled: false in frontmatter (idempotent)
-    const content = await readFile(file.path, "utf-8");
-    if (content.includes("\nenabled: false\n")) {
-      ctx.ui.notify(`${name} is already disabled.`, "info");
-      return;
-    }
-    const updated = content.replace(/^---\n/, "---\nenabled: false\n");
-    await writeFile(file.path, updated, "utf-8");
-    await reloadCustomAgents();
-    ctx.ui.notify(`Disabled ${name} (${file.path})`, "info");
+  const env = resolveRoleEnvironment(ctx);
+  const builtin = findBuiltinRole(name);
+  if (!builtin) {
+    ctx.ui.notify(`Built-in role "${name}" was not found.`, "warning");
     return;
   }
-
-  // No file (built-in default) — create a stub
-  const location = await ctx.ui.select("Choose location", [
-    "Project (.pi/agents/)",
-    `Personal (${personalAgentsDir()})`,
+  const wanted = await ctx.ui.select("Choose location", [
+    ...(env.projectTrusted ? ["Project (.pi/agents/)"] : []),
+    `Global (${env.globalAgentsDir})`,
   ]);
-  if (!location) return;
-
-  const targetDir = location.startsWith("Project")
-    ? projectAgentsDir()
-    : personalAgentsDir();
-  await mkdir(targetDir, { recursive: true });
-
-  const targetPath = join(targetDir, `${basename(name)}.md`);
-  await writeFile(targetPath, "---\nenabled: false\n---\n", "utf-8");
-  await reloadCustomAgents();
-  ctx.ui.notify(`Disabled ${name} (${targetPath})`, "info");
+  if (!wanted) return;
+  const scope = wanted.startsWith("Project") ? "project" : "global";
+  if (scope === "project" && !env.projectTrusted) {
+    ctx.ui.notify("Project is not trusted; cannot eject into project scope.", "warning");
+    return;
+  }
+  const builtinTarget = resolveRoleTarget(env, builtin.name, "builtin");
+  const draft = createEjectDraft(env, builtinTarget);
+  draft.env = env;
+  draft.scope = scope;
+  draft.target = resolveRoleTarget(env, builtin.name, scope);
+  await runRoleConfigurator(ctx, draft, ctx.modelRegistry);
 }
 
-/** Enable a disabled agent by removing enabled: false from its frontmatter. */
-export async function enableAgent(
-  ctx: ExtensionCommandContext,
-  name: string,
-): Promise<void> {
-  const file = findAgentFile(name);
-  if (!file) return;
-
-  const content = await readFile(file.path, "utf-8");
-  const updated = content.replace(/^(---\n)enabled: false\n/, "$1");
-
-  // If the file was just a stub ("---\n---\n"), delete it to restore the built-in default
-  if (updated.trim() === "---\n---" || updated.trim() === "---\n---\n") {
-    await unlink(file.path);
-    await reloadCustomAgents();
-    ctx.ui.notify(`Enabled ${name} (removed ${file.path})`, "info");
+async function quickToggle(ctx: ExtensionCommandContext, name: string, enabled: boolean): Promise<void> {
+  const env = resolveRoleEnvironment(ctx);
+  const files = existingFileTargets(env, name);
+  let prepared: Awaited<ReturnType<typeof prepareEnableDisablePlan>>;
+  if (files.length > 0) {
+    const target = files.find((t) => t.scope === "project") ?? files[0]!;
+    prepared = await prepareEnableDisablePlan({ env, target, enabled, modelRegistry: ctx.modelRegistry });
+  } else if (enabled) {
+    ctx.ui.notify(`${name} has no role file; nothing to enable.`, "info");
+    return;
   } else {
-    await writeFile(file.path, updated, "utf-8");
-    await reloadCustomAgents();
-    ctx.ui.notify(`Enabled ${name} (${file.path})`, "info");
+    const builtin = findBuiltinRole(name);
+    if (!builtin) {
+      ctx.ui.notify(`Role "${name}" was not found.`, "warning");
+      return;
+    }
+    let scope: "project" | "global" = env.projectTrusted ? "project" : "global";
+    if (env.projectTrusted) {
+      const location = await ctx.ui.select("Choose location", [
+        "Project (.pi/agents/)",
+        `Global (${env.globalAgentsDir})`,
+      ]);
+      if (!location) return;
+      scope = location.startsWith("Project") ? "project" : "global";
+    }
+    const stub = await prepareBuiltinDisablePlan({
+      env,
+      roleName: builtin.name,
+      scope,
+      modelRegistry: ctx.modelRegistry,
+    });
+    if (stub.error || !stub.plan) {
+      ctx.ui.notify(stub.error ?? "Cannot prepare disable stub.", "warning");
+      return;
+    }
+    await finishFilePlan(ctx, stub.plan, enabled ? "Enable" : "Disable");
+    return;
   }
+  if (prepared.error) {
+    ctx.ui.notify(prepared.error, "warning");
+    return;
+  }
+  if (prepared.noop || !prepared.plan) {
+    ctx.ui.notify(`${name} is already ${enabled ? "enabled" : "disabled"} (no write).`, "info");
+    return;
+  }
+  await finishFilePlan(ctx, prepared.plan, enabled ? "Enable" : "Disable");
+}
+
+async function finishFilePlan(
+  ctx: ExtensionCommandContext,
+  plan: Parameters<typeof previewAndSubmitFilePlan>[0]["plan"],
+  label: string,
+): Promise<void> {
+  const outcome = await previewAndSubmitFilePlan({
+    ctx,
+    plan,
+    modelRegistry: ctx.modelRegistry,
+    currentEnv: () => resolveRoleEnvironment(ctx),
+  });
+  if (!outcome) return;
+  if (!outcome.ok) {
+    ctx.ui.notify(`${label} rejected — no file written: ${outcome.error.message}`, "warning");
+    return;
+  }
+  const menu = await showReceiptMenu(ctx, outcome.receipt, () => resolveRoleEnvironment(ctx), ctx.modelRegistry);
+  if (menu.action === "view") {
+    await openRoleTarget(ctx, resolveRoleEnvironment(ctx), menu.target, ctx.modelRegistry);
+  } else if (menu.action === "edit") {
+    const env = resolveRoleEnvironment(ctx);
+    const target = resolveRoleTarget(env, menu.receipt.roleName, menu.receipt.scope, {
+      ...(menu.receipt.path ? { path: menu.receipt.path } : {}),
+    });
+    if (target.exists) await openRoleTarget(ctx, env, target, ctx.modelRegistry);
+  }
+}
+
+/** Disable a role via structured document update or protected built-in stub. */
+export async function disableAgent(ctx: ExtensionCommandContext, name: string): Promise<void> {
+  await quickToggle(ctx, name, false);
+}
+
+/** Enable a role via structured document update (deleting only pure disabled stubs). */
+export async function enableAgent(ctx: ExtensionCommandContext, name: string): Promise<void> {
+  await quickToggle(ctx, name, true);
 }

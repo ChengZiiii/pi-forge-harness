@@ -1,0 +1,353 @@
+{
+  "probe": "0.5",
+  "ranAt": "2026-12-18T11:33:06.113Z",
+  "root": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR",
+  "scenarios": {
+    "P0-1-dual-copy": {
+      "baseline": {
+        "before": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-copy.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "224fe63360efdb7fa0b04be6838e18fcc7bf7f2e13c398db475239f5d469845f"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-copy.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+          }
+        },
+        "baselineResult": {
+          "action": "write-disable",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\project\\.pi\\agents\\dual-copy.md",
+          "location": "project"
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-copy.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "15060d23cbbf717dc69d7aca113d25eb32c40740adc07bdee49dfb0a5fcac568"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-copy.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+          }
+        },
+        "failureObserved": true,
+        "explanation": "Caller selected the Global copy (enabled:false) to disable; baseline findAgentFile picked the Project copy and wrote enabled:false into it, modifying the wrong copy while the selected Global copy stayed unchanged."
+      },
+      "current": {
+        "selectedScope": "global",
+        "result": {
+          "status": "noop",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\global-agents\\dual-copy.md",
+          "version": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab",
+          "before": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab",
+          "after": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+        },
+        "before": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-copy.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "224fe63360efdb7fa0b04be6838e18fcc7bf7f2e13c398db475239f5d469845f"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-copy.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+          }
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-copy.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "224fe63360efdb7fa0b04be6838e18fcc7bf7f2e13c398db475239f5d469845f"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-copy.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+          }
+        },
+        "pass": true
+      }
+    },
+    "P0-1-dual-enable-global": {
+      "baseline": {
+        "before": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-enable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "224fe63360efdb7fa0b04be6838e18fcc7bf7f2e13c398db475239f5d469845f"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-enable.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+          }
+        },
+        "baselineResult": {
+          "action": "write-enable",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\project\\.pi\\agents\\dual-enable.md",
+          "location": "project"
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-enable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "224fe63360efdb7fa0b04be6838e18fcc7bf7f2e13c398db475239f5d469845f"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-enable.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab"
+          }
+        },
+        "failureObserved": true,
+        "explanation": "Selected Global copy (enabled:false) to enable; baseline targeted Project copy and left Global disabled."
+      },
+      "current": {
+        "result": {
+          "status": "written",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\global-agents\\dual-enable.md",
+          "version": "e6bacae73bc9e8c0f383c160352b23baa5c31d8a826f9c142105f4c32c88a385",
+          "before": "92b3f7e2ac98f7ee1dd9e364f1d0939f6b1e22d539a6f1efa09864b4b00dd1ab",
+          "after": "e6bacae73bc9e8c0f383c160352b23baa5c31d8a826f9c142105f4c32c88a385",
+          "enabledAfter": true
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/dual-enable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "224fe63360efdb7fa0b04be6838e18fcc7bf7f2e13c398db475239f5d469845f"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/dual-enable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "e6bacae73bc9e8c0f383c160352b23baa5c31d8a826f9c142105f4c32c88a385"
+          }
+        },
+        "pass": true
+      }
+    },
+    "P0-2-crlf-disable": {
+      "rawPreview": "---\\r\ndescription: crlf role\\r\nenabled: true\\r\ntools: read\\r\n---\\r\nCRLF body\\r\n",
+      "baseline": {
+        "before": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/crlf-disable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "db98ee3745944fc333d648265f72e50a02aee6376776adfa3b67e4e6ad555937"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/crlf-disable.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "baselineResult": {
+          "action": "write-disable",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\project\\.pi\\agents\\crlf-disable.md",
+          "location": "project"
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/crlf-disable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "db98ee3745944fc333d648265f72e50a02aee6376776adfa3b67e4e6ad555937"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/crlf-disable.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "failureObserved": true
+      },
+      "current": {
+        "result": {
+          "status": "written",
+          "before": "db98ee3745944fc333d648265f72e50a02aee6376776adfa3b67e4e6ad555937",
+          "after": "eecf64bf8d73a99e62abbb68fcef1a4ebd25310c4b1b7648dc3a9760b86ad501",
+          "enabledAfter": false,
+          "bodyPreserved": true,
+          "bomPreserved": true,
+          "newlinePreserved": true
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/crlf-disable.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "eecf64bf8d73a99e62abbb68fcef1a4ebd25310c4b1b7648dc3a9760b86ad501"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/crlf-disable.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "pass": true,
+        "bodyPreserved": true,
+        "newlinePreserved": true,
+        "bomPreserved": true
+      }
+    },
+    "P0-2-non-first-line-enable": {
+      "rawPreview": "---\ndescription: non first\nenabled: false\ntools: read\n---\nBody\n",
+      "baseline": {
+        "before": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/nonfirst-enable.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "7dc48e5c31f94f619a2699f26ef85d9cc6da41d884b103897ee5a1ba74689bdc"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/nonfirst-enable.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "baselineResult": {
+          "action": "write-enable",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\project\\.pi\\agents\\nonfirst-enable.md",
+          "location": "project"
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/nonfirst-enable.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "7dc48e5c31f94f619a2699f26ef85d9cc6da41d884b103897ee5a1ba74689bdc"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/nonfirst-enable.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "failureObserved": true
+      },
+      "current": {
+        "result": {
+          "status": "written",
+          "before": "7dc48e5c31f94f619a2699f26ef85d9cc6da41d884b103897ee5a1ba74689bdc",
+          "after": "95efb167fe11713e84f0f7a8e8e74f88e6211787364279e329e107ad761a2eb3",
+          "enabledAfter": true,
+          "bodyPreserved": true,
+          "bomPreserved": true,
+          "newlinePreserved": true
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/nonfirst-enable.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "95efb167fe11713e84f0f7a8e8e74f88e6211787364279e329e107ad761a2eb3"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/nonfirst-enable.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "pass": true,
+        "bodyPreserved": true,
+        "newlinePreserved": true,
+        "bomPreserved": true
+      }
+    },
+    "P0-2-body-text-disable": {
+      "rawPreview": "---\ndescription: body text role\ntools: read\n---\nThe prompt mentions:\nenabled: false\nas an example line.\n",
+      "baseline": {
+        "before": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/body-text.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "ba49bd3a32e7c2d3fc56c3a6b6cdc2939279539a2a008f7209d0fc9c25cbd2cc"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/body-text.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "baselineResult": {
+          "action": "already-disabled-no-write",
+          "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-05-lwSOjR\\project\\.pi\\agents\\body-text.md",
+          "location": "project"
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/body-text.md",
+            "exists": true,
+            "enabled": true,
+            "sha256": "ba49bd3a32e7c2d3fc56c3a6b6cdc2939279539a2a008f7209d0fc9c25cbd2cc"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/body-text.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "failureObserved": true
+      },
+      "current": {
+        "result": {
+          "status": "written",
+          "before": "ba49bd3a32e7c2d3fc56c3a6b6cdc2939279539a2a008f7209d0fc9c25cbd2cc",
+          "after": "8b4f37433d44f915ea64e6d454786052de629860105cd7e83a2cc95e356be5b8",
+          "enabledAfter": false,
+          "bodyPreserved": true,
+          "bomPreserved": true,
+          "newlinePreserved": true
+        },
+        "after": {
+          "project": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/project/.pi/agents/body-text.md",
+            "exists": true,
+            "enabled": false,
+            "sha256": "8b4f37433d44f915ea64e6d454786052de629860105cd7e83a2cc95e356be5b8"
+          },
+          "global": {
+            "path": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-05-lwSOjR/global-agents/body-text.md",
+            "exists": false,
+            "enabled": null,
+            "sha256": null
+          }
+        },
+        "pass": true,
+        "bodyPreserved": true,
+        "newlinePreserved": true,
+        "bomPreserved": true
+      }
+    }
+  }
+}

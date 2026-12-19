@@ -1,0 +1,8 @@
+{"turn":1,"user":"RUN","actionIndex":0,"args":{"action":"list_windows"}}
+{"turn":2,"user":"RUN","actionIndex":1,"args":{"action":"capture","pid":60236,"mode":"ax"}}
+{"turn":3,"user":"RUN","actionIndex":2,"args":{"action":"capture","pid":60236,"mode":"vision"}}
+{"turn":4,"user":"RUN","actionIndex":3,"args":{"action":"zoom","x":0,"y":0,"w":200,"h":120}}
+{"turn":5,"user":"RUN","actionIndex":4,"args":{"action":"type","text":"forge desktop smoke","delivery_mode":"foreground"}}
+{"turn":6,"user":"RUN","actionIndex":5,"args":{"action":"key","keys":"ctrl+s","delivery_mode":"foreground"}}
+{"turn":7,"user":"RUN","actionIndex":6,"args":{"action":"capture","pid":60236,"mode":"ax"}}
+{"turn":8,"user":"RUN","complete":true}

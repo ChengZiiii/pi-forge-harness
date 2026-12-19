@@ -2,6 +2,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { isAbortError, waitForPromiseOrAbort } from "../abort-wait.js";
 import { getAgentConversation } from "../agent-runner.js";
+import { formatReceiptText } from "../messaging/protocol.js";
 import { formatLifetimeTokens, textResult } from "../tool-result-helpers.js";
 import type { AgentRecord } from "../types.js";
 import { formatDuration, getDisplayName } from "../ui/agent-format.js";
@@ -89,11 +90,17 @@ export function createGetResultTool(ctx: ToolContext) {
     name: "get_subagent_result",
     label: "Get Agent Result",
     description:
-      "Check status and retrieve results from a background agent. Use the agent ID returned by Agent with run_in_background.",
+      "Check status and retrieve results from a background agent, or query one message receipt with agent_id + message_id. " +
+      "Use the agent ID returned by Agent with run_in_background. The message_id branch is read-only and cannot be combined with wait or verbose.",
     parameters: Type.Object({
       agent_id: Type.String({
         description: "The agent ID to check.",
       }),
+      message_id: Type.Optional(
+        Type.String({
+          description: "Message-ID to query. Read-only receipt lookup; mutually exclusive with wait and verbose.",
+        }),
+      ),
       wait: Type.Optional(
         Type.Boolean({
           description: "If true, wait for the agent to complete before returning. Press Esc to cancel only this wait. Default: false.",
@@ -105,13 +112,29 @@ export function createGetResultTool(ctx: ToolContext) {
         }),
       ),
     }),
-    execute: async (toolCallId, params, signal, _onUpdate, _ctx) => {
+    execute: async (toolCallId, params, signal, _onUpdate, hostCtx) => {
+      // Read-only message receipt query: never waits, consumes, nudges, or touches a record.
+      if (params.message_id !== undefined) {
+        if (params.wait !== undefined || params.verbose !== undefined) {
+          return textResult("Invalid message query: message_id is mutually exclusive with wait and verbose.");
+        }
+        if (typeof params.agent_id !== "string" || !params.agent_id.trim() || typeof params.message_id !== "string" || !params.message_id.trim()) {
+          return textResult("Invalid message query: agent_id and message_id must be non-empty.");
+        }
+        const receipt = ctx.messaging?.queryMessage(params.agent_id, params.message_id, hostCtx);
+        if (!receipt) return textResult("Message not found or unavailable for this session.");
+        return textResult(formatReceiptText(receipt), { ...receipt, forgeMessageReceipt: true } as any);
+      }
       const record = ctx.manager.getRecord(params.agent_id);
       if (!record) {
         const recovered = ctx.manager.recoveredResult(params.agent_id);
         if (recovered !== undefined) {
           return textResult(recovered, ctx.manager.delivery(toolCallId, "get_subagent_result", params.agent_id) as any);
         }
+        return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
+      }
+
+      if (typeof ctx.manager.ownsAgent === "function" && !ctx.manager.ownsAgent(params.agent_id, hostCtx as never)) {
         return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
       }
 

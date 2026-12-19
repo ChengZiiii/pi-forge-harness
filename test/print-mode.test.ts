@@ -29,7 +29,7 @@ import subagentsExtension from "../src/index.js";
 
 function makePi() {
   const tools = new Map<string, any>();
-  const handlers = new Map<string, any>();
+  const handlers = new Map<string, any[]>();
   const eventHandlers = new Map<string, any>();
 
   return {
@@ -40,7 +40,9 @@ function makePi() {
       }),
       registerCommand: vi.fn(),
       on: vi.fn((event: string, handler: any) => {
-        handlers.set(event, handler);
+        const list = handlers.get(event) ?? [];
+        list.push(handler);
+        handlers.set(event, list);
       }),
       events: {
         emit: vi.fn(),
@@ -120,9 +122,9 @@ describe("print mode background notifications", () => {
     await vi.advanceTimersByTimeAsync(100); // smart-join batch debounce
     await vi.advanceTimersByTimeAsync(200); // notification hold window
 
-    // Session shutdown should handle stale context gracefully without throwing
-    await expect(
-      handlers.get("session_shutdown")?.({}, makeHeadlessCtx())
-    ).resolves.toBeUndefined();
+    // Every session shutdown handler should handle stale context gracefully.
+    for (const handler of handlers.get("session_shutdown") ?? []) {
+      await expect(Promise.resolve().then(() => handler({}, makeHeadlessCtx()))).resolves.toBeUndefined();
+    }
   });
 });

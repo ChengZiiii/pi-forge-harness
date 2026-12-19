@@ -1,0 +1,205 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "driver": {
+    "path": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\tests\\offline\\.desktop-worker-wX8AvH\\Programs\\Cua\\cua-driver\\bin\\cua-driver.exe",
+    "version": "0.28.2",
+    "canonicalCopy": true
+  },
+  "target": {
+    "pid": 82720,
+    "window": "ForgeDesktopWorkerSmoke"
+  },
+  "worker": {
+    "label": "desktop-worker #dbde4a18",
+    "defaultRoleTools": [
+      "bash",
+      "computer",
+      "computer_status",
+      "edit",
+      "grep",
+      "read",
+      "respond_to_coordinator",
+      "write"
+    ],
+    "actionResults": [
+      {
+        "index": 0,
+        "preview": "{\"ok\":true,\"action\":\"list_windows\",\"items\":\"✅ Found 19 window(s) across 18 app(s); 11 on-screen. (SkyLight Space SPIs unavailable — on_current_space / space_ids omitted.)\\n- wetype_update.exe (pid 24244) \\\"StatusBarWnd\\\" [window_id: 132262]\\n- cua-driver.exe ("
+      },
+      {
+        "index": 1,
+        "preview": "capture(ax) — \"ForgeDesktopWorkerSmoke\" — ok\nelements (address actions by [index], do not compute pixel coordinates):\n  [0] Edit \"editor\" (216,239,584,261)\n  [1] TitleBar \"ForgeDesktopWorkerSmoke\" (232,211,568,28) = \"ForgeDesktopWorkerSmoke\"\n  [2] MenuItem \"系统"
+      },
+      {
+        "index": 2,
+        "preview": "capture(vision) — \"ForgeDesktopWorkerSmoke\" — ok\nscreenshot attached (1 image; screenshot at native window resolution).\nThe image may have been resized upstream — never derive pixel coordinates from it. Prefer element [index] addressing; for pixel fallback, ca"
+      },
+      {
+        "index": 3,
+        "preview": "zoom(0,0,200,120) — native-resolution crop of window 98110582.\nCoordinates you read off THIS image must be passed with from_zoom=true on the next input action (the plugin remaps them to native window coordinates); element [index] addressing needs a fresh captu"
+      },
+      {
+        "index": 4,
+        "preview": "{\"ok\":true,\"action\":\"type\",\"verdict\":{\"decision\":\"verify_fresh_state\",\"hint\":\"Input was delivered but not confirmed (or proof is missing). Re-capture and check the result BEFORE any retry — do not repeat the input on a recommendation alone.\"},\"hint_followup\":\""
+      },
+      {
+        "index": 5,
+        "preview": "{\"ok\":true,\"action\":\"key\",\"verdict\":{\"decision\":\"verify_fresh_state\",\"hint\":\"Input was delivered but not confirmed (or proof is missing). Re-capture and check the result BEFORE any retry — do not repeat the input on a recommendation alone.\"},\"hint_followup\":\"I"
+      },
+      {
+        "index": 6,
+        "preview": "capture(ax) — \"ForgeDesktopWorkerSmoke\" — ok\nelements (address actions by [index], do not compute pixel coordinates):\n  [0] Edit \"forge desktop smoke\" (216,239,584,261) = \"forge desktop smoke\"\n  [1] TitleBar \"ForgeDesktopWorkerSmoke\" (232,211,568,28) = \"ForgeD"
+      }
+    ],
+    "saved": "forge desktop smoke",
+    "confirms": [
+      "Desktop permission (worker desktop-worker #a164d08b): computer:read",
+      "Desktop permission (worker desktop-worker #a164d08b): computer:read",
+      "Desktop permission (worker desktop-worker #a164d08b): computer:read",
+      "Desktop permission (worker desktop-worker #a164d08b): computer:read",
+      "Desktop permission (worker desktop-worker #a164d08b): computer:foreground",
+      "Desktop permission (worker desktop-worker #a164d08b): computer",
+      "Desktop permission (worker desktop-worker #a164d08b): computer:foreground",
+      "Desktop permission (worker desktop-worker #a164d08b): computer",
+      "Desktop permission (worker desktop-worker #a164d08b): computer:read"
+    ],
+    "deniedReadThenRecovered": true,
+    "offRoleTools": [
+      "bash",
+      "edit",
+      "grep",
+      "read",
+      "respond_to_coordinator",
+      "write"
+    ],
+    "offRoleConfirmations": 20
+  },
+  "lock": {
+    "rows": 0,
+    "epoch": 36
+  },
+  "loopbackRequests": 6,
+  "outboundAttempts": 0,
+  "realInference": 0,
+  "grantMatrix": {
+    "phases": [
+      {
+        "name": "read",
+        "scope": "read",
+        "command": "/forge computer-use limit",
+        "confirms": [
+          "Desktop permission (worker desktop-worker #e70fa33b): computer:foreground",
+          "Desktop permission (worker desktop-worker #e70fa33b): computer",
+          "Desktop permission (worker desktop-worker #e70fa33b): computer:foreground",
+          "Desktop permission (worker desktop-worker #e70fa33b): computer"
+        ],
+        "suffixLines": [
+          "Desktop authorization: session grant (read) waived computer:read without dialogs",
+          "Desktop authorization: session grant (read) waived computer:read without dialogs",
+          "Desktop authorization: session grant (read) waived computer:read without dialogs",
+          "Desktop authorization: session grant (read) waived computer:read without dialogs",
+          "Desktop authorization: session grant (read) waived computer:read without dialogs"
+        ]
+      },
+      {
+        "name": "background",
+        "scope": "background-input",
+        "command": "/forge computer-use limit background",
+        "confirms": [
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:read",
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:read",
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:read",
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:read",
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:foreground",
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:foreground",
+          "Desktop permission (worker desktop-worker #d732e3a3): computer:read"
+        ],
+        "suffixLines": [
+          "Desktop authorization: session grant (background-input) waived computer without dialogs",
+          "Desktop authorization: session grant (background-input) waived computer without dialogs"
+        ]
+      },
+      {
+        "name": "all",
+        "scope": "all",
+        "command": "/forge computer-use allow",
+        "confirms": [],
+        "suffixLines": [
+          "Desktop authorization: session grant (all) waived computer:read without dialogs",
+          "Desktop authorization: session grant (all) waived computer:read without dialogs",
+          "Desktop authorization: session grant (all) waived computer:read without dialogs",
+          "Desktop authorization: session grant (all) waived computer:read without dialogs",
+          "Desktop authorization: session grant (all) waived computer:foreground, computer without dialogs",
+          "Desktop authorization: session grant (all) waived computer:foreground, computer without dialogs",
+          "Desktop authorization: session grant (all) waived computer:read without dialogs"
+        ]
+      },
+      {
+        "name": "revoked",
+        "scope": "none",
+        "command": "/forge computer-use revoke",
+        "confirms": [
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:read",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:read",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:read",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:read",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:foreground",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:foreground",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer",
+          "Desktop permission (worker desktop-worker #dbde4a18): computer:read"
+        ],
+        "suffixLines": []
+      }
+    ],
+    "commandConfirms": [
+      {
+        "title": "Confirm desktop session authorization?",
+        "lines": [
+          "Session: desktop-worker-main",
+          "Current scope: none",
+          "New scope: read",
+          "Change: limit to read-only (read actions skip dialogs; input and foreground still ask: 4 dialogs for the seven-action sequence)"
+        ]
+      },
+      {
+        "title": "Confirm desktop session authorization?",
+        "lines": [
+          "Session: desktop-worker-main",
+          "Current scope: read",
+          "New scope: background-input",
+          "Change: limit to background input only (read and foreground still ask: 7 dialogs for the seven-action sequence)"
+        ]
+      },
+      {
+        "title": "Confirm desktop session authorization?",
+        "lines": [
+          "Session: desktop-worker-main",
+          "Current scope: background-input",
+          "New scope: all",
+          "Change: allow read, background input, and foreground (0 action dialogs for the seven-action sequence)"
+        ]
+      },
+      {
+        "title": "Revoke desktop session authorization?",
+        "lines": [
+          "Session: desktop-worker-main",
+          "Current scope: all",
+          "New scope: none",
+          "Change: revoke this session's desktop authorization and restore per-action confirmations"
+        ]
+      }
+    ],
+    "saved": "forge desktop smokeforge grant worker readforge grant worker backgroundforge grant worker allforge grant worker revoked"
+  },
+  "confirmChecks": {
+    "total": 31,
+    "uniqueIds": 31,
+    "failures": 0
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "capturedAt": "2026-12-18T07:30:19.949Z",
+  "scenario": "M04 Z leg part 1 (concurrent replay of identical send while child runs; real coordinator, real child)",
+  "screenshots": [
+    "archive/2026-12-18-mgate/screenshots/m04-replay.png"
+  ],
+  "operation": "dispatch running child 5c7dac23-1cee-400 -> two IDENTICAL send_subagent_message(summary \"M04 q1\", message \"Reply with M04-R1...\") back-to-back",
+  "observed": {
+    "replay_semantics": "independent requests each get own id and increasing seq (spec: 同文独立两次 各有 ID 和递增顺序)",
+    "receipt1": {
+      "messageId": "8a03155c-88cb-46f0-a15d-783519b7aeb0",
+      "seq": 1,
+      "phase": "submitted",
+      "delivery": "steered"
+    },
+    "receipt2": {
+      "messageId": "5d2b9098-07c0-4dd3-9d46-016bc6c7389a",
+      "seq": 2,
+      "phase": "submitted",
+      "delivery": "steered"
+    },
+    "ledger_final": [
+      {
+        "id": "8a03155c",
+        "dir": "down",
+        "seq": 1,
+        "phase": "observed",
+        "delivery": "steered"
+      },
+      {
+        "id": "5d2b9098",
+        "dir": "down",
+        "seq": 2,
+        "phase": "observed",
+        "delivery": "steered"
+      },
+      {
+        "id": "5c84deba",
+        "dir": "up",
+        "seq": 1,
+        "phase": "observed",
+        "delivery": "steered",
+        "in_reply_to": "8a03155c"
+      },
+      {
+        "id": "4a68400d",
+        "dir": "up",
+        "seq": 2,
+        "phase": "observed",
+        "delivery": "steered",
+        "in_reply_to": "5d2b9098"
+      }
+    ],
+    "child_behavior": "child replied M04-R1 to BOTH messages (up seq1 -> down seq1, up seq2 -> down seq2, exact in_reply_to linkage); ordered delivery preserved (seq 1 then 2); parent acknowledged duplicate reply with explicit second message id",
+    "no_regression": "late observations did not regress phase (submitted -> observed one-way); no duplicate presentation"
+  },
+  "verdict": "PASS for replay/order leg - identical-body sends are independent messages with monotonic seq; same-key-different-payload rejection is covered by unit tests (1.4) and the stop-mid-send + process-interrupt legs by messaging-lifecycle-e2e (charlie unknown leg)"
+}

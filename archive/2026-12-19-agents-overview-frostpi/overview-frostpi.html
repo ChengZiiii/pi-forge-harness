@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Pi Forge /agents 轻量总览页 · FrostPi 兼容版示意</title>
+<style>
+  :root {
+    --bg: #0b0c0f;
+    --panel: #111318;
+    --panel-border: #2b303b;
+    --text: #e8e4d8;
+    --dim: #9a958a;
+    --muted: #b6b0a3;
+    --accent: #8fb4ff;
+    --line: #34405a;
+    --soft: #181b22;
+    --soft-border: #343a47;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 20% 0%, #141926 0%, #08090c 55%);
+    color: var(--text);
+    font-family: "Cascadia Mono", "Microsoft YaHei UI", "Microsoft YaHei", Consolas, monospace;
+    padding: 32px 42px 30px;
+    width: 1600px;
+    min-height: 1100px;
+  }
+  header { margin-bottom: 20px; }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: .2px;
+    color: #ffffff;
+  }
+  .stamp {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 2px 9px;
+    border: 1px solid #594832;
+    border-radius: 999px;
+    color: #ffd479;
+    font-size: 13px;
+    vertical-align: 3px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .sub { color: var(--dim); font-size: 16px; line-height: 1.6; }
+  .accent { color: var(--accent); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: stretch; }
+  .col-title {
+    font-size: 16px;
+    color: var(--dim);
+    margin: 0 0 10px 4px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .window {
+    background: #050607;
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.02);
+    overflow: hidden;
+    height: 620px;
+    display: flex;
+    flex-direction: column;
+  }
+  .window.frostpi {
+    background: #0d0f14;
+    border-color: #303642;
+  }
+  .bar {
+    height: 42px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px;
+    border-bottom: 1px solid #242832;
+    color: #9b978d;
+    font-size: 14px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    background: #0a0b0e;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #3a3e47; display: inline-block; }
+  .dot.g { background: #59606d; }
+  .bar-right { margin-left: auto; font-size: 13px; color: #7f7b72; }
+  .body { padding: 20px 22px 18px; flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .prompt { color: #8f8b82; font-size: 16px; margin-bottom: 14px; }
+  .select-title {
+    color: #f0ecdf;
+    font-size: 17px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    margin-bottom: 14px;
+  }
+  .select-title .head { color: #ffffff; font-weight: 700; }
+  .rule { border-top: 1px solid var(--line); margin: 4px 0 12px; opacity: .8; }
+  .menu { display: flex; flex-direction: column; gap: 2px; }
+  .item {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-size: 16px;
+    line-height: 1.45;
+    color: var(--text);
+  }
+  .item.selected {
+    background: rgba(143,180,255,.10);
+    color: #ffffff;
+  }
+  .arrow { width: 16px; color: var(--accent); flex: 0 0 16px; }
+  .arrow.empty { color: transparent; }
+  .item .desc { color: var(--muted); }
+  .hint {
+    margin-top: auto;
+    padding-top: 14px;
+    color: #8d8980;
+    font-size: 14px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .frost-body { padding: 18px 20px 16px; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .frost-card {
+    border: 1px solid #333946;
+    border-radius: 10px;
+    background: #131720;
+    padding: 16px 18px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .frost-title {
+    color: #f1eee4;
+    font-size: 16px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+  .frost-title .head { color: #ffffff; font-weight: 700; display: block; margin-bottom: 2px; }
+  .frost-summary { color: #c9c4b8; }
+  .frost-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .btn {
+    border: 1px solid #3a4150;
+    background: #1b202b;
+    border-radius: 8px;
+    padding: 9px 13px;
+    color: #ebe7dc;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.35;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .btn.primary { border-color: #5b70a3; background: #1c2538; }
+  .btn .bdesc { color: #a8a399; }
+  .btn.cancel { align-self: flex-start; padding: 6px 14px; color: #b9b4a8; background: #151922; }
+  .frost-note {
+    margin-top: 8px;
+    color: #aaa59a;
+    font-size: 13px;
+    line-height: 1.45;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .footer { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 20px; }
+  .card {
+    background: rgba(17,19,24,.88);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 14px 17px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .card .num { color: #9db8ff; font-size: 13px; margin-bottom: 5px; letter-spacing: 1px; }
+  .card .head { color: #fff; font-size: 17px; font-weight: 700; margin-bottom: 5px; }
+  .card .body { color: #b9b6ad; font-size: 14px; line-height: 1.55; }
+  .caption {
+    margin-top: 9px;
+    color: #99948a;
+    font-size: 13px;
+    line-height: 1.5;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>/agents 轻量总览页 · FrostPi 兼容版 <span class="stamp">界面设想 · 尚未实现</span></h1>
+    <div class="sub">同一个纯文本 <span class="accent">select</span> 菜单，在原版 Pi TUI 里用键盘选，在 FrostPi GUI 里显示成按钮卡片用鼠标点；不要求颜色、全屏或样式一致。</div>
+  </header>
+
+  <div class="cols">
+    <div>
+      <div class="col-title">原版 Pi 终端 TUI（键盘操作）</div>
+      <div class="window">
+        <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot g"></span><span style="margin-left:4px;">Pi · 终端</span><span class="bar-right">TUI</span></div>
+        <div class="body">
+          <div class="prompt">/agents</div>
+          <div class="select-title"><span class="head">Pi Forge — Overview · 项目 pi-forge</span>
+子代理 2 运行中 · 1 排队  |  工作流 1 执行中 · 1 待审批
+定时任务 2 已启用  |  健康检查 1 项需要注意</div>
+          <div class="rule"></div>
+          <div class="menu">
+            <div class="item selected"><span class="arrow">→</span><span>运行管理 — 看进度、对话、执行树，发指令或停止</span></div>
+            <div class="item"><span class="arrow empty">→</span><span>角色与模板 — 角色池、新建/编辑角色、安装模板</span></div>
+            <div class="item"><span class="arrow empty">→</span><span>工作流 — Plan / Crew / Goal / Swarm 状态与入口</span></div>
+            <div class="item"><span class="arrow empty">→</span><span>设置与定时任务 — 并发、轮次、界面、协作、定时任务</span></div>
+            <div class="item"><span class="arrow empty">→</span><span>健康检查与诊断 — 检查异常、查看 Forge 状态</span></div>
+            <div class="item"><span class="arrow empty">→</span><span>顶部统计栏 — 开关会话上方实时统计条</span></div>
+          </div>
+          <div class="hint">↑↓ 选择 · Enter 打开 · Esc 取消</div>
+        </div>
+      </div>
+      <div class="caption">标题固定 3 行纯文本，选项全部唯一；选中项只做轻微高亮，不靠颜色传达信息。</div>
+    </div>
+
+    <div>
+      <div class="col-title">FrostPi GUI（标准 select 渲染为按钮卡片，鼠标点选）</div>
+      <div class="window frostpi">
+        <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot g"></span><span style="margin-left:4px;">FrostPi · GUI</span><span class="bar-right">标准 select</span></div>
+        <div class="frost-body">
+          <div class="frost-card">
+            <div class="frost-title"><span class="head">Pi Forge — Overview · 项目 pi-forge</span>子代理 2 运行中 · 1 排队　|　工作流 1 执行中 · 1 待审批
+定时任务 2 已启用　|　健康检查 1 项需要注意</div>
+            <div class="frost-buttons">
+              <div class="btn primary">运行管理 — 看进度、对话、执行树，发指令或停止</div>
+              <div class="btn">角色与模板 — 角色池、新建/编辑角色、安装模板</div>
+              <div class="btn">工作流 — Plan / Crew / Goal / Swarm 状态与入口</div>
+              <div class="btn">设置与定时任务 — 并发、轮次、界面、协作、定时任务</div>
+              <div class="btn">健康检查与诊断 — 检查异常、查看 Forge 状态</div>
+              <div class="btn">顶部统计栏 — 开关会话上方实时统计条</div>
+              <div class="btn cancel">Cancel</div>
+            </div>
+          </div>
+          <div class="frost-note">按钮为 FrostPi 标准卡片样式示意；实际外观以客户端主题为准。没有 ↑↓/Enter 导航，直接点按钮；所有入口进入后仍是现有页面。</div>
+        </div>
+      </div>
+      <div class="caption">FrostPi 不支持 custom 全屏和逐项颜色；这里只依赖它支持的标准 select、纯文本标题和唯一选项。</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="card">
+      <div class="num">01</div>
+      <div class="head">摘要压到 3 行内</div>
+      <div class="body">子代理、工作流、定时任务、健康检查压成两行纯文本；FrostPi 标题不会因超过约 3.5 行被折叠，TUI 也能完整显示。</div>
+    </div>
+    <div class="card">
+      <div class="num">02</div>
+      <div class="head">一份菜单，两种宿主</div>
+      <div class="body">只用标准 ctx.ui.select：TUI 键盘上下选择，FrostPi 自动变成按钮卡片；不需要为 GUI 另写一套页面。</div>
+    </div>
+    <div class="card">
+      <div class="num">03</div>
+      <div class="head">保持边界</div>
+      <div class="body">不做统一配置中心、不重写角色编辑底层；不依赖颜色/全屏/custom。新 change 同时移除重复的 /forge-pool 入口。</div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,273 @@
+{
+  "probe": "0.1",
+  "ranAt": "2026-12-18T11:31:41.329Z",
+  "repo": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge",
+  "branch": {
+    "value": "feat/unify-forge-workflow-execution",
+    "exit": 0
+  },
+  "commit": {
+    "value": "dc791dd7121fc040e4b2a6ef6a023e2f4325325c",
+    "exit": 0
+  },
+  "worktree": {
+    "exit": 0,
+    "dirtyCount": 83,
+    "entries": [
+      "M README.md",
+      " M package-lock.json",
+      " M package.json",
+      " M src/agent-manager.ts",
+      " M src/agent-registry.ts",
+      " M src/agent-runner.ts",
+      " M src/commands/agents.ts",
+      " M src/custom-agents.ts",
+      " M src/extension-main.ts",
+      " M src/forge/ledger.ts",
+      " M src/forge/pool/index.ts",
+      " M src/forge/pool/validation.ts",
+      " M src/forge/role-resolution.ts",
+      " M src/output-handler.ts",
+      " M src/tools/agent.ts",
+      " M src/tools/context.ts",
+      " M src/tools/get-result.ts",
+      " M src/tools/steer.ts",
+      " M src/types.ts",
+      " M src/ui/agent-actions.ts",
+      " M src/ui/agent-detail.ts",
+      " M src/ui/agent-list-views.ts",
+      " M src/ui/agent-wizards.ts",
+      " M src/ui/theme.ts",
+      " M src/ui/tui-shim.ts",
+      " M test/agent-actions.test.ts",
+      " M test/agent-list-views.test.ts",
+      " M test/agent-wizards.test.ts",
+      " M test/index.test.ts",
+      " M test/print-mode.test.ts",
+      " M test/stage3-queue-role.test.ts",
+      " M test/ui-agent-detail.test.ts",
+      " M tests/offline/surface.mjs",
+      " M tests/offline/tui-agents-dashboard.mjs",
+      " M tests/offline/tui-agents.mjs",
+      " M tests/offline/tui-u-edge.mjs",
+      " M tests/offline/tui-u02.mjs",
+      " M tests/offline/u03-panel-consistency.mjs",
+      "?? archive/2026-12-18-mgate/",
+      "?? archive/2026-12-18-probes/",
+      "?? archive/2026-12-18-role-config-probes/",
+      "?? archive/2026-12-18-sgate/",
+      "?? openspec/changes/add-subagent-bidirectional-messaging/",
+      "?? openspec/changes/add-todo-list/",
+      "?? openspec/changes/refine-pi-forge-role-config-tui/",
+      "?? src/commands/agent.ts",
+      "?? src/forge/pool/model-capability.ts",
+      "?? src/forge/pool/role-document.ts",
+      "?? src/forge/pool/role-draft.ts",
+      "?? src/forge/pool/role-effective.ts",
+      "?? src/forge/pool/role-receipt.ts",
+      "?? src/forge/pool/role-store.ts",
+      "?? src/forge/pool/role-target.ts",
+      "?? src/messaging/",
+      "?? src/role-targets.ts",
+      "?? src/tools/send-message.ts",
+      "?? src/ui/role-config-ui.ts",
+      "?? src/ui/role-multiselect.ts",
+      "?? src/ui/role-operations.ts",
+      "?? src/ui/role-pool.ts",
+      "?? src/ui/role-preview.ts",
+      "?? test/messaging-ledger.test.ts",
+      "?? test/messaging-protocol.test.ts",
+      "?? test/messaging-runner.test.ts",
+      "?? test/messaging-service.test.ts",
+      "?? test/messaging-tools.test.ts",
+      "?? test/model-capability.test.ts",
+      "?? test/role-config-flows.test.ts",
+      "?? test/role-config-ui.test.ts",
+      "?? test/role-document.test.ts",
+      "?? test/role-draft.test.ts",
+      "?? test/role-effective.test.ts",
+      "?? test/role-multiselect.test.ts",
+      "?? test/role-operations.test.ts",
+      "?? test/role-pool.test.ts",
+      "?? test/role-preview.test.ts",
+      "?? test/role-receipt.test.ts",
+      "?? test/role-store.test.ts",
+      "?? test/role-target.test.ts",
+      "?? test/role-test-helpers.ts",
+      "?? test/slash-agent.test.ts",
+      "?? tests/offline/messaging-e2e.mjs",
+      "?? tests/offline/messaging-lifecycle-e2e.mjs"
+    ]
+  },
+  "package": {
+    "name": "pi-forge-harness",
+    "version": "0.1.1",
+    "dependencies": {
+      "croner": "^10.0.1",
+      "yaml": "^2.9.0"
+    },
+    "devDependenciesCount": 11
+  },
+  "installedPackage": {
+    "source": "C:/Users/Soren/.pi/agent/npm/node_modules/pi-forge-harness/package.json",
+    "name": "pi-forge-harness",
+    "version": "0.1.1",
+    "readOnlyCheck": true
+  },
+  "piCli": {
+    "path": "C:/Users/Soren/.pi/agent/bin/pi.cmd",
+    "version": "1.10.0",
+    "exit": 0
+  },
+  "authorization": {
+    "activeGoal": "按约定完成两项spec change，按顺序推进进度，自主使用Computer use实现真机交互和TUI验收，目标为两项change全部完成",
+    "changeOrder": [
+      "add-subagent-bidirectional-messaging",
+      "refine-pi-forge-role-config-tui"
+    ],
+    "secondChangeScope": "批次 A + B only; batch 3 unified config center excluded; no archive/publish/install/commit/push unless separately authorized",
+    "approvalBasis": "tasks.md header records this change precedes archive only after separate user approval; implementation proceeds under active goal/approved OpenSpec change. No publish/archive/push in this probe."
+  },
+  "artifacts": {
+    "proposal.md": {
+      "exists": true,
+      "bytes": 4451,
+      "sha256": "970b5be75893d8e603b4b6b86980d0bde442514e316697da513ff946f9338619"
+    },
+    "design.md": {
+      "exists": true,
+      "bytes": 20214,
+      "sha256": "030dfe825f8a4fdc4bba1a07511c431db254bb983ed1cde1c8849008f572aa12"
+    },
+    "tasks.md": {
+      "exists": true,
+      "bytes": 25875,
+      "sha256": "d72b83b0db7343d7b75a0eda5da964caa2327fe1a61393e2962a44382cfd72d2"
+    },
+    "specs/pi-execution/spec.md": {
+      "exists": true,
+      "bytes": 10844,
+      "sha256": "d4bbb3f6c84ac317e10ec5bc7b4b81bdce5a6c771c77e6f533f136c199aeef33"
+    }
+  },
+  "mapping": [
+    {
+      "item": "P0-1",
+      "owner": "A1, A3",
+      "scenarios": [
+        "T02",
+        "T03"
+      ],
+      "requirement": "copy identity and targeted writes; trusted host context"
+    },
+    {
+      "item": "P0-2",
+      "owner": "A2, A3",
+      "scenarios": [
+        "T04",
+        "T05"
+      ],
+      "requirement": "structured YAML parse/serialize and safe enable/disable"
+    },
+    {
+      "item": "P1-1",
+      "owner": "B1, B2",
+      "scenarios": [
+        "T11",
+        "T14"
+      ],
+      "requirement": "draft editing, Esc/back, dirty-exit default"
+    },
+    {
+      "item": "P1-2",
+      "owner": "B2",
+      "scenarios": [
+        "T15"
+      ],
+      "requirement": "round-trip Markdown editing in same draft"
+    },
+    {
+      "item": "P1-3",
+      "owner": "A4",
+      "scenarios": [
+        "T09",
+        "T10",
+        "T18"
+      ],
+      "requirement": "tool permissions default/none/Eject/read-only"
+    },
+    {
+      "item": "P1-4",
+      "owner": "A5",
+      "scenarios": [
+        "T11",
+        "T12",
+        "T18"
+      ],
+      "requirement": "model/thinking capability without fuzzy replacement"
+    },
+    {
+      "item": "P1-5",
+      "owner": "A2, A5, B2",
+      "scenarios": [
+        "T05",
+        "T06"
+      ],
+      "requirement": "diagnostics and validation placement"
+    },
+    {
+      "item": "P1-6",
+      "owner": "B4",
+      "scenarios": [
+        "T15",
+        "T17"
+      ],
+      "requirement": "preview Summary/Diff/Full and binding"
+    },
+    {
+      "item": "P1-7",
+      "owner": "A3, B4",
+      "scenarios": [
+        "T07",
+        "T08"
+      ],
+      "requirement": "conflict recovery and version safety"
+    },
+    {
+      "item": "P1-8",
+      "owner": "A1, A6",
+      "scenarios": [
+        "T03",
+        "T13"
+      ],
+      "requirement": "receipt / reload / effective-source reporting"
+    },
+    {
+      "item": "P1-9",
+      "owner": "B5",
+      "scenarios": [
+        "T16",
+        "T17"
+      ],
+      "requirement": "pool search/refresh/stable selection and narrow layout"
+    },
+    {
+      "item": "P2",
+      "owner": "B2, B3, B5, B6",
+      "scenarios": [
+        "T01",
+        "T14",
+        "T16",
+        "T19"
+      ],
+      "requirement": "scope of this change: shared configurator, multiselect, pool, unified entry"
+    }
+  ],
+  "designDecisions": [
+    "D1-D13 reviewed in design.md; batch 3 out of scope; no persistent draft/remote service/cross-file transaction"
+  ],
+  "notes": [
+    "Baseline branch/commit and installed package version captured from local host.",
+    "Worktree has pre-existing implementation/test changes for this change and earlier approved changes; no reset performed."
+  ]
+}

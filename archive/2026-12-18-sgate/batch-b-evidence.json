@@ -1,0 +1,118 @@
+{
+  "capturedAt": "2026-12-18T08:46:56.430Z",
+  "branch": "feat/unify-forge-workflow-execution",
+  "head": "dc791dd",
+  "worktree": "uncommitted",
+  "env": "isolated Windows Terminal + Pi 1.10.0 full TUI; Z = pi-forge-sgate-20261218-08192-z / zero offline (ZCOUNT stub separate) ; G3 = pi-forge-sgate-g3 with magpie/group/flash",
+  "s01": {
+    "screenshots": [
+      "s01-command-menu.png",
+      "s01-command-agent.png",
+      "s01-agent-completions.png",
+      "s01-selector.png",
+      "s01-selector-shadowed-builtin.png"
+    ],
+    "result": "PASS: single /agent in slash menu; source-first completions; selector keeps project/global/builtin copies incl disabled/invalid/shadowed reasons; no per-role top-level commands"
+  },
+  "s02": {
+    "screenshots": [
+      "s02-selector-disabled-blocked.png",
+      "s02-completion-prefix-twin.png",
+      "s02-completion-disabled-excluded.png",
+      "s02-added-role-refresh.png",
+      "s02-deleted-role-refresh.png",
+      "s02-60x24-completions.png",
+      "s02-60x24-selector.png",
+      "s02-untrusted-completions.png",
+      "s02-untrusted-selector.png",
+      "s02-conflict-startup.png",
+      "s02-conflict-agent-menu.png",
+      "s02-conflict-agent-enter.png",
+      "s02-conflict-template-completion.png",
+      "s02-conflict-template-expanded.png"
+    ],
+    "result": "PASS: exact prefix filters shadowed/disabled; live add/delete refresh; 60x24 wraps long role full name and selector keeps complete detail; untrusted project omits project roles/secret fixture; conflict fixture template agent/twin + skill twin remain visible/usable while /agent opens selector (both entries visible in completion)"
+  },
+  "s03": {
+    "screenshots": [
+      "s03-preview-confirm-cancel.png",
+      "s03-cancelled.png",
+      "s03-zero-request-cancel.png",
+      "s03-dispatched.png",
+      "s03-dispatch-completed.png"
+    ],
+    "result": "PASS-Z: cancel/disabled/manual bare/stale never dispatch; counting provider isolate had 0 requests and no sessions/attempts before confirm; confirmed single background dispatch made exactly 1 provider request, 1 attempt/run, output streamed ZCOUNT_OK with Agent ID; cancel zero write"
+  },
+  "s04": {
+    "env": "pi-forge-sgate-g3 (Windows Terminal hwnd 858480) magpie/group/flash",
+    "agentId": "293152cb-5e93-427",
+    "workerRole": "s-worker (Global, model magpie/group/flash, thinking low)",
+    "dispatch": "direct scoped-id completion /agent s -> Tab -> Enter -> task -> preview -> Down Enter x2 (repeated Enter ignored; one attempt)",
+    "down": {
+      "message_id": "91548fbb-d13e-4ff8-b8b2-35531e8711c9",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "in_reply_to": null
+    },
+    "up": {
+      "message_id": "497ca242-19e6-464d-a687-701de9eff226",
+      "seq": 1,
+      "phase": "unknown",
+      "delivery": "queued",
+      "reason": "unknown: target ended before delivery could be proven",
+      "in_reply_to": "91548fbb-d13e-4ff8-b8b2-35531e8711c9"
+    },
+    "workerReply": "Replied with s04-ack to message 91548fbb-d13e-4ff8-b8b2-35531e8711c9; ping completed 300 sent/300 received; final s04-worker-done",
+    "parentDisplay": "s04-after-worker-reply.png purple source banner Message-ID 497ca242... In-Reply-To 91548fbb...",
+    "getResult": "s04-get-result.png: get_subagent_result agent_id=293152cb-5e93-427 completed/executed result contains replie + s04-worker-done",
+    "counts": {
+      "runs": 1,
+      "attempts": 1,
+      "request_intents": 1,
+      "workflows": 0,
+      "tasks": 1,
+      "messages": 2,
+      "workflow_transfers": 0
+    },
+    "ledgerMessages": [
+      {
+        "message_id": "91548fbb-d13e-4ff8-b8b2-35531e8711c9",
+        "direction": "down",
+        "agent_id": "293152cb-5e93-427",
+        "seq": 1,
+        "phase": "observed",
+        "delivery": "steered",
+        "reason": null,
+        "in_reply_to": null
+      },
+      {
+        "message_id": "497ca242-19e6-464d-a687-701de9eff226",
+        "direction": "up",
+        "agent_id": "293152cb-5e93-427",
+        "seq": 1,
+        "phase": "unknown",
+        "delivery": "queued",
+        "reason": "unknown: target ended before delivery could be proven",
+        "in_reply_to": "91548fbb-d13e-4ff8-b8b2-35531e8711c9"
+      }
+    ],
+    "screenshots": [
+      "s04-prefix-s.png",
+      "s04-completion-scoped-id.png",
+      "s04-task-input.png",
+      "s04-preview.png",
+      "s04-dispatch.png",
+      "s04-main-send-message.png",
+      "s04-after-worker-reply.png",
+      "s04-get-result.png",
+      "s04-agents-command-regression.png",
+      "s04-forge-pool-regression.png"
+    ],
+    "result": "PASS-G: exactly one confirmed ordinary background attempt/run (workflows=0, workflow_transfers=0); down observed/steered; up reply in_reply_to exact; parent banner visible; get_subagent_result succeeded; /agents menu and /forge completion visible (direct naming + regressions)"
+  },
+  "limitations": [
+    "up reply rested unknown/queued (documented D6 idle-append semantics; parent TUI displayed it and get_subagent_result returned output)",
+    "zguard zero env uses offline/--offline stub; zero-request proof counted via separate local HTTP counting provider in pi-forge-sgate-count-z"
+  ]
+}

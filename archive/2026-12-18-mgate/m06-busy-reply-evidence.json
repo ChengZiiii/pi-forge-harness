@@ -1,0 +1,28 @@
+{
+  "capturedAt": "2026-12-18T07:33:31.865Z",
+  "scenario": "M06 G leg (reply arrives while coordinator blocked in a wait tool call; no separate main-model wake)",
+  "screenshots": [
+    "archive/2026-12-18-mgate/screenshots/m06-busy-reply.png"
+  ],
+  "observed": {
+    "busy_reply_during_block": "Yes - subagent 0d96a24-758d-4b1 sent M06-BUSY-R1 during the blocking wait; envelope appeared immediately after get_subagent_result returned, as a separate injected user envelope (purple source banner, NOT user input)",
+    "envelope": {
+      "Message-ID": "d5fd187f-98f7-4850-9d88-f81e031d1abb",
+      "direction": "subagent_to_coordinator",
+      "summary": "M06 busy reply",
+      "body": "M06-BUSY-R1"
+    },
+    "no_extra_wake": "No polling call or manual request required; surfaced on the next model continuation after the blocking tool returned (steer route at run-loop boundary), not mid-tool",
+    "ledger": {
+      "up_row": {
+        "id": "d5fd187f",
+        "phase": "observed",
+        "delivery": "steered"
+      }
+    },
+    "deadlock": "none - wait returned normally, both agents completed",
+    "quick_result": "sent M06-BUSY-R1 and ran M06-QUICK-DONE",
+    "slow_result": "all four echos sequential (queued behind quick due to maxConcurrent=1, then completed)"
+  },
+  "verdict": "PASS - child reply during parent tool block: no deadlock, no separate main model wake, delivery at next legal boundary (steer), phase observed"
+}

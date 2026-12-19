@@ -1,0 +1,502 @@
+{
+  "probe": "0.3",
+  "ranAt": "2026-12-18T11:32:15.248Z",
+  "root": "C:/Users/Soren/AppData/Local/Temp/pi-forge-probe-03-pCsZM5",
+  "parsed": {
+    "bom-crlf": {
+      "rawBytes": 99,
+      "rawSha256": "3f60b2fdd6113e805161fb57de96658b8395e4c675afdcf53d01d48697665a41",
+      "valid": true,
+      "bom": true,
+      "newline": "\r\n",
+      "diagnostics": [],
+      "data": {
+        "description": "bom-crlf",
+        "tools": [
+          "read"
+        ],
+        "model": "test/model",
+        "thinking": "low"
+      },
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    },
+    "duplicate-key": {
+      "rawBytes": 47,
+      "rawSha256": "0dfb1b730f57fc9a155f0dcd010db776b069c78e281a2c70c4699bdf2f67cfb8",
+      "valid": false,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [
+        {
+          "code": "duplicate-key",
+          "message": "Duplicate frontmatter key: Map keys must be unique at line 2, column 1:\n\ndescription: one\ndescription: two\n^\n",
+          "line": 3,
+          "severity": "error"
+        }
+      ],
+      "data": {},
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    },
+    "missing-tools": {
+      "rawBytes": 30,
+      "rawSha256": "ac31af3b67cdd37623ce739c780f7588a985dedf68018a112c5e2b0f21d145db",
+      "valid": true,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [],
+      "data": {
+        "description": "no tools"
+      },
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    },
+    "empty-tools": {
+      "rawBytes": 43,
+      "rawSha256": "bf33afca1e59f59824178493cd5c4393be96ed144bad575d76b59dbc39b3b7be",
+      "valid": true,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [],
+      "data": {
+        "description": "empty tools",
+        "tools": []
+      },
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    },
+    "disabled": {
+      "rawBytes": 62,
+      "rawSha256": "a9ddfd0b583198d96fcccdb7e062e9ee404acceee089519f992f4423f6f44918",
+      "valid": true,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [],
+      "data": {
+        "description": "disabled role",
+        "enabled": false,
+        "tools": "read"
+      },
+      "enabled": false,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    },
+    "legacy-fields": {
+      "rawBytes": 191,
+      "rawSha256": "45f3acab6c290e32475bd87e0206bba851bbcdd2f23ca487d32610be5befebf9",
+      "valid": true,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [],
+      "data": {
+        "description": "legacy fields",
+        "run_in_background": true,
+        "memory": "project",
+        "tools": [
+          "read"
+        ],
+        "extensions": false,
+        "skills": false,
+        "max_turns": 0,
+        "prompt_mode": "replace",
+        "old_unknown_field": "keep"
+      },
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true,
+      "structuredUpdate": {
+        "changed": true,
+        "enabledAfter": true,
+        "unknownPreserved": true,
+        "bodyPreserved": true,
+        "bomPreserved": true,
+        "newlinePreserved": true,
+        "bytesBefore": 191,
+        "bytesAfter": 201,
+        "bodyExact": "Legacy body\n"
+      }
+    },
+    "body-yaml-text": {
+      "rawBytes": 85,
+      "rawSha256": "c355cdeb3fab63df10f5c9a124934f8b2b02aa89d8e927b4aee06c6ab4de3d67",
+      "valid": true,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [],
+      "data": {
+        "description": "body text",
+        "tools": "read"
+      },
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true,
+      "structuredUpdate": {
+        "changed": true,
+        "enabledAfter": false,
+        "unknownPreserved": null,
+        "bodyPreserved": true,
+        "bomPreserved": true,
+        "newlinePreserved": true,
+        "bytesBefore": 85,
+        "bytesAfter": 100,
+        "bodyExact": "This body mentions\n---\nenabled: false\n---\n"
+      }
+    },
+    "unclosed-frontmatter": {
+      "rawBytes": 36,
+      "rawSha256": "94c8f06e4c8f3227caeb75a690253513ab0518f8b2b5f4581f8edaddebe35452",
+      "valid": false,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [
+        {
+          "code": "unclosed-frontmatter",
+          "message": "Role frontmatter is not closed by a '---' line.",
+          "severity": "error"
+        }
+      ],
+      "data": {},
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    },
+    "non-mapping": {
+      "rawBytes": 21,
+      "rawSha256": "7d25b463c53571af199f2e140a55db726b601d98284f900e5308b575a9df9002",
+      "valid": false,
+      "bom": false,
+      "newline": "\n",
+      "diagnostics": [
+        {
+          "code": "non-mapping",
+          "message": "Role frontmatter must be a YAML mapping (key: value), not a scalar or sequence.",
+          "severity": "error"
+        }
+      ],
+      "data": {},
+      "enabled": true,
+      "pureDisabledStub": false,
+      "roundTripExact": true
+    }
+  },
+  "runtime": {
+    "targetCount": 11,
+    "views": {
+      "project:bom-crlf": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\bom-crlf.md",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/bom-crlf.md",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read",
+        "effectiveTools": [
+          "read"
+        ],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "unverified",
+        "thinking": "low",
+        "dataKeys": [
+          "description",
+          "tools",
+          "model",
+          "thinking"
+        ]
+      },
+      "project:disabled": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\disabled.md",
+        "exists": true,
+        "enabled": false,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/disabled.md",
+        "sourceDiagnostics": [
+          "Effective copy is disabled; lower-priority copies do not silently take over."
+        ],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read",
+        "effectiveTools": [
+          "read"
+        ],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description",
+          "enabled",
+          "tools"
+        ]
+      },
+      "project:duplicate-key": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\duplicate-key.md",
+        "exists": true,
+        "enabled": false,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/duplicate-key.md",
+        "sourceDiagnostics": [
+          "Selected copy has parse/validation errors and is not loaded as a valid role.",
+          "Effective copy is disabled; lower-priority copies do not silently take over."
+        ],
+        "parseErrors": [
+          "Duplicate frontmatter key: Map keys must be unique at line 2, column 1:\n\ndescription: one\ndescription: two\n^\n",
+          "invalid role file syntax or field values"
+        ],
+        "declaredTools": "default",
+        "declaredToolsLabel": "default (all built-in tools)",
+        "effectiveTools": [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "grep"
+        ],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": []
+      },
+      "project:empty-tools": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\empty-tools.md",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/empty-tools.md",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "none",
+        "declaredToolsLabel": "none",
+        "effectiveTools": [],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description",
+          "tools"
+        ]
+      },
+      "project:general-purpose": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\general-purpose.md",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/general-purpose.md",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read",
+        "effectiveTools": [
+          "read"
+        ],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description",
+          "tools"
+        ]
+      },
+      "project:legacy-fields": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\legacy-fields.md",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/legacy-fields.md",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read",
+        "effectiveTools": [
+          "read"
+        ],
+        "extensions": false,
+        "skills": false,
+        "skillsStatus": "disabled",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description",
+          "run_in_background",
+          "memory",
+          "tools",
+          "extensions",
+          "skills",
+          "max_turns",
+          "prompt_mode",
+          "old_unknown_field"
+        ]
+      },
+      "project:missing-tools": {
+        "scope": "project",
+        "path": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\missing-tools.md",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "project:c:/users/soren/appdata/local/temp/pi-forge-probe-03-pcszm5/project/.pi/agents/missing-tools.md",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "default",
+        "declaredToolsLabel": "default (all built-in tools)",
+        "effectiveTools": [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "grep"
+        ],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description"
+        ]
+      },
+      "builtin:Analysis": {
+        "scope": "builtin",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "builtin:analysis",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read, grep",
+        "effectiveTools": [
+          "read",
+          "grep"
+        ],
+        "extensions": false,
+        "skills": false,
+        "skillsStatus": "disabled",
+        "modelStatus": "unverified",
+        "dataKeys": [
+          "description",
+          "display_name",
+          "tools",
+          "disallowed_tools",
+          "extensions",
+          "skills",
+          "model",
+          "prompt_mode"
+        ]
+      },
+      "builtin:Explore": {
+        "scope": "builtin",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "builtin:explore",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read, grep",
+        "effectiveTools": [
+          "read",
+          "grep"
+        ],
+        "extensions": false,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "unverified",
+        "dataKeys": [
+          "description",
+          "display_name",
+          "tools",
+          "disallowed_tools",
+          "extensions",
+          "model",
+          "prompt_mode"
+        ]
+      },
+      "builtin:general-purpose": {
+        "scope": "builtin",
+        "exists": true,
+        "enabled": true,
+        "active": false,
+        "shadowed": true,
+        "sourceDiagnostics": [
+          "Global copy is shadowed by project copy at C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-probe-03-pCsZM5\\project\\.pi\\agents\\general-purpose.md."
+        ],
+        "parseErrors": [],
+        "declaredTools": "default",
+        "declaredToolsLabel": "default (all built-in tools)",
+        "effectiveTools": [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "grep"
+        ],
+        "extensions": true,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description",
+          "display_name",
+          "prompt_mode"
+        ]
+      },
+      "builtin:Plan": {
+        "scope": "builtin",
+        "exists": true,
+        "enabled": true,
+        "active": true,
+        "shadowed": false,
+        "effectiveSource": "builtin:plan",
+        "sourceDiagnostics": [],
+        "parseErrors": [],
+        "declaredTools": "list",
+        "declaredToolsLabel": "read, grep",
+        "effectiveTools": [
+          "read",
+          "grep"
+        ],
+        "extensions": false,
+        "skills": true,
+        "skillsStatus": "inherit",
+        "modelStatus": "inherit",
+        "dataKeys": [
+          "description",
+          "display_name",
+          "tools",
+          "disallowed_tools",
+          "extensions",
+          "prompt_mode"
+        ]
+      }
+    }
+  },
+  "notes": [
+    "All roles are temporary files under an isolated temp root; ~/.pi untouched.",
+    "Valid YAML with unknown/legacy fields and body text containing YAML lines round-trips byte-for-byte; structured update preserves unknown fields, body, BOM, CRLF.",
+    "Duplicate keys, unclosed frontmatter and non-mapping diagnostics are reported with valid=false and no structured write is implied."
+  ]
+}

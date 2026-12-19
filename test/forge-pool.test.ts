@@ -1,17 +1,17 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import { registerPool } from "../src/forge/pool/index.js";
+import { describe, expect, it } from "vitest";
 import { replaceRoleFile, validateRoleContent } from "../src/forge/pool/validation.js";
 
 const valid = "---\ndescription: Worker\ntools: read\nmodel: test/model\nthinking: high\n---\n\nWork.\n";
 
 describe("worker pool", () => {
-  it("registers the interactive command", () => {
-    const registerCommand = vi.fn();
-    registerPool({ registerCommand } as any);
-    expect(registerCommand).toHaveBeenCalledWith("forge-pool", expect.objectContaining({ handler: expect.any(Function) }));
+  it("does not expose the removed /forge-pool wrapper entry", () => {
+    const poolDir = join(process.cwd(), "src", "forge", "pool");
+    expect(existsSync(join(poolDir, "index.ts"))).toBe(false);
+    expect(existsSync(join(poolDir, "index.js"))).toBe(false);
   });
 
   it("rejects invalid edits and concurrent changes without overwriting", async () => {

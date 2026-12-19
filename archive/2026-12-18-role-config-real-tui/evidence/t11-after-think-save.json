@@ -1,0 +1,7 @@
+{
+  "capturedAt": "2026-12-18T14:29:05.570Z",
+  "path": "%TEMP%/pi-forge-role-config-real-t11/work/.pi/agents/t11-thinking-role.md",
+  "bytes": 180,
+  "sha256": "a11e502baeb825969f941b14ff3e71f01f20392092c11202c3f0263ac4cd9263",
+  "raw": "---\ndescription: Group Flash thinking configuration proof role\nmodel: magpie/group/flash\nthinking: low\ntools: read, grep\nextensions: false\n---\nOriginal T11 body must be preserved.\n"
+}

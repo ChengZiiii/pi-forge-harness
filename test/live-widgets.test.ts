@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentTopWidget } from "../src/ui/agent-top-widget.js";
 import type { AgentWidget } from "../src/ui/agent-widget.js";
 import { LiveWidgets } from "../src/ui/live-widgets.js";
+import type { WorkersWidget } from "../src/ui/workers-widget.js";
 
 function mockTree(): AgentWidget {
   return {
@@ -66,5 +67,46 @@ describe("LiveWidgets", () => {
     expect(top.ensureTimer).toHaveBeenCalledOnce();
     expect(tree.update).toHaveBeenCalledOnce();
     expect(top.update).toHaveBeenCalledOnce();
+  });
+
+  it("bindWithContext routes the full host ctx to workers while keeping tree/top behavior", () => {
+    const tree = mockTree();
+    const top = mockTop();
+    const workers = { bind: vi.fn(), update: vi.fn(), dispose: vi.fn() } as unknown as WorkersWidget;
+    const live = new LiveWidgets(tree, top, workers);
+    const ui = { setWidget: vi.fn(), setStatus: vi.fn() };
+    const ctx = { mode: "rpc", hasUI: true, cwd: "C:/work", ui };
+
+    live.bindWithContext(ctx);
+
+    expect(workers.bind).toHaveBeenCalledWith(ctx);
+    expect(tree.setUICtx).toHaveBeenCalledWith(ui);
+    expect(top.setUICtx).toHaveBeenCalledWith(ui);
+    expect(tree.update).toHaveBeenCalledOnce();
+    expect(top.update).toHaveBeenCalledOnce();
+    expect(workers.update).toHaveBeenCalledOnce();
+
+    live.update();
+    live.markFinished("a1");
+    live.onTurnStart();
+    expect(workers.update).toHaveBeenCalledTimes(4);
+
+    live.dispose();
+    expect(workers.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("bindWithContext still lets workers react when the UI object is missing", () => {
+    const tree = mockTree();
+    const top = mockTop();
+    const workers = { bind: vi.fn(), update: vi.fn(), dispose: vi.fn() } as unknown as WorkersWidget;
+    const live = new LiveWidgets(tree, top, workers);
+    const ctx = { mode: "rpc", hasUI: false, cwd: "C:/work" };
+
+    live.bindWithContext(ctx);
+
+    expect(workers.bind).toHaveBeenCalledWith(ctx);
+    expect(tree.setUICtx).not.toHaveBeenCalled();
+    expect(top.setUICtx).not.toHaveBeenCalled();
+    expect(tree.ensureTimer).not.toHaveBeenCalled();
   });
 });

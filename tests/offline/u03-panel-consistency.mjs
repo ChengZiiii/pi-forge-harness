@@ -21,7 +21,7 @@ const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agen
 const root = mkdtempSync(path.join(here, '.u03-'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-let child, stderr = '', serverError = '';
+let child, server, stderr = '', serverError = '';
 const events = [];
 let releaseWorker = false;
 const serverRequests = [];
@@ -93,7 +93,7 @@ try {
   };
   const toolCall = (name, args, idx = 0) => ({ index: idx, id: `call-${name}-${Date.now()}-${idx}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
   let parentTurns = 0;
-  const server = createServer(async (req, res) => {
+  server = createServer(async (req, res) => {
     try {
       assert.equal(req.url, '/v1/chat/completions');
       let body = ''; for await (const c of req) body += c;
@@ -314,5 +314,6 @@ try {
   throw e;
 } finally {
   if (child?.pid && child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+  try { server?.close(); } catch {}
   try { rmSync(root, { recursive: true, force: true }); } catch {}
 }

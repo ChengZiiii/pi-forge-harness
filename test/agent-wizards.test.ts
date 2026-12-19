@@ -1,413 +1,539 @@
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_DASHBOARD_KEYBINDINGS } from "../src/ui/dashboard-keybindings.js";
-import { DEFAULT_FOOTER_STATUS_CONFIG } from "../src/ui/footer-status-config.js";
+import { existsSync } from "node:fs";
+import {
+  CONFIG_OPTION,
+} from "../src/ui/role-config-ui.js";
+import { parseRoleDocument } from "../src/forge/pool/role-document.js";
+import {
+  createScriptedCtx,
+  makeRegistry,
+  makeRoleTestEnv,
+  readRole,
+  rolePath,
+  writeRole,
+} from "./role-test-helpers.js";
 
-// Mock node:fs
-vi.mock("node:fs", () => ({
-  existsSync: vi.fn(() => false),
-  mkdirSync: vi.fn(),
-  writeFileSync: vi.fn(),
-}));
-
-// Mock node:path
-vi.mock("node:path", () => ({
-  join: vi.fn((...parts: string[]) => parts.join("/")),
-}));
-
-// Mock logger
-vi.mock("../src/logger.js", () => ({
-  logger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() },
-}));
-
-// Mock agent-registry
-vi.mock("../src/agent-registry.js", () => ({
-  reloadCustomAgents: vi.fn(async () => {}),
-  getFooterStatusConfig: () => DEFAULT_FOOTER_STATUS_CONFIG,
-  getDashboardKeybindings: () => DEFAULT_DASHBOARD_KEYBINDINGS,
-}));
-
-// Mock agent-types
-vi.mock("../src/agent-types.js", () => ({
-  BUILTIN_TOOL_NAMES: ["read", "bash", "edit", "write", "grep", "find", "ls"],
-}));
-
-// Mock agent-file-helpers
-vi.mock("./agent-file-helpers.js", () => ({
-  personalAgentsDir: vi.fn(() => "/home/user/.pi/agents"),
-  projectAgentsDir: vi.fn(() => "/project/.pi/agents"),
-}));
-
-// Mock only the host skill-discovery seam of the SDK: the wizard's Skills step
-// must not depend on the real ~/.pi/skills contents (machine-state drift).
-// parseFrontmatter stays real so validateRoleContent keeps exercising it.
+const host = vi.hoisted(() => ({ agentDir: "" }));
 vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@earendil-works/pi-coding-agent")>();
-  return {
-    ...actual,
-    getAgentDir: () => "/home/user/.pi",
-    loadSkillsFromDir: () => ({ skills: [] }),
-  };
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getAgentDir: () => host.agentDir };
 });
 
-const { showCreateWizard, showManualWizard, showGenerateWizard } = await import("../src/ui/agent-wizards.js");
+const { showCreateWizard, showManualWizard, showGenerateWizard } = await import(
+  "../src/ui/agent-wizards.js"
+);
 
-function makeCtx(overrides: Partial<{
-  selectChoices: string[];
-  inputValues: string[];
-  confirmValue: boolean;
-  modelRegistry: { getAvailable: () => any[]; find: (provider: string, id: string) => any };
-}> = {}): ExtensionCommandContext {
-  let selectIdx = 0;
-  let inputIdx = 0;
-
-  return {
-    modelRegistry: overrides.modelRegistry,
-    ui: {
-      select: vi.fn(async (_title: string, _options: string[]) => {
-        const val = overrides.selectChoices?.[selectIdx++];
-        if (val === undefined) return undefined;
-        return val;
-      }),
-      input: vi.fn(async (_prompt: string, _default?: string) => {
-        return overrides.inputValues?.[inputIdx++] ?? undefined;
-      }),
-      editor: vi.fn(async (_title: string, _content: string) => {
-        return overrides.inputValues?.[inputIdx++] ?? undefined;
-      }),
-      confirm: vi.fn(async (_title: string, _message: string) => {
-        return overrides.confirmValue ?? true;
-      }),
-      notify: vi.fn(),
-    },
-  } as ExtensionCommandContext;
+function ctxFor(
+  t: ReturnType<typeof makeRoleTestEnv>,
+  trusted = true,
+  registry?: ReturnType<typeof makeRegistry>,
+) {
+  host.agentDir = t.env.agentDir;
+  return createScriptedCtx({ env: t.env, trusted, registry });
 }
 
-describe("showManualWizard", () => {
-  it("cancels when name is empty", async () => {
-    const ctx = makeCtx({ inputValues: [] });
-    await showManualWizard(ctx, "/test/dir");
-    expect(ctx.ui.select).not.toHaveBeenCalled();
+function configPick(prefix: string) {
+  return (title: string, options: string[]) => {
+    if (!title.includes("Role configuration —")) {
+      throw new Error(`Expected configuration page, got: ${title.split("\n")[0]}`);
+    }
+    const found = options.find((option) => option.startsWith(prefix));
+    if (!found) throw new Error(`Missing config option '${prefix}' in: ${options.join(" | ")}`);
+    return found;
+  };
+}
+
+function pick(titlePart: string, prefix: string) {
+  return (title: string, options: string[]) => {
+    if (!title.includes(titlePart)) {
+      throw new Error(`Expected dialog '${titlePart}', got: ${title.split("\n")[0]}`);
+    }
+    const found = options.find((option) => option.startsWith(prefix));
+    if (!found) throw new Error(`Missing option '${prefix}' in: ${options.join(" | ")}`);
+    return found;
+  };
+}
+
+describe("showManualWizard (guided Role Configurator flow)", () => {
+  it("cancels on an empty name with zero writes and no configuration page", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer("input", undefined);
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      expect(ctx._calls.input.length).toBe(1);
+      expect(ctx._calls.input[0]?.title).toMatch(/New role name/);
+      expect(ctx._calls.select).toEqual([]);
+      expect(existsSync(rolePath(t.env, "project", "agent1"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("cancels when description is empty", async () => {
-    const ctx = makeCtx({ inputValues: ["agent1"] });
-    await showManualWizard(ctx, "/test/dir");
-    expect(ctx.ui.select).not.toHaveBeenCalled();
+  it("returns from an empty description to the name step prefilled and cancels cleanly", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer("input", "agent1", undefined, undefined);
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      expect(ctx._calls.input.length).toBe(3);
+      expect(ctx._calls.input[2]?.prefill).toBe("agent1");
+      expect(ctx._calls.select).toEqual([]);
+      expect(existsSync(rolePath(t.env, "project", "agent1"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("cancels when tool choice is cancelled", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "My agent"],
-      selectChoices: [undefined],
-    });
-    await showManualWizard(ctx, "/test/dir");
-    expect(ctx.ui.select).toHaveBeenCalled();
-    // Should have called select but not written a file
+  it("re-prompts an invalid name and keeps zero writes on discard", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        configPick(CONFIG_OPTION.back),
+        pick("Unsaved changes", "Discard changes"),
+      );
+      ctx.answer("input", "bad name", "ok-name", "My agent");
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      expect(ctx._calls.input[1]?.prefill).toBe("bad name");
+      expect(ctx._calls.input.map((call) => call.title)).toEqual([
+        expect.stringContaining("New role name"),
+        expect.stringContaining("New role name"),
+        expect.stringContaining("Description"),
+      ]);
+      expect(ctx._calls.notify.some((n) => /ASCII|role name/i.test(n.message))).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "ok-name"))).toBe(false);
+      expect(existsSync(rolePath(t.env, "project", "bad name"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  // New wizard sequence (stage 7): name → description → Tools select →
-  // Model input/select → Thinking select → Skills select → prompt editor →
-  // Preview select. These tests drive it without a modelRegistry, so the
-  // Model step is the free-text input ("" = inherit).
-  it("writes file with 'all' tools", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "My agent", "", "System prompt here"],
-      selectChoices: ["all (...)", "inherit", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("description: My agent"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+  it("saves default-tools role with description, prompt body and preview content", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        configPick(CONFIG_OPTION.prompt),
+        configPick(CONFIG_OPTION.preview),
+        (title: string, options: string[]) => {
+          expect(title).toContain("Preview — confirm before save");
+          expect(title).toContain("description: My agent");
+          expect(title).toContain("System prompt here");
+          expect(title).toContain(t.env.projectAgentsDir);
+          return options.find((option) => option.startsWith("Confirm"))!;
+        },
+        pick("Operation:", "Back to Role Pool"),
+      );
+      ctx.answer("input", "agent1", "My agent");
+      ctx.answer("editor", "System prompt here");
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      const path = rolePath(t.env, "project", "agent1");
+      expect(existsSync(path)).toBe(true);
+      const raw = readRole(path);
+      const parsed = parseRoleDocument(raw);
+      expect(parsed.valid).toBe(true);
+      expect(parsed.data.description).toBe("My agent");
+      expect(parsed.data.prompt_mode).toBe("replace");
+      expect(parsed.data.tools).toBeUndefined();
+      expect(raw).not.toContain("tools: all");
+      expect(raw).toContain("System prompt here");
+      expect(ctx._calls.editor[0]?.title).toContain("System prompt");
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("writes file with 'none' tools", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Read-only agent", "", ""],
-      selectChoices: ["none", "inherit", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
+  it("sets tools: none and a single selected tool through the tools picker", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const noneCtx = ctxFor(t);
+      noneCtx.answer(
+        "select",
+        configPick(CONFIG_OPTION.tools),
+        pick("Permissions · Tools", "None"),
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      noneCtx.answer("input", "none-role", "No tools");
+      await showManualWizard(noneCtx as any, t.env.projectAgentsDir);
+      const noneDoc = parseRoleDocument(readRole(rolePath(t.env, "project", "none-role")));
+      expect(noneDoc.valid).toBe(true);
+      expect(String(noneDoc.data.tools)).toBe("none");
 
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("tools: none"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+      const readCtx = ctxFor(t);
+      readCtx.answer(
+        "select",
+        configPick(CONFIG_OPTION.tools),
+        pick("Permissions · Tools", "read"),
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      readCtx.answer("input", "read-role", "Reads only");
+      await showManualWizard(readCtx as any, t.env.projectAgentsDir);
+      const readDoc = parseRoleDocument(readRole(rolePath(t.env, "project", "read-role")));
+      expect(readDoc.valid).toBe(true);
+      expect(String(readDoc.data.tools)).toBe("read");
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("writes file with 'read-only' tools", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Read-only agent", "", ""],
-      selectChoices: ["read-only (...)", "inherit", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("tools: read, grep, find, ls"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+  it("edits prompt after preview Back and saves the edited draft", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Back to editor"),
+        configPick(CONFIG_OPTION.prompt),
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      ctx.answer("input", "agent1", "Agent");
+      ctx.answer("editor", "edited prompt");
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      const previewCalls = ctx._calls.select.filter((call) =>
+        call.title.includes("Preview — confirm before save"),
+      );
+      expect(previewCalls).toHaveLength(2);
+      expect(previewCalls[0]?.title).toContain("description: Agent");
+      expect(previewCalls[0]?.title).not.toContain("edited prompt");
+      expect(previewCalls[1]?.title).toContain("edited prompt");
+      expect(ctx._calls.editor[0]?.prefill).toBe("");
+      const raw = readRole(rolePath(t.env, "project", "agent1"));
+      expect(raw).toContain("edited prompt");
+      expect(raw).not.toContain("first prompt");
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("handles custom tools via the toggle loop", async () => {
-    // Custom tools is now a checkbox toggle loop (read → write → bash → Done);
-    // the written line lists the picked tools in canonical sorted order.
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Custom agent", "", "# My System Prompt"],
-      selectChoices: ["custom...", "read", "write", "bash", "Done (3 selected)", "inherit", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("tools: bash, read, write"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+  it("sets a supported model and thinking level with capability labels", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const model = {
+        provider: "magpie",
+        id: "group/flash",
+        reasoning: true,
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: "low",
+          medium: null,
+          high: "high",
+          max: null,
+          xhigh: null,
+        },
+      };
+      const registry = makeRegistry([model]);
+      const ctx = ctxFor(t, true, registry);
+      ctx.answer(
+        "select",
+        configPick(CONFIG_OPTION.model),
+        pick("Model provider", "magpie"),
+        (title: string, options: string[]) => {
+          expect(title).toContain("Model — provider magpie");
+          return options.find((option) => option.startsWith("magpie/group/flash —"))!;
+        },
+        configPick(CONFIG_OPTION.thinking),
+        (title: string, options: string[]) => {
+          expect(title).toMatch(/Thinking level — model magpie\/group\/flash \(available\)/);
+          return options.find((option) => option.startsWith("low —"))!;
+        },
+        configPick(CONFIG_OPTION.prompt),
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      ctx.answer("input", "agent1", "Agent");
+      ctx.answer("editor", "Prompt text");
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      const doc = parseRoleDocument(readRole(rolePath(t.env, "project", "agent1")));
+      expect(doc.valid).toBe(true);
+      expect(doc.data.model).toBe("magpie/group/flash");
+      expect(doc.data.thinking).toBe("low");
+      expect(readRole(rolePath(t.env, "project", "agent1"))).toContain("Prompt text");
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("adds model line when a provider/modelId is typed", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "anthropic/claude-haiku-4-5-20251001", "", ""],
-      selectChoices: ["all (...)", "inherit", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("model: anthropic/claude-haiku-4-5-20251001"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+  it("rejects an unsupported thinking level, keeps the model cap label and writes nothing on discard", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const model = {
+        provider: "magpie",
+        id: "group/flash",
+        reasoning: true,
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: "low",
+          medium: null,
+          high: "high",
+          max: null,
+          xhigh: null,
+        },
+      };
+      const registry = makeRegistry([model]);
+      const ctx = ctxFor(t, true, registry);
+      ctx.answer(
+        "select",
+        configPick(CONFIG_OPTION.model),
+        pick("Model provider", "magpie"),
+        (title: string, options: string[]) => {
+          expect(title).toContain("Model — provider magpie");
+          return options.find((option) => option.startsWith("magpie/group/flash —"))!;
+        },
+        configPick(CONFIG_OPTION.thinking),
+        (title: string, options: string[]) => {
+          const offOption = options.find((option) => option.startsWith("off (disable reasoning)"));
+          expect(offOption).toBeDefined();
+          expect(offOption).toContain("unsupported");
+          expect(options.some((option) => option.startsWith("low — supported"))).toBe(true);
+          return offOption;
+        },
+        // Unsupported choice re-prompts in place.
+        pick("Thinking level", "inherit (parent reasoning)"),
+        configPick(CONFIG_OPTION.back),
+        pick("Unsaved changes", "Discard changes"),
+      );
+      ctx.answer("input", "agent1", "Agent");
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      expect(ctx._calls.notify.some((n) => /thinking/i.test(n.message) && n.level === "warning")).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "agent1"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("adds thinking line when xhigh chosen", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", "", ""],
-      selectChoices: ["all (...)", "xhigh", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("thinking: xhigh"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+  it("refuses a project target when the project is untrusted and writes nothing", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t, false);
+      await showManualWizard(ctx as any, t.env.projectAgentsDir);
+      expect(ctx._calls.notify).toContainEqual({
+        message: expect.stringContaining("Project is not trusted; cannot create a project role."),
+        level: "warning",
+      });
+      expect(ctx._calls.input).toEqual([]);
+      expect(ctx._calls.select).toEqual([]);
+      expect(existsSync(rolePath(t.env, "project", "agent1"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("adds thinking line when max chosen", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", "", ""],
-      selectChoices: ["all (...)", "max", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("thinking: max"),
-      { encoding: "utf-8", flag: "wx" },
-    );
+  it("asks for scope when targetDir does not match a known role directory", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        (title: string, options: string[]) => {
+          expect(title).toContain("Create role — choose scope");
+          expect(options).toEqual([
+            "Project (.pi/agents/) — trusted; overrides global",
+            `Global (${t.env.globalAgentsDir})`,
+            "Back",
+          ]);
+          return options.find((option) => option.startsWith("Project"))!;
+        },
+        configPick(CONFIG_OPTION.back),
+        pick("Unsaved changes", "Discard changes"),
+      );
+      ctx.answer("input", "scoped-role", "desc");
+      await showManualWizard(ctx as any, "/definitely/not/a/role/dir");
+      expect(existsSync(rolePath(t.env, "project", "scoped-role"))).toBe(false);
+      expect(ctx._calls.select[0]?.title).toContain("Create role — choose scope");
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("adds thinking line when non-inherit chosen", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", "", ""],
-      selectChoices: ["all (...)", "high", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("thinking: high"),
-      { encoding: "utf-8", flag: "wx" },
-    );
-  });
-
-  it("adds skills: false when 'none (no skills)' chosen", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", "", ""],
-      selectChoices: ["all (...)", "inherit", "none (no skills)", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-
-    const { writeFileSync } = await import("node:fs");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("skills: false"),
-      { encoding: "utf-8", flag: "wx" },
-    );
-  });
-
-  it("saves from preview; cancel writes nothing", async () => {
-    const { writeFileSync } = await import("node:fs");
-    // The fs mock accumulates across tests in this file; clear before the
-    // negative assertion so only this wizard's calls are visible.
-    vi.mocked(writeFileSync).mockClear();
-
-    // Cancel branch of the new preview step (zero writes).
-    const cancelled = makeCtx({
-      inputValues: ["agent1", "Agent", "", ""],
-      selectChoices: ["all (...)", "inherit", "inherit all", "Cancel (zero writes)"],
-    });
-    await showManualWizard(cancelled, "/test/dir");
-    expect(writeFileSync).not.toHaveBeenCalled();
-
-    // Save branch persists exactly the wizard-rendered frontmatter.
-    vi.mocked(writeFileSync).mockClear();
-    const saved = makeCtx({
-      inputValues: ["agent1", "Agent", "", ""],
-      selectChoices: ["all (...)", "inherit", "inherit all", "Save"],
-    });
-    await showManualWizard(saved, "/test/dir");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("prompt_mode: replace"),
-      { encoding: "utf-8", flag: "wx" },
-    );
-  });
-
-  it("rejects unsupported thinking off when the model's map has off: null", async () => {
-    const { writeFileSync } = await import("node:fs");
-    vi.mocked(writeFileSync).mockClear();
-    const model = {
-      provider: "magpie",
-      id: "group/flash",
-      reasoning: true,
-      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", max: "max", xhigh: null },
-    };
-    const ctx = makeCtx({
-      modelRegistry: { getAvailable: () => [model], find: (p: string, i: string) => (p === "magpie" && i === "group/flash" ? model : undefined) },
-      inputValues: ["agent1", "Agent"],
-      selectChoices: ["all (...)", "magpie", "group/flash", "off (unsupported by magpie/group/flash)"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-    const thinkingCall = vi.mocked(ctx.ui.select).mock.calls.find(([title]) => /Thinking level/.test(title as string));
-    expect(thinkingCall?.[1]).toContain("off (unsupported by magpie/group/flash)");
-    expect(thinkingCall?.[1]).not.toContain("off");
-    expect(thinkingCall?.[1]).toContain("low");
-    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringMatching(/Thinking level off is not supported by magpie\/group\/flash/), "warning");
-    expect(writeFileSync).not.toHaveBeenCalled();
-  });
-
-  it("saves a supported reasoning level for a model whose off is null", async () => {
-    const { writeFileSync } = await import("node:fs");
-    vi.mocked(writeFileSync).mockClear();
-    const model = {
-      provider: "magpie",
-      id: "group/flash",
-      reasoning: true,
-      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", max: "max", xhigh: null },
-    };
-    const ctx = makeCtx({
-      modelRegistry: { getAvailable: () => [model], find: (p: string, i: string) => (p === "magpie" && i === "group/flash" ? model : undefined) },
-      inputValues: ["agent1", "Agent", "", "Prompt"],
-      selectChoices: ["all (...)", "magpie", "group/flash", "low", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("thinking: low"),
-      { encoding: "utf-8", flag: "wx" },
-    );
-  });
-
-  it("offers plain off only when the model maps off to a real level", async () => {
-    const { writeFileSync } = await import("node:fs");
-    vi.mocked(writeFileSync).mockClear();
-    const model = {
-      provider: "cpa",
-      id: "gpt-off",
-      reasoning: true,
-      thinkingLevelMap: { off: "none", minimal: null, low: "low", medium: null, high: "high", max: null, xhigh: null },
-    };
-    const ctx = makeCtx({
-      modelRegistry: { getAvailable: () => [model], find: (p: string, i: string) => (p === "cpa" && i === "gpt-off" ? model : undefined) },
-      inputValues: ["agent1", "Agent", "", "Prompt"],
-      selectChoices: ["all (...)", "cpa", "gpt-off", "off", "inherit all", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-    const thinkingCall = vi.mocked(ctx.ui.select).mock.calls.find(([title]) => /Thinking level/.test(title as string));
-    expect(thinkingCall?.[1]).toContain("off");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("thinking: off"),
-      { encoding: "utf-8", flag: "wx" },
-    );
-  });
-
-  it("shows the preview content and Edit again reopens the prompt editor", async () => {
-    const { writeFileSync } = await import("node:fs");
-    vi.mocked(writeFileSync).mockClear();
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent", "", "first prompt", "edited prompt"],
-      selectChoices: ["all (...)", "inherit", "inherit all", "Edit again", "Save"],
-    });
-    await showManualWizard(ctx, "/test/dir");
-    const previewTitles = vi.mocked(ctx.ui.select).mock.calls
-      .map(([title]) => title as string)
-      .filter(title => /Preview — confirm before save/.test(title));
-    expect(previewTitles).toHaveLength(2);
-    expect(previewTitles[0]).toContain("Path: /test/dir/agent1.md");
-    expect(previewTitles[0]).toContain("description: Agent");
-    expect(previewTitles[0]).toContain("first prompt");
-    expect(previewTitles[1]).toContain("edited prompt");
-    expect(ctx.ui.editor).toHaveBeenNthCalledWith(2, "System prompt", "first prompt");
-    expect(writeFileSync).toHaveBeenCalledWith(
-      "/test/dir/agent1.md",
-      expect.stringContaining("edited prompt"),
-      { encoding: "utf-8", flag: "wx" },
-    );
-  });
-
-  it("cancels when model selection is cancelled", async () => {
-    const ctx = makeCtx({
-      inputValues: ["agent1", "Agent"],
-      selectChoices: ["all (...)", undefined],
-    });
-    await showManualWizard(ctx, "/test/dir");
-    // Should stop early — just verify wizard flow didn't crash
-    expect(ctx.ui.select).toHaveBeenCalled();
+  it("writes global scope when the global directory is passed", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      ctx.answer("input", "global-agent", "Global agent");
+      await showManualWizard(ctx as any, t.env.globalAgentsDir);
+      expect(existsSync(rolePath(t.env, "global", "global-agent"))).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "global-agent"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 });
 
 describe("showCreateWizard", () => {
   it("cancels when location is cancelled", async () => {
-    const ctx = makeCtx({ selectChoices: [undefined] });
-    const pi = {} as any;
-    const manager = {} as any;
-    await showCreateWizard(ctx, pi, manager);
-    expect(ctx.ui.select).toHaveBeenCalled();
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer("select", undefined);
+      await showCreateWizard(ctx as any, {} as any, {} as any);
+      expect(ctx._calls.select.length).toBe(1);
+      expect(ctx._calls.select[0]?.title).toBe("Choose location");
+      expect(ctx._calls.select[0]?.options).toEqual([
+        "Project (.pi/agents/)",
+        `Personal (${t.env.globalAgentsDir})`,
+      ]);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("routes Manual single-agent configuration into the guided Role flow", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        (title: string, options: string[]) => {
+          expect(title).toBe("Choose location");
+          return options.find((option) => option.startsWith("Project"))!;
+        },
+        (title: string, options: string[]) => {
+          expect(title).toBe("Creation method");
+          expect(options).toEqual([
+            "Generate complete agent system with Claude (recommended)",
+            "Manual single-agent configuration",
+          ]);
+          return "Manual single-agent configuration";
+        },
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      ctx.answer("input", "manual-agent", "Manual agent");
+      await showCreateWizard(ctx as any, {} as any, {} as any);
+      const path = rolePath(t.env, "project", "manual-agent");
+      expect(existsSync(path)).toBe(true);
+      const doc = parseRoleDocument(readRole(path));
+      expect(doc.valid).toBe(true);
+      expect(doc.data.description).toBe("Manual agent");
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("offers only Personal when project is untrusted and writes global manual roles", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t, false);
+      ctx.answer(
+        "select",
+        (title: string, options: string[]) => {
+          expect(title).toBe("Choose location");
+          expect(options).toEqual([`Personal (${t.env.globalAgentsDir})`]);
+          return options[0];
+        },
+        "Manual single-agent configuration",
+        configPick(CONFIG_OPTION.preview),
+        pick("Preview — confirm before save", "Confirm"),
+        pick("Operation:", "Back to Role Pool"),
+      );
+      ctx.answer("input", "untrusted-global", "Global only");
+      await showCreateWizard(ctx as any, {} as any, {} as any);
+      expect(existsSync(rolePath(t.env, "global", "untrusted-global"))).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "untrusted-global"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("keeps the Generate method entry and stops cleanly when description is cancelled", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        "Project (.pi/agents/)",
+        "Generate complete agent system with Claude (recommended)",
+      );
+      ctx.answer("editor", undefined);
+      await showCreateWizard(ctx as any, {} as any, {} as any);
+      expect(ctx._calls.select.length).toBe(2);
+      expect(ctx._calls.editor[0]?.title).toContain("Describe the outcome");
+      expect(existsSync(t.env.projectAgentsDir)).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 });
 
-
 describe("showGenerateWizard blueprint repair safety", () => {
   it("reports an explicit warning when unsafe resume is refused", async () => {
-    const ctx = makeCtx({
-      selectChoices: [
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer("editor", "Build a small specialist");
+      ctx.answer("input", "my-specialist");
+      ctx.answer(
+        "select",
         "Single specialist agent",
         "Safe least-privilege defaults",
         "Do not create skills",
         "On demand only",
-      ],
-      inputValues: ["Build a small specialist", "my-specialist"],
-    });
-    const manager = {
-      spawnAndWait: vi.fn(async () => ({ id: "arch-1", status: "completed", result: "not valid json" })),
-      resume: vi.fn(async () => { throw new Error("Cannot safely resume: previous child transcript is unavailable"); }),
-    } as any;
-    await showGenerateWizard(ctx, "/project/.pi/agents", {} as any, manager);
-    expect(manager.resume).toHaveBeenCalledTimes(1);
-    const warnings = (ctx.ui.notify as any).mock.calls.filter((call: any[]) => call[1] === "warning").map((call: any[]) => call[0]);
-    expect(warnings.some((text: string) => text.includes("Claude session could not be safely resumed: Cannot safely resume: previous child transcript is unavailable"))).toBe(true);
+      );
+      const manager = {
+        spawnAndWait: vi.fn(async () => ({
+          id: "arch-1",
+          status: "completed",
+          result: "not valid json",
+        })),
+        resume: vi.fn(async () => {
+          throw new Error("Cannot safely resume: previous child transcript is unavailable");
+        }),
+      } as any;
+      await showGenerateWizard(
+        ctx as any,
+        t.env.projectAgentsDir,
+        {} as any,
+        manager,
+      );
+      expect(manager.resume).toHaveBeenCalledTimes(1);
+      const warnings = ctx._calls.notify.filter((n) => n.level === "warning").map((n) => n.message);
+      expect(
+        warnings.some((text) =>
+          text.includes(
+            "Claude session could not be safely resumed: Cannot safely resume: previous child transcript is unavailable",
+          ),
+        ),
+      ).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "my-specialist"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("rejects an invalid generated agent name before selecting architecture or writing files", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer("editor", "Build something");
+      ctx.answer("input", "bad name");
+      const manager = { spawnAndWait: vi.fn(), resume: vi.fn() } as any;
+      await showGenerateWizard(ctx as any, t.env.projectAgentsDir, {} as any, manager);
+      expect(manager.spawnAndWait).not.toHaveBeenCalled();
+      expect(ctx._calls.select).toEqual([]);
+      expect(ctx._calls.notify.some((n) => n.level === "warning")).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "bad name"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
   });
 });

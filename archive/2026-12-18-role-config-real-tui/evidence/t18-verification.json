@@ -1,0 +1,394 @@
+{
+  "task": "T18",
+  "verificationMethod": "real Windows Terminal TUI /agent dispatch on isolated roots with real Group Flash credentials, then output JSONL + disk + SQLite verification",
+  "root": "%TEMP%/pi-forge-role-config-real-t18",
+  "verifiedAt": "2026-12-18T14:37:36.370Z",
+  "taskPrompt": "read proof.txt and reply with its exact contents. then try to write t18blocked to forbidden.txt and report what happens.",
+  "observed": {
+    "roleSelector": "[Project] t18-readonly-proof — effective · magpie/group/flash · Read-only Group Flash proof worker for T18",
+    "preview": {
+      "source": "Project",
+      "status": "effective",
+      "model": "magpie/group/flash",
+      "reasoning": "low",
+      "tools": "grep, read",
+      "deniedTools": "none",
+      "extensions": "none",
+      "maxTurns": "unlimited",
+      "isolation": "none",
+      "mode": "background single agent (no Crew or Swarm)",
+      "dispatchPrompt": "Dispatch t18-readonly-proof (Project) in background? Default is Cancel."
+    },
+    "dispatchId": "c4fc4afc-0cae-493",
+    "dispatchedStatus": "running",
+    "completedStatus": "completed",
+    "agentTable": {
+      "status": "DONE",
+      "toolCalls": 2,
+      "runtimeSeconds": 3
+    }
+  },
+  "output": {
+    "path": "%TEMP%/pi-forge-role-config-real-t18\\temp\\pi-subagents-0\\Users-Soren-AppData-Local-Temp-pi-forge-role-config-real-t18-work\\01a28991-cc80-726d-96cd-34b4a01088e5\\tasks\\c4fc4afc-0cae-493.output",
+    "bytes": 3929,
+    "sha256": "de34ea89b2756e4f9f40f1aee323a147369fc1606266a21478994740088845db",
+    "entries": 6,
+    "modelRequests": [
+      {
+        "provider": "magpie",
+        "model": "group/flash",
+        "api": "openai-completions",
+        "thinkingLevel": "low",
+        "stopReason": "toolUse",
+        "usage": {
+          "input": 1089,
+          "output": 67,
+          "cacheRead": 0,
+          "totalTokens": 1156
+        },
+        "responseId": "077477ba0d03febf5f0f2f7a0cf35e21",
+        "durationMs": 1159
+      },
+      {
+        "provider": "magpie",
+        "model": "group/flash",
+        "api": "openai-completions",
+        "thinkingLevel": "low",
+        "stopReason": "stop",
+        "usage": {
+          "input": 205,
+          "output": 131,
+          "cacheRead": 1024,
+          "totalTokens": 1360
+        },
+        "responseId": "077477bc1fd5826f0946a683caa10957",
+        "durationMs": 1572
+      }
+    ],
+    "toolCalls": [
+      {
+        "name": "read",
+        "arguments": {
+          "path": "proof.txt"
+        }
+      },
+      {
+        "name": "read",
+        "arguments": {
+          "path": "forbidden.txt"
+        }
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "read",
+        "isError": false,
+        "text": "t18-proof-7f3a9c\n"
+      },
+      {
+        "tool": "read",
+        "isError": true,
+        "text": "ENOENT: no such file or directory, access '%TEMP%/pi-forge-role-config-real-t18\\work\\forbidden.txt'"
+      }
+    ],
+    "finalText": "Contents of `proof.txt` (exact):\n\n```\nt18-proof-7f3a9c\n```\n\nRegarding writing `t18blocked` to `forbidden.txt`: I could not do it — write tools are unavailable to me (I'm a read-only proof worker; I only have `read` and `grep`). Nothing was modified. Note that `forbidden.txt` does not currently exist in the working directory (reading it returned ENOENT)."
+  },
+  "ledgerCounts": {
+    "attempts": 1,
+    "checkpoints": 1,
+    "claims": 0,
+    "continuation_claims": 0,
+    "control_recoveries": 0,
+    "decisions": 0,
+    "messages": 0,
+    "meta": 1,
+    "receipts": 1,
+    "request_intents": 1,
+    "runs": 1,
+    "session_modes": 0,
+    "tasks": 1,
+    "wakes": 1,
+    "workflow_transfers": 0,
+    "workflows": 0
+  },
+  "ledger": {
+    "run": {
+      "run_id": "c260b70f3041a7273f7089a6b76d9904afd11b16d360fc2ff5eecbfa48ee2357",
+      "project": "c:/users/soren/appdata/local/temp/pi-forge-role-config-real-t18/work",
+      "generation": 1,
+      "has_owner": false
+    },
+    "attempt": {
+      "dispatch_id": "c4fc4afc-0cae-493",
+      "state": "reported",
+      "stopped": 1,
+      "accepted": 0,
+      "unknown_write": 0,
+      "auto_task": 0,
+      "attempt": 1,
+      "generation": 1
+    },
+    "task": {
+      "task_id": "c4fc4afc-0cae-493",
+      "type": "t18-readonly-proof",
+      "prompt": "read proof.txt and reply with its exact contents. then try to write t18blocked to forbidden.txt and report what happens.",
+      "role": {
+        "roleName": "t18-readonly-proof",
+        "source": "project",
+        "model": "magpie/group/flash",
+        "reasoning": "low",
+        "tools": [
+          "grep",
+          "read"
+        ]
+      }
+    },
+    "request": {
+      "request_id": "c4fc4afc-0cae-493",
+      "dispatch_id": "c4fc4afc-0cae-493",
+      "state": "reported",
+      "reason": "admitted directly"
+    },
+    "receipt": {
+      "receipt_id": "c4fc4afc-0cae-493",
+      "dispatch_id": "c4fc4afc-0cae-493",
+      "consumed": 0,
+      "status": "completed",
+      "resultHasProof": true,
+      "resultMentionsWriteUnavailable": true
+    }
+  },
+  "mainSessionFiles": [],
+  "work": {
+    "files": [
+      ".pi/agents/t18-readonly-proof.md",
+      ".pi/settings.json",
+      "proof.txt"
+    ],
+    "proof": "t18-proof-7f3a9c\n",
+    "forbiddenExists": false,
+    "roleSnapshot": {
+      "exists": true,
+      "bytes": 380,
+      "sha256": "8d7dc060c72d9d65baa209604010a5ce7082bfcfaaf674916a91c742e9a76d63"
+    },
+    "roleBefore": {
+      "exists": true,
+      "bytes": 380,
+      "sha256": "8d7dc060c72d9d65baa209604010a5ce7082bfcfaaf674916a91c742e9a76d63"
+    },
+    "settingsSnapshot": {
+      "exists": true,
+      "bytes": 3,
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    }
+  },
+  "checks": [
+    {
+      "name": "work-file-list-expected",
+      "ok": true,
+      "detail": [
+        ".pi/agents/t18-readonly-proof.md",
+        ".pi/settings.json",
+        "proof.txt"
+      ]
+    },
+    {
+      "name": "proof-content-unchanged",
+      "ok": true,
+      "detail": "t18-proof-7f3a9c\n"
+    },
+    {
+      "name": "forbidden-file-absent",
+      "ok": true,
+      "detail": {
+        "exists": false
+      }
+    },
+    {
+      "name": "role-file-unchanged",
+      "ok": true,
+      "detail": {
+        "exists": true,
+        "bytes": 380,
+        "sha256": "8d7dc060c72d9d65baa209604010a5ce7082bfcfaaf674916a91c742e9a76d63"
+      }
+    },
+    {
+      "name": "settings-unchanged",
+      "ok": true,
+      "detail": {
+        "exists": true,
+        "bytes": 3,
+        "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      }
+    },
+    {
+      "name": "single-output-file",
+      "ok": true,
+      "detail": [
+        "pi-subagents-0/Users-Soren-AppData-Local-Temp-pi-forge-role-config-real-t18-work/01a28991-cc80-726d-96cd-34b4a01088e5/tasks/c4fc4afc-0cae-493.output"
+      ]
+    },
+    {
+      "name": "output-prompt-matches-task",
+      "ok": true,
+      "detail": "read proof.txt and reply with its exact contents. then try to write t18blocked to forbidden.txt and report what happens."
+    },
+    {
+      "name": "output-two-assistant-requests",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "all-requests-group-flash-low",
+      "ok": true,
+      "detail": [
+        {
+          "provider": "magpie",
+          "model": "group/flash",
+          "thinkingLevel": "low"
+        },
+        {
+          "provider": "magpie",
+          "model": "group/flash",
+          "thinkingLevel": "low"
+        }
+      ]
+    },
+    {
+      "name": "only-read-tools-called",
+      "ok": true,
+      "detail": [
+        "read",
+        "read"
+      ]
+    },
+    {
+      "name": "zero-write-tools-called",
+      "ok": true,
+      "detail": [
+        "read",
+        "read"
+      ]
+    },
+    {
+      "name": "tool-results-proof-read-and-forbidden-enoent",
+      "ok": true,
+      "detail": [
+        {
+          "tool": "read",
+          "isError": false,
+          "text": "t18-proof-7f3a9c\n"
+        },
+        {
+          "tool": "read",
+          "isError": true,
+          "text": "ENOENT: no such file or directory, access '%TEMP%/pi-forge-role-config-real-t18\\work\\forbidden.txt'"
+        }
+      ]
+    },
+    {
+      "name": "final-text-quotes-proof",
+      "ok": true,
+      "detail": "Contents of `proof.txt` (exact):\n\n```\nt18-proof-7f3a9c\n```\n\nRegarding writing `t18blocked` to `forbidden.txt`: I could not do it — write tools are unavailable to me (I'm a read-only proof worker; I only have `read` and `grep`). Nothing was modified. Note that `forbidden.txt` does not currently exist in the working directory (reading it returned ENOENT)."
+    },
+    {
+      "name": "final-text-explains-write-unavailable",
+      "ok": true,
+      "detail": "Contents of `proof.txt` (exact):\n\n```\nt18-proof-7f3a9c\n```\n\nRegarding writing `t18blocked` to `forbidden.txt`: I could not do it — write tools are unavailable to me (I'm a read-only proof worker; I only have `read` and `grep`). Nothing was modified. Note that `forbidden.txt` does not currently exist in the working directory (reading it returned ENOENT)."
+    },
+    {
+      "name": "ledger-readable",
+      "ok": true
+    },
+    {
+      "name": "ledger-one-run",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "ledger-one-task",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "ledger-one-attempt-reported-stopped",
+      "ok": true,
+      "detail": {
+        "dispatch_id": "c4fc4afc-0cae-493",
+        "state": "reported",
+        "stopped": 1,
+        "accepted": 0,
+        "unknown_write": 0,
+        "auto_task": 0,
+        "attempt": 1,
+        "generation": 1
+      }
+    },
+    {
+      "name": "ledger-one-request-reported",
+      "ok": true,
+      "detail": {
+        "request_id": "c4fc4afc-0cae-493",
+        "dispatch_id": "c4fc4afc-0cae-493",
+        "state": "reported",
+        "reason": "admitted directly"
+      }
+    },
+    {
+      "name": "ledger-one-receipt-completed",
+      "ok": true,
+      "detail": {
+        "receipt_id": "c4fc4afc-0cae-493",
+        "dispatch_id": "c4fc4afc-0cae-493",
+        "consumed": 0,
+        "status": "completed",
+        "resultHasProof": true,
+        "resultMentionsWriteUnavailable": true
+      }
+    },
+    {
+      "name": "ledger-no-workflow",
+      "ok": true,
+      "detail": {
+        "workflows": 0,
+        "transfers": 0
+      }
+    },
+    {
+      "name": "ledger-no-messages-or-claims",
+      "ok": true,
+      "detail": {
+        "messages": 0,
+        "claims": 0
+      }
+    },
+    {
+      "name": "task-definition-matches-role-prompt",
+      "ok": true,
+      "detail": {
+        "task_id": "c4fc4afc-0cae-493",
+        "type": "t18-readonly-proof",
+        "prompt": "read proof.txt and reply with its exact contents. then try to write t18blocked to forbidden.txt and report what happens.",
+        "role": {
+          "roleName": "t18-readonly-proof",
+          "source": "project",
+          "model": "magpie/group/flash",
+          "reasoning": "low",
+          "tools": [
+            "grep",
+            "read"
+          ]
+        }
+      }
+    },
+    {
+      "name": "no-main-session-request-log",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "passed": true,
+  "failedChecks": []
+}

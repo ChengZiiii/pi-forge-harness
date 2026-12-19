@@ -153,6 +153,18 @@ function launch(session) {
           state.confirms.push(event);
           child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: event.id, confirmed: true }) + '\n');
         }
+        // Stage 7.4 interactive direct selection: explicit runs also ask
+        // ctx.ui.select for mode and Goal attach even over RPC. The scripted
+        // fixtures approve swarm proposals, so pick the approved mode and
+        // decline the optional Goal attach (both are scope-preserving).
+        if (event.type === 'extension_ui_request' && event.method === 'select' && Array.isArray(event.options) && event.options.length) {
+          state.confirms.push(event);
+          const title = String(event.title ?? '');
+          const answer = /Attach Goal supervision/.test(title)
+            ? (event.options.find(option => /no goal/i.test(String(option))) ?? event.options[0])
+            : (event.options.find(option => String(option) === 'swarm') ?? event.options[0]);
+          child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: event.id, value: answer }) + '\n');
+        }
       } catch { state.stderr += `\ninvalid RPC: ${line}`; }
     }
   });
@@ -315,7 +327,9 @@ try {
   assert.match(JSON.stringify(first.confirms.find(event => /Workflow swarm begin: p03-scope/.test(String(event.title)))), /changes the approval digest/i);
 
   const confirmsBeforeRelease = first.confirms.length;
-  assert.equal(confirmsBeforeRelease, 11, JSON.stringify(first.confirms.map(event => event.title)));
+  // 11 trusted decisions+confirms plus the two stage 7.4 interactive direct
+  // selections (mode + Goal attach) asked by each of the two explicit runs.
+  assert.equal(confirmsBeforeRelease, 13, JSON.stringify(first.confirms.map(event => event.title)));
   const mid = snapshot();
   assert.equal(mid.decisions.length, 5);
   assert.equal(mid.decisions.every(row => row.consumed === 1), true, 'each trusted decision must be consumed exactly once');

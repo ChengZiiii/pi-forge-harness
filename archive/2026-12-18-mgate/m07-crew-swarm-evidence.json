@@ -1,0 +1,295 @@
+{
+  "capturedAt": "2026-12-18T08:01:43.001Z",
+  "env": "pi-forge-mgate2-20261218-1610 (fresh isolated HOME, npm:pi-forge-harness@0.1.1 + working-tree dist overlay, magpie/group/flash, subagents.json {maxConcurrent:1, defaultJoinMode:async})",
+  "m07": {
+    "requirement": "messaging during workflow-origin (crew/swarm) attempts: G-leg observed/steered + up reply with in_reply_to, and workflow semantics unchanged (no new attempts/ownedChildren/rework/acceptance shortcut); Z-leg resume_if_ended rejected for workflow terminal attempts",
+    "crew": {
+      "object": "m07crew",
+      "workflow": {
+        "mode": "crew",
+        "generation": 4,
+        "paused": false,
+        "stopped": false,
+        "swarm": {
+          "version": 1,
+          "runId": "m07crew",
+          "owner": "01a28824-9d11-7091-9b8e-317e0499d16c",
+          "objective": "M07 crew probe",
+          "revision": 1,
+          "seats": 1,
+          "state": "active",
+          "tasks": [
+            {
+              "id": "alpha",
+              "description": "First call respond_to_coordinator with summary \"M07 alpha ready\" and message \"CREW-ALPHA-READY\". Then run bash: ping -n 25 127.0.0.1 >nul . After that, if you received a coordinator message, call respond_to_coordinator with summary \"M07 alpha ack\" and message \"ACK:\" followed by its text. Then finish.",
+              "dependencies": [],
+              "claims": [],
+              "acceptance": [
+                "alpha replied"
+              ],
+              "agent": "m01-worker",
+              "state": "reported",
+              "attempts": [
+                {
+                  "number": 1,
+                  "callId": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+                  "agent": "m01-worker",
+                  "status": "reported",
+                  "report": "Done. I sent the ready message, ran the ping command, and acknowledged the coordinator's ping with `ACK:CREW-PING-ALPHA`."
+                }
+              ]
+            }
+          ],
+          "ownedChildren": []
+        }
+      },
+      "attempt": {
+        "callId": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+        "after_recovery": {
+          "state": "reported",
+          "stopped": 1,
+          "stop_evidence": "verified child m01-worker process exited and no writer remains in tasklist"
+        }
+      },
+      "down": [
+        {
+          "message_id": "4ad2e1d6-09d2-43cd-a230-f3bd6b0b0c5c",
+          "direction": "down",
+          "agent_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+          "seq": 1,
+          "phase": "observed",
+          "delivery": "steered",
+          "reason": null,
+          "in_reply_to": null,
+          "created_at": 1797580595424,
+          "updated_at": 1797580604286
+        }
+      ],
+      "up": [
+        {
+          "message_id": "5dca47de-42d2-45f6-af29-f020381ed651",
+          "direction": "up",
+          "agent_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+          "seq": 1,
+          "phase": "unknown",
+          "delivery": "queued",
+          "reason": "unknown: target ended before delivery could be proven",
+          "in_reply_to": null,
+          "created_at": 1797580578730,
+          "updated_at": 1797580606549
+        },
+        {
+          "message_id": "cf7fe6ef-fd45-461d-96d9-be0b53b499af",
+          "direction": "up",
+          "agent_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+          "seq": 2,
+          "phase": "unknown",
+          "delivery": "queued",
+          "reason": "unknown: target ended before delivery could be proven",
+          "in_reply_to": "4ad2e1d6-09d2-43cd-a230-f3bd6b0b0c5c",
+          "created_at": 1797580605675,
+          "updated_at": 1797580606550
+        }
+      ],
+      "resume_rejection": "Message rejected: (no message id) | agent=ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2 direction=down | reason=only ordinary background Agent attempts may be continued through messaging | next=fix the request or target state; no message was created (screenshot m07c-crew-resume-rejected.png)",
+      "screenshots": [
+        "m07c-crew-dialog.png",
+        "m07c-after-confirm.png",
+        "m07c-crew-ping.png",
+        "m07c-crew-resume-rejected.png"
+      ]
+    },
+    "swarm": {
+      "first_attempt_note": "m07swarm task s1 failed with pre-existing resource conflict because crew alpha attempt ff70efcb was still stopped=0/unknown-write auto task in same workspace; resolved via trusted /forge recovery writer (confirmStopped, stopped=1, task not accepted/redispached) then fresh object m07swarm2",
+      "object": "m07swarm2",
+      "workflow": {
+        "mode": "swarm",
+        "generation": 4,
+        "paused": false,
+        "stopped": false,
+        "swarm": {
+          "version": 1,
+          "runId": "m07swarm2",
+          "owner": "01a28824-9d11-7091-9b8e-317e0499d16c",
+          "objective": "M07 swarm probe",
+          "revision": 1,
+          "seats": 1,
+          "state": "active",
+          "tasks": [
+            {
+              "id": "s1",
+              "description": "First call respond_to_coordinator with summary \"M07 swarm ready\" and message \"SWARM-READY\". Then run bash: ping -n 25 127.0.0.1 >nul . After that, if you received a coordinator message, call respond_to_coordinator with summary \"M07 swarm ack\" and message \"ACK:\" followed by its text. Then finish.",
+              "dependencies": [],
+              "claims": [],
+              "acceptance": [
+                "s1 replied"
+              ],
+              "agent": "m01-worker",
+              "state": "reported",
+              "attempts": [
+                {
+                  "number": 1,
+                  "callId": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+                  "agent": "m01-worker",
+                  "status": "reported",
+                  "report": "Subtask s1 complete: sent \"SWARM-READY\", ran the ping, and replied \"M07 swarm ack\" with the coordinator message text."
+                }
+              ]
+            }
+          ],
+          "ownedChildren": []
+        }
+      },
+      "attempt": {
+        "callId": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+        "row": {
+          "state": "reported",
+          "stopped": 0,
+          "observation_state": "unknown",
+          "observation_reason": "Unbounded or external tool observed: respond_to_coordinator"
+        }
+      },
+      "down": [
+        {
+          "message_id": "d665c232-6711-4ad3-8383-bf3587c4ad62",
+          "direction": "down",
+          "agent_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+          "seq": 1,
+          "phase": "observed",
+          "delivery": "steered",
+          "reason": null,
+          "in_reply_to": null,
+          "created_at": 1797580842391,
+          "updated_at": 1797580851279
+        }
+      ],
+      "up": [
+        {
+          "message_id": "8bf16df4-5c29-4c51-b000-4c4494bb8ee3",
+          "direction": "up",
+          "agent_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+          "seq": 1,
+          "phase": "unknown",
+          "delivery": "queued",
+          "reason": "unknown: target ended before delivery could be proven",
+          "in_reply_to": null,
+          "created_at": 1797580825921,
+          "updated_at": 1797580854044
+        },
+        {
+          "message_id": "bf2e3837-329f-41e6-9161-ecb113a638a1",
+          "direction": "up",
+          "agent_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+          "seq": 2,
+          "phase": "unknown",
+          "delivery": "queued",
+          "reason": "unknown: target ended before delivery could be proven",
+          "in_reply_to": "d665c232-6711-4ad3-8383-bf3587c4ad62",
+          "created_at": 1797580852787,
+          "updated_at": 1797580854045
+        }
+      ],
+      "resume_rejection": "Message rejected: (no message id) | agent=d377e274-57bd-4be0-8f94-beab58eabc8d direction=down | reason=only ordinary background Agent attempts may be continued through messaging | next=fix the request or target state; no message was created (screenshot m07d-swarm-resume-rejected.png)",
+      "screenshots": [
+        "m07d-swarm-dialog.png",
+        "m07d-swarm2-dialog.png",
+        "m07d-swarm-ack.png",
+        "m07d-swarm-resume-rejected.png"
+      ]
+    }
+  },
+  "ledger_messages": [
+    {
+      "message_id": "5dca47de-42d2-45f6-af29-f020381ed651",
+      "direction": "up",
+      "agent_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+      "seq": 1,
+      "phase": "unknown",
+      "delivery": "queued",
+      "reason": "unknown: target ended before delivery could be proven",
+      "in_reply_to": null,
+      "created_at": 1797580578730,
+      "updated_at": 1797580606549
+    },
+    {
+      "message_id": "4ad2e1d6-09d2-43cd-a230-f3bd6b0b0c5c",
+      "direction": "down",
+      "agent_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null,
+      "created_at": 1797580595424,
+      "updated_at": 1797580604286
+    },
+    {
+      "message_id": "cf7fe6ef-fd45-461d-96d9-be0b53b499af",
+      "direction": "up",
+      "agent_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+      "seq": 2,
+      "phase": "unknown",
+      "delivery": "queued",
+      "reason": "unknown: target ended before delivery could be proven",
+      "in_reply_to": "4ad2e1d6-09d2-43cd-a230-f3bd6b0b0c5c",
+      "created_at": 1797580605675,
+      "updated_at": 1797580606550
+    },
+    {
+      "message_id": "8bf16df4-5c29-4c51-b000-4c4494bb8ee3",
+      "direction": "up",
+      "agent_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+      "seq": 1,
+      "phase": "unknown",
+      "delivery": "queued",
+      "reason": "unknown: target ended before delivery could be proven",
+      "in_reply_to": null,
+      "created_at": 1797580825921,
+      "updated_at": 1797580854044
+    },
+    {
+      "message_id": "d665c232-6711-4ad3-8383-bf3587c4ad62",
+      "direction": "down",
+      "agent_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+      "seq": 1,
+      "phase": "observed",
+      "delivery": "steered",
+      "reason": null,
+      "in_reply_to": null,
+      "created_at": 1797580842391,
+      "updated_at": 1797580851279
+    },
+    {
+      "message_id": "bf2e3837-329f-41e6-9161-ecb113a638a1",
+      "direction": "up",
+      "agent_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+      "seq": 2,
+      "phase": "unknown",
+      "delivery": "queued",
+      "reason": "unknown: target ended before delivery could be proven",
+      "in_reply_to": "d665c232-6711-4ad3-8383-bf3587c4ad62",
+      "created_at": 1797580852787,
+      "updated_at": 1797580854045
+    }
+  ],
+  "ledger_attempts": [
+    {
+      "dispatch_id": "ff70efcb-bbd9-45b4-9dbf-3f9e5a5fc8d2",
+      "task_id": "[\"m07crew\",\"alpha\"]",
+      "state": "reported",
+      "stopped": 1,
+      "stop_evidence": "verified child m01-worker process exited and no writer remains in tasklist",
+      "observation_state": "blocked",
+      "observation_reason": "Unbounded or external tool observed: respond_to_coordinator"
+    },
+    {
+      "dispatch_id": "d377e274-57bd-4be0-8f94-beab58eabc8d",
+      "task_id": "[\"m07swarm2\",\"s1\"]",
+      "state": "reported",
+      "stopped": 0,
+      "stop_evidence": null,
+      "observation_state": "unknown",
+      "observation_reason": "Unbounded or external tool observed: respond_to_coordinator"
+    }
+  ]
+}

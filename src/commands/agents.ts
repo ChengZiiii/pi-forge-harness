@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentManager } from "../agent-manager.js";
+import type { CoordinatorMessaging } from "../messaging/service.js";
 import { getDefaultJoinMode, isSchedulingEnabled, setDefaultJoinMode, setSchedulingEnabled } from "../agent-registry.js";
 import { getDefaultMaxTurns, getGraceTurns, getMaxEndHookRevisions, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "../agent-runner.js";
 import { showAgentsMenu } from "../output-handler.js";
+import type { AgentsOverviewSource } from "../agents-overview.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { SettingsGetters, SettingsSetters } from "../settings.js";
 import type { SwarmCoordinator } from "../swarm-join.js";
@@ -38,6 +40,10 @@ export function registerAgentsCommand(
   swarmJoin?: SwarmCoordinator | null,
   /** Refresh AGENT TOP immediately after menu toggles (UI-layer, not registry). */
   onAgentTopWidgetToggle?: () => void,
+  /** Session-scoped coordinator messaging service for dashboard steering. */
+  messaging?: CoordinatorMessaging,
+  /** Narrow read-only overview snapshot provider owned by extension-main. */
+  overview?: AgentsOverviewSource,
 ) {
   pi.registerCommand("agents", {
     description: "Manage agents",
@@ -51,6 +57,8 @@ export function registerAgentsCommand(
         settingsGetters,
         settingsSetters,
         onAgentTopWidgetToggle,
+        messaging,
+        overview,
       });
     },
   });

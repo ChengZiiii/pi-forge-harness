@@ -1,0 +1,461 @@
+{
+  "generatedAt": "2026-12-18T14:07:13.847Z",
+  "source": "evidence/t03-before-hashes.json",
+  "sanitizeNote": "C:\\Users\\Soren\\AppData\\Local\\Temp replaced with %TEMP%; backslashes normalized to / in paths",
+  "after": {
+    "untrusted": {
+      "files": {
+        "work/.pi/settings.json": {
+          "exists": true,
+          "bytes": 3,
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "work/.pi/agents/project-only.md": {
+          "exists": true,
+          "bytes": 125,
+          "sha256": "cf751111445dca58ffaab0b01807559c4fb46c4ff49838a1e5cd109bf7c66936"
+        },
+        "work/.pi/agents/shared-role.md": {
+          "exists": true,
+          "bytes": 116,
+          "sha256": "97a16d1d8b17d61b779850f19b4a80ea46573514512818a2b3e8b06c06311546"
+        },
+        "agent/agents/global-edit-target.md": {
+          "exists": true,
+          "bytes": 121,
+          "sha256": "31a2bd75f54e922a4d9ab86944bbdb19dfa06a0a8e10282c37b8bae0b5740f01"
+        },
+        "agent/agents/global-role.md": {
+          "exists": true,
+          "bytes": 98,
+          "sha256": "4d72c8b60b1796adf51253fbeb32bf13b9ba9ee266dfacffb726ed8ce42ed6f3"
+        },
+        "agent/agents/shared-role.md": {
+          "exists": true,
+          "bytes": 112,
+          "sha256": "b45b72ea20e2e7d8f3dd3c5b0fc5a440b7f197bd54461958c7977e56c0663d2f"
+        },
+        "agent/trust.json": {
+          "exists": true,
+          "bytes": 98,
+          "sha256": "488e1c95b1b4c006dbd2d9399bed0f0d15f9d2626b1bdba33b56513f320d35fb"
+        }
+      },
+      "changedFiles": [
+        "agent/agents/global-edit-target.md",
+        "agent/trust.json"
+      ],
+      "agentDirs": {
+        "work/.pi/agents": [
+          "project-only.md",
+          "shared-role.md"
+        ],
+        "agent/agents": [
+          "global-edit-target.md",
+          "global-role.md",
+          "shared-role.md"
+        ]
+      },
+      "extraAgentFiles": {
+        "work/.pi/agents": [],
+        "agent/agents": []
+      },
+      "missingAgentFiles": {
+        "work/.pi/agents": [],
+        "agent/agents": []
+      },
+      "trust": {
+        "exists": true,
+        "entries": {
+          "%TEMP%/pi-forge-role-config-trust-untrusted/work": false
+        }
+      },
+      "logs": {
+        "network.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        },
+        "provider.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        }
+      }
+    },
+    "trusted": {
+      "files": {
+        "work/.pi/settings.json": {
+          "exists": true,
+          "bytes": 3,
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "work/.pi/agents/alpha-project-role.md": {
+          "exists": true,
+          "bytes": 111,
+          "sha256": "4c0b5a5e6b10340bb1db4fa2c15424c1247b9c815df84f32fb55a0f8729a6f41"
+        },
+        "work/.pi/agents/twin-role.md": {
+          "exists": true,
+          "bytes": 75,
+          "sha256": "144b8420f409919e75b2dd585d68cec1a650d1b833fd64bb92db406eda69e4ea"
+        },
+        "agent/agents/global-role.md": {
+          "exists": true,
+          "bytes": 89,
+          "sha256": "92b0e11f2dad68ecb87b567064c2e3195c6606ff6196c66afbf50d7a3f1ae934"
+        },
+        "agent/agents/twin-role.md": {
+          "exists": true,
+          "bytes": 73,
+          "sha256": "f4544a32c11dad86401c7346d088a2dba10c83ee6d4e33309551839ea2ec93b1"
+        },
+        "agent/agents/global-edit-sentinel.md": {
+          "exists": true,
+          "bytes": 120,
+          "sha256": "4a5ee17bb88fba4d4f6ce4559be7a95579dd1d5f2cf50a1e0ab7be930e1cfb99"
+        },
+        "agent/trust.json": {
+          "exists": true,
+          "bytes": 95,
+          "sha256": "d3939b209d979aa46bcabaa29a8997d7bc36c5164a6affe6e05f204d7305f8ff"
+        }
+      },
+      "changedFiles": [
+        "work/.pi/agents/alpha-project-role.md",
+        "agent/trust.json"
+      ],
+      "agentDirs": {
+        "work/.pi/agents": [
+          "alpha-project-role.md",
+          "twin-role.md"
+        ],
+        "agent/agents": [
+          "global-edit-sentinel.md",
+          "global-role.md",
+          "twin-role.md"
+        ]
+      },
+      "extraAgentFiles": {
+        "work/.pi/agents": [],
+        "agent/agents": []
+      },
+      "missingAgentFiles": {
+        "work/.pi/agents": [],
+        "agent/agents": []
+      },
+      "trust": {
+        "exists": true,
+        "entries": {
+          "%TEMP%/pi-forge-role-config-trust-trusted/work": true
+        }
+      },
+      "logs": {
+        "network.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        },
+        "provider.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        }
+      }
+    },
+    "hostcwd": {
+      "files": {
+        "host/.pi/settings.json": {
+          "exists": true,
+          "bytes": 3,
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "host/.pi/agents/host-only.md": {
+          "exists": true,
+          "bytes": 112,
+          "sha256": "8e1a411d2ab473c2b5f6c9d61ff3fcbd8b7b30d4ba107e8219fa1a50a26ce286"
+        },
+        "host/.pi/agents/host-edit-target.md": {
+          "exists": true,
+          "bytes": 110,
+          "sha256": "c56862a6b84c66c8d8844b6b974f78764881de28aa0aaad771b631edfc8e7f3c"
+        },
+        "proc/.pi/settings.json": {
+          "exists": true,
+          "bytes": 3,
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "proc/.pi/agents/process-cwd-decoy-role.md": {
+          "exists": true,
+          "bytes": 129,
+          "sha256": "bd5dadc224d5b7cd9f6630a801014d8f5f4d0ced0f9ee6764d2c5896ded8bb40"
+        },
+        "agent/agents/global-role.md": {
+          "exists": true,
+          "bytes": 85,
+          "sha256": "f5250348e20265cc64489429c9765750a6a459f983e344c2db2068f7410a6b30"
+        },
+        "agent/trust.json": {
+          "exists": false
+        },
+        "sessions/2026-12-18T00-00-00-000Z_t03host.jsonl": {
+          "exists": true,
+          "bytes": 453,
+          "sha256": "9e21d9642b36ea258007f4150c4b7e8a0cd2e8d9760fe727dfecf0a468db75c6"
+        }
+      },
+      "changedFiles": [
+        "host/.pi/agents/host-edit-target.md",
+        "sessions/2026-12-18T00-00-00-000Z_t03host.jsonl"
+      ],
+      "agentDirs": {
+        "host/.pi/agents": [
+          "host-edit-target.md",
+          "host-only.md"
+        ],
+        "proc/.pi/agents": [
+          "process-cwd-decoy-role.md"
+        ],
+        "agent/agents": [
+          "global-role.md"
+        ]
+      },
+      "extraAgentFiles": {
+        "host/.pi/agents": [],
+        "proc/.pi/agents": [],
+        "agent/agents": []
+      },
+      "missingAgentFiles": {
+        "host/.pi/agents": [],
+        "proc/.pi/agents": [],
+        "agent/agents": []
+      },
+      "trust": {
+        "exists": false,
+        "entries": {}
+      },
+      "logs": {
+        "network.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        },
+        "provider.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "untrusted: only global target role file changed",
+      "ok": true,
+      "detail": [
+        "agent/agents/global-edit-target.md"
+      ]
+    },
+    {
+      "name": "untrusted: project role files unchanged",
+      "ok": true,
+      "detail": [
+        "agent/agents/global-edit-target.md",
+        "agent/trust.json"
+      ]
+    },
+    {
+      "name": "untrusted: other global role files unchanged",
+      "ok": true,
+      "detail": [
+        "agent/agents/global-edit-target.md",
+        "agent/trust.json"
+      ]
+    },
+    {
+      "name": "untrusted: no project agent files added or removed",
+      "ok": true,
+      "detail": {
+        "extra": {
+          "work/.pi/agents": [],
+          "agent/agents": []
+        },
+        "missing": {
+          "work/.pi/agents": [],
+          "agent/agents": []
+        }
+      }
+    },
+    {
+      "name": "untrusted: trust decision saved false for project work dir",
+      "ok": true,
+      "detail": {
+        "exists": true,
+        "entries": {
+          "%TEMP%/pi-forge-role-config-trust-untrusted/work": false
+        }
+      }
+    },
+    {
+      "name": "untrusted: zero network/provider log entries",
+      "ok": true,
+      "detail": {
+        "network.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        },
+        "provider.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        }
+      }
+    },
+    {
+      "name": "untrusted: edited global description persisted",
+      "ok": true,
+      "detail": "---\ndescription: edited global description under untrusted project\ntools: read\n---\nOriginal body for global edit target.\n"
+    },
+    {
+      "name": "trusted: only project alpha role file changed",
+      "ok": true,
+      "detail": [
+        "work/.pi/agents/alpha-project-role.md"
+      ]
+    },
+    {
+      "name": "trusted: project twin and global roles unchanged",
+      "ok": true,
+      "detail": [
+        "work/.pi/agents/alpha-project-role.md",
+        "agent/trust.json"
+      ]
+    },
+    {
+      "name": "trusted: no agent files added or removed",
+      "ok": true,
+      "detail": {
+        "extra": {
+          "work/.pi/agents": [],
+          "agent/agents": []
+        },
+        "missing": {
+          "work/.pi/agents": [],
+          "agent/agents": []
+        }
+      }
+    },
+    {
+      "name": "trusted: trust decision saved true for project work dir",
+      "ok": true,
+      "detail": {
+        "exists": true,
+        "entries": {
+          "%TEMP%/pi-forge-role-config-trust-trusted/work": true
+        }
+      }
+    },
+    {
+      "name": "trusted: zero network/provider log entries",
+      "ok": true,
+      "detail": {
+        "network.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        },
+        "provider.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        }
+      }
+    },
+    {
+      "name": "trusted: edited project description persisted",
+      "ok": true,
+      "detail": "---\ndescription: edited project description after trusted decision\ntools: read\n---\nOriginal project role body.\n"
+    },
+    {
+      "name": "hostcwd: only host session project role file changed",
+      "ok": true,
+      "detail": [
+        "host/.pi/agents/host-edit-target.md"
+      ]
+    },
+    {
+      "name": "hostcwd: host-only, proc decoy and global role unchanged",
+      "ok": true,
+      "detail": [
+        "host/.pi/agents/host-edit-target.md",
+        "sessions/2026-12-18T00-00-00-000Z_t03host.jsonl"
+      ]
+    },
+    {
+      "name": "hostcwd: no host/proc/global agent files added or removed",
+      "ok": true,
+      "detail": {
+        "extra": {
+          "host/.pi/agents": [],
+          "proc/.pi/agents": [],
+          "agent/agents": []
+        },
+        "missing": {
+          "host/.pi/agents": [],
+          "proc/.pi/agents": [],
+          "agent/agents": []
+        }
+      }
+    },
+    {
+      "name": "hostcwd: zero network/provider log entries",
+      "ok": true,
+      "detail": {
+        "network.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        },
+        "provider.jsonl": {
+          "exists": false,
+          "bytes": 0,
+          "lines": 0
+        }
+      }
+    },
+    {
+      "name": "hostcwd: session header keeps host cwd",
+      "ok": true,
+      "detail": "%TEMP%/pi-forge-role-config-trust-hostcwd/host"
+    },
+    {
+      "name": "hostcwd: session appended only startup model/thinking events",
+      "ok": true,
+      "detail": [
+        "model_change",
+        "thinking_level_change"
+      ]
+    },
+    {
+      "name": "hostcwd: edited host-project description persisted",
+      "ok": true,
+      "detail": "---\ndescription: edited host session project role description\ntools: read\n---\nOriginal host edit target body.\n"
+    }
+  ],
+  "passed": true,
+  "d6": {
+    "task": "T03",
+    "missingLeg": "live mid-edit project trust revocation inside one real Pi TUI modal session",
+    "reason": "Stable Pi CLI 1.10.0 exposes no live trust mutation while the role editor holds the modal UI. Startup trust prompt runs before TUI (main.js:644-697); /trust only saves a decision for next start and does not mutate live settingsManager.projectTrusted (interactive-mode.js:2810,4669-4685); /reload preserves trust (agent-session.js:3159-3200, settings-manager.js:351-390, resource-loader.js:383-390).",
+    "coverage": [
+      "test/role-target.test.ts:72 rejects untrusted project content and excludes it from listing",
+      "test/role-store.test.ts:176-186 trust-changed and untrusted-project write guards",
+      "test/role-operations.test.ts:195 stale preview after host context change; project trust move cannot save",
+      "test/role-operations.test.ts:573-623 untrusted guards for delete/reset/enable/disable/builtin",
+      "test/role-config-ui.test.ts:376-401 new-role flow offers only Global when untrusted",
+      "test/role-config-ui.test.ts:669-703 confirmation invalidated when trust/cwd changes after preview"
+    ],
+    "rerun": "Launch isolated HOME with startup prompt selecting Do not trust (or CLI --no-approve / trust.json false), repeat untrusted scenario; to exercise stale confirmation, enter preview, exit modal, save trust=false for project in isolated trust.json, restart and confirm old preview path is rejected/reread required."
+  }
+}

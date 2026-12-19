@@ -1,0 +1,12 @@
+{
+  "cleanedAt": "2026-12-18T15:01:02.424Z",
+  "tempBaseLabel": "%TEMP%",
+  "removed": [],
+  "skipped": [],
+  "errors": [],
+  "remaining": [],
+  "credentialsCopiedBackupRemoved": true,
+  "archiveCredentialFilesPresent": [],
+  "archiveFileCount": 272,
+  "note": "Only our pi-forge-role-config-* temp fixture directories were deleted; real ~/.pi was never modified. No credential contents were logged or archived."
+}

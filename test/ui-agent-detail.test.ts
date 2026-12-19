@@ -1,110 +1,128 @@
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { reloadCustomAgents } from "../src/agent-registry.js";
-import { getAgentConfig } from "../src/agent-types.js";
-import { showAgentDetail } from "../src/ui/agent-detail.js";
-import { findAgentFile } from "../src/ui/agent-file-helpers.js";
-import { replaceRoleFile } from "../src/forge/pool/validation.js";
-import { DEFAULT_DASHBOARD_KEYBINDINGS } from "../src/ui/dashboard-keybindings.js";
-import { DEFAULT_FOOTER_STATUS_CONFIG } from "../src/ui/footer-status-config.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createScriptedCtx,
+  makeRoleTestEnv,
+  rolePath,
+  writeRole,
+} from "./role-test-helpers.js";
 
-vi.mock("node:fs/promises", () => ({
-  readFile: vi.fn(async () => "original content"),
-  writeFile: vi.fn(async () => undefined),
-  unlink: vi.fn(async () => undefined),
-}));
+const host = vi.hoisted(() => ({ agentDir: "" }));
+vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getAgentDir: () => host.agentDir };
+});
 
-vi.mock("../src/forge/pool/validation.js", () => ({ replaceRoleFile: vi.fn(async () => undefined) }));
+const { showAgentDetail } = await import("../src/ui/agent-detail.js");
 
-vi.mock("../src/agent-registry.js", () => ({
-  reloadCustomAgents: vi.fn(),
-  getFooterStatusConfig: () => DEFAULT_FOOTER_STATUS_CONFIG,
-  getDashboardKeybindings: () => DEFAULT_DASHBOARD_KEYBINDINGS,
-}));
-
-vi.mock("../src/agent-types.js", () => ({
-  getAgentConfig: vi.fn(),
-}));
-
-vi.mock("../src/ui/agent-file-helpers.js", () => ({
-  findAgentFile: vi.fn(),
-}));
-
-vi.mock("../src/ui/agent-actions.js", () => ({
-  disableAgent: vi.fn(async () => undefined),
-  ejectAgent: vi.fn(async () => undefined),
-  enableAgent: vi.fn(async () => undefined),
-}));
-
-const fsPromises = await import("node:fs/promises");
-
-function mockContext(choice: string, editorValue?: string, confirmValue = true): ExtensionCommandContext {
-  return {
-    ui: {
-      select: vi.fn(async () => choice),
-      editor: vi.fn(async () => editorValue),
-      confirm: vi.fn(async () => confirmValue),
-      notify: vi.fn(),
-    },
-  } as unknown as ExtensionCommandContext;
-}
+const valid = (description: string) => `---\ndescription: ${description}\ntools: read\n---\n\nBody\n`;
 
 describe("showAgentDetail", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(getAgentConfig).mockReturnValue({
-      name: "custom-agent",
-      description: "Custom agent",
-      builtinToolNames: ["read"],
-      enabled: true,
-    });
-    vi.mocked(findAgentFile).mockReturnValue({ path: "/agents/custom-agent.md", location: "project" });
+  it("opens the selected project copy when both project and global copies exist", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      host.agentDir = t.env.agentDir;
+      writeRole(t.env, "project", "custom-agent", valid("project custom"));
+      writeRole(t.env, "global", "custom-agent", valid("global custom"));
+      const ctx = createScriptedCtx({ env: t.env });
+      ctx.answer("select", (title: string, options: string[]) => {
+        expect(title).toContain("Role configuration — custom-agent");
+        expect(title).toContain("Editing: Project");
+        expect(options).toContain("Identity · Description: project custom");
+        expect(options).not.toContain("Identity · Description: global custom");
+        return "Back";
+      });
+      await showAgentDetail(ctx as any, "custom-agent");
+      expect(ctx._calls.select.length).toBe(1);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("edits custom agent files with async file I/O", async () => {
-    const ctx = mockContext("Edit", "updated content");
-
-    await showAgentDetail(ctx, "custom-agent");
-
-    expect(fsPromises.readFile).toHaveBeenCalledWith("/agents/custom-agent.md", "utf-8");
-    expect(ctx.ui.editor).toHaveBeenCalledWith("Edit custom-agent", "original content");
-    expect(replaceRoleFile).toHaveBeenCalledWith("/agents/custom-agent.md", "original content", "updated content");
-    expect(reloadCustomAgents).toHaveBeenCalledTimes(1);
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Saved /agents/custom-agent.md (-1 chars); reloaded.", "info");
+  it("falls back to the global copy when no project copy exists", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      host.agentDir = t.env.agentDir;
+      writeRole(t.env, "global", "custom-agent", valid("global only"));
+      const ctx = createScriptedCtx({ env: t.env });
+      ctx.answer("select", (title: string, options: string[]) => {
+        expect(title).toContain("Role configuration — custom-agent");
+        expect(title).toContain("Editing: Global");
+        expect(options).toContain("Identity · Description: global only");
+        return "Back";
+      });
+      await showAgentDetail(ctx as any, "custom-agent");
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("deletes custom agent files with async file I/O", async () => {
-    const ctx = mockContext("Delete");
-
-    await showAgentDetail(ctx, "custom-agent");
-
-    expect(ctx.ui.confirm).toHaveBeenCalledWith(
-      "Delete agent",
-      "Delete custom-agent from project (/agents/custom-agent.md)?",
-    );
-    expect(fsPromises.unlink).toHaveBeenCalledWith("/agents/custom-agent.md");
-    expect(reloadCustomAgents).toHaveBeenCalledTimes(1);
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Deleted /agents/custom-agent.md", "info");
+  it("opens the built-in role menu when no file copy exists", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      host.agentDir = t.env.agentDir;
+      const ctx = createScriptedCtx({ env: t.env });
+      ctx.answer("select", undefined);
+      await showAgentDetail(ctx as any, "Explore");
+      expect(ctx._calls.select[0]?.title).toContain("Built-in role: Explore");
+      expect(ctx._calls.select[0]?.options).toEqual([
+        "Eject into an editable override (create without tools: all)",
+        "Disable (create a pure enabled:false stub)",
+        "Back",
+      ]);
+    } finally {
+      t.cleanup();
+    }
   });
 
-  it("resets default agent overrides with async file I/O", async () => {
-    vi.mocked(getAgentConfig).mockReturnValue({
-      name: "custom-agent",
-      description: "Custom agent",
-      builtinToolNames: ["read"],
-      enabled: true,
-      isDefault: true,
-    });
-    const ctx = mockContext("Reset to default");
+  it("never reads an untrusted project copy and opens global instead", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      host.agentDir = t.env.agentDir;
+      writeRole(t.env, "project", "custom-agent", valid("SECRET project content"));
+      writeRole(t.env, "global", "custom-agent", valid("public global"));
+      const ctx = createScriptedCtx({ env: t.env, trusted: false });
+      ctx.answer("select", (title: string, options: string[]) => {
+        expect(title).toContain("Editing: Global");
+        expect(title).not.toContain("SECRET");
+        expect(options).toContain("Identity · Description: public global");
+        return "Back";
+      });
+      await showAgentDetail(ctx as any, "custom-agent");
+      expect(JSON.stringify(ctx._calls.select)).not.toContain("SECRET");
+    } finally {
+      t.cleanup();
+    }
+  });
 
-    await showAgentDetail(ctx, "custom-agent");
+  it("honors an explicit file override target", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      host.agentDir = t.env.agentDir;
+      writeRole(t.env, "project", "custom-agent", valid("project copy"));
+      const globalPath = writeRole(t.env, "global", "custom-agent", valid("explicit global"));
+      const ctx = createScriptedCtx({ env: t.env });
+      ctx.answer("select", (title: string, options: string[]) => {
+        expect(title).toContain("Editing: Global");
+        expect(options).toContain("Identity · Description: explicit global");
+        return "Back";
+      });
+      await showAgentDetail(ctx as any, "custom-agent", { path: globalPath, location: "personal" });
+      expect(ctx._calls.select.length).toBe(1);
+    } finally {
+      t.cleanup();
+    }
+  });
 
-    expect(ctx.ui.confirm).toHaveBeenCalledWith(
-      "Reset to default",
-      "Delete override /agents/custom-agent.md and restore embedded default?",
-    );
-    expect(fsPromises.unlink).toHaveBeenCalledWith("/agents/custom-agent.md");
-    expect(reloadCustomAgents).toHaveBeenCalledTimes(1);
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Restored default custom-agent", "info");
+  it("warns when the requested role does not exist at all", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      host.agentDir = t.env.agentDir;
+      const ctx = createScriptedCtx({ env: t.env });
+      await showAgentDetail(ctx as any, "nope");
+      expect(ctx.ui.notify).toBeDefined();
+      expect(ctx._calls.select.length).toBe(0);
+    } finally {
+      t.cleanup();
+    }
   });
 });

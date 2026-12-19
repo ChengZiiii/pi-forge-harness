@@ -258,9 +258,15 @@ export function setFooterStatusConfig(override?: Partial<FooterStatusConfig>): v
 
 // ---- Custom agent reloading ----
 
-export async function reloadCustomAgents(cwd: string = process.cwd(), options: { projectTrusted?: boolean } = {}): Promise<void> {
+export async function reloadCustomAgents(
+  cwd: string = process.cwd(),
+  options: { projectTrusted?: boolean; agentDir?: string } = {},
+): Promise<void> {
   const projectTrusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
-  const userAgents = await loadCustomAgents(cwd, { projectTrusted });
+  const userAgents = await loadCustomAgents(cwd, {
+    projectTrusted,
+    ...(options.agentDir ? { agentDir: options.agentDir } : {}),
+  });
   registerAgents(userAgents);
 }
 

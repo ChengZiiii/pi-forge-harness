@@ -35,7 +35,7 @@ export const REASONING_LEVELS: readonly string[] = ["off", "minimal", "low", "me
 const BUILTIN_TOOL_SET: ReadonlySet<string> = new Set(BUILTIN_TOOL_NAMES);
 const READ_ONLY_TOOL_SET: ReadonlySet<string> = new Set(READ_ONLY_TOOL_NAMES);
 /** Same orchestration tools excluded from worker sessions in agent-runner.ts. */
-const EXCLUDED_CHILD_TOOL_NAMES: readonly string[] = ["Agent", "get_subagent_result", "steer_subagent"];
+const EXCLUDED_CHILD_TOOL_NAMES: readonly string[] = ["Agent", "get_subagent_result", "steer_subagent", "send_subagent_message", "respond_to_coordinator"];
 
 const UNSAFE_ROLE_NAME_RE = /[/\\]|\.\.|[\x00-\x1F]/;
 const MAX_ROLE_NAME_LENGTH = 100;
@@ -236,6 +236,8 @@ export interface RoleSnapshot {
   maxTurns?: number;
   isolation?: IsolationMode;
   memory?: MemoryScope;
+  /** Worker desktop tools enabled by this role (default true, subtractive). */
+  computerUse?: boolean;
   description?: string;
   displayName?: string;
   version?: string;
@@ -286,6 +288,7 @@ interface NormalizedRole {
   maxTurns?: number;
   isolation?: IsolationMode;
   memory?: MemoryScope;
+  computerUse: boolean;
   description: string;
   displayName?: string;
   version?: string;
@@ -749,6 +752,10 @@ function normalizeRole(entry: NormalizedEntry, source: RoleSourceName): Normaliz
     throw failRole("useContextMode must be a boolean");
   }
   const useContextMode = config.useContextMode === true;
+  if (config.computerUse !== undefined && typeof config.computerUse !== "boolean") {
+    throw failRole("computerUse must be a boolean");
+  }
+  const computerUse = config.computerUse !== false;
 
   const promptHash = sha256Hex(prompt);
   const promptVersion = version && version.trim() ? version : promptHash;
@@ -772,6 +779,7 @@ function normalizeRole(entry: NormalizedEntry, source: RoleSourceName): Normaliz
     maxTurns,
     isolation,
     memory,
+    computerUse,
     description,
     displayName,
     version,
@@ -1130,6 +1138,7 @@ function computeConfigDigest(role: NormalizedRole): string {
     isolation: role.isolation ?? null,
     version: role.version ?? null,
     useContextMode: role.useContextMode,
+    computerUse: role.computerUse,
   };
   return sha256Hex(canonicalJson(payload));
 }
@@ -1170,6 +1179,7 @@ export function digestRoleSnapshot(snapshot: Omit<RoleSnapshot, "digest"> | Role
     maxTurns: snapshot.maxTurns ?? null,
     isolation: snapshot.isolation ?? null,
     memory: snapshot.memory ?? null,
+    computerUse: snapshot.computerUse !== false,
     deniedSkills: sortUnique(snapshot.deniedSkills ?? []),
     deniedExtensions: sortUnique(snapshot.deniedExtensions ?? []),
   };
@@ -1235,6 +1245,7 @@ function buildSnapshot(params: {
   if (maxTurns !== undefined) base.maxTurns = maxTurns;
   if (role.isolation !== undefined) base.isolation = role.isolation;
   if (role.memory !== undefined) base.memory = role.memory;
+  base.computerUse = role.computerUse;
   if (role.description) base.description = role.description;
   if (role.displayName !== undefined) base.displayName = role.displayName;
   if (role.version !== undefined) base.version = role.version;
@@ -1466,6 +1477,9 @@ export function revalidateRoleSnapshot(
   }
   if ((queued.memory ?? null) !== (current.memory ?? null)) {
     add("memory", `memory (${queued.memory ?? "none"} -> ${current.memory ?? "none"})`);
+  }
+  if ((queued.computerUse !== false) !== (current.computerUse !== false)) {
+    add("computerUse", `desktop tools (${queued.computerUse !== false ? "enabled" : "disabled"} -> ${current.computerUse !== false ? "enabled" : "disabled"})`);
   }
   const queuedDigest = queued.digest ?? digestRoleSnapshot(queued);
   if (changed.length === 0 && queuedDigest !== current.digest) {

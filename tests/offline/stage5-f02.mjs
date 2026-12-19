@@ -9,7 +9,7 @@
 //
 // Library/unit tests cover unconfirmed stops and missing outcomes; this fixture
 // verifies the real host receipts, bounded retry, trusted interactive
-// no-modification acceptance (`/swarm-accept`), and refusal of manual
+// no-modification acceptance (`/swarm accept`), and refusal of manual
 // acceptance when frozen checks failed.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -247,12 +247,16 @@ try {
     assert.equal(claims.filter(c => !attempts.find(a => a.dispatch_id === c.dispatch_id)?.stopped).length, 0);
 
     // Manual accept of the failed empty task is rejected (not reviewable).
-    const emptyNotify = await sendSlash('/swarm-accept f02 empty-read', (notices) => notices.find(n => /no reviewable report/.test(n.message || '')), 'empty manual refusal');
+    const emptyNotify = await sendSlash('/swarm accept f02 empty-read', (notices) => notices.find(n => /no reviewable report/.test(n.message || '')), 'empty manual refusal');
     assert.match(emptyNotify.message, /Task has no reviewable report/);
+    const emptyAfterRefusal = (await readWithRetry("SELECT accepted FROM attempts WHERE task_id = '[\"f02\",\"empty-read\"]'", 'empty refusal ledger'))[0];
+    assert.equal(Number(emptyAfterRefusal.accepted), 0, 'refused empty task must remain unaccepted');
 
     // Manual accept of failed frozen checks is rejected even with UI approval.
-    const badNotify = await sendSlash('/swarm-accept f02 bad-check', (notices) => notices.find(n => /Frozen checks failed/.test(n.message || '')), 'failed-check manual refusal');
+    const badNotify = await sendSlash('/swarm accept f02 bad-check', (notices) => notices.find(n => /Frozen checks failed/.test(n.message || '')), 'failed-check manual refusal');
     assert.match(badNotify.message, /Frozen checks failed: Contains check failed: bad\.txt/);
+    const badAfterRefusal = (await readWithRetry("SELECT accepted FROM attempts WHERE task_id = '[\"f02\",\"bad-check\"]'", 'bad-check refusal ledger'))[0];
+    assert.equal(Number(badAfterRefusal.accepted), 0, 'refused failed-check task must remain unaccepted');
     const afterBadReject = await waitUntil(() => {
       const s = stateFor('f02'); const t = s?.swarm?.tasks.find(x => x.id === 'bad-check');
       return t?.state === 'reported' && t.attempts[1]?.evidence === undefined ? s : false;
@@ -261,8 +265,11 @@ try {
     // Trusted interactive acceptance of the pre-existing task records an explicit
     // no-modification decision with independent evidence (not the chat report).
     const inputBefore = inputs, confirmBefore = confirmations;
-    const preNotify = await sendSlash('/swarm-accept f02 pre-existing', (notices) => notices.find(n => /Acceptance recorded/.test(n.message || '')), 'trusted no-modification acceptance');
-    assert.match(preNotify.message, /Acceptance recorded for swarm f02\/pre-existing/);
+    const preNotify = await sendSlash('/swarm accept f02 pre-existing', (notices) => notices.find(n => {
+      try { const j = JSON.parse(n.message || ''); return j.accepted === true && j.object === 'f02' && j.task === 'pre-existing' && j.mode === 'swarm'; } catch { return false; }
+    }), 'trusted no-modification acceptance');
+    const preAccepted = JSON.parse(preNotify.message);
+    assert.equal(preAccepted.accepted, true); assert.equal(preAccepted.object, 'f02'); assert.equal(preAccepted.task, 'pre-existing'); assert.equal(preAccepted.mode, 'swarm');
     assert.equal(inputs, inputBefore + 1, 'expected one independent evidence prompt');
     assert.equal(confirmations, confirmBefore + 1, 'expected one explicit reviewer confirmation');
     const uiTitles = events.filter(e => e.type === 'extension_ui_request' && e.method === 'input').map(e => e.title);

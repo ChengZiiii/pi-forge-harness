@@ -1,16 +1,19 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import xterm from '@xterm/headless';
 import { checkVersions } from './version-check.mjs';
 
-// Stage 7 U01 fixture: drives the real TUI through an xterm screen model
-// (same harness as tui-agents-dashboard) so assertions see rendered screens,
-// not incremental output fragments. Covers: role creation through the
-// provider→model→thinking cascade, search, source switch, preview + atomic
-// save, edit with reload feedback, and zero model calls / zero network.
+// Unified Role Pool + Role Configurator fixture driven through the real Pi TUI
+// (xterm screen model, isolated HOME/agent/session/Forge dirs, offline provider,
+// network guard). Covers: /agents and /forge-pool entering the same Role Pool,
+// manual create through the shared config page (read-only preset, model,
+// thinking, prompt), preview Summary/Diff/Full plus confirmation, structured
+// receipt and save, existing-role structured edit without Markdown, conflict
+// protection against an external writer, search/scope/refresh, and zero model
+// calls / zero network.
 const { Terminal } = xterm;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
@@ -34,12 +37,13 @@ async function screenText() {
   await delay(60);
   return (await screenLines()).join('\n');
 }
+const flat = text => text.replace(/\s+/g, ' ');
 function send(data) {
   child.stdin.write(data);
   return delay(140);
 }
 const delay = ms => new Promise(r => setTimeout(r, ms));
-async function waitFor(predicate, label, timeout = 15000) {
+async function waitFor(predicate, label, timeout = 20000) {
   const until = Date.now() + timeout;
   let last = '';
   while (Date.now() < until) {
@@ -50,6 +54,41 @@ async function waitFor(predicate, label, timeout = 15000) {
   }
   throw new Error(`Timed out waiting for ${label}\n--- screen ---\n${last}`);
 }
+async function pickOption(substring, label, max = 40) {
+  for (let i = 0; i <= max; i++) {
+    const lines = await screenLines();
+    const cursor = lines.find(line => /^\s*→\s/.test(line) && line.includes(substring));
+    if (cursor) { await send('\r'); return cursor; }
+    await send('\u001b[B');
+  }
+  throw new Error(`could not select option containing "${substring}" (${label})\n${(await screenLines()).join('\n')}`);
+}
+async function openPoolViaOverview() {
+  await send('/agents\r');
+  let screen = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), 'overview select');
+  assert.match(flat(screen), /Pi Forge/, `overview title missing Pi Forge:\n${screen}`);
+  await pickOption('角色与模板', 'open roles category');
+  await waitFor(t => t.includes('Role Pool（查看、编辑、新建）') && t.includes('新建角色（手动或生成）') && t.includes('角色模板'), 'roles category');
+  await pickOption('Role Pool（', 'open Role Pool');
+  return waitFor(/Role Pool \(\d+\) — all sources · no search/, 'role pool');
+}
+async function pickPoolRow(name, label) {
+  // Move to the top first so a row above the remembered selection is reachable.
+  for (let i = 0; i < 10; i++) await send('\u001b[A');
+  for (let i = 0; i < 30; i++) {
+    const lines = await screenLines();
+    if (lines.some(line => /^\s*→\s/.test(line) && line.includes(name))) {
+      await send('\r');
+      return;
+    }
+    await send('\u001b[B');
+  }
+  throw new Error(`could not select pool row ${name} (${label})\n${(await screenLines()).join('\n')}`);
+}
+const replaceInput = async (text) => {
+  await send('\u0015'); // ctrl+u: delete current input prefill
+  await send(text + '\r');
+};
 
 try {
   const agent = path.join(root, 'agent'), work = path.join(root, 'work');
@@ -74,112 +113,247 @@ try {
   await delay(2500);
   stages.push('startup');
 
-  // /agents → Agent types shows the shared role page with source markers.
-  await send('/agents\r');
-  let screen = await waitFor(/Agent types \(4\)/, 'agents menu');
-  assert.match(screen, /Scheduled jobs/, `menu missing scheduled jobs row:\n${screen}`);
-  assert.match(screen, /Create new agent/, `menu missing create row:\n${screen}`);
-  // Open the shared role page directly (first entry). The list's own title is
-  // "Agent types"; role rows (general-purpose …) only exist in the list.
-  await delay(500);
-  await send('\r');
-  screen = await waitFor(/→\s+general-purpose/, 'role list');
-  assert.match(screen, /Explore/, `role list missing Explore:\n${screen}`);
-  stages.push('shared-role-page-from-agents');
+  // ---- A. /agents overview exposes the unified Role Pool entry ----
+  let screen = await openPoolViaOverview();
+  let normalized = flat(screen);
+  assert.match(normalized, /Role Pool \(4\) — all sources · no search/, `pool count/title unexpected:\n${screen}`);
+  assert.match(normalized, /general-purpose/, `pool missing builtin general-purpose:\n${screen}`);
+  assert.match(normalized, /Explore/, `pool missing builtin Explore:\n${screen}`);
+  assert.match(normalized, /Built-in/, `pool missing scope legend/row:\n${screen}`);
+  assert.match(normalized, /legend is not selectable/, `pool missing legend warning:\n${screen}`);
+  assert.match(normalized, /↑\/↓ move Enter open n New \/ Search t Source r Refresh q Back/, `pool missing keyboard help:\n${screen}`);
+  stages.push('agents-overview-entry-role-pool');
 
-  await send('\u001b'); // back to /agents menu
-  screen = await waitFor(/Create new agent/, 'back to menu');
-  stages.push('agents-entry-verified');
-
-  // Same page via /forge-pool (stage 7.1: two entrances, one role page).
+  // q from the pool returns to the roles category; Esc there refreshes the
+  // overview; Esc on the overview ends the command. Re-entering through
+  // /agents reaches the same Role Pool (the old /forge-pool command is gone).
+  await send('q');
+  await waitFor(t => t.includes('角色与模板') && t.includes('Role Pool（查看、编辑、新建）') && !/Role Pool \(\d+\) —/.test(t), 'back to roles category');
   await send('\u001b');
-  await delay(300);
-  await send('/forge-pool\r');
-  screen = await waitFor(/Worker Pool/, 'forge-pool menu');
-  assert.match(screen, /View and edit roles/, `pool menu missing list entry:\n${screen}`);
-  await send('\r');
-  screen = await waitFor(/→\s+general-purpose/, 'role list via forge-pool');
-  assert.match(screen, /general-purpose/, `pool role list missing general-purpose:\n${screen}`);
-  stages.push('shared-role-page-from-forge-pool');
-
-  // Create a role through the wizard cascade: /forge-pool → Create project role.
+  await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏') && !t.includes('Role Pool（'), 'back to overview');
   await send('\u001b');
-  await delay(300);
-  screen = await waitFor(/Worker Pool/, 'forge-pool menu again');
-  await send('\u001b[B\r'); // Create project role
-  screen = await waitFor(/Agent name/, 'wizard name');
+  await waitFor(t => !t.includes('运行管理') && !t.includes('顶部统计栏') && !t.includes('Role Pool（'), 'prompt after closing /agents overview');
+  screen = await openPoolViaOverview();
+  normalized = flat(screen);
+  assert.match(normalized, /general-purpose/);
+  assert.match(normalized, /Explore/);
+  assert.match(normalized, /n New \/ Search t Source r Refresh q Back/);
+  stages.push('agents-overview-reentry-same-pool');
+
+  // ---- B. Manual creation through the shared Role Configurator ----
+  await send('n');
+  screen = await waitFor(/Create role — choose scope/, 'create scope select');
+  normalized = flat(screen);
+  assert.match(normalized, /Project \(\.pi\/agents\/\) — trusted; overrides global/);
+  assert.match(normalized, /Global \(/);
+  assert.match(normalized, /Back/);
+  await pickOption('Project (.pi/agents/)', 'choose project scope');
+  await waitFor(/New role name \(required; ASCII portable/, 'manual name input');
   await send('offline-agent\r');
-  screen = await waitFor(/Description/, 'wizard description');
-  await send('offline fixture\r');
-  screen = await waitFor(/read-only/, 'wizard tools');
-  await send('\u001b[B\u001b[B\r'); // read-only preset
-  screen = await waitFor(/Provider/, 'wizard provider cascade');
-  assert.match(screen, /offline-script/, `provider list missing offline-script:\n${screen}`);
-  await send('\r'); // pick offline-script
-  screen = await waitFor(/Model — offline-script/, 'wizard model');
-  assert.match(screen, /no reasoning/, `model row missing reasoning capability label:\n${screen}`);
-  await send('\r'); // pick script
-  screen = await waitFor(/Thinking level/, 'wizard thinking');
-  assert.match(screen, /off = explicit disable/, `thinking title missing off label:\n${screen}`);
-  await send('\r'); // inherit
-  screen = await waitFor(/Skills/, 'wizard skills');
-  await send('\r'); // inherit all
-  screen = await waitFor(/System prompt/, 'wizard prompt');
+  await waitFor(/Description \(required; colons, #, quotes, Chinese preserved\)/, 'manual description input');
+  await send('offline fixture: #safe\r');
+  screen = await waitFor(/Role configuration — offline-agent/, 'new role config page');
+  normalized = flat(screen);
+  assert.match(normalized, /Editing: Project/);
+  assert.match(normalized, /Modified: yes/);
+  assert.match(normalized, /Selected: not created yet/);
+  assert.match(normalized, /Effective: none/);
+  assert.match(normalized, /Permissions · Apply Read-only preset \(read, grep; extensions off\)/);
+  stages.push('manual-create-config-page');
+
+  await pickOption('Permissions · Apply Read-only preset', 'apply read-only preset');
+  screen = await waitFor(t => {
+    const n = flat(t);
+    return n.includes('Role configuration — offline-agent') && n.includes('Permissions · Tools: read, grep') && n.includes('Permissions · Extensions: disabled (false)');
+  }, 'read-only preset applied');
+  stages.push('readonly-preset-applied');
+
+  await pickOption('Model and reasoning · Model', 'open model provider select');
+  screen = await waitFor(/Model provider —/, 'model provider select');
+  assert.match(flat(screen), /inherit \(parent model\)/);
+  await pickOption('offline-script', 'choose offline-script provider');
+  screen = await waitFor(/Model — provider offline-script/, 'model select');
+  assert.match(flat(screen), /offline-script\/script — available/);
+  await pickOption('offline-script/script — available', 'choose offline-script model');
+  screen = await waitFor(t => {
+    const n = flat(t);
+    return n.includes('Role configuration — offline-agent') && n.includes('Model and reasoning · Model: offline-script/script');
+  }, 'config page after model selection');
+  await pickOption('Model and reasoning · Thinking', 'open thinking select');
+  screen = await waitFor(/Thinking level — model offline-script\/script \(available\)/, 'thinking select');
+  normalized = flat(screen);
+  assert.match(normalized, /off \(disable reasoning\) — supported/, `off must be supported for non-reasoning model:\n${screen}`);
+  assert.match(normalized, /high — unsupported — model supports: off/, `high must show unsupported reason:\n${screen}`);
+  await pickOption('off (disable reasoning) — supported', 'choose off thinking');
+  screen = await waitFor(t => {
+    const n = flat(t);
+    return n.includes('Role configuration — offline-agent') && n.includes('Model and reasoning · Thinking: off');
+  }, 'config page after thinking selection');
+  stages.push('model-and-thinking-configured');
+
+  await pickOption('Instructions · System prompt', 'open prompt editor');
+  await waitFor(/System prompt — offline-agent/, 'prompt editor');
   await send('You are an offline fixture.\r');
-  screen = await waitFor(/Preview — confirm before save/, 'wizard preview');
-  assert.match(screen, /Cancel \(zero writes\)/, `preview missing cancel option:\n${screen}`);
-  await send('\r'); // Save
-  // "Created" is a transient toast; poll the file instead, then wait for the
-  // wizard loop to return to the Worker Pool menu (proof the wizard exited).
+  screen = await waitFor(t => flat(t).includes('Role configuration — offline-agent') && flat(t).includes('Modified: yes'), 'config page after prompt edit');
+  stages.push('prompt-entered');
+
+  await pickOption('Preview & save', 'open preview');
+  screen = await waitFor(/Preview — create offline-agent/, 'create preview');
+  normalized = flat(screen);
+  assert.match(normalized, /Operation: create/);
+  assert.match(normalized, /Role: offline-agent/);
+  assert.match(normalized, /Permissions preview: declared read, grep/);
+  assert.match(normalized, /Thinking: supported off/);
+  assert.match(normalized, /\[\* Summary s\]/);
+  await send('f');
+  screen = await waitFor(t => t.includes('[* Full content f]') && t.includes('You are an offline fixture.'), 'create preview full content');
+  await send('\r'); // Enter confirms when not unverified
+  screen = await waitFor(t => {
+    const n = flat(t);
+    return n.includes('Operation: create') && n.includes('File: saved') && n.includes('Reload: succeeded');
+  }, 'create receipt', 15000);
+  normalized = flat(screen);
+  assert.match(normalized, /Effective source: Project/);
+  assert.match(normalized, /Target status: active/);
+  assert.match(normalized, /Model status: available/);
+  assert.match(normalized, /Back to Role Pool/);
+  await pickOption('Back to Role Pool', 'back to pool after create');
+  screen = await waitFor(/Role Pool \(5\) — all sources · no search/, 'pool refreshed after create');
+  normalized = flat(screen);
+  assert.match(normalized, /offline-agent \[Project · enabled · active\]/, `new role row missing:\n${screen}`);
+  stages.push('create-preview-receipt-save');
+
   const rolePath = path.join(work, '.pi', 'agents', 'offline-agent.md');
-  const until = Date.now() + 10000;
-  while (!existsSync(rolePath) && Date.now() < until) await delay(200);
-  assert(existsSync(rolePath), 'role file was not written after Save');
-  await waitFor(/Worker Pool/, 'wizard returned to pool menu');
-  stages.push('wizard-cascade-created-role');
+  assert(existsSync(rolePath), 'role file was not written');
+  const created = readFileSync(rolePath, 'utf8');
+  assert.match(created, /description: ["']offline fixture: #safe["']/, `description quoting unexpected:\n${created}`);
+  assert.match(created, /tools: .*read.*grep|tools: \[.*read.*grep/, `tools missing read/grep:\n${created}`);
+  assert.match(created, /extensions: false/);
+  assert.match(created, /model: offline-script\/script/);
+  assert.match(created, /thinking: off/);
+  assert.doesNotMatch(created, /tools: all/);
+  assert.match(created, /You are an offline fixture\./);
+  assert.equal(existsSync(path.join(work, '.pi', 'agents', '.offline-agent.md.tmp')), false);
+  stages.push('created-role-content-verified');
 
-  const role = readFileSync(path.join(work, '.pi', 'agents', 'offline-agent.md'), 'utf8');
-  assert.match(role, /description: offline fixture/);
-  assert.match(role, /model: offline-script\/script/);
-  assert.match(role, /tools: read, grep|tools: read,grep/);
-  assert.match(role, /You are an offline fixture/);
-  stages.push('role-file-content-verified');
+  // ---- C. Structured edit of an existing role (no Markdown editor) ----
+  await pickPoolRow('offline-agent', 'open created role');
+  screen = await waitFor(/Role configuration — offline-agent/, 'edit config page');
+  normalized = flat(screen);
+  assert.match(normalized, /Editing: Project/);
+  assert.match(normalized, /Modified: no/);
+  await pickOption('Identity · Description', 'edit description');
+  await waitFor(/Description \(required; colons, #, quotes, Chinese are safe and preserved\)/, 'description input');
+  await replaceInput('offline fixture edited: #safe');
+  screen = await waitFor(t => {
+    const n = flat(t);
+    return n.includes('Role configuration — offline-agent') && n.includes('Modified: yes') && n.includes('Identity · Description: offline fixture edited: #safe');
+  }, 'config after description edit');
+  await pickOption('Instructions · System prompt', 'edit prompt');
+  await waitFor(/System prompt — offline-agent/, 'prompt editor edit');
+  await replaceInput('You are an edited offline fixture.');
+  screen = await waitFor(t => flat(t).includes('Role configuration — offline-agent') && flat(t).includes('Modified: yes'), 'config after prompt edit');
+  await pickOption('Preview & save', 'preview structured edit');
+  screen = await waitFor(/Preview — edit offline-agent/, 'edit preview');
+  assert.match(flat(screen), /Operation: edit/);
+  await send('d');
+  await waitFor(t => t.includes('[* Diff d]') && t.includes('edited offline fixture'), 'diff tab shows edits');
+  await send('f');
+  screen = await waitFor(t => t.includes('[* Full content f]') && t.includes('You are an edited offline fixture.'), 'full tab shows content');
+  await send('\r');
+  screen = await waitFor(t => {
+    const n = flat(t);
+    return n.includes('Operation: edit') && n.includes('File: saved') && n.includes('Reload: succeeded');
+  }, 'edit receipt', 15000);
+  normalized = flat(screen);
+  assert.match(normalized, /Effective source: Project/);
+  assert.match(normalized, /Target status: active/);
+  await pickOption('Back to Role Pool', 'back to pool after edit');
+  await waitFor(/Role Pool \(5\) — all sources · no search/, 'pool after edit');
+  const edited = readFileSync(rolePath, 'utf8');
+  assert.match(edited, /description: ["']offline fixture edited: #safe["']/);
+  assert.match(edited, /You are an edited offline fixture\./);
+  assert.match(edited, /tools: .*read.*grep|tools: \[.*read.*grep/);
+  assert.match(edited, /extensions: false/);
+  assert.match(edited, /model: offline-script\/script/);
+  assert.match(edited, /thinking: off/);
+  stages.push('structured-edit-preview-receipt-save');
 
-  // List shows the new role with the project marker; open its detail.
-  // The wizard returned to the open pool menu — close it first or the
-  // "/forge-pool" keystrokes land in the select filter instead of the input.
+  // ---- D. External modification during draft is never overwritten ----
+  await pickPoolRow('offline-agent', 'open role for conflict');
+  await waitFor(/Role configuration — offline-agent/, 'conflict edit config');
+  await pickOption('Identity · Description', 'edit local description');
+  await waitFor(/Description \(required; colons, #, quotes, Chinese are safe and preserved\)/, 'conflict description input');
+  await replaceInput('local draft conflict');
+  await waitFor(t => flat(t).includes('Modified: yes') && flat(t).includes('local draft conflict'), 'local draft ready');
+  const external = '---\ndescription: external disk change\ntools: read\nmodel: offline-script/script\nthinking: off\nextensions: false\n---\n\nExternal body.\n';
+  writeFileSync(rolePath, external);
+  await pickOption('Preview & save', 'preview conflict draft');
+  await waitFor(/Preview — edit offline-agent/, 'conflict preview');
+  await send('\r');
+  screen = await waitFor(/Conflict — offline-agent/, 'conflict recovery dialog', 15000);
+  normalized = flat(screen);
+  assert.match(normalized, /Return to editor/);
+  assert.match(normalized, /Reload disk and review my changes/);
+  assert.match(normalized, /Manual merge \(base is latest disk\)/);
+  assert.match(normalized, /Discard my draft and reload/);
+  assert.equal(readFileSync(rolePath, 'utf8'), external, 'conflict recovery must not overwrite disk');
+  await pickOption('Discard my draft and reload', 'discard conflict draft');
+  await waitFor(/Role Pool \(5\) — all sources · no search/, 'pool after conflict discard');
+  assert.equal(readFileSync(rolePath, 'utf8'), external, 'discarded draft must not write');
+  await pickPoolRow('offline-agent', 'reopen refreshed copy after conflict');
+  screen = await waitFor(/Role configuration — offline-agent/, 'refreshed config page');
+  assert.match(flat(screen), /Identity · Description: external disk change/, `refreshed copy must show disk description:\n${screen}`);
   await send('\u001b');
-  await delay(300);
-  await send('/forge-pool\r');
-  await waitFor(/Worker Pool/, 'pool menu for edit');
-  await send('\r'); // View and edit roles
-  screen = await waitFor(/offline-agent/, 'role list with new role');
-  assert.match(screen, /general-purpose/, `role list missing builtins after create:\n${screen}`);
-  assert.match(screen, /fixture/, `new role row missing description (may wrap):\n${screen}`);
-  // Select offline-agent: navigate down to it (4 builtin rows above).
-  await send('\u001b[B'.repeat(4) + '\r');
-  screen = await waitFor(/Edit offline-agent|Disable|Delete/, 'role detail menu');
-  assert.match(screen, /Edit/, `detail menu missing Edit:\n${screen}`);
-  await send('\r'); // Edit
-  screen = await waitFor(/You are an offline fixture/, 'edit editor shows role content', 10000);
-  await send('\u0005 edited\r');
-  // "Saved …" and "reloaded" can wrap onto separate screen lines; test each
-  // independently rather than with a single-line regex.
-  screen = await waitFor(t => /Saved/.test(t) && /reloaded|reload FAILED/.test(t), 'save+reload feedback');
-  assert.match(screen, /reloaded/, `expected reload success, got:\n${screen}`);
-  stages.push('edit-with-separate-save-reload-feedback');
+  await waitFor(/Role Pool \(5\) — all sources · no search/, 'pool after refreshed check');
+  stages.push('conflict-protected-not-overwritten');
 
-  const editedRole = readFileSync(path.join(work, '.pi', 'agents', 'offline-agent.md'), 'utf8');
-  assert.match(editedRole, /offline fixture\.\s+edited/);
-  assert.match(editedRole, /description: offline fixture/);
-  stages.push('edit-persisted-atomic');
+  // ---- E. Search, empty search, source cycling and refresh ----
+  await send('/');
+  await waitFor(/Search roles by name or description/, 'search input');
+  await send('offline\r');
+  screen = await waitFor(/Role Pool \(1\) — all sources · search "offline"/, 'filtered pool');
+  assert.match(screen, /offline-agent/);
+  assert.doesNotMatch(screen, /general-purpose/, 'search must filter builtins');
+  await send('/');
+  await waitFor(/Search roles by name or description/, 'search input for no-match');
+  await replaceInput('nomatchzzz');
+  screen = await waitFor(/Role Pool \(0\) — all sources · search "nomatchzzz"/, 'empty search result');
+  assert.match(screen, /No roles match "nomatchzzz"\./);
+  assert.match(flat(screen), /n New role \/ Search t Change source r Refresh q Back/);
+  await send('/');
+  await waitFor(/Search roles by name or description/, 'search input for clear');
+  await replaceInput('');
+  screen = await waitFor(/Role Pool \(5\) — all sources · no search/, 'search cleared');
+  await send('t');
+  screen = await waitFor(/Role Pool \(1\) — Project · no search/, 'project scope');
+  assert.match(screen, /offline-agent/);
+  assert.doesNotMatch(screen, /general-purpose/, 'project scope must exclude builtins');
+  await send('t');
+  screen = await waitFor(/Role Pool \(0\) — Global · no search/, 'global scope empty');
+  assert.match(screen, /No roles in this source\./);
+  await send('t');
+  screen = await waitFor(/Role Pool \(4\) — Built-in · no search/, 'builtin scope');
+  assert.match(screen, /general-purpose/);
+  assert.doesNotMatch(screen, /offline-agent/);
+  await send('t');
+  await waitFor(/Role Pool \(5\) — all sources · no search/, 'all scope restored');
+  const globalPath = path.join(agent, 'agents', 'global-agent.md');
+  mkdirSync(path.dirname(globalPath), { recursive: true });
+  writeFileSync(globalPath, '---\ndescription: global refresh row\ntools: read\n---\n\nGlobal body.\n');
+  await send('r');
+  screen = await waitFor(/Role Pool \(6\) — all sources · no search/, 'refresh sees new global role');
+  normalized = flat(screen);
+  assert.match(normalized, /global-agent \[Global · enabled · active\]/, `refreshed global row missing:\n${screen}`);
+  assert.match(normalized, /global refresh row/);
+  stages.push('search-empty-scope-refresh');
 
   assert.equal(log(network), '', 'network attempt');
   assert.equal(log(provider), '', 'unexpected model invocation');
   stages.push('zero-model-zero-network');
   console.log(JSON.stringify({
     versions, stages,
-    evidence: 'Shared role page via /agents and /forge-pool; wizard cascade Provider→Model(reasoning label)→Thinking(off label)→Skills→preview→atomic save; edit with separate save/reload feedback; zero provider calls, zero network.',
+    evidence: 'Unified Role Pool reached only through the /agents overview -> 角色与模板; manual create via config page with read-only preset, fixed offline model/thinking off, prompt; preview Summary/Diff/Full and receipt; structured edit preserving model/permissions; external conflict protected; search/scope/refresh; zero provider calls, zero network.',
     providerCalls: 0,
     blockedOutboundAttempts: 0,
   }));

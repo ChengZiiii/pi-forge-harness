@@ -198,4 +198,32 @@ describe("stage3 capacity, queue and role snapshots", () => {
       manager.dispose(); ledger.close();
     }
   });
+
+  it("runs a per-spawn preStartCheck at dequeue and rejects drift without starting", async () => {
+    const { ledger, manager, pi, ctx } = setup();
+    const run = deferredRun();
+    try {
+      let blocked: string | void;
+      const ids = [1, 2, 3].map(n => manager.spawn(pi, ctx, "custom-worker", `task ${n}`, { description: `t${n}`, isBackground: true }));
+      const fourth = manager.spawn(pi, ctx, "custom-worker", "task 4", {
+        description: "t4",
+        isBackground: true,
+        preStartCheck: () => blocked,
+      });
+      expect(manager.getRecord(fourth)!.status).toBe("queued");
+      blocked = "role content changed before dispatch";
+      run.finishNext();
+      await expect(manager.getRecord(fourth)!.promise).rejects.toThrow(/role content changed before dispatch/);
+      expect(manager.getRecord(fourth)!.status).toBe("error");
+      expect(manager.getRecord(fourth)!.error).toMatch(/role content changed before dispatch/);
+      expect(vi.mocked(runAgent)).toHaveBeenCalledTimes(3);
+      expect(ledger.attemptsForRun("r").find(a => a.dispatch_id === fourth)).toBeUndefined();
+      expect((ledger.getRequest("r", fourth) as any).state).toBe("rejected");
+      // Remaining running seats still drain normally.
+      while (run.size()) { run.finishNext(); await new Promise(r => setTimeout(r, 5)); }
+      await Promise.all(ids.map(id => manager.getRecord(id)!.promise));
+    } finally {
+      manager.dispose(); ledger.close();
+    }
+  });
 });

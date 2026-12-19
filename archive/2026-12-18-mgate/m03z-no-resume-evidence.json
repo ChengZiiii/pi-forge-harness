@@ -1,0 +1,17 @@
+{
+  "capturedAt": "2026-12-18T07:28:52.546Z",
+  "scenario": "M03 Z leg (no-authorization resume of a completed agent, real coordinator turn, NO new agent started)",
+  "screenshots": [
+    "archive/2026-12-18-mgate/screenshots/m03z-no-resume.png"
+  ],
+  "operation": "dispatch m01-worker (echo M03Z-STEP-1) -> wait completed -> send_subagent_message WITHOUT resume_if_ended to completed agent 35ffcb92-c2f9-4e6",
+  "observed": {
+    "completion_status_before_send": "completed (result M03Z-STEP-1)",
+    "send_receipt": "Message rejected: (no message id) | agent=35ffcb92-c2f9-4e6 direction=down | reason=Agent is not running (status: completed); set resume_if_ended=true to request controlled background continuation | next=fix the request or target state; no message was created",
+    "status": "rejected",
+    "phase": "none (no message id created)",
+    "ledger_rows_for_victim": [],
+    "new_agent_started": false
+  },
+  "verdict": "PASS - without explicit resume authorization the send to an ended agent is visibly rejected, no message row, no successor run; front (coordinator) unchanged"
+}

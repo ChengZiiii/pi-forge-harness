@@ -1,0 +1,237 @@
+{
+  "task": "T11",
+  "verificationMethod": "real Windows Terminal TUI run with isolated HOME/agent/forge roots, real Group Flash model catalog, then post-run disk/SQLite verification",
+  "root": "%TEMP%/pi-forge-role-config-real-t11",
+  "verifiedAt": "2026-12-18T14:32:37.062Z",
+  "model": "magpie/group/flash",
+  "observed": {
+    "supportedThinking": [
+      "low",
+      "high",
+      "max"
+    ],
+    "unsupportedThinking": [
+      "off",
+      "minimal",
+      "medium",
+      "xhigh"
+    ],
+    "rejectedOffWarning": "Warning: [thinking] Thinking level \"off\" is not supported by magpie/group/flash; supported: low, high, max.",
+    "firstSaveReceipt": {
+      "version": "a11e502baeb8",
+      "reload": "succeeded",
+      "effectiveSource": "project",
+      "modelStatus": "available"
+    },
+    "secondSaveReceipt": {
+      "version": "2f8ce862a24e",
+      "reload": "succeeded",
+      "effectiveSource": "project",
+      "modelStatus": "inherit"
+    },
+    "previewThinkingOnly": {
+      "changedFields": "thinking",
+      "modelStatus": "available magpie/group/flash — ok",
+      "thinkingStatus": "supported low [supported: low, high, max]"
+    },
+    "previewInheritUnverified": {
+      "title": "UNVERIFIED (u to confirm)",
+      "changedFields": "model",
+      "modelStatus": "inherit (inherit) — Inherits the parent session model at dispatch.",
+      "thinkingStatus": "unverified low",
+      "warningCount": 1,
+      "warning": "Thinking \"low\" is set without a fixed model; support depends on the inherited model at dispatch.",
+      "explicitConfirmationKey": "u"
+    }
+  },
+  "firstSaveSnapshot": {
+    "path": "%TEMP%/pi-forge-role-config-real-t11/work/.pi/agents/t11-thinking-role.md",
+    "bytes": 180,
+    "sha256": "a11e502baeb825969f941b14ff3e71f01f20392092c11202c3f0263ac4cd9263"
+  },
+  "finalSnapshot": {
+    "path": "%TEMP%/pi-forge-role-config-real-t11/work/.pi/agents/t11-thinking-role.md",
+    "bytes": 154,
+    "sha256": "2f8ce862a24ed25c5f0cdaf2c0620f5fb1a9922ea9907d6ff533886b2c3cdc26",
+    "raw": "---\ndescription: Group Flash thinking configuration proof role\nthinking: low\ntools: read, grep\nextensions: false\n---\nOriginal T11 body must be preserved.\n"
+  },
+  "beforeSnapshot": {
+    "exists": true,
+    "bytes": 181,
+    "sha256": "9dbe6539ff616937b6e289a116287ac12a3f936c9119016690edc53b6b65ca3d"
+  },
+  "zeroModelDispatch": {
+    "ledgerCounts": {
+      "attempts": 0,
+      "checkpoints": 0,
+      "claims": 0,
+      "continuation_claims": 0,
+      "control_recoveries": 0,
+      "decisions": 0,
+      "messages": 0,
+      "meta": 1,
+      "receipts": 0,
+      "request_intents": 0,
+      "runs": 1,
+      "session_modes": 0,
+      "tasks": 0,
+      "wakes": 0,
+      "workflow_transfers": 0,
+      "workflows": 0
+    },
+    "runRows": [
+      {
+        "run_id": "23a06f2439b108902d7cf1f8c2724a21d6b03240f6a62ad3a940712992a64680",
+        "project": "c:/users/soren/appdata/local/temp/pi-forge-role-config-real-t11/work",
+        "generation": 1,
+        "has_owner": false
+      }
+    ],
+    "mainSessionFiles": [],
+    "note": "The single runs row is the host scope registration (project=.../work); request_intents, attempts, messages, tasks, workflows and receipts are all 0. No Pi session request log was written."
+  },
+  "checks": [
+    {
+      "name": "first-save-thinking-low",
+      "ok": true,
+      "detail": "---\ndescription: Group Flash thinking configuration proof role\nmodel: magpie/group/flash\nthinking: low\ntools: read, grep\nextensions: false\n---\nOriginal T11 body must be preserved.\n"
+    },
+    {
+      "name": "first-save-model-preserved",
+      "ok": true,
+      "detail": "---\ndescription: Group Flash thinking configuration proof role\nmodel: magpie/group/flash\nthinking: low\ntools: read, grep\nextensions: false\n---\nOriginal T11 body must be preserved.\n"
+    },
+    {
+      "name": "first-save-description-preserved",
+      "ok": true
+    },
+    {
+      "name": "first-save-tools-preserved",
+      "ok": true
+    },
+    {
+      "name": "first-save-extensions-preserved",
+      "ok": true
+    },
+    {
+      "name": "first-save-body-preserved",
+      "ok": true
+    },
+    {
+      "name": "first-save-exactly-one-thinking-key",
+      "ok": true
+    },
+    {
+      "name": "first-save-exactly-one-model-key",
+      "ok": true
+    },
+    {
+      "name": "final-role-exists",
+      "ok": true
+    },
+    {
+      "name": "final-model-key-cleared",
+      "ok": true,
+      "detail": "---\ndescription: Group Flash thinking configuration proof role\nthinking: low\ntools: read, grep\nextensions: false\n---\nOriginal T11 body must be preserved.\n"
+    },
+    {
+      "name": "final-thinking-low-retained",
+      "ok": true,
+      "detail": "---\ndescription: Group Flash thinking configuration proof role\nthinking: low\ntools: read, grep\nextensions: false\n---\nOriginal T11 body must be preserved.\n"
+    },
+    {
+      "name": "final-description-preserved",
+      "ok": true
+    },
+    {
+      "name": "final-tools-preserved",
+      "ok": true
+    },
+    {
+      "name": "final-extensions-preserved",
+      "ok": true
+    },
+    {
+      "name": "final-body-preserved",
+      "ok": true
+    },
+    {
+      "name": "final-exactly-one-thinking-key",
+      "ok": true
+    },
+    {
+      "name": "final-settings-unchanged",
+      "ok": true,
+      "detail": {
+        "exists": true,
+        "bytes": 3,
+        "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      }
+    },
+    {
+      "name": "final-only-role-and-settings-under-work",
+      "ok": true,
+      "detail": [
+        ".pi/agents/t11-thinking-role.md",
+        ".pi/settings.json"
+      ]
+    },
+    {
+      "name": "final-role-changed-from-before",
+      "ok": true
+    },
+    {
+      "name": "ledger-readable",
+      "ok": true
+    },
+    {
+      "name": "ledger-zero-request-intents",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ledger-zero-attempts",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ledger-zero-messages",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ledger-zero-tasks",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ledger-zero-workflows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ledger-zero-receipts",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ledger-only-host-run-row",
+      "ok": true,
+      "detail": [
+        {
+          "run_id": "23a06f2439b108902d7cf1f8c2724a21d6b03240f6a62ad3a940712992a64680",
+          "project": "c:/users/soren/appdata/local/temp/pi-forge-role-config-real-t11/work",
+          "generation": 1,
+          "has_owner": false
+        }
+      ]
+    },
+    {
+      "name": "no-main-session-request-log",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "passed": true,
+  "failedChecks": []
+}

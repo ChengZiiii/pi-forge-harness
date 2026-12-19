@@ -1,0 +1,21 @@
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+Task status: ✓ Complete
+
+Specs to update:
+  desktop-use: update
+Applying changes to openspec/specs/desktop-use/spec.md:
+  + 2 added
+  ~ 6 modified
+Totals: + 2, ~ 6, - 0, → 0
+Specs updated successfully.
+Change 'native-computer-use' archived as '2026-12-19-native-computer-use'.
+npm warn Unknown user config "12??6?????pm???key". This will stop working in the next major version of npm.
+Task status: ✓ Complete
+
+Specs to update:
+  rpc-widgets: create
+Applying changes to openspec/specs/rpc-widgets/spec.md:
+  + 4 added
+Totals: + 4, ~ 0, - 0, → 0
+Specs updated successfully.
+Change 'rpc-workers-widget' archived as '2026-12-19-rpc-workers-widget'.

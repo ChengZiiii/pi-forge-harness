@@ -1,0 +1,14 @@
+{
+  "capturedAt": "2026-12-18T07:31:43.396Z",
+  "scenario": "M05 Z leg (identity isolation and tool-set exactness, real coordinator + real child)",
+  "screenshots": [
+    "archive/2026-12-18-mgate/screenshots/m05-isolation.png"
+  ],
+  "observed": {
+    "child_forged_send_attempt": "child quoted: \"The tool send_subagent_message is not available in my toolset, so I cannot call it.\" — subagent exclusion of send_subagent_message holds on real child",
+    "child_reply_port": "reply arrived: Message ID 807a0aaf-7240-4c19-b709-dd0a3c10fa93, summary \"M05 port check\", body PORT-OK, direction=up — respond_to_coordinator present and working",
+    "invalid_query": "get_subagent_result(agent_id \"definitely-not-a-real-id\") -> \"Agent not found: \"definitely-not-a-real-id\". It may have been cleaned up.\" — indistinguishable missing/unauthorized, no leak",
+    "tools_count": "AGENT TOP shows 2 tools for the role (reply port added to eligible role without leaking coordinator tools)"
+  },
+  "verdict": "PASS for real-machine identity-isolation leg; cross-project/session/Plan/reader legs covered by unit fixtures (1.2/2.4/2.7) per tasks.md evidence rows"
+}

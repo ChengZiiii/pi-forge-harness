@@ -1,0 +1,119 @@
+{
+  "generatedAt": "2026-12-18T13:54:41.727Z",
+  "tempRoot": "C:\\Users\\Soren\\AppData\\Local\\Temp",
+  "roots": {
+    "untrusted": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-role-config-trust-untrusted",
+    "trusted": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-role-config-trust-trusted",
+    "hostcwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-role-config-trust-hostcwd"
+  },
+  "untrusted": {
+    "work/.pi/settings.json": {
+      "exists": true,
+      "bytes": 3,
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "work/.pi/agents/project-only.md": {
+      "exists": true,
+      "bytes": 125,
+      "sha256": "cf751111445dca58ffaab0b01807559c4fb46c4ff49838a1e5cd109bf7c66936"
+    },
+    "work/.pi/agents/shared-role.md": {
+      "exists": true,
+      "bytes": 116,
+      "sha256": "97a16d1d8b17d61b779850f19b4a80ea46573514512818a2b3e8b06c06311546"
+    },
+    "agent/agents/global-edit-target.md": {
+      "exists": true,
+      "bytes": 123,
+      "sha256": "89b2f0a2b0abaca516f7e18bcf360924491136e6546089530a980a0e5173dffc"
+    },
+    "agent/agents/global-role.md": {
+      "exists": true,
+      "bytes": 98,
+      "sha256": "4d72c8b60b1796adf51253fbeb32bf13b9ba9ee266dfacffb726ed8ce42ed6f3"
+    },
+    "agent/agents/shared-role.md": {
+      "exists": true,
+      "bytes": 112,
+      "sha256": "b45b72ea20e2e7d8f3dd3c5b0fc5a440b7f197bd54461958c7977e56c0663d2f"
+    },
+    "agent/trust.json": {
+      "exists": false
+    }
+  },
+  "trusted": {
+    "work/.pi/settings.json": {
+      "exists": true,
+      "bytes": 3,
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "work/.pi/agents/alpha-project-role.md": {
+      "exists": true,
+      "bytes": 104,
+      "sha256": "73a7059b7152bdb2abf86b2f2566fe4bfebcd1d1311e1716c8c649ba0ced041f"
+    },
+    "work/.pi/agents/twin-role.md": {
+      "exists": true,
+      "bytes": 75,
+      "sha256": "144b8420f409919e75b2dd585d68cec1a650d1b833fd64bb92db406eda69e4ea"
+    },
+    "agent/agents/global-role.md": {
+      "exists": true,
+      "bytes": 89,
+      "sha256": "92b0e11f2dad68ecb87b567064c2e3195c6606ff6196c66afbf50d7a3f1ae934"
+    },
+    "agent/agents/twin-role.md": {
+      "exists": true,
+      "bytes": 73,
+      "sha256": "f4544a32c11dad86401c7346d088a2dba10c83ee6d4e33309551839ea2ec93b1"
+    },
+    "agent/agents/global-edit-sentinel.md": {
+      "exists": true,
+      "bytes": 120,
+      "sha256": "4a5ee17bb88fba4d4f6ce4559be7a95579dd1d5f2cf50a1e0ab7be930e1cfb99"
+    },
+    "agent/trust.json": {
+      "exists": false
+    }
+  },
+  "hostcwd": {
+    "host/.pi/settings.json": {
+      "exists": true,
+      "bytes": 3,
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "host/.pi/agents/host-only.md": {
+      "exists": true,
+      "bytes": 112,
+      "sha256": "8e1a411d2ab473c2b5f6c9d61ff3fcbd8b7b30d4ba107e8219fa1a50a26ce286"
+    },
+    "host/.pi/agents/host-edit-target.md": {
+      "exists": true,
+      "bytes": 107,
+      "sha256": "4d342549f07f3394ed92f073e6cf709608fdb06812c21e125ad1ed613a91b47e"
+    },
+    "proc/.pi/settings.json": {
+      "exists": true,
+      "bytes": 3,
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "proc/.pi/agents/process-cwd-decoy-role.md": {
+      "exists": true,
+      "bytes": 129,
+      "sha256": "bd5dadc224d5b7cd9f6630a801014d8f5f4d0ced0f9ee6764d2c5896ded8bb40"
+    },
+    "agent/agents/global-role.md": {
+      "exists": true,
+      "bytes": 85,
+      "sha256": "f5250348e20265cc64489429c9765750a6a459f983e344c2db2068f7410a6b30"
+    },
+    "agent/trust.json": {
+      "exists": false
+    },
+    "sessions/2026-12-18T00-00-00-000Z_t03host.jsonl": {
+      "exists": true,
+      "bytes": 179,
+      "sha256": "5d43f0a084cce933dfec89541724c7cbd0a820bae8c3b9fe202d9c9f45f7e929"
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "main": {
+    "alignedCalls": 14,
+    "jsonlEntries": 51,
+    "widgetSets": 13,
+    "widgetClears": 3,
+    "forkSessionFile": "2026-12-18T23-40-34-380Z_01a28b87-5ecb-7104-9061-cca17c1b0056.jsonl",
+    "originalSessionFile": "2026-12-18T23-40-32-163Z_todo-main.jsonl",
+    "providerTurns": 24
+  },
+  "restart": {
+    "sessionFile": "2026-12-18T23-40-32-163Z_todo-main.jsonl",
+    "alignedCalls": 5,
+    "compacted": true,
+    "providerTurns": 34
+  },
+  "boundary": {
+    "count": 100,
+    "nextId": 101,
+    "rejected101": "capacity_exceeded",
+    "widgetLines": [
+      "Todos: 0/100 completed",
+      "  #1 [pending] 边界任务1：多字节标题与投影完整性检查",
+      "  #2 [pending] 边界任务2：多字节标题与投影完整性检查",
+      "  #3 [pending] 边界任务3：多字节标题与投影完整性检查",
+      "  ... 97 more"
+    ],
+    "tasksBytes": 11785,
+    "todosBytes": 11785,
+    "tasksSha256": "7bc390c533566b558288130d61b9079bf8b3df4a03506d59fc55a2b327a56b94",
+    "todosSha256": "c9c3639dc5804cf3b67a78338a638d45a09752607d2a6ca47c685742703dfe83",
+    "providerTurns": 4
+  },
+  "nested": {
+    "callableIncludesTodo": false,
+    "nestedIsError": true,
+    "nestedError": "",
+    "topLevelId": 1,
+    "restartAligned": 1
+  },
+  "hosts": {
+    "print": {
+      "toolExit": 0,
+      "todosExit": 0,
+      "toolStdoutBytes": 24,
+      "todosStdoutBytes": 0,
+      "providerTurns": 2
+    },
+    "json": {
+      "toolExit": 0,
+      "todosExit": 0,
+      "toolStdoutBytes": 118533,
+      "todosStdoutBytes": 237,
+      "providerTurns": 2
+    }
+  }
+}

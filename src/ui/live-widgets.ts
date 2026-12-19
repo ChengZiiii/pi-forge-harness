@@ -10,6 +10,7 @@
 import type { AgentTopWidget } from "./agent-top-widget.js";
 import type { UICtx } from "./agent-ui-types.js";
 import type { AgentWidget } from "./agent-widget.js";
+import type { WorkersWidget } from "./workers-widget.js";
 
 export class LiveWidgets {
   constructor(
@@ -17,6 +18,8 @@ export class LiveWidgets {
     readonly tree: AgentWidget,
     /** Persistent AGENT TOP strip (`setWidget("agent-top")`). */
     readonly top: AgentTopWidget,
+    /** RPC-only plain-text worker summary (`setWidget("pi-forge-workers")`). */
+    readonly workers?: WorkersWidget,
   ) {}
 
   setUICtx(ctx: UICtx): void {
@@ -32,16 +35,19 @@ export class LiveWidgets {
   onTurnStart(): void {
     this.tree.onTurnStart();
     this.top.onTurnStart();
+    this.workers?.update();
   }
 
   markFinished(agentId: string): void {
     this.tree.markFinished(agentId);
     this.top.markFinished(agentId);
+    this.workers?.update();
   }
 
   update(): void {
     this.tree.update();
     this.top.update();
+    this.workers?.update();
   }
 
   /**
@@ -59,8 +65,29 @@ export class LiveWidgets {
     this.update();
   }
 
+  /**
+   * Session-context bind used by extension-main: keeps tree/top behavior and
+   * lets the RPC worker summary decide from the full host context (mode,
+   * hasUI, project/session identity, UI channel).
+   */
+  bindWithContext(ctx: unknown): void {
+    this.workers?.bind(ctx);
+    let uiCtx: UICtx | undefined;
+    try {
+      const raw = (ctx as { ui?: unknown } | undefined)?.ui;
+      if (raw && typeof raw === "object") uiCtx = raw as UICtx;
+    } catch {
+      uiCtx = undefined;
+    }
+    if (!uiCtx) return;
+    this.setUICtx(uiCtx);
+    this.ensureTimer();
+    this.update();
+  }
+
   dispose(): void {
     this.tree.dispose();
     this.top.dispose();
+    this.workers?.dispose();
   }
 }

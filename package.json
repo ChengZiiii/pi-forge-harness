@@ -28,10 +28,12 @@
     }
   },
   "dependencies": {
-    "croner": "^10.0.1"
+    "croner": "^10.0.1",
+    "yaml": "^2.9.0"
   },
   "bundleDependencies": [
-    "croner"
+    "croner",
+    "yaml"
   ],
   "scripts": {
     "build": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc",

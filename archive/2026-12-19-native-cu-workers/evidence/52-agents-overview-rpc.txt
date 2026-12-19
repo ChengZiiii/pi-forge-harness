@@ -1,0 +1,115 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js",
+  "phase": "start",
+  "commands": {
+    "count": 10,
+    "names": [
+      "agent",
+      "agents",
+      "agents templates",
+      "crew",
+      "forge",
+      "goal",
+      "hooks",
+      "plan",
+      "swarm",
+      "todos"
+    ],
+    "source": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\dist\\index.js"
+  },
+  "prep": {
+    "providerTurns": 3,
+    "toolCalls": [
+      {
+        "name": "plan_write",
+        "isError": false
+      },
+      {
+        "name": "plan_write",
+        "isError": false
+      }
+    ],
+    "tokens": 0
+  },
+  "overviewTitle": "Pi Forge · work\n子代理 运行0 排队0 | 工作流 执行0 待审2\n定时任务 启用0 | 健康检查 注意0",
+  "runs": {
+    "selects": 13,
+    "fallbackNotifies": 2
+  },
+  "roles": {
+    "rolePoolRows": 4,
+    "builtinMenu": true,
+    "createWizardStandard": true
+  },
+  "workflows": {
+    "objectOptions": [
+      "alpha · solo · active · #alpha",
+      "beta · solo · active · #beta"
+    ],
+    "renderedPlanTitle": "plan — alpha（只读）"
+  },
+  "settings": {
+    "menuOptions": [
+      "Max concurrency (current: 3)",
+      "Session limits (agents: unlimited, turns: unlimited)",
+      "Default max turns (current: 30)",
+      "Grace turns (current: 5)",
+      "End-hook revisions (current: 0)",
+      "Coordination (join: smart, orch: single)",
+      "Scheduling (current: enabled)",
+      "Free models only (current: all (paid + free) — session-only)",
+      "Motion profile (current: orchestrator)",
+      "UI/UX Style (current: premium)",
+      "Dashboard refresh interval (current: 750)",
+      "Prompt compression (current: balanced)",
+      "Per-agent token cap (current: 0)",
+      "Activity stream (current: enabled)",
+      "Token usage display (current: enabled)",
+      "Turn progress display (current: enabled)"
+    ]
+  },
+  "diagnostics": {
+    "forgeReadOnly": true,
+    "sessionId": "overview-rpc-fixture"
+  },
+  "topWidget": {
+    "rpcWording": true,
+    "toggles": 2,
+    "cancelWrites": 0,
+    "toggleSettingsFile": "work/.pi/subagents.json"
+  },
+  "menuPhase": {
+    "providerTurns": 3,
+    "providerDelta": 0,
+    "tokens": 0,
+    "blockedOutboundAttempts": 0,
+    "extensionErrors": 0,
+    "selects": 51,
+    "editors": 5,
+    "notifies": 10,
+    "sessionLogChanges": [
+      "sessions/2026-12-18T23-40-32-164Z_overview-rpc-fixture.jsonl"
+    ],
+    "unexpectedStateChanges": []
+  },
+  "hosts": {
+    "print": {
+      "status": 0,
+      "stdoutBytes": 0,
+      "providerTurns": 0,
+      "elapsedMs": 4901
+    },
+    "json": {
+      "status": 0,
+      "stdoutBytes": 248,
+      "providerTurns": 0,
+      "elapsedMs": 4778
+    }
+  },
+  "exists": true
+}

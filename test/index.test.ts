@@ -347,7 +347,8 @@ describe("extension entry point", () => {
     const pi = buildPiMock();
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_start");
-    expect(calls.length).toBe(2);
+    // Two orchestrator handlers plus /agent snapshot binding and todo binding.
+    expect(calls.length).toBe(4);
   });
 
   it("binds widget UI context on session_start", async () => {
@@ -361,12 +362,12 @@ describe("extension entry point", () => {
     const uiCtx = { setWidget: vi.fn(), setStatus: vi.fn() };
     const ctx = { ui: uiCtx };
 
-    const widgetSessionStart = (pi.on as any).mock.calls
+    const sessionStartHandlers = (pi.on as any).mock.calls
       .filter((c: any[]) => c[0] === "session_start")
-      .at(-1)?.[1];
-    expect(widgetSessionStart).toBeDefined();
+      .map((c: any[]) => c[1]);
+    expect(sessionStartHandlers.length).toBeGreaterThanOrEqual(1);
 
-    await widgetSessionStart({}, ctx);
+    for (const handler of sessionStartHandlers) await handler({}, ctx);
 
     expect(widget.setUICtx).toHaveBeenCalledWith(uiCtx);
     expect(widget.ensureTimer).toHaveBeenCalledOnce();
@@ -385,9 +386,10 @@ describe("extension entry point", () => {
     const pi = buildPiMock();
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_before_switch");
-    // Desktop registers its own handler; the original orchestrator must not
-    // add destructive pre-switch cleanup. Real cancellation is covered by RPC.
-    expect(calls).toHaveLength(1);
+    // Desktop registers its own handler and /agent adds a completion-snapshot
+    // invalidation handler; the original orchestrator must not add destructive
+    // pre-switch cleanup. Real cancellation is covered by RPC.
+    expect(calls).toHaveLength(2);
   });
 
   it("registers session_shutdown handler", async () => {
@@ -409,7 +411,8 @@ describe("extension entry point", () => {
     const observe = vi.spyOn(AgentManager.prototype, "observeDelivery").mockImplementation(() => {});
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "turn_end");
-    expect(calls).toHaveLength(2);
+    // Goal accounting, delivery observation, and todo widget refresh.
+    expect(calls).toHaveLength(3);
     const workflow = workflowCapture.current;
     const goal = { maxMinutes: 60, elapsedMinutes: 0, maxTurns: 10, turnsUsed: 0, noProgress: 0, description: "test", checks: [{ kind: "contains", file: "x", text: "y" }], startedAt: 1000, authorization: "" };
     goal.authorization = goalDigest(goal);

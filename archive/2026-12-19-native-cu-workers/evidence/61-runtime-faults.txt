@@ -1,0 +1,34 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "scenarios": {
+    "masterSwitch": {
+      "extensionCommands": 0,
+      "ledger": false,
+      "network": 0
+    },
+    "desktopOff": {
+      "status": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ready\\\": false,\\n  \\\"state\\\": \\\"disabled\\\",\\n  \\\"enabled\\\": false,\\n  \\\"probed\\\": false,\\n  \\\"driver\\\": null,\\n  \\\"version\\\": null,\\n  \\\"contract\\\": {\\n    \\\"",
+      "lockExists": false,
+      "network": 2
+    },
+    "dbUnavailable": {
+      "degradedGracefully": true,
+      "dispatchRejected": true,
+      "requestsDuringScenario": 3
+    },
+    "ownerConflict": {
+      "degradedGracefully": true,
+      "dispatchRejected": true,
+      "ownerPreserved": true
+    },
+    "normal": {
+      "ready": true,
+      "cleanShutdownReleased": true
+    }
+  },
+  "realInference": 0
+}

@@ -1,0 +1,66 @@
+{
+  "task05": {
+    "rpcCommands": {
+      "extension": [
+        "probe-with-space[extension]",
+        "probe-no-space[extension]",
+        "probe-dup:1[extension]",
+        "probe-dup:2[extension]"
+      ],
+      "prompt": [
+        "probe-template[prompt]"
+      ],
+      "skill": [
+        "skill:probe-skill[skill]"
+      ]
+    },
+    "tuiList": {
+      "probeWithSpace": true,
+      "probeNoSpace": true,
+      "duplicatePair": true,
+      "templateCommand": true,
+      "skillCommand": true
+    },
+    "completionContract": {
+      "calls": 1,
+      "prefix": "al",
+      "noCtx": true,
+      "handlerSawCompletedArgs": true
+    },
+    "handlers": [
+      {
+        "raw": "/probe-with-space hello world",
+        "args": "alpha",
+        "hasCtx": true
+      },
+      {
+        "raw": "/probe-no-space",
+        "args": "",
+        "hasCtx": true
+      },
+      {
+        "raw": "/probe-dup:2",
+        "args": "",
+        "hasCtx": true,
+        "description": "Duplicate from second extension"
+      }
+    ],
+    "nativeCommandsUntouched": {
+      "event": "native_provider_check",
+      "hasUI": true,
+      "cwd": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\tests\\offline\\.host-cmds-nGo1A3\\work",
+      "trusted": false,
+      "at": 1797577153515
+    }
+  },
+  "task06": {
+    "agentSlashCommandAbsent": true,
+    "gap": "no /agent slash role discovery/selection exists (Batch B not started)",
+    "evidence": {
+      "rpcListed": [],
+      "screenShowsAgentCommand": false
+    }
+  },
+  "outboundNonLoopback": 0,
+  "tuiStderrTail": ""
+}

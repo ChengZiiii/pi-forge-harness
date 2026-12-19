@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Pi Forge 轻量总览页示意</title>
+<style>
+  :root {
+    --bg: #0b0c0f;
+    --panel: #111318;
+    --panel-border: #2b303b;
+    --text: #e6e1d3;
+    --dim: #9a958a;
+    --blue: #72a7ff;
+    --purple: #d995ff;
+    --green: #85d69a;
+    --yellow: #ffd479;
+    --red: #ff8c8c;
+    --line: #6c8fd8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 20% 0%, #141926 0%, #08090c 55%);
+    color: var(--text);
+    font-family: "Cascadia Mono", "Microsoft YaHei UI", "Microsoft YaHei", Consolas, monospace;
+    padding: 38px 44px 34px;
+    width: 1600px;
+    min-height: 1040px;
+  }
+  header { margin-bottom: 24px; }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    color: #ffffff;
+  }
+  .sub { color: var(--dim); font-size: 17px; }
+  .cols { display: grid; grid-template-columns: 600px 1fr; gap: 26px; align-items: stretch; }
+  .col-title {
+    font-size: 17px;
+    color: var(--dim);
+    margin: 0 0 10px 4px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .terminal {
+    background: #050607;
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.02);
+    padding: 24px 26px;
+    height: 700px;
+    font-size: 17px;
+    line-height: 1.55;
+    overflow: hidden;
+  }
+  .term-bar {
+    color: #8b8e95;
+    font-size: 15px;
+    margin-bottom: 18px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #3a3e47; display: inline-block; margin-right: 4px; }
+  .prompt { color: #8f8b82; margin-bottom: 14px; }
+  .rule { border-top: 1px solid var(--line); margin: 16px 0; opacity: .8; }
+  .accent { color: var(--purple); }
+  .blue { color: var(--blue); }
+  .green { color: var(--green); }
+  .yellow { color: var(--yellow); }
+  .red { color: var(--red); }
+  .dim { color: var(--dim); }
+  .selected { color: var(--purple); }
+  .indent { padding-left: 24px; }
+  .small { font-size: 15px; color: var(--dim); }
+  .overview-head { color: var(--blue); font-weight: 700; margin-bottom: 4px; }
+  .section { color: var(--dim); margin-top: 18px; margin-bottom: 8px; font-size: 15px; letter-spacing: .5px; }
+  .status-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 6px 0 10px;
+  }
+  .status-row { display: flex; align-items: baseline; gap: 18px; color: var(--text); }
+  .status-row .label { width: 110px; color: #c8c4b8; }
+  .menu-row { padding: 2px 0; }
+  .menu-row .desc { color: #b6b0a3; margin-left: 26px; font-size: 16px; }
+  .footer { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 24px; }
+  .card {
+    background: rgba(17,19,24,.88);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .card .num { color: var(--green); font-size: 14px; margin-bottom: 6px; letter-spacing: 1px; }
+  .card .head { color: #fff; font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+  .card .body { color: #b9b6ad; font-size: 15px; line-height: 1.55; }
+  .stamp {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 2px 8px;
+    border: 1px solid #594832;
+    border-radius: 999px;
+    color: var(--yellow);
+    font-size: 13px;
+    vertical-align: 2px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>轻量总览页长什么样 <span class="stamp">界面设想 · 尚未实现</span></h1>
+    <div class="sub">不是新做一套功能，只是让打开 <span class="accent">/agents</span> 后先看到一页看得懂的状态和入口；点进去仍是现在的界面。</div>
+  </header>
+
+  <div class="cols">
+    <div>
+      <div class="col-title">现在：输入 /agents 看到的菜单</div>
+      <div class="terminal">
+        <div class="term-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Pi · 终端</div>
+        <div class="prompt">/agents</div>
+        <div class="accent" style="font-weight:700;">Agents</div>
+        <div style="height:18px"></div>
+        <div class="selected">→ Role Pool (12) — view, edit, create roles</div>
+        <div class="indent">Scheduled jobs (0)</div>
+        <div class="indent">Create new agent</div>
+        <div class="indent">Agent templates (browse &amp; install)</div>
+        <div class="indent">Health check (scheduler, swarm, agents, settings)</div>
+        <div class="indent">Settings</div>
+        <div class="indent">Agent top widget: ON — live stats above session when agents run</div>
+        <div style="height:22px"></div>
+        <div class="dim">↑↓ navigate  enter select  escape/ctrl+c cancel</div>
+        <div style="height:30px"></div>
+        <div class="rule"></div>
+        <div class="small" style="line-height:1.7;">
+          能做的事都有：看运行、管角色、改设置、看健康检查、管定时任务。<br/>
+          但都只是名字列表：有没有任务卡住、有没有异常、工作流到哪了，<br/>
+          打开这一页之前看不出来。
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="col-title">设想：输入 /agents 先看到轻量总览页（数字为示例）</div>
+      <div class="terminal">
+        <div class="term-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Pi · 终端</div>
+        <div class="prompt">/agents</div>
+        <div class="overview-head">Pi Forge — Overview</div>
+        <div class="small">当前项目：pi-forge</div>
+
+        <div class="section">现在是什么情况</div>
+        <div class="status-grid">
+          <div class="status-row"><span class="label">子代理</span><span><span class="green">2 个运行中</span> · <span class="yellow">1 个排队</span></span></div>
+          <div class="status-row"><span class="label">工作流</span><span><span class="green">1 个执行中</span> · <span class="yellow">1 个待审批</span></span></div>
+          <div class="status-row"><span class="label">定时任务</span><span><span class="green">2 个已启用</span></span></div>
+          <div class="status-row"><span class="label">健康检查</span><span><span class="yellow">1 项需要注意</span></span></div>
+        </div>
+
+        <div class="section">去哪里操作</div>
+        <div class="menu-row selected">→ 运行管理 <span class="desc">看进度、对话、执行树，发指令或停止</span></div>
+        <div class="menu-row">  角色与模板 <span class="desc">角色池、新建/编辑角色、安装模板</span></div>
+        <div class="menu-row">  工作流 <span class="desc">Plan / Crew / Goal / Swarm 的状态和入口</span></div>
+        <div class="menu-row">  设置与定时任务 <span class="desc">并发、轮次、界面、协作设置，定时任务</span></div>
+        <div class="menu-row">  健康检查与诊断 <span class="desc">检查异常、查看 Forge 状态</span></div>
+        <div class="menu-row">  顶部统计栏 <span class="desc">开关会话上方的实时统计条</span></div>
+
+        <div style="height:16px"></div>
+        <div class="dim">↑↓ navigate  enter open  escape back</div>
+        <div style="height:12px"></div>
+        <div class="rule"></div>
+        <div class="small" style="line-height:1.7;">
+          点“角色与模板”<span class="accent">→</span> 还是这次做好的角色配置界面<br/>
+          点“运行管理”<span class="accent">→</span> 还是现在的运行面板；其他入口同理，不重写底层。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="card">
+      <div class="num">01</div>
+      <div class="head">上面是状态摘要</div>
+      <div class="body">打开就知道：有没有子代理在跑、工作流是不是卡在审批、定时任务有没有开、系统有没有异常。</div>
+    </div>
+    <div class="card">
+      <div class="num">02</div>
+      <div class="head">下面是分类入口</div>
+      <div class="body">不用记“界面风格在设置里、统计栏在别处”。点进去还是现在这些页面，角色配置也不重做。</div>
+    </div>
+    <div class="card">
+      <div class="num">03</div>
+      <div class="head">原有命令全保留</div>
+      <div class="body">/forge-pool、/agent、/plan、/crew、/goal、/swarm 照常用；plan/crew/goal 功能一个不少。</div>
+    </div>
+  </div>
+</body>
+</html>
