@@ -283,6 +283,12 @@ export interface ToolsPickerState {
   invalidValue?: string;
 }
 
+// A wildcard covers built-ins only. Keep explicitly named extension tools
+// when entering or leaving wildcard mode, without granting other extensions.
+function extensionNames(names: readonly string[]): string[] {
+  return [...new Set(names.filter(name => name !== '*' && !BUILTIN_TOOL_NAMES.includes(name)))];
+}
+
 export function createToolsPickerState(tools: DraftTools, invalidValue?: string): ToolsPickerState {
   const unique = [...new Set(tools.names.map((n) => n.trim()).filter(Boolean))];
   let mode = tools.mode as ToolsPickerState["mode"];
@@ -291,7 +297,7 @@ export function createToolsPickerState(tools: DraftTools, invalidValue?: string)
     mode = "invalid";
   }
   if (unique.includes("none") && mode === "selected" && unique.length === 1) mode = "none";
-  const names = mode === "selected" ? unique : mode === "wildcard" ? ["*"] : [];
+  const names = mode === "selected" ? unique : mode === "wildcard" ? ["*", ...extensionNames(unique)] : [];
   return {
     mode,
     names,
@@ -304,7 +310,7 @@ export function createToolsPickerState(tools: DraftTools, invalidValue?: string)
 export function toDraftTools(state: ToolsPickerState): DraftTools {
   if (state.mode === "default") return { mode: "default", names: [] };
   if (state.mode === "none") return { mode: "none", names: [] };
-  if (state.mode === "wildcard") return { mode: "selected", names: ["*"] };
+  if (state.mode === "wildcard") return { mode: "selected", names: ["*", ...extensionNames(state.names)] };
   if (state.mode === "invalid") return { mode: "selected", names: [state.invalidValue ?? "all"] };
   const names = [...new Set(state.names.filter(Boolean))].sort();
   return names.length ? { mode: "selected", names } : { mode: "none", names: [] };
@@ -370,10 +376,10 @@ export function toggleToolPickerRow(state: ToolsPickerState, rowIndex = state.fo
   if (!row || !row.selectable) return state;
   if (row.key === "mode:default") return { ...state, mode: "default", names: [] };
   if (row.key === "mode:none") return { ...state, mode: "none", names: [] };
-  if (row.key === "mode:wildcard") return { ...state, mode: "wildcard", names: ["*"] };
+  if (row.key === "mode:wildcard") return { ...state, mode: "wildcard", names: ["*", ...extensionNames(state.names)] };
   if (row.key.startsWith("tool:")) {
     const tool = row.key.slice("tool:".length);
-    let names = state.mode === "selected" ? [...state.names] : [];
+    let names = state.mode === "selected" ? [...state.names] : state.mode === "wildcard" ? extensionNames(state.names) : [];
     if (names.includes(tool)) names = names.filter((n) => n !== tool);
     else names.push(tool);
     names = [...new Set(names)].sort();

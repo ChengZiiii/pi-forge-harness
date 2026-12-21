@@ -345,13 +345,12 @@ describe("Tools picker", () => {
       const reopened = createToolsPickerState(saved);
       expect(reopened.mode).toBe("selected");
       expect(reopened.names).toEqual(["find", "grep", "ls", "read"]);
-      // wildcard + explicit extension tool: any '*' entry collapses the
-      // picker to wildcard mode, so saving through the picker writes the
-      // canonical `tools: '*'` (documents keep explicit entries byte-for-
-      // byte via the untouched-frontmatter save path).
-      const wildcardPlus = toDraftTools(createToolsPickerState({ mode: "wildcard", names: ["*", "my_ext_tool"] }));
-      expect(wildcardPlus).toEqual({ mode: "selected", names: ["*"] });
-      expect(createToolsPickerState(wildcardPlus)).toMatchObject({ mode: "wildcard", names: ["*"] });
+      const mixed = { mode: "selected" as const, names: ["*", "my_ext_tool"] };
+      const wildcardPlus = createToolsPickerState(mixed);
+      expect(toDraftTools(wildcardPlus)).toEqual(mixed);
+      const explicitRead = toggleToolPickerRow(wildcardPlus, 3);
+      expect(toDraftTools(explicitRead)).toEqual({ mode: "selected", names: ["my_ext_tool", "read"] });
+      expect(toDraftTools(toggleToolPickerRow(explicitRead, 2))).toEqual(mixed);
       // legacy explicit five-tool list reopens unchanged (no widening);
       // picker keeps insertion order, the saved draft is sorted.
       const legacyNames = ["read", "bash", "edit", "write", "grep"];

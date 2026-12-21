@@ -18,7 +18,9 @@ try {
   const permissionMode = process.env.FORGE_TEST_PERMISSION_MODE ?? 'standard';
   assert(['standard', 'session', 'readOnly', 'yolo'].includes(permissionMode));
   const automatic = permissionMode === 'readOnly' || permissionMode === 'yolo';
-  for (const engine of ['ripgrep', 'builtin-js']) for (const decision of (automatic ? [true] : [true, false])) {
+  const disconnect = process.argv.includes('--disconnect');
+  assert(!disconnect || !automatic);
+  for (const engine of ['ripgrep', 'builtin-js']) for (const decision of (disconnect ? [false] : automatic ? [true] : [true, false])) {
     const cell = path.join(root, `${engine}-${decision}`), agent = path.join(cell, 'agent'), work = path.join(cell, 'work'), outside = path.join(cell, 'outside'), bin = path.join(cell, 'bin');
     for (const dir of [cell, agent, work, outside, bin]) mkdirSync(dir);
     writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ permissionMode }));
@@ -44,7 +46,15 @@ try {
       child.on('error', reject); child.stderr.on('data', x => { stderr += x; });
       child.stdout.on('data', x => { buffer += x.toString(); let n; while ((n = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, n).trim(); buffer = buffer.slice(n + 1); if (!line) continue;
-        try { const e = JSON.parse(line); records.push(e); if (e.type === 'extension_ui_request' && e.method === 'confirm') child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: e.id, confirmed: decision }) + '\n'); if (e.type === 'agent_settled') child.stdin.end(); }
+        try {
+          const e = JSON.parse(line);
+          records.push(e);
+          if (e.type === 'extension_ui_request' && e.method === 'confirm') {
+            if (disconnect) child.stdin.end();
+            else child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: e.id, confirmed: decision }) + '\n');
+          }
+          if (e.type === 'agent_settled') child.stdin.end();
+        }
         catch (error) { reject(new Error(`invalid RPC ${line}: ${error}`)); }
       }});
       child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`exit ${code}: ${stderr}`)); });
@@ -55,6 +65,16 @@ try {
       assert(!/failed to load extension|extension path does not exist|extension.*error|extensions? failed/i.test(stderr), stderr);
       assert(records.find(e => e.type === 'response' && e.id === 'prompt')?.success);
       const prompts = records.filter(e => e.type === 'extension_ui_request' && e.method === 'confirm');
+      if (disconnect) {
+        assert.equal(prompts.length, 1);
+        assert.match(prompts[0].title, /external/i);
+        assert(!JSON.stringify(records).includes('matrix-needle external'));
+        assert(!records.some(e => e.type === 'tool_execution_end' && !e.isError));
+        assert.equal(logs(provider).length, 1);
+        assert.deepEqual(logs(network), []);
+        results.push({ engine, permissionMode, decision: 'disconnect', prompts: 1, streams: 1, outboundAttempts: 0 });
+        continue;
+      }
       assert.equal(prompts.length, automatic ? 0 : 2); for (const p of prompts) { assert.match(p.title, /external/i); assert(p.message.replaceAll('\\', '/').toLowerCase().includes(outside.replaceAll('\\', '/').toLowerCase()), JSON.stringify(p)); }
       const calls = records.filter(e => e.type === 'tool_execution_end');
       assert.deepEqual(calls.map(e => e.toolName), ['grep', 'find']);
