@@ -43,3 +43,4 @@
   - eb76ed1：main/final-{type,build,strict}.log、full3.log，179 文件 2850 通过、6 跳过，严格规格 9/9。另跑独立 forge-tools 配置，旧替身缺会话身份而失败，补真实形状后 extra-search2.log 21/21。README 已说明本地里程碑及回退。
   - 恢复后 main/full2.log：179 文件，2850 通过、6 跳过。随后调整模式切换前文案和 RPC，定向 33 项通过；交付前需再跑全量。
 - [ ] 4.4 验证权限入口已接入第一项核心，禁用扩展 Worker 的读权限与主会话同规则但许可不串用；复核授权范围后本地提交本项，进入搜索。0.5.1 集成包由第三项验证，本项不单独发布、不等待用户确认。
+  - 复核：src/forge/tools/index.ts:151 主会话与 src/agent-runner.ts:1115 Worker 共用 searchPermission，主体区分 main 与角色、运行时 ID 和尝试代次；src/extension-main.ts:1029 关闭清理。recheck/stage4-search-*.json（按 realEntry 核实 dist，非安装副本）四模式 × 双引擎，标准/会话各 2 次询问，两个自动模式 0 次，严格 reader 仅 read，四工具按 ls/find/grep/read 实际调用。recheck/vitest-permission-policy.out 14/14，含同目标不同主体与尝试隔离。5dc54c3 补齐选择前敏感文件提示，双语设置专项 16/16。recheck/*-after-en-compression.{out,exit}：typecheck、build、permission-settings-rpc 均 exit 0，Pi 1.10.0 重启四次切换加一次清除，零模型请求、零外联。
