@@ -44,10 +44,10 @@ const model = modelRuntime.getModel('fixture', 'local'), other = modelRuntime.ge
 const hash = createHash('sha256').update(JSON.stringify([other.provider, other.id, other.api, other.baseUrl])).digest('hex')
 const independent = { summaryModel: 'secondary/local', summaryEndpointHash: hash, crossProviderConsent: { provider: 'secondary', modelRef: 'secondary/local', endpointHash: hash } }
 function save(compaction) { writeFileSync(path.join(agentDir, 'forgeharness.json'), JSON.stringify({ compaction })) }
-async function open(sm, enabled, selected = model, automatic = true) {
+async function open(sm, enabled, selected = model, automatic = true, extra = []) {
   const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: automatic, reserveTokens: 16384, keepRecentTokens: 1 } })
   const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    extensionFactories: enabled ? [{ name: 'forge', factory: main }] : [] })
+    extensionFactories: enabled ? [{ name: 'forge', factory: main }, ...extra] : [] })
   await loader.reload()
   assert.deepEqual(loader.getExtensions().errors, [])
   const { session } = await sdk.createAgentSession({ cwd, agentDir, modelRuntime, model: selected, resourceLoader: loader, settingsManager, sessionManager: sm })
@@ -55,7 +55,25 @@ async function open(sm, enabled, selected = model, automatic = true) {
   return session
 }
 async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
-if (process.argv.includes('--races')) {
+if (process.argv.includes('--conflict')) {
+  save({ reuseCache: true })
+  let calls = 0
+  const owner = { name: 'summary-owner', factory: pi => {
+    pi.events.on('pi-forge:summary-owner', claim => { claim.claimed = true })
+    pi.on('session_before_compact', event => {
+      calls++
+      const { firstKeptEntryId, tokensBefore } = event.preparation
+      return { compaction: { summary: 'owned summary', firstKeptEntryId, tokensBefore } }
+    })
+  } }
+  const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true, model, true, [owner])
+  try {
+    await session.prompt('first'); await session.prompt('second')
+    const n = requests.length
+    assert.equal((await session.compact()).summary, 'owned summary')
+    assert.equal(requests.length, n); assert.equal(calls, 1)
+  } finally { await close(session) }
+} else if (process.argv.includes('--races')) {
   for (const mode of ['cancel', 'overflow', 'queue']) {
     save({ strategy: 'percent', percent: 88, reuseCache: false })
     const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)

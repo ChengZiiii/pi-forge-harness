@@ -1,3 +1,6 @@
+import { resolve } from 'node:path'
+import { lstatSync, readdirSync } from 'node:fs'
+import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import { convertToLlm, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { HarnessAttempt } from './harness-runtime.js'
 import { readCompactionSettings, resolveCompactionPolicy, shouldTriggerCompaction } from './compaction-settings.js'
@@ -12,6 +15,33 @@ export function configureWorkerCompaction(manager: SettingsManager, model: NonNu
   if (policy.status === 'fallback') return
   const { reserveTokens, keepRecentTokens } = policy
   manager.applyOverrides({ compaction: { modelOverrides: { [`${model.provider}/${model.id}`]: { reserveTokens, keepRecentTokens } } } })
+}
+
+// Pi 1.10 does not expose the host handler registry to extensions. Cooperating
+// providers can claim this event without sharing a transcript or credentials.
+function hasSummaryOwner(pi: ExtensionAPI, ctx: ExtensionContext) {
+  const claim = { claimed: false }
+  pi.events.emit('pi-forge:summary-owner', claim)
+  if (claim.claimed) return true
+  const settings = pi.getSettings()
+  const candidates = [...(settings.extensions ?? []), ...(settings.packages ?? []).map(p => typeof p === 'string' ? p : p.source)]
+  const dirs = [resolve(getAgentDir(), 'extensions')]
+  if (ctx.isProjectTrusted()) dirs.push(resolve(ctx.cwd, '.pi/extensions'))
+  for (const dir of dirs) {
+    try {
+      const info = lstatSync(dir)
+      if (!info.isDirectory() || info.isSymbolicLink()) return true
+      if (readdirSync(dir, { withFileTypes: true }).some(e => e.isDirectory() || /.[cm]?[jt]s$/i.test(e.name))) return true
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true }
+  }
+  if (!candidates.length) return false
+  const owner = pi.getAllTools().find(tool => tool.name === 'session_search')?.sourceInfo
+  // Unknown configured extensions cannot be assumed to be observers only.
+  return candidates.some(source => {
+    if (source === owner?.source || /^npm:pi-forge-harness(?:@[^/]+)?$/.test(source)) return false
+    const root = resolve(getAgentDir(), source)
+    return !owner || (resolve(owner.path) !== root && resolve(owner.path) !== resolve(root, 'dist/index.js'))
+  })
 }
 
 export function createCompactionController(main: boolean) {
@@ -33,7 +63,7 @@ export function createCompactionController(main: boolean) {
     pi.on('agent_settled', async (event, ctx) => {
       if (event.aborted || active || !ctx.model || ctx.hasPendingMessages()) return
       const settings = readCompactionSettings()
-      if (!Object.keys(settings).length) return
+      if (!Object.keys(settings).length || hasSummaryOwner(pi, ctx)) return
       const usage = ctx.getContextUsage()
       if (usage?.tokens == null) return
       const defaults = pi.getSettings().compaction
@@ -52,6 +82,10 @@ export function createCompactionController(main: boolean) {
   async function summarize(event: SessionBeforeCompactEvent, ctx: ExtensionContext, attempt: HarnessAttempt) {
     const settings = readCompactionSettings()
     if (!Object.keys(settings).length) return
+    if (main && hasSummaryOwner(api, ctx)) {
+      if (ctx.hasUI) ctx.ui.notify('Another summary provider may be active. Forge left compaction to Pi.', 'warning')
+      return
+    }
     if (active || !attempt.isCurrent()) return { cancel: true }
     const usage = ctx.getContextUsage()
     const policy = resolveCompactionPolicy({ settings, host: event.preparation.settings, windowTokens: usage?.contextWindow ?? ctx.model?.contextWindow })

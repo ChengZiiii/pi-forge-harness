@@ -80,6 +80,29 @@ try {
       results.push({ current, next });
     } finally { assert.equal(await proc.stop(), 0); }
   }
+  if (process.argv.includes('--compaction')) for (const change of [true, false]) {
+    const proc = spawnPiRpc({ pi, args: rpcArgs, cwd: work, env, label: 'compaction-settings' });
+    const select = () => proc.waitUi('select');
+    const pick = (event, value) => { assert(event.options.includes(value), JSON.stringify(event)); proc.respond(event, { value }); };
+    try {
+      proc.send({ type: 'prompt', id: 'settings', message: '/agents' });
+      pick(await select(), 'Settings & schedules'); pick(await select(), 'Settings'); pick(await select(), 'Context compaction');
+      let menu = await select();
+      assert.match(menu.title, /Auto compaction/);
+      if (change) {
+        pick(menu, menu.options.find(o => o.startsWith('Trigger strategy')));
+        const options = await select(); assert.equal(options.options.length, 2);
+        pick(options, options.options.find(o => o.startsWith('Percent')));
+        menu = await select();
+      }
+      assert(menu.options.some(o => o.includes('88%')), JSON.stringify(menu));
+      const saved = JSON.parse(readFileSync(config, 'utf8'));
+      assert.equal(saved.compaction.strategy, 'percent'); assert.equal(saved.permissionMode, 'standard'); assert.equal(saved.keep, 42);
+      proc.respond(menu, { cancelled: true }); pick(await select(), 'Back'); proc.respond(await select(), { cancelled: true });
+      assert((await proc.waitResponse('settings')).success); assert.deepEqual(proc.extensionErrors(), []);
+      results.push({ change, strategy: saved.compaction.strategy });
+    } finally { assert.equal(await proc.stop(), 0); }
+  }
   assert.deepEqual(readJsonl(providerLog), []);
   assert.deepEqual(readJsonl(fsState.networkLog), []);
   console.log(JSON.stringify({ versions, results, providerTurns: 0, network: 0 }));

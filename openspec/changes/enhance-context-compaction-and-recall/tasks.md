@@ -8,7 +8,7 @@
 
 - [x] 2.1 落实双语面板、设置继承与重置，验证仅两策略、16384/88%/20000、数值边界、跨供应商明确同意、不可用模型及取消不写入。
 - [ ] 2.2 验证四种窗口在临界值前、等于、超过时的行为，覆盖关闭自动、无进展、模型切换、不同 Worker 并发、禁用扩展、只读与恢复。
-- [ ] 2.3 通过宿主入口实现跟随模型和缓存复用；捕获前缀相等范围、实际 usage 或未知、无工具执行、未改变正常聊天及无额外模型回合。
+- [x] 2.3 通过宿主入口实现跟随模型和缓存复用；捕获前缀相等范围、实际 usage 或未知、无工具执行、未改变正常聊天及无额外模型回合。
 - [ ] 2.4 接独立压缩模型，测目标模型及思考档、窗口不够、认证失效、来源改变、不同计价和回退，核实正常会话模型与思考档不变。
 - [ ] 2.5 校验结构化摘要、真实锚点、历史摘要合并、分割回合及文件记录；错误格式、空响应、截断、取消、超时、迟到返回不提交坏摘要。
 - [ ] 2.6 实测手动指令、自动、溢出恢复与排队、Worker 消息、终止竞争；核对每次原生事件、记录、后续请求和费用仅结算一次。
@@ -47,3 +47,6 @@
 
 - 2.2/2.5：compaction-rounds.mjs --retention，公开 findCutPoint 对投影边界重算，1 token 保留最后 assistant，800 保留 U3 起，20000 无前缀、零请求。--threshold 重跑 threshold2.log，等待 settled 内 compact 回调完成。--races 见 races1.log：取消后 350ms 迟到不提交、继续一轮；overflow retry=true 恰好三请求；threshold 排队 followUp 恰好三请求，三格各一次结束事件和一次增强摘要请求。
 - 4.2：node tests/offline/compaction-install.mjs <c063…db10.tgz>，install1/2.log 首败为历史系统消息曾声明工具、toolsRemoved 实为对象列表；按 SDK 有效工具名称重放，install3.log 隔离官方安装、压缩、移除后原生同文件仅见摘要不见旧原文和活动回查工具，重装 session_search 恢复原文，全局配置字节相同，最终移除，6 次脚本请求、0 外联。最终包须复测。
+
+- 2.1：node tests/offline/permission-settings-rpc.mjs --compaction，menu1.log 真实 /agents 两策略，选择 88% 重启读回；原权限模式和未知字段仍在，0 模型调用。
+- 2.3：compaction-rounds.mjs --conflict 已声明提供者仅一次，Forge 零请求；Pi 1.10 不向 ExtensionAPI 公开 handler 枚举，配置或自动发现目录有未知扩展时保守回退。未声明且仅 SDK inline 或命令行注入的第三方处理器不能可靠识别，仍属限制。rounds3.log 复测三组，工具禁止、前缀与正常聊天逐项相等，usage 仅脚本数据，不承诺缓存命中。
