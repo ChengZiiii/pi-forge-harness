@@ -20,6 +20,9 @@ export interface CompactionSnapshot {
   firstKeptEntryId?: string;
   /** Summarization LLM usage charged during compaction (Pi 0.81+). */
   usage?: LifetimeUsage;
+  summaryModel?: string;
+  cacheRead?: number;
+  cost?: number;
   aborted?: boolean;
   willRetry?: boolean;
   errorMessage?: string;
@@ -34,7 +37,10 @@ export interface UpstreamCompactionEndEvent {
     tokensBefore?: number;
     estimatedTokensAfter?: number;
     firstKeptEntryId?: string;
+    details?: unknown;
     usage?: {
+      cacheRead?: number;
+      cost?: { total?: number };
       input?: number;
       output?: number;
       cacheWrite?: number;
@@ -47,6 +53,9 @@ export function buildCompactionSnapshot(event: UpstreamCompactionEndEvent): Comp
   const tokensBefore = event.result?.tokensBefore ?? 0;
   const tokensAfter = event.result?.estimatedTokensAfter;
   const usageRaw = event.result?.usage;
+  const details = event.result?.details as { provider?: unknown; model?: unknown } | undefined;
+  const summaryModel = typeof details?.provider === 'string' && typeof details.model === 'string'
+    ? details.provider + '/' + details.model : undefined;
   const usage = usageRaw
     ? {
         input: usageRaw.input ?? 0,
@@ -67,6 +76,9 @@ export function buildCompactionSnapshot(event: UpstreamCompactionEndEvent): Comp
     ...(reductionPercent !== undefined ? { reductionPercent } : {}),
     ...(event.result?.firstKeptEntryId ? { firstKeptEntryId: event.result.firstKeptEntryId } : {}),
     ...(usage ? { usage } : {}),
+    ...(summaryModel ? { summaryModel } : {}),
+    ...(usageRaw?.cacheRead !== undefined ? { cacheRead: usageRaw.cacheRead } : {}),
+    ...(usageRaw?.cost?.total !== undefined ? { cost: usageRaw.cost.total } : {}),
     aborted: event.aborted,
     ...(event.willRetry !== undefined ? { willRetry: event.willRetry } : {}),
     ...(event.errorMessage ? { errorMessage: event.errorMessage } : {}),

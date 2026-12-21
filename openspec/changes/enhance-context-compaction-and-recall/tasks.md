@@ -2,7 +2,7 @@
 
 - [ ] 1.1 核对前三项集成包和运行时接点；隔离捕获原生手动、自动、溢出请求、事件、保存记录、取消、排队和后续请求，以脱敏样本作对照。
 - [ ] 1.2 探测主子公开 SDK 设置、事件时序、虚拟模型、切点和会话 API，实证早于与晚于默认阈值两条路径，不以仅能提前的钩子替代。
-- [ ] 1.3 对照真实请求前缀、工具约束、模型目录、usage 和多摘要提供者冲突，记录每种回退的原因与实际模型请求计数。
+- [x] 1.3 对照真实请求前缀、工具约束、模型目录、usage 和多摘要提供者冲突，记录每种回退的原因与实际模型请求计数。
 
 ## 2. 策略与摘要
 
@@ -37,3 +37,7 @@
 - 3.2：PI_FORGE_DIST=dist/index.js node tests/offline/worker-extension-dispatch.mjs --recall，dispatch1.log 三个真实 Pi RPC 派遣通过。仅 read 及父级拒绝均只有 read；显式 read,session_search 且父级允许才返回 Worker 自己的原话，未返回父级标记。未新增内存会话历史文件。
 - 2.2：node tests/offline/compaction-rounds.mjs --threshold，threshold1.log 四窗口×启停×临界 -1/0/+1 共 24 次真实 SDK 对话。关闭时三次零摘要、手动仍成功；开启时只在 +1 保存一次。32/128Ki 的宿主提前事件按取消返回（无摘要请求），256Ki/1Mi 经 settled 后 ctx.compact，宿主 reason=manual，不伪造 threshold。
 - 4.3：full1.log 首轮 2979 passed / 2 failed / 6 skipped，preloadSkills 5/10 个磁盘技能并发耗时超限；不改阈值，单文件 --retry=0 25/25，1.3776/3.4720ms。
+
+- 1.3：provider/probe-provider.mjs，provider/evidence/provider-probe.json 与 provider-requests.jsonl：15 场景、51 次回环请求、41 检查字段、无 serverErrors。Pi 多提供者均执行、末个胜出；扩展抛异常会再次调用默认摘要，错误后未记前次 usage。默认无共享前缀，回环自定义兼容路径支持共享 4 条与工具、缓存键；费用仅合成数据。产品失败明确 cancel，主会话任意第三方处理器检测仍待解。
+- 2.2/2.6：node tests/offline/harness-resume.mjs --enhanced，resume1.log，禁外部扩展 32Ki Worker 首次、原会话恢复、持久 fork 各一次 threshold，6 次聊天、3 次摘要，旧代取消不污染恢复。2.4：compaction-rounds.mjs --fallback 的未同意、地址改变、档位不支持、不可用、窗口不足各 0 次外部目标请求，分割原生各 2 次（fallback1.log）。
+- 4.3：npm test -- --maxWorkers=4（full2.log）190 文件 2981 passed / 6 skipped，未调整性能门槛。

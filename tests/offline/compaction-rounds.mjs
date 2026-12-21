@@ -52,7 +52,28 @@ async function open(sm, enabled, selected = model, automatic = true) {
   return session
 }
 async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
-if (process.argv.includes('--threshold')) {
+if (process.argv.includes('--fallback')) {
+  for (const [name, settings] of Object.entries({
+    unapproved: { ...independent, crossProviderConsent: undefined },
+    changed: { ...independent, summaryEndpointHash: '0'.repeat(64), crossProviderConsent: { ...independent.crossProviderConsent, endpointHash: '0'.repeat(64) } },
+    unsupported: { ...independent, thinking: 'high' },
+    unavailable: { ...independent, summaryModel: 'fixture/missing' },
+    small: independent,
+  })) {
+    save(settings)
+    const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
+    try {
+      await session.prompt(name === 'small' ? 'X'.repeat(265000) : 'fixture history')
+      await session.prompt('keep recent')
+      const start = requests.length
+      await session.compact()
+      const calls = requests.slice(start)
+      assert(calls.length && calls.every(r => r.provider === 'fixture' && !r.structured), name)
+      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 1)
+      console.log(JSON.stringify({ name, alternateCalls: 0, nativeCalls: calls.length }))
+    } finally { await close(session) }
+  }
+} else if (process.argv.includes('--threshold')) {
   for (const window of [32768, 131072, 262144, 1048576]) for (const automatic of [true, false]) {
     save({ strategy: 'percent', percent: 88, keepRecentTokens: 1, reuseCache: false })
     const sm = sdk.SessionManager.inMemory(cwd)

@@ -88,6 +88,7 @@ function activeToolResults(messages) {
   return (messages || []).slice(lastUser + 1).filter(message => message.role === 'tool' || message.role === 'toolResult');
 }
 
+const enhanced = process.argv.includes('--enhanced');
 const COMPACT_SUMMARY_MARKER = 'offline resume compaction summary';
 
 const server = createServer(async (req, res) => {
@@ -123,7 +124,8 @@ const server = createServer(async (req, res) => {
 
     let response;
     if (kind === 'summary') {
-      response = textReply(`${COMPACT_SUMMARY_MARKER} ${requestCounter}`);
+      if (enhanced) assert(allText.includes('Return ONLY a JSON object'));
+      response = textReply(enhanced ? JSON.stringify(Object.fromEntries('goal constraints decisions completed inProgress blockers evidence files next unanswered'.split(' ').map(k => [k, COMPACT_SUMMARY_MARKER]))) : COMPACT_SUMMARY_MARKER + ' ' + requestCounter);
     } else if (kind === 'worker') {
       // Turn 1 (no tool results yet): read the fixture file. Turn 2+: finish
       // so the run settles; the resumed attempt's turn 1 finish lets the
@@ -134,7 +136,7 @@ const server = createServer(async (req, res) => {
     } else {
       response = textReply('unexpected request handled');
     }
-    sse(res, id, response, kind === 'worker' && !response.tool_calls ? 900 : 15);
+    sse(res, id, response, kind === 'worker' && !response.tool_calls ? (enhanced ? 30000 : 900) : 15);
   } catch (error) {
     serverFailure = error;
     try { res.writeHead(500); res.end(String(error)); } catch { /* ignore */ }
@@ -164,7 +166,7 @@ writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
         {
           id: 'compact', name: 'Compact', reasoning: false, input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 512, maxTokens: 512,
+          contextWindow: enhanced ? 32768 : 512, maxTokens: 512,
         },
       ],
     },
@@ -174,6 +176,7 @@ writeFileSync(path.join(agentDir, 'auth.json'), JSON.stringify({
   'offline-resume': { type: 'api_key', key: 'fixture-only' },
 }), 'utf8');
 
+if (enhanced) writeFileSync(path.join(agentDir, 'forgeharness.json'), JSON.stringify({ compaction: { strategy: 'percent', percent: 88, reuseCache: false } }));
 // Fixture role (global agent dir; project stays untrusted). The model is NOT
 // pinned: the run passes the tiny-window compact model explicitly so the real
 // automatic overflow compaction fires against the final usage.
@@ -477,6 +480,10 @@ try {
   }
   assert.equal(summary.requests.worker, 6);
   assert(summary.requests.summary >= 3);
+  if (enhanced) {
+    assert.equal(summary.requests.summary, 3);
+    for (const attempt of Object.values(summary.compaction)) assert.equal(attempt.reason, 'threshold');
+  }
   runSession.dispose();
   resume2Session.dispose();
   await assert.rejects(resumeAgent(resume2Session, 'disposed retry'), /unmanaged/);
