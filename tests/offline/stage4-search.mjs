@@ -9,6 +9,10 @@ import { checkVersions } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
+const catalog = process.argv.includes('--catalog');
+const old = process.argv.includes('--baseline');
+const declarations = { defaults: '', wildcard: "tools: '*'", explicit: 'tools: read,bash,edit,write,grep', none: 'tools: none', denied: `tools: read,grep,find,ls
+disallowed_tools: ls,find` };
 const project = path.resolve(here, '../..');
 // Default entry stays the TS source; --candidate <dir> opts into the packaged
 // candidate loaded through the official install path (pi install -> settings).
@@ -57,7 +61,7 @@ if (candidateDir) {
 }
 const extension = installedPkgDir
   ? path.join(installedPkgDir, 'dist', 'index.js')
-  : path.resolve(path.join(here, '../../src/index.ts'));
+  : path.resolve(process.env.PI_FORGE_DIST || path.join(here, '../../src/index.ts'));
 const root = mkdtempSync(path.join(here, '.stage4-search-'));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const logs = p => { try { return readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
@@ -86,7 +90,7 @@ const server = createServer(async (req, res) => {
     const parent = tools.includes('Agent');
     const input = JSON.stringify(messages);
     const parentTag = /TAG:([A-Za-z0-9_:-]+)/.exec(input)?.[1] || 'unknown';
-    const cellMatch = /CELL:([A-Za-z0-9_:-]+):(strict|allow|deny|dedup|browse)/.exec(input);
+    const cellMatch = /CELL:([A-Za-z0-9_:-]+):(strict|allow|deny|dedup|browse|defaults|wildcard|explicit|none|denied)/.exec(input);
     const childKind = cellMatch?.[2];
     const tag = parent ? parentTag : `${cellMatch?.[1] || 'unknown'}:${childKind || 'unknown'}`;
     const record = { tag, parent, tools, input };
@@ -94,7 +98,9 @@ const server = createServer(async (req, res) => {
     let response;
     if (parent) {
       const assistantCount = messages.filter(m => m.role === 'assistant').length;
-      const script = [
+      const script = catalog ? Object.keys(declarations).map(kind => ({ tool: 'Agent', args: {
+        prompt: `CELL:${parentTag}:${kind}`, description: `catalog ${kind}`, subagent_type: `p04-${kind}`, model: 'offline-script/script',
+      } })) : [
         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:strict`, description: 'strict reader', subagent_type: 'p04-strict', model: 'offline-script/script' } },
         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:allow`, description: 'explore allow', subagent_type: 'p04-explore', model: 'offline-script/script' } },
         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:deny`, description: 'explore deny', subagent_type: 'p04-explore', model: 'offline-script/script' } },
@@ -110,7 +116,8 @@ const server = createServer(async (req, res) => {
       const cell = cells[tag] || (cells[tag] = { childRequests: [], childToolTexts: [], strictTools: [], exploreTools: [] });
       const childTools = [...tools].sort();
       if (childKind === 'strict') cell.strictTools.push(childTools); else cell.exploreTools.push(childTools);
-      if (childKind === 'browse') {
+      if (catalog) response = { text: `catalog-${childKind}` };
+      else if (childKind === 'browse') {
         if (lastTool) cell.childToolTexts.push({ text: textOfTool(lastTool) });
         const steps = [
           { tool: 'ls', args: { path: '.' } },
@@ -188,6 +195,22 @@ try {
     mkdirSync(path.join(agent, 'agents'));
     writeFileSync(path.join(agent, 'agents', 'p04-strict.md'), '---\nname: p04-strict\ndescription: P04 strict reader\ntools: read\nextensions: false\nskills: false\n---\nRead local.txt and return the scripted result.\n');
     writeFileSync(path.join(agent, 'agents', 'p04-explore.md'), '---\nname: p04-explore\ndescription: P04 exploration role\ntools: read,grep,find,ls\nextensions: false\nskills: false\n---\nUse grep/find on the requested path and return the scripted result.\n');
+    if (catalog) {
+      env.PI_FORGE_SEARCH_ENABLED = engine === 'ripgrep' ? '1' : '0';
+      env.PI_FORGE_DESKTOP_ENABLED = '0';
+      for (const [kind, declaration] of Object.entries(declarations)) {
+        writeFileSync(path.join(agent, 'agents', `p04-${kind}.md`), `---
+name: p04-${kind}
+description: Tool catalog fixture
+${declaration}
+extensions: false
+skills: false
+computer_use: false
+---
+Return a short response.
+`);
+      }
+    }
     writeFileSync(path.join(work, 'local.txt'), 'p04-needle local-content\n');
     writeFileSync(path.join(work, 'local2.txt'), 'p04-needle second-line\n');
     writeFileSync(path.join(work, '.hidden.txt'), 'p04-needle hidden\n');
@@ -241,6 +264,19 @@ try {
     await until(() => state.records.some(r => r.type === 'agent_settled') || state.exit, `P04 ${engine} agent settlement`, 60000);
     await close(state);
     const allCells = Object.fromEntries(Object.entries(cells).filter(([key]) => key.startsWith(tag + ':')));
+    if (catalog) {
+      const main = requests.find(r => r.parent && r.tag === tag);
+      const surfaces = Object.fromEntries(Object.keys(declarations).map(kind => [kind, allCells[`${tag}:${kind}`]?.exploreTools[0]]));
+      const calls = state.records.filter(r => r.type === 'tool_execution_end' && r.toolName === 'Agent');
+      assert.equal(calls.length, 5);
+      assert(calls.every(c => !c.isError), JSON.stringify(calls).slice(-1000));
+      const five = ['bash', 'edit', 'grep', 'read', 'write'];
+      const expected = [...five, ...(old ? [] : ['ls', 'find']), 'respond_to_coordinator'].sort();
+      assert.deepEqual(surfaces, { defaults: expected, wildcard: expected, explicit: five, none: [], denied: ['grep', 'read'] });
+      assertLoopbackOnly(fsState.networkLog, port);
+      results.push({ extension, versions, search: env.PI_FORGE_SEARCH_ENABLED, main: main.tools, surfaces });
+      continue;
+    }
     const strict = allCells[`${tag}:strict`];
     const allow = allCells[`${tag}:allow`];
     const deny = allCells[`${tag}:deny`];

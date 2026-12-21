@@ -98,7 +98,7 @@ describe("Pi Forge search", () => {
       symlinkSync(outside, join(root, "external"), "junction")
       const tools: any[] = []
       registerForgeTools({ registerTool: (t: unknown) => tools.push(t) } as any)
-      const ctx = { cwd: root, hasUI: false, ui: {} }
+      const ctx = { cwd: root, sessionManager: { getSessionId: () => root }, hasUI: false, ui: {} }
       const denied = await tools[0].execute("call", { pattern: "needle" }, undefined, undefined, ctx)
       expect(denied).toMatchObject({ isError: true, details: { status: "failed", complete: false } })
       expect(denied.content[0].text).toContain("External search denied")

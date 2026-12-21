@@ -36,6 +36,11 @@ try {
       PI_CODING_AGENT_DIR: agent, PI_CODING_AGENT_SESSION_DIR: path.join(cell, 'sessions'), PI_OFFLINE: '1',
       OFFLINE_NETWORK_LOG: network, OFFLINE_PROVIDER_LOG: provider,
       NODE_OPTIONS: `--require="${path.join(here, 'network-guard.cjs').replaceAll('\\', '/')}"` };
+    const probe = path.join(cell, 'reads.jsonl');
+    env.SHELL_BENCH_PROBE_LOG = probe;
+    env.SHELL_BENCH_WATCH_ROOTS = JSON.stringify([outside]);
+    env.SHELL_BENCH_SLOW_READ_MS = '35';
+    env.NODE_OPTIONS += ` --require="${path.join(here, 'shell-search-bench-probe.cjs').split(path.sep).join('/')}"`;
     const versions = checkVersions(pi, env, path.join(cell, 'coverage'));
     const args = ['--mode', 'rpc', '--no-session', '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--tools', 'grep,find', '--provider', 'offline-script', '--model', 'script', '--extension', path.join(here, 'search-matrix-provider.js'), '--extension', extension];
     const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
@@ -65,6 +70,9 @@ try {
       assert(!/failed to load extension|extension path does not exist|extension.*error|extensions? failed/i.test(stderr), stderr);
       assert(records.find(e => e.type === 'response' && e.id === 'prompt')?.success);
       const prompts = records.filter(e => e.type === 'extension_ui_request' && e.method === 'confirm');
+      const externalBytes = logs(probe).filter(row => row.kind === 'read' && row.path?.endsWith('secret.txt'))
+        .reduce((sum, row) => sum + row.bytes, 0);
+      assert.equal(externalBytes, decision ? Buffer.byteLength('matrix-needle external' + String.fromCharCode(10)) : 0);
       if (disconnect) {
         assert.equal(prompts.length, 1);
         assert.match(prompts[0].title, /external/i);
@@ -72,7 +80,7 @@ try {
         assert(!records.some(e => e.type === 'tool_execution_end' && !e.isError));
         assert.equal(logs(provider).length, 1);
         assert.deepEqual(logs(network), []);
-        results.push({ engine, permissionMode, decision: 'disconnect', prompts: 1, streams: 1, outboundAttempts: 0 });
+        results.push({ engine, permissionMode, externalBytes, slowReadMs: 35, decision: 'disconnect', prompts: 1, streams: 1, outboundAttempts: 0 });
         continue;
       }
       assert.equal(prompts.length, automatic ? 0 : 2); for (const p of prompts) { assert.match(p.title, /external/i); assert(p.message.replaceAll('\\', '/').toLowerCase().includes(outside.replaceAll('\\', '/').toLowerCase()), JSON.stringify(p)); }
@@ -86,7 +94,7 @@ try {
       const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);
       assert(messages.length); for (const m of messages) { assert.equal(m.provider, 'offline-script'); assert.equal(m.usage.totalTokens, 0); }
       assert.equal(logs(provider).length, 3); assert.deepEqual(logs(network), []);
-      results.push({ engine, permissionMode, decision: decision ? 'allow' : 'deny', prompts: prompts.length, calls: calls.map(c => ({ tool: c.toolName, error: c.isError })), streams: 3, outboundAttempts: 0, tokens: 0, versions });
+      results.push({ engine, permissionMode, externalBytes, slowReadMs: 35, decision: decision ? 'allow' : 'deny', prompts: prompts.length, calls: calls.map(c => ({ tool: c.toolName, error: c.isError })), streams: 3, outboundAttempts: 0, tokens: 0, versions });
     } catch (error) { console.error(JSON.stringify({ engine, decision, records, stderr, network: logs(network), provider: logs(provider) })); throw error; }
   }
   console.log(JSON.stringify(results));

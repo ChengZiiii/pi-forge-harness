@@ -1,6 +1,7 @@
 ## 1. 固定基线与审批来源
 
-- [ ] 1.1 核对 Git 在途改动、已安装 0.5.0、宿主公开工具定义与主子实际工具表，留存默认/显式/通配/none 对照。
+- [x] 1.1 核对 Git 在途改动、已安装 0.5.0、宿主公开工具定义与主子实际工具表，留存默认/显式/通配/none 对照。
+  - tools/baseline.md、tools/{old,new}-3.json：分别加载实装 0.5.0 和候选 dist，主子工具表各测搜索开关 1/0。默认及通配增加 find/ls，回复端口不变；旧五项不补权，none 为空，显式禁用 find/ls 后仅 grep/read。
 - [x] 1.2 隔离 HOME 复现项目内连续 grep、find、read、ls，含 Git 配置、有无外链两组；记录请求来源、确认次数、目标及实际读取次数，区分 Forge、Pi 和 Web 客户端，无法复现不臆断。
   - 隔离 Pi 1.10.0 RPC：archive/2026-12-21-permissions/baseline/RECORD.md（e8194db 为第一项候选，并非正式 0.5.0）。项目内七次操作零确认；外链 grep 一次，原生 read/ls 零次。Web 未验，见 4.2。
 - [x] 1.3 清点所有 Forge 确认和父子转发入口，在本任务附可代批及不可代批清单、模式差异和依据；无非只读代批点则明确记录，不新增权限点。
@@ -12,7 +13,8 @@
 - [x] 2.1 合并内置目录与默认、通配展开，测试七项无重复，未知扩展名和旧显式列表原样保留。
   - role-resolution.ts 唯一目录，agent-types 导出副本；原生 Node 20/20，Vitest 角色目录及禁止项通过。
 - [ ] 2.2 接通双语面板、预览、向导与保存；逐项选择后重开核实，覆盖取消、none、默认、通配及显式全选。
-- [ ] 2.3 核对真实 Worker 最终声明和执行；仅四项只读工具完成目录到文件内容的检索，精确 reader、禁止列表、严格范围、Plan 和搜索开关不得扩权。
+- [x] 2.3 核对真实 Worker 最终声明和执行；仅四项只读工具完成目录到文件内容的检索，精确 reader、禁止列表、严格范围、Plan 和搜索开关不得扩权。
+  - main/scoped-rpc-check.out、dispatch-resolution-rpc-check.out、tools/new-3.json 同时验证严格范围、精确 reader、禁用优先和搜索开关；Plan 限制见 plan-policy 测试及 stage6-g03-zero-dist2.out。
   - main/browse3.json：双引擎真实派遣 ls → find → grep → read，全程仅四项声明；严格 reader 仅 read。首轮夹具漏配 ls，次轮 find 跟随外链被拒，修订为 follow:false，外链允许和拒绝继续独立验证。
 
 ## 3. 权限模式与重复确认
@@ -25,14 +27,19 @@
   - 同目录 repeat-probe.mjs、runs/repeat-{old,new}/summary.json：实装 0.5.0 与候选源码各 grep 两次再 find，确认从 4 次目录通配降至 2 次精确文件，两次 grep 各检查 5 文件，工具错误均为 0。test/permission-policy.test.ts 双引擎并发、拒绝及独立忽略源通过。
 - [x] 3.4 实现会话授权复用与撤销，测跨项目、会话、角色、重试、路径别名、目标替换、模式切换、迟到批准及并发取消，拒绝目标正文零读取。
   - test/permission-policy.test.ts 14/14，含真实 junction 改向、文件替换、撤销、代次隔离、并发独立取消、超时迟到答复、模式切回；拒绝时正文读取为零。
-- [ ] 3.5 两种搜索引擎复验全局忽略、链接、慢盘和授权等待；30 秒总预算不延长，未完成结果有原因，不泄漏配置内容。
-- [ ] 3.6 全模式回归后台当次批准、工作流审批、角色删除和冲突处理、Computer Use 开关，模拟拒绝及重放均无未批准副作用。
+- [x] 3.5 两种搜索引擎复验全局忽略、链接、慢盘和授权等待；30 秒总预算不延长，未完成结果有原因，不泄漏配置内容。
+  - main/slow.json、slow-disconnect.json：35ms 延迟注入，双引擎外链允许读取 23 字节，拒绝及断线均 0 字节；全局忽略、预算耗尽与迟到回答见 permission-policy、search-bounded、extra-search2.log。
+- [x] 3.6 全模式回归后台当次批准、工作流审批、角色删除和冲突处理、Computer Use 开关，模拟拒绝及重放均无未批准副作用。
+  - main/guard-{standard,session,readOnly,yolo}/{guard2,workflow2}.log：每组 61 项 Vitest、27 项 Node；后台拒绝和重放、角色操作冲突、桌面转发及工作流确认均独立。
 
 ## 4. 实机与交付
 
 - [ ] 4.1 用真实 Windows Terminal 和隔离 Pi 验证七项勾选、保存、重启、派遣和权限模式切换，保留中英文截图及工具记录。
+  - 中文窗口 ForgeToolsZH 已确认前台，Computer Use 明确拒绝物理输入（independent_surface_requires_association，action_sent=false）。未改用其他自动化方式；恢复关联后需重跑中英文实机验收。
   - 英文隔离窗口 ForgePermissionsEN 启动成功，但 Computer Use 无法原子确认前台焦点，Return 未发送，终端验收仍未完成。
 - [ ] 4.2 用真实 RPC 客户端核对主子确认次数、拒绝和断线；对可访问的 Pi Web 另验实际弹窗归属，缺失按 D6 记录，不用脚本冒充 Web 体验。
-- [ ] 4.3 更新 README 与 0.5.1 说明，列出模式边界、默认扩展及回退；运行 typecheck、build、全量测试、相关离线链路和 openspec validate --all --strict，附首败和复跑证据。
+  - 真实 RPC 授权断线见 main/slow-disconnect.json，主子四模式与重启见 main/settings1.out 及 stage4-search-*。D6：没有经确认的隔离 Pi Web 实例，未验证 Web 弹窗来源；需在加载同一候选的隔离 Web 会话中对照重复 grep/read/ls 和 RPC 请求。
+- [x] 4.3 更新 README 与 0.5.1 说明，列出模式边界、默认扩展及回退；运行 typecheck、build、全量测试、相关离线链路和 openspec validate --all --strict，附首败和复跑证据。
+  - eb76ed1：main/final-{type,build,strict}.log、full3.log，179 文件 2850 通过、6 跳过，严格规格 9/9。另跑独立 forge-tools 配置，旧替身缺会话身份而失败，补真实形状后 extra-search2.log 21/21。README 已说明本地里程碑及回退。
   - 恢复后 main/full2.log：179 文件，2850 通过、6 跳过。随后调整模式切换前文案和 RPC，定向 33 项通过；交付前需再跑全量。
 - [ ] 4.4 验证权限入口已接入第一项核心，禁用扩展 Worker 的读权限与主会话同规则但许可不串用；复核授权范围后本地提交本项，进入搜索。0.5.1 集成包由第三项验证，本项不单独发布、不等待用户确认。
