@@ -7,6 +7,7 @@
  * actions. TUI/print/json sessions are untouched.
  */
 
+import { t } from "../i18n.js";
 import { codepointWidth, visibleWidth } from "./tui-shim.js";
 
 export const WORKERS_WIDGET_KEY = "pi-forge-workers";
@@ -15,7 +16,6 @@ export const WORKERS_REFRESH_MS = 1000;
 
 const MAX_LISTED = 3;
 const MAX_ROLE_COLUMNS = 24;
-const FALLBACK_ROLE = "子代理";
 const ELLIPSIS = "…";
 const SAFE_ROLE_RE = /^[\p{L}\p{N}\p{M} _-]+$/u;
 
@@ -151,9 +151,9 @@ function truncateRole(role: string): string {
 
 /** Allow only short, safe role names; otherwise fall back to a neutral label. */
 export function sanitizeWorkerRole(raw: unknown): string {
-  if (typeof raw !== "string") return FALLBACK_ROLE;
+  if (typeof raw !== "string") return t("Agent", "子代理");
   const trimmed = raw.replace(/^ +| +$/g, "");
-  if (!trimmed || !SAFE_ROLE_RE.test(trimmed)) return FALLBACK_ROLE;
+  if (!trimmed || !SAFE_ROLE_RE.test(trimmed)) return t("Agent", "子代理");
   return truncateRole(trimmed);
 }
 
@@ -205,17 +205,23 @@ export function renderWorkersLines(workers: readonly ActiveWorker[], now: number
   const queuedCount = workers.length - runningCount;
   const sorted = sortActiveWorkers(workers);
   const listed = sorted.slice(0, MAX_LISTED);
-  const lines = [`Forge 子代理  运行 ${runningCount}  排队 ${queuedCount}`];
+  const lines = [t(
+    `Forge workers  running ${runningCount}  queued ${queuedCount}`,
+    `Forge 子代理  运行 ${runningCount}  排队 ${queuedCount}`,
+  )];
   for (const worker of listed) {
     const role = sanitizeWorkerRole(worker.type);
     if (worker.status === "running") {
-      lines.push(`运行 ${role} ${formatWorkerDuration(worker.startedAt, now)}`);
+      lines.push(t(
+        `running ${role} ${formatWorkerDuration(worker.startedAt, now)}`,
+        `运行 ${role} ${formatWorkerDuration(worker.startedAt, now)}`,
+      ));
     } else {
-      lines.push(`排队 ${role}`);
+      lines.push(t(`queued ${role}`, `排队 ${role}`));
     }
   }
   const hidden = workers.length - listed.length;
-  if (hidden > 0) lines.push(`另有 ${hidden} 名未显示`);
+  if (hidden > 0) lines.push(t(`${hidden} more not shown`, `另有 ${hidden} 名未显示`));
   return lines;
 }
 

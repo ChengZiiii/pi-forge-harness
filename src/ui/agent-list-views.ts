@@ -11,6 +11,7 @@ import { viewAgentConversation } from "./agent-viewer.js";
 
 import { runRolePool } from "./role-config-ui.js";
 import { displayRoleScope, listRoleTargets, resolveRoleEnvironment, type RoleEnvironment } from "../forge/pool/role-target.js";
+import { t } from "../i18n.js";
 import { notifyNativeTuiOnly, supportsCustomUi } from "./host-capability.js";
 
 /**
@@ -59,7 +60,7 @@ export async function showRunningAgents(
   for (;;) {
     const agents = manager.listAgents();
     if (agents.length === 0) {
-      ctx.ui.notify("No agents.", "info");
+      ctx.ui.notify(t("No agents.", "没有代理。"), "info");
       return;
     }
 
@@ -70,11 +71,11 @@ export async function showRunningAgents(
       // never parsed back from the display label.
       return {
         id: a.id,
-        label: `${dn} (${a.description}) · ${a.toolUses} tools · ${a.status} · ${dur} · #${a.id}`,
+        label: `${dn} (${a.description}) · ${a.toolUses} ${t("tools", "工具")} · ${a.status} · ${dur} · #${a.id}`,
       };
     });
     const options = rows.map(row => row.label);
-    const choice = await ctx.ui.select("Running agents", options);
+    const choice = await ctx.ui.select(t("Running agents", "运行中的代理"), options);
     if (!choice) return;
 
     const chosen = rows.find(row => row.label === choice);
@@ -84,11 +85,11 @@ export async function showRunningAgents(
         ? manager.getRecord(chosen.id)
         : manager.listAgents().find(a => a.id === chosen.id);
     if (!record) {
-      ctx.ui.notify("Selected agent no longer exists; list refreshed.", "warning");
+      ctx.ui.notify(t("Selected agent no longer exists; list refreshed.", "所选代理已不存在；列表已刷新。"), "warning");
       continue;
     }
     if (!supportsCustomUi(ctx)) {
-      notifyNativeTuiOnly(ctx, "完整对话与进度查看");
+      notifyNativeTuiOnly(ctx, t("Full conversation and progress view", "完整对话与进度查看"));
       continue;
     }
     await viewAgentConversation(ctx, record, agentActivity);

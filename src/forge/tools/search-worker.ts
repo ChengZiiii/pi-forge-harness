@@ -31,10 +31,10 @@
 // literal): the grep escape regex contains `${}`, which a template would
 // interpolate.
 import { Worker } from "node:worker_threads"
-import type { SearchInput, SearchMatch } from "./search-authorized.js"
+import type { SearchInput, SearchMatch } from "./search-types.js"
 
 /** Per-run deadline for the worker branch (grep kind): a wedged worker is
- * recycled and the file is skipped with a disclosure (never a hang). */
+ * terminated and the query fails explicitly (never a silent skip). */
 export const JS_GREP_WORKER_DEADLINE_MS = 10000
 
 /** Fixed cap on tests per postMessage (review round 4): a directory's
@@ -50,28 +50,33 @@ const JS_WORKER_SOURCE = [
   "function compiledRegex(src, flags) {",
   "  const key = src + '\\u0000' + flags",
   "  let re = compiled.get(key)",
-  "  if (re === undefined) { try { re = new RegExp(src, flags) } catch { re = /$^/ } compiled.set(key, re) }",
+  "  if (re === undefined) { re = new RegExp(src, flags); if (compiled.size >= 4096) compiled.clear(); compiled.set(key, re) }",
   "  return re",
   "}",
   "function jsGrepWorker(bytes, input) {",
   "  if (bytes.subarray(0, 8192).includes(0)) return []",
   "  const pattern = input.literal ? input.pattern.replace(/[.*+?^${}()|[\\]\\\\]/g, \"\\\\$&\") : input.pattern",
   "  const regex = new RegExp(pattern, input.caseSensitive === false ? 'giu' : 'gu')",
-  "  const lines = bytes.toString('utf8').match(/[^\\n]*\\n|[^\\n]+$/g) ?? []",
-  "  let offset = 0",
+  "  let offset = 0, line = 0, retained = 0",
   "  const result = []",
-  "  for (let i = 0; i < lines.length; i++) {",
-  "    const text = lines[i]",
-  "    const body = text.replace(/\\r?\\n$/, \"\")",
+  "  while (offset < bytes.length) {",
+  "    const lf = bytes.indexOf(10, offset)",
+  "    const end = lf < 0 ? bytes.length : lf + 1",
+  "    const text = bytes.toString('utf8', offset, end)",
+  "    const body = lf < 0 ? text : text.slice(0, -1)",
+  "    line++",
   "    const submatches = []",
   "    for (const m of body.matchAll(regex)) {",
   "      const start = Buffer.byteLength(body.slice(0, m.index))",
-  "      submatches.push({ text: m[0], start, end: start + Buffer.byteLength(m[0]) })",
+  "      submatches.push({ text: m[0].slice(0, 2000), start, end: start + Buffer.byteLength(m[0]) })",
   "      if (submatches.length === 100) break",
   "    }",
-  "    if (submatches.length) result.push({ line: i + 1, offset, text: text.length > 2000 ? text.slice(0, 2000) + '...' : text, submatches })",
-  "    if (result.length >= (input.limit ?? 100)) break",
-  "    offset += Buffer.byteLength(text)",
+  "    if (submatches.length) {",
+  "      const row = { line, offset, text: text.length > 2000 ? text.slice(0, 2000) + '...' : text, submatches }",
+  "      result.push(row); retained += Buffer.byteLength(JSON.stringify(row))",
+  "    }",
+  "    if (result.length >= (input.limit ?? 100) || retained > 262144) break",
+  "    offset = end",
   "  }",
   "  return result",
   "}",
@@ -120,7 +125,6 @@ const JS_WORKER_SOURCE = [
   "  if (st.b64rem.length !== 4) return",
   "  const grp = Buffer.from(st.b64rem, 'base64')",
   "  st.b64rem = ''",
-  "  if (st.b64field === 1) { st.b64parts.push(grp); return }",
   "  if (st.b64len < B64_KEEP_BYTES) { st.b64parts.push(grp); st.b64len += grp.length } else st.b64full = true",
   "}",
   "function b64JsonByte(st, b) {",
@@ -144,7 +148,7 @@ const JS_WORKER_SOURCE = [
   "  if (st.appendMode === 'type') { if (st.typeAcc.length < TYPE_CAP) st.typeAcc += c }",
   "  else if (st.appendMode === 'key') { if (st.keyAcc.length < KEY_CAP) st.keyAcc += c; else st.keyOver = true }",
   "  else if (st.appendMode === 'text') { if (st.text.length < 2001) st.text += c }",
-  "  else if (st.appendMode === 'mtext') st.curText += c",
+  "  else if (st.appendMode === 'mtext' && st.curText.length < 2000) st.curText += c",
   "}",
   "// One byte of a CAPTURED string (escapes and raw UTF-8 decoded; both are",
   "// chunk-split-safe). Returns 1 when the closing quote was consumed.",
@@ -457,7 +461,7 @@ const JS_WORKER_SOURCE = [
   "        if (b === 34) {",
   "          st.strOpen = false",
   "          if (st.b64rem) { st.b64parts.push(Buffer.from(st.b64rem, 'base64')); st.b64rem = '' }",
-  "          if (st.cur) st.cur.text = Buffer.concat(st.b64parts).toString('utf8')",
+  "          if (st.cur) st.cur.text = Buffer.concat(st.b64parts).toString('utf8').slice(0, 2000)",
   "          st.st = 24",
   "          i++",
   "          break",
@@ -555,7 +559,7 @@ const JS_WORKER_SOURCE = [
 ].join("\n")
 
 export interface JsGrepRunOptions {
-  /** grep-kind deadline (recycle a wedged worker, disclose, skip). */
+  /** grep-kind deadline (terminate a wedged worker and reject). */
   workerDeadlineMs?: number
   signal?: AbortSignal
   /** Receives skip disclosures — the caller surfaces them in the result. */
@@ -633,7 +637,7 @@ export class JsGrepEngine {
     try {
       w = this.workerFactory
         ? this.workerFactory()
-        : new Worker(JS_WORKER_SOURCE, { eval: true })
+        : new Worker(JS_WORKER_SOURCE, { eval: true, execArgv: process.execArgv.filter(arg => !arg.startsWith("--input-type")) })
     } catch {
       w = null
     }
@@ -669,7 +673,7 @@ export class JsGrepEngine {
         entry.reject(new Error(message))
       }
     }
-    w.on("error", () => failAll("search worker unavailable"))
+    w.on("error", error => failAll(`search worker unavailable: ${String(error)}`))
     w.on("exit", () => { if (this.worker === w) failAll("search worker exited") })
     this.worker = w
     return w
@@ -678,6 +682,7 @@ export class JsGrepEngine {
   /** Kill the worker and settle every pending task as failed, but let the
    * NEXT task respawn (deadline/transport recovery — one pathological file
    * must not blind the rest of the search). Idempotent. */
+  private shutdown: Promise<unknown> = Promise.resolve()
   private recycle(): void {
     const w = this.worker
     this.worker = null
@@ -686,7 +691,7 @@ export class JsGrepEngine {
     // generation skip at task start (review round 5 rework).
     this.streams.clear()
     if (w) {
-      try { void w.terminate() } catch { /* already dead */ }
+      this.shutdown = w.terminate()
     }
     const entries = [...this.pending.values()]
     this.pending.clear()
@@ -698,17 +703,14 @@ export class JsGrepEngine {
 
   /** Kill the worker permanently: no task may dispatch (or respawn) after a
    * terminate — abort and search-end own this path. Idempotent. */
-  terminate(): void {
+  terminate(): Promise<unknown> {
     this.terminated = true
     this.recycle()
+    return this.shutdown
   }
 
-  /** Dispatch ONE task and wait for its reply. Deadline semantics: the timer
-   * starts when the task owns the worker (post-serialization), so queued
-   * time is never counted against a task. grep expires by resolving empty
-   * (skip-with-disclosure); match/rgparse expire by REJECTING so their
-   * callers fall back to bounded host paths. */
-  private dispatch<T>(kind: "grep" | "rgparse" | "match" | "rgfeed" | "rgcancel", payload: Record<string, unknown>, opts: { deadlineMs?: number; onExpire?: () => void; expireRejects?: boolean } = {}): Promise<T> {
+  /** All matcher deadlines reject: no dead engine may return a false negative. */
+  private dispatch<T>(kind: "grep" | "rgparse" | "match" | "rgfeed" | "rgcancel", payload: Record<string, unknown>, opts: { deadlineMs?: number } = {}): Promise<T> {
     // Re-checked at TASK START (review round 4): a task queued behind
     // terminate() must reject here — never respawn a worker.
     if (this.terminated) return Promise.reject(new Error("search worker unavailable"))
@@ -725,11 +727,7 @@ export class JsGrepEngine {
             this.pending.delete(seq)
           }
           this.recycle()
-          if (opts.expireRejects) reject(new Error(`search worker task deadline (${opts.deadlineMs}ms) exceeded`))
-          else {
-            opts.onExpire?.()
-            resolve([] as unknown as T)
-          }
+          reject(new Error(`search worker task deadline (${opts.deadlineMs}ms) exceeded`))
         }, opts.deadlineMs)
         timer.unref?.()
       }
@@ -771,9 +769,8 @@ export class JsGrepEngine {
     })
   }
 
-  /** Run one jsGrep request on the worker. Resolves with matches; every
-   * unavailable / wedged / transport-dead path SKIPS the file with a
-   * disclosure via onNotice (never fake success, never on-loop regex). An
+  /** Run one jsGrep request on the worker. Resolves with matches; engine failures
+   * reject or give the caller an explicit failure notice, never a false miss. An
    * aborted signal resolves empty — the walker observes the same signal and
    * settles the search as aborted. Invalid regex keeps the historical
    * query error. */
@@ -827,7 +824,6 @@ export class JsGrepEngine {
         input: { pattern: input.pattern, literal: input.literal === true, caseSensitive: input.caseSensitive, limit: input.limit },
       }, {
         deadlineMs,
-        onExpire: () => onNotice?.(`(js engine: regex worker deadline ${deadlineMs}ms exceeded — file skipped)`),
       })
     } catch (error) {
       if (signal?.aborted) return []
@@ -835,14 +831,7 @@ export class JsGrepEngine {
         onNotice?.("(js engine: isolated worker unavailable — file skipped to keep the server loop responsive)")
         return []
       }
-      // Invalid regex: preserve jsGrep's exact query-error semantics (the
-      // caller surfaces it as a query error, no fallback, no notice).
-      if (error instanceof Error && error.name === "SyntaxError") throw error
-      // Transport death: skip this file with a disclosure; the next task
-      // respawns a fresh worker (recycle, not permanent termination).
-      this.recycle()
-      onNotice?.("(js engine: isolated worker unavailable — file skipped to keep the server loop responsive)")
-      return []
+      throw error
     }
   }
 
@@ -858,7 +847,7 @@ export class JsGrepEngine {
     const task = async () => {
       const rows: boolean[] = []
       for (let i = 0; i < tests.length; i += MATCH_BATCH_MESSAGE_TESTS) {
-        const part = await this.dispatch<boolean[]>("match", { tests: tests.slice(i, i + MATCH_BATCH_MESSAGE_TESTS) }, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS, expireRejects: true })
+        const part = await this.dispatch<boolean[]>("match", { tests: tests.slice(i, i + MATCH_BATCH_MESSAGE_TESTS) }, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS })
         rows.push(...part)
       }
       return rows
@@ -888,7 +877,7 @@ export class JsGrepEngine {
       if (this.cancelledStreams.has(id)) return Promise.resolve<SearchMatch | null>(null)
       const gen = this.streams.get(id)
       if (gen === undefined || gen !== this.workerGen || !this.worker) return Promise.reject(new Error("rg stream lost"))
-      return this.dispatch<SearchMatch | null>("rgfeed", payload, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS, expireRejects: true })
+      return this.dispatch<SearchMatch | null>("rgfeed", payload, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS })
     }
     const next = this.chain.then(task, task)
     this.chain = next.then(() => undefined, () => undefined)
@@ -916,7 +905,7 @@ export class JsGrepEngine {
     this.chain = reclaimed.then(() => undefined, () => undefined)
     reclaimed.catch(() => { /* a reclaim never throws */ })
     if (this.terminated || this.unavailable || !this.ensureWorker()) return
-    const task = () => this.dispatch<void>("rgcancel", { id }, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS, expireRejects: true })
+    const task = () => this.dispatch<void>("rgcancel", { id }, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS })
     const next = this.chain.then(task, task)
     this.chain = next.then(() => undefined, () => undefined)
     next.catch(() => { /* background cleanup; the stream is already dead to the host */ })
@@ -927,7 +916,7 @@ export class JsGrepEngine {
    * the task wedges past the worker deadline. */
   async parseRgLine(line: string): Promise<SearchMatch | null> {
     if (this.terminated || this.unavailable || !this.ensureWorker()) throw new Error("search worker unavailable")
-    const task = () => this.dispatch<SearchMatch | null>("rgparse", { line }, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS, expireRejects: true })
+    const task = () => this.dispatch<SearchMatch | null>("rgparse", { line }, { deadlineMs: JS_GREP_WORKER_DEADLINE_MS })
     const next = this.chain.then(task, task)
     this.chain = next.then(() => undefined, () => undefined)
     return next

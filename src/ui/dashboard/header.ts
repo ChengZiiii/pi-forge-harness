@@ -1,5 +1,6 @@
 import type { AgentManager } from "../../agent-manager.js";
 import { getAnimationStyle, getUiStyle } from "../../agent-registry.js";
+import { t } from "../../i18n.js";
 import { getAgentSpinnerFrame } from "../animation.js";
 import {
   type BoxChars,
@@ -46,11 +47,11 @@ function capacitySummary(manager: AgentManager | undefined, th: DashboardTheme, 
   const pieces: string[] = [];
 
   if (maxAgents > 0) {
-    const label = compact ? "A" : "agents";
+    const label = compact ? t("A", "代") : t("agents", "代理");
     pieces.push(`${th.dim}${label}${th.reset} ${compactMeter(usage.spawnedAgents, maxAgents, compact ? 4 : 6, th)} ${usage.spawnedAgents}/${maxAgents}`);
   }
   if (maxTurns > 0) {
-    const label = compact ? "T" : "turns";
+    const label = compact ? t("T", "轮") : t("turns", "轮次");
     pieces.push(`${th.dim}${label}${th.reset} ${compactMeter(usage.totalTurns, maxTurns, compact ? 4 : 6, th)} ${usage.totalTurns}/${maxTurns}`);
   }
   return pieces.join(` ${th.border}│${th.reset} `);
@@ -74,16 +75,23 @@ function dashboardSummaryBar(
   const separator = `  ${th.border}│${th.reset}  `;
   const activityGlyph = getAgentSpinnerFrame("dashboard-summary", state.frame, "header");
   const activity = counts.running > 0
-    ? `${th.accent}${activityGlyph || "●"} ${compact ? counts.running : `${counts.running} running`}${th.reset}`
-    : `${th.dim}○ ${compact ? "0" : "no active runs"}${th.reset}`;
+    ? `${th.accent}${activityGlyph || "●"} ${compact ? counts.running : t(`${counts.running} running`, `${counts.running} 运行中`)}${th.reset}`
+    : `${th.dim}○ ${compact ? "0" : t("no active runs", "无活跃运行")}${th.reset}`;
   const items = [
     activity,
-    `${th.highlight}◌ ${compact ? counts.queued : `${counts.queued} queued`}${th.reset}`,
-    `${th.success}✓ ${compact ? counts.completed : `${counts.completed} done`}${th.reset}`,
+    `${th.highlight}◌ ${compact ? counts.queued : t(`${counts.queued} queued`, `${counts.queued} 排队`)}${th.reset}`,
+    `${th.success}✓ ${compact ? counts.completed : t(`${counts.completed} done`, `${counts.completed} 完成`)}${th.reset}`,
   ];
 
-  if (counts.errored > 0) items.push(`${th.error}✕ ${compact ? counts.errored : `${counts.errored} failed`}${th.reset}`);
-  if (state.selectedIds.size > 0) items.push(`${th.highlight}◆ ${state.selectedIds.size}${compact ? "" : " selected"}${th.reset}`);
+  if (counts.errored > 0) {
+    items.push(`${th.error}✕ ${compact ? counts.errored : t(`${counts.errored} failed`, `${counts.errored} 失败`)}${th.reset}`);
+  }
+  if (state.selectedIds.size > 0) {
+    const selected = compact
+      ? `${state.selectedIds.size}`
+      : t(`${state.selectedIds.size} selected`, `${state.selectedIds.size} 已选`);
+    items.push(`${th.highlight}◆ ${selected}${th.reset}`);
+  }
 
   const left = items.join(separator);
   const right = capacitySummary(manager, th, compact);
@@ -104,9 +112,10 @@ export function renderDashboardHeader(
   const live = counts.running > 0 || counts.queued > 0;
   const liveGlyph = live ? (getAgentSpinnerFrame("dashboard-header", state.frame, "header") || "●") : "○";
   const liveColor = live ? th.success : th.dim;
-  const brand = `${th.title}◈ PI ORCHESTRATOR${th.reset}`;
-  const mode = `${liveColor}${liveGlyph} ${live ? "LIVE" : "IDLE"}${th.reset}`;
-  const total = `${th.dim}${state.agents.length} agent${state.agents.length === 1 ? "" : "s"}${th.reset}`;
+  const brand = `${th.title}${t("◈ PI ORCHESTRATOR", "◈ PI 编排器")}${th.reset}`;
+  const mode = `${liveColor}${liveGlyph} ${live ? t("LIVE", "实时") : t("IDLE", "空闲")}${th.reset}`;
+  const agentLabel = `${state.agents.length} agent${state.agents.length === 1 ? "" : "s"}`;
+  const total = `${th.dim}${t(agentLabel, `${state.agents.length} 个代理`)}${th.reset}`;
   const profileLabel = `${th.dim}${style} · ${motion}${th.reset}`;
   const titleRight = innerW < 70
     ? mode

@@ -8,6 +8,7 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { getUiStyle } from "../agent-registry.js";
 import { extractText } from "../context.js";
+import { getLanguage, t, type Language } from "../i18n.js";
 import type { AgentRecord } from "../types.js";
 import { getLifetimeTotal, getSessionContextPercent } from "../usage.js";
 import { buildInvocationTags, describeActivity, formatDuration, formatSessionTokens, getDisplayName, getPromptModeLabel } from "./agent-format.js";
@@ -34,6 +35,18 @@ const CHROME_LINES_BASE = 6;
 const MIN_VIEWPORT = 3;
 /** Height ceiling shared by the overlay's `maxHeight` and the viewer's internal viewport cap. */
 export const VIEWPORT_HEIGHT_PCT = 70;
+
+const RUNNING_LABEL_EN = "Hermes is working:";
+const RUNNING_LABEL_ZH = "Hermes 正在工作：";
+
+function runningLabel(): string {
+  return t(RUNNING_LABEL_EN, RUNNING_LABEL_ZH);
+}
+
+/** Match both language forms so cached running lines survive a language switch. */
+function hasRunningLabel(line: string): boolean {
+  return line.includes(RUNNING_LABEL_EN) || line.includes(RUNNING_LABEL_ZH);
+}
 
 export class ConversationViewer implements Component {
   private scrollOffset = 0;
@@ -66,6 +79,9 @@ export class ConversationViewer implements Component {
 
   /** Width used when building cachedContentLines (invalidates on resize). */
   private cachedWidth = 0;
+
+  /** UI language used when building cachedContentLines (invalidates on language switch). */
+  private cachedLanguage: Language | undefined;
 
   constructor(
     private tui: TUI,
@@ -199,7 +215,7 @@ export class ConversationViewer implements Component {
 
     const headerParts: string[] = [duration];
     const toolUses = this.activity?.toolUses ?? this.record.toolUses;
-    if (toolUses > 0) headerParts.unshift(`${toolUses} tool${toolUses === 1 ? "" : "s"}`);
+    if (toolUses > 0) headerParts.unshift(t(`${toolUses} tool${toolUses === 1 ? "" : "s"}`, `${toolUses} 次工具`));
     const tokens = getLifetimeTotal(this.activity?.lifetimeUsage);
     if (tokens > 0) {
       const percent = getSessionContextPercent(this.activity?.session);
@@ -234,8 +250,8 @@ export class ConversationViewer implements Component {
     const scrollPct = contentLines.length <= viewportHeight
       ? "100%"
       : `${Math.round(((visibleStart + viewportHeight) / contentLines.length) * 100)}%`;
-    const footerLeft = th.fg("dim", `${contentLines.length} lines · ${scrollPct}`);
-    const footerRight = th.fg("dim", "↑↓ scroll · PgUp/PgDn or Shift+↑↓ · Esc close");
+    const footerLeft = th.fg("dim", `${contentLines.length} ${t("lines", "行")} · ${scrollPct}`);
+    const footerRight = th.fg("dim", t("↑↓ scroll · PgUp/PgDn or Shift+↑↓ · Esc close", "↑↓ 滚动 · PgUp/PgDn 或 Shift+↑↓ · Esc 关闭"));
     const footerGap = Math.max(1, innerW - visibleWidth(footerLeft) - visibleWidth(footerRight));
     lines.push(row(footerLeft + " ".repeat(footerGap) + footerRight));
     lines.push(hrBot);
@@ -248,6 +264,7 @@ export class ConversationViewer implements Component {
     this.cachedContentLines = [];
     this.cachedMessageCount = 0;
     this.cachedWidth = 0;
+    this.cachedLanguage = undefined;
   }
 
   dispose(): void {
@@ -262,6 +279,7 @@ export class ConversationViewer implements Component {
     }
     this.cachedContentLines = [];
     this.cachedMessageCount = 0;
+    this.cachedLanguage = undefined;
   }
 
   // ---- Private ----
@@ -275,12 +293,19 @@ export class ConversationViewer implements Component {
 
     const messages = this.session.messages;
     const msgCount = messages.length;
+    const language = getLanguage();
 
-    // Full rebuild needed: width changed, cache empty, or messages were removed
-    if (width !== this.cachedWidth || this.cachedContentLines.length === 0 || msgCount < this.cachedMessageCount) {
+    // Full rebuild needed: width/language changed, cache empty, or messages were removed
+    if (
+      width !== this.cachedWidth
+      || language !== this.cachedLanguage
+      || this.cachedContentLines.length === 0
+      || msgCount < this.cachedMessageCount
+    ) {
       this.cachedContentLines = this.buildContentLines(width);
       this.cachedMessageCount = msgCount;
       this.cachedWidth = width;
+      this.cachedLanguage = language;
       return this.cachedContentLines;
     }
 
@@ -294,7 +319,7 @@ export class ConversationViewer implements Component {
     // Remove the old running line (last line) if it exists, before appending new content
     const cached = this.cachedContentLines;
     const lastLine = cached.length > 0 ? cached[cached.length - 1] : "";
-    const hasOldRunningLine = lastLine.includes("Hermes is working");
+    const hasOldRunningLine = hasRunningLabel(lastLine);
     const base = hasOldRunningLine ? cached.slice(0, -1) : cached;
 
     // Process only new messages (from cachedMessageCount to msgCount)
@@ -344,16 +369,17 @@ export class ConversationViewer implements Component {
     const spinnerFrame = getTimeSpinnerFrame();
     const act = describeActivity(this.activity.activeTools, this.activity.responseText);
 
-    let runningLineStr = `  \x1b[38;2;255;165;0m${spinnerFrame}\x1b[0m \x1b[38;2;168;100;255mHermes is working:\x1b[0m \x1b[3m${act}\x1b[0m`;
+    const label = runningLabel();
+    let runningLineStr = `  \x1b[38;2;255;165;0m${spinnerFrame}\x1b[0m \x1b[38;2;168;100;255m${label}\x1b[0m \x1b[3m${act}\x1b[0m`;
     if (activeUiStyle === "retro") {
-      runningLineStr = `  \x1b[33m${spinnerFrame}\x1b[0m \x1b[35;1mHermes is working:\x1b[0m \x1b[3m${act}\x1b[0m`;
+      runningLineStr = `  \x1b[33m${spinnerFrame}\x1b[0m \x1b[35;1m${label}\x1b[0m \x1b[3m${act}\x1b[0m`;
     } else if (activeUiStyle === "plain") {
-      runningLineStr = `  ${spinnerFrame} Hermes is working: ${act}`;
+      runningLineStr = `  ${spinnerFrame} ${label} ${act}`;
     }
 
-    // Check if last line is the running line (contains spinner or "working")
+    // Check if last line is the running line (matches a known running label)
     const last = lines.length > 0 ? lines[lines.length - 1] : "";
-    const isRunningLine = last.includes("Hermes is working");
+    const isRunningLine = hasRunningLabel(last);
 
     const newLine = fastTruncate(runningLineStr, width);
     if (isRunningLine) {
@@ -382,13 +408,13 @@ export class ConversationViewer implements Component {
         : extractText(msg.content);
       if (!text.trim()) return;
 
-      let header = " \x1b[48;2;0;100;160;38;2;255;255;255;1m 👤 USER \x1b[0m";
+      let header = ` \x1b[48;2;0;100;160;38;2;255;255;255;1m 👤 ${t("USER", "用户")} \x1b[0m`;
       let border = " \x1b[38;2;0;160;220m│\x1b[0m";
       if (activeUiStyle === "retro") {
-        header = " \x1b[44;37;1m 👤 USER \x1b[0m";
+        header = ` \x1b[44;37;1m 👤 ${t("USER", "用户")} \x1b[0m`;
         border = " \x1b[36m|\x1b[0m";
       } else if (activeUiStyle === "plain") {
-        header = " 👤 USER ";
+        header = ` 👤 ${t("USER", "用户")} `;
         border = " |";
       }
 
@@ -402,7 +428,7 @@ export class ConversationViewer implements Component {
       for (const c of msg.content) {
         if (c.type === "text" && c.text) textParts.push(c.text);
         else if (c.type === "toolCall") {
-          toolCalls.push((c as any).name ?? (c as any).toolName ?? "unknown");
+          toolCalls.push((c as any).name ?? (c as any).toolName ?? t("unknown", "未知"));
         }
       }
 
@@ -423,24 +449,24 @@ export class ConversationViewer implements Component {
         }
       }
       for (const name of toolCalls) {
-        let callLine = ` \x1b[38;2;150;80;220m│\x1b[0m   \x1b[38;2;220;120;0m⚡ [Tool Invoke: ${name}]\x1b[0m`;
+        let callLine = ` \x1b[38;2;150;80;220m│\x1b[0m   \x1b[38;2;220;120;0m${t(`⚡ [Tool Invoke: ${name}]`, `⚡ [工具调用：${name}]`)}\x1b[0m`;
         if (activeUiStyle === "retro") {
-          callLine = ` \x1b[35m|\x1b[0m   \x1b[33m⚡ [Tool Invoke: ${name}]\x1b[0m`;
+          callLine = ` \x1b[35m|\x1b[0m   \x1b[33m${t(`⚡ [Tool Invoke: ${name}]`, `⚡ [工具调用：${name}]`)}\x1b[0m`;
         } else if (activeUiStyle === "plain") {
-          callLine = ` |   ⚡ [Tool Invoke: ${name}]`;
+          callLine = ` |   ${t(`⚡ [Tool Invoke: ${name}]`, `⚡ [工具调用：${name}]`)}`;
         }
         lines.push(callLine);
       }
     } else if (msg.role === "toolResult") {
       const text = extractText(msg.content);
-      const truncated = text.length > 800 ? `${text.slice(0, 800)}\n... (truncated)` : text;
+      const truncated = text.length > 800 ? `${text.slice(0, 800)}\n${t("... (truncated)", "…（已截断）")}` : text;
       const trimmedTruncated = truncated.trim();
       if (!trimmedTruncated) return;
 
       const innerW = width - 6;
       if (innerW > 10) {
-        const headerText = ` 🔧 Tool Result `;
-        const dashCount = Math.max(2, innerW - headerText.length - 2);
+        const headerText = t(" 🔧 Tool Result ", " 🔧 工具结果 ");
+        const dashCount = Math.max(2, innerW - visibleWidth(headerText) - 2);
 
         const box = getBoxChars();
         let topBorder = `\x1b[38;2;220;120;0m${box.tl}${box.h}${box.h}${headerText}${box.h.repeat(dashCount)}${box.tr}\x1b[0m`;
@@ -467,7 +493,7 @@ export class ConversationViewer implements Component {
         }
         lines.push(`   ${bottomBorder}`);
       } else {
-        lines.push(th.fg("warning", "[Result]"));
+        lines.push(th.fg("warning", t("[Result]", "[结果]")));
         for (const line of wrapTextWithAnsi(trimmedTruncated, width)) {
           lines.push(th.fg("dim", line));
         }
@@ -479,8 +505,8 @@ export class ConversationViewer implements Component {
 
       const innerW = width - 6;
       if (innerW > 10) {
-        const headerText = ` 💻 Bash Command `;
-        const dashCount = Math.max(2, innerW - headerText.length - 2);
+        const headerText = t(" 💻 Bash Command ", " 💻 Bash 命令 ");
+        const dashCount = Math.max(2, innerW - visibleWidth(headerText) - 2);
 
         let topBorder = `\x1b[38;2;0;160;220m╭──${headerText}${"─".repeat(dashCount)}╮\x1b[0m`;
         let bottomBorder = `\x1b[38;2;0;160;220m╰${"─".repeat(innerW + 2)}╯\x1b[0m`;
@@ -516,7 +542,7 @@ export class ConversationViewer implements Component {
 
         if (output.trim()) {
           lines.push(`   ${midBorder}`);
-          const outTrunc = output.length > 800 ? `${output.slice(0, 800)}\n... (truncated)` : output;
+          const outTrunc = output.length > 800 ? `${output.slice(0, 800)}\n${t("... (truncated)", "…（已截断）")}` : output;
           for (const line of wrapTextWithAnsi(outTrunc.trim(), innerW)) {
             const paddedLine = line + " ".repeat(Math.max(0, innerW - visibleWidth(line)));
             lines.push(`   ${leftBorder} ${outPrefix}${paddedLine}${outSuffix} ${rightBorder}`);
@@ -567,7 +593,7 @@ export class ConversationViewer implements Component {
     const lines: string[] = [];
 
     if (messages.length === 0) {
-      lines.push(th.fg("dim", "(waiting for first message...)"));
+      lines.push(th.fg("dim", t("(waiting for first message...)", "（等待首条消息…）")));
       return lines;
     }
 
@@ -582,13 +608,13 @@ export class ConversationViewer implements Component {
           : extractText(msg.content);
         if (!text.trim()) continue;
         
-        let header = " \x1b[48;2;0;100;160;38;2;255;255;255;1m 👤 USER \x1b[0m";
+        let header = ` \x1b[48;2;0;100;160;38;2;255;255;255;1m 👤 ${t("USER", "用户")} \x1b[0m`;
         let border = " \x1b[38;2;0;160;220m│\x1b[0m";
         if (activeUiStyle === "retro") {
-          header = " \x1b[44;37;1m 👤 USER \x1b[0m";
+          header = ` \x1b[44;37;1m 👤 ${t("USER", "用户")} \x1b[0m`;
           border = " \x1b[36m|\x1b[0m";
         } else if (activeUiStyle === "plain") {
-          header = " 👤 USER ";
+          header = ` 👤 ${t("USER", "用户")} `;
           border = " |";
         }
 
@@ -602,7 +628,7 @@ export class ConversationViewer implements Component {
         for (const c of msg.content) {
           if (c.type === "text" && c.text) textParts.push(c.text);
           else if (c.type === "toolCall") {
-            toolCalls.push((c as any).name ?? (c as any).toolName ?? "unknown");
+            toolCalls.push((c as any).name ?? (c as any).toolName ?? t("unknown", "未知"));
           }
         }
         
@@ -623,24 +649,24 @@ export class ConversationViewer implements Component {
           }
         }
         for (const name of toolCalls) {
-          let callLine = ` \x1b[38;2;150;80;220m│\x1b[0m   \x1b[38;2;220;120;0m⚡ [Tool Invoke: ${name}]\x1b[0m`;
+          let callLine = ` \x1b[38;2;150;80;220m│\x1b[0m   \x1b[38;2;220;120;0m${t(`⚡ [Tool Invoke: ${name}]`, `⚡ [工具调用：${name}]`)}\x1b[0m`;
           if (activeUiStyle === "retro") {
-            callLine = ` \x1b[35m|\x1b[0m   \x1b[33m⚡ [Tool Invoke: ${name}]\x1b[0m`;
+            callLine = ` \x1b[35m|\x1b[0m   \x1b[33m${t(`⚡ [Tool Invoke: ${name}]`, `⚡ [工具调用：${name}]`)}\x1b[0m`;
           } else if (activeUiStyle === "plain") {
-            callLine = ` |   ⚡ [Tool Invoke: ${name}]`;
+            callLine = ` |   ${t(`⚡ [Tool Invoke: ${name}]`, `⚡ [工具调用：${name}]`)}`;
           }
           lines.push(callLine);
         }
       } else if (msg.role === "toolResult") {
         const text = extractText(msg.content);
-        const truncated = text.length > 800 ? `${text.slice(0, 800)}\n... (truncated)` : text;
+        const truncated = text.length > 800 ? `${text.slice(0, 800)}\n${t("... (truncated)", "…（已截断）")}` : text;
         const trimmedTruncated = truncated.trim();
         if (!trimmedTruncated) continue;
         
         const innerW = width - 6;
         if (innerW > 10) {
-          const headerText = ` 🔧 Tool Result `;
-          const dashCount = Math.max(2, innerW - headerText.length - 2);
+          const headerText = t(" 🔧 Tool Result ", " 🔧 工具结果 ");
+          const dashCount = Math.max(2, innerW - visibleWidth(headerText) - 2);
 
           const box = getBoxChars();
           let topBorder = `\x1b[38;2;220;120;0m${box.tl}${box.h}${box.h}${headerText}${box.h.repeat(dashCount)}${box.tr}\x1b[0m`;
@@ -667,7 +693,7 @@ export class ConversationViewer implements Component {
           }
           lines.push(`   ${bottomBorder}`);
         } else {
-          lines.push(th.fg("warning", "[Result]"));
+          lines.push(th.fg("warning", t("[Result]", "[结果]")));
           for (const line of wrapTextWithAnsi(trimmedTruncated, width)) {
             lines.push(th.fg("dim", line));
           }
@@ -679,8 +705,8 @@ export class ConversationViewer implements Component {
         
         const innerW = width - 6;
         if (innerW > 10) {
-          const headerText = ` 💻 Bash Command `;
-          const dashCount = Math.max(2, innerW - headerText.length - 2);
+          const headerText = t(" 💻 Bash Command ", " 💻 Bash 命令 ");
+          const dashCount = Math.max(2, innerW - visibleWidth(headerText) - 2);
 
           let topBorder = `\x1b[38;2;0;160;220m╭──${headerText}${"─".repeat(dashCount)}╮\x1b[0m`;
           let bottomBorder = `\x1b[38;2;0;160;220m╰${"─".repeat(innerW + 2)}╯\x1b[0m`;
@@ -716,7 +742,7 @@ export class ConversationViewer implements Component {
           
           if (output.trim()) {
             lines.push(`   ${midBorder}`);
-            const outTrunc = output.length > 800 ? `${output.slice(0, 800)}\n... (truncated)` : output;
+            const outTrunc = output.length > 800 ? `${output.slice(0, 800)}\n${t("... (truncated)", "…（已截断）")}` : output;
             for (const line of wrapTextWithAnsi(outTrunc.trim(), innerW)) {
               const paddedLine = line + " ".repeat(Math.max(0, innerW - visibleWidth(line)));
               lines.push(`   ${leftBorder} ${outPrefix}${paddedLine}${outSuffix} ${rightBorder}`);
@@ -743,11 +769,12 @@ export class ConversationViewer implements Component {
       const act = describeActivity(this.activity.activeTools, this.activity.responseText);
       lines.push("");
       
-      let runningLineStr = `  \x1b[38;2;255;165;0m${spinnerFrame}\x1b[0m \x1b[38;2;168;100;255mHermes is working:\x1b[0m \x1b[3m${act}\x1b[0m`;
+      const label = runningLabel();
+      let runningLineStr = `  \x1b[38;2;255;165;0m${spinnerFrame}\x1b[0m \x1b[38;2;168;100;255m${label}\x1b[0m \x1b[3m${act}\x1b[0m`;
       if (activeUiStyle === "retro") {
-        runningLineStr = `  \x1b[33m${spinnerFrame}\x1b[0m \x1b[35;1mHermes is working:\x1b[0m \x1b[3m${act}\x1b[0m`;
+        runningLineStr = `  \x1b[33m${spinnerFrame}\x1b[0m \x1b[35;1m${label}\x1b[0m \x1b[3m${act}\x1b[0m`;
       } else if (activeUiStyle === "plain") {
-        runningLineStr = `  ${spinnerFrame} Hermes is working: ${act}`;
+        runningLineStr = `  ${spinnerFrame} ${label} ${act}`;
       }
       lines.push(fastTruncate(runningLineStr, width));
     }

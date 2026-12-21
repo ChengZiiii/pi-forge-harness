@@ -11,6 +11,7 @@
  */
 
 import type { AgentRecord } from "../types.js";
+import { t } from "../i18n.js";
 import { getLifetimeTotal } from "../usage.js";
 import { getDisplayName } from "./agent-format.js";
 import type { AgentActivity } from "./agent-ui-types.js";
@@ -127,7 +128,7 @@ export function formatCellRuntime(ms: number): string {
 function formatLastSeen(lastSeenMs: number | undefined): string {
   if (lastSeenMs === undefined) return "—";
   const seconds = Math.max(0, Math.floor((Date.now() - lastSeenMs) / 1000));
-  if (seconds < 5) return "now";
+  if (seconds < 5) return t("now", "刚刚");
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
@@ -157,14 +158,14 @@ function statusText(entry: AgentTopEntry, theme: TopTheme): string {
  */
 export function buildColumns(width: number): TopColumn[] {
   const columns: TopColumn[] = [
-    { key: "name", label: "AGENT", width: 0, align: "left" },
-    { key: "status", label: "STATE", width: 8, align: "left" },
-    { key: "tokens", label: "TOKENS", width: 8, align: "right" },
-    { key: "turns", label: "TURNS", width: 6, align: "right" },
-    { key: "toolUses", label: "TOOLS", width: 6, align: "right" },
-    { key: "duration", label: "RUNTIME", width: 8, align: "right" },
-    { key: "lastSeen", label: "SEEN", width: 5, align: "right" },
-    { key: "load", label: "LOAD", width: 8, align: "left" },
+    { key: "name", label: t("AGENT", "代理"), width: 0, align: "left" },
+    { key: "status", label: t("STATE", "状态"), width: 8, align: "left" },
+    { key: "tokens", label: t("TOKENS", "令牌"), width: 8, align: "right" },
+    { key: "turns", label: t("TURNS", "轮次"), width: 6, align: "right" },
+    { key: "toolUses", label: t("TOOLS", "工具"), width: 6, align: "right" },
+    { key: "duration", label: t("RUNTIME", "时长"), width: 8, align: "right" },
+    { key: "lastSeen", label: t("SEEN", "最近"), width: 5, align: "right" },
+    { key: "load", label: t("LOAD", "负载"), width: 8, align: "left" },
   ];
 
   if (width < 102) columns.splice(columns.findIndex((column) => column.key === "load"), 1);
@@ -244,11 +245,11 @@ function renderSummary(entries: AgentTopEntry[], theme: TopTheme, mode: TopRende
   }
   const sep = theme.fg("dim", mode === "widget" ? " · " : " │ ");
   const parts = [
-    theme.fg("accent", `${running} active`),
-    theme.fg("warning", `${queued} queued`),
+    theme.fg("accent", t(`${running} active`, `${running} 活跃`)),
+    theme.fg("warning", t(`${queued} queued`, `${queued} 排队`)),
     theme.fg("muted", formatCellTokens(totalTokens)),
-    theme.fg("muted", `${totalTurns} turns`),
-    theme.fg("muted", `${totalTools} tools`),
+    theme.fg("muted", t(`${totalTurns} turns`, `${totalTurns} 轮`)),
+    theme.fg("muted", t(`${totalTools} tools`, `${totalTools} 工具`)),
   ];
   return parts.join(sep);
 }
@@ -266,7 +267,7 @@ function renderTitleLine(
   const direction = sortAsc ? "↑" : "↓";
   const glyph = getAgentSpinnerFrame("agent-top-header", Math.floor(Date.now() / ANIMATION_INTERVAL), "header");
   const title = theme.fg("title", theme.bold("AGENT TOP"));
-  const meta = theme.fg("dim", `sort ${sortKey} ${direction} · ${currentPage + 1}/${totalPages}`);
+  const meta = theme.fg("dim", t(`sort ${sortKey} ${direction} · ${currentPage + 1}/${totalPages}`, `排序 ${sortKey} ${direction} · ${currentPage + 1}/${totalPages}`));
   const help = helpLine ? theme.fg("dim", helpLine) : "";
   const core = mode === "widget"
     ? `${theme.fg("accent", glyph)} ${title}  ${meta}`
@@ -330,7 +331,7 @@ export function renderTopTable(
 
   if (entries.length === 0) {
     lines.push(padAndTruncate(
-      `${gutter}${theme.fg("muted", "No agents in this session yet.")}`,
+      `${gutter}${theme.fg("muted", t("No agents in this session yet.", "当前会话还没有代理。"))}`,
       safeWidth,
     ));
     return lines;
@@ -354,7 +355,7 @@ export function renderTopTable(
       }
       if (column.key === "lastSeen") {
         const lastSeen = formatLastSeen(entry.lastSeenMs);
-        const color = lastSeen === "now" ? "success" : lastSeen === "—" ? "dim" : "muted";
+        const color = lastSeen === t("now", "刚刚") ? "success" : lastSeen === "—" ? "dim" : "muted";
         return renderCell(theme.fg(color, lastSeen), column);
       }
       return renderCell(renderLoadBar(entry.tokens, maximumTokens, column.width, theme), column);
@@ -366,7 +367,7 @@ export function renderTopTable(
   if (mode === "widget" && entries.length > safePageSize) {
     const remaining = entries.length - safePageSize;
     lines.push(padAndTruncate(
-      `${gutter}${theme.fg("dim", `+${remaining} more · open dashboard (t) for full top`)}`,
+      `${gutter}${theme.fg("dim", t(`+${remaining} more · open dashboard (t) for full top`, `另有 ${remaining} 个 · 打开仪表盘 (t) 查看完整排行`))}`,
       safeWidth,
     ));
   }

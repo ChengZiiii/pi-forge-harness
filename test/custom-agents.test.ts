@@ -9,16 +9,26 @@ import { onTelemetry } from "../src/telemetry.js";
 describe("loadCustomAgents", () => {
   let tmpDir: string;
   let originalHome: string | undefined;
+  let originalAgentDir: string | undefined;
 
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "pi-test-"));
     originalHome = process.env.HOME;
     process.env.HOME = tmpDir;
+    // os.homedir() on Windows ignores HOME, so getAgentDir() would otherwise
+    // fall through to the real global role directory and pollute these
+    // assertions with machine-global roles. Pin the SDK agent dir to an
+    // isolated location inside the per-test temp tree instead; user files
+    // are never read or touched.
+    originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = join(tmpDir, "agent-dir");
   });
 
   afterEach(() => {
     if (originalHome == null) delete process.env.HOME;
     else process.env.HOME = originalHome;
+    if (originalAgentDir == null) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
     rmSync(tmpDir, { recursive: true, force: true });
   });
 

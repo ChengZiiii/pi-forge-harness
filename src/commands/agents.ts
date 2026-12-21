@@ -1,7 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentManager } from "../agent-manager.js";
 import type { CoordinatorMessaging } from "../messaging/service.js";
-import { getDefaultJoinMode, isSchedulingEnabled, setDefaultJoinMode, setSchedulingEnabled } from "../agent-registry.js";
+import { getDefaultJoinMode, isComputerUseEnabled, isSchedulingEnabled, setComputerUseEnabled, setDefaultJoinMode, setSchedulingEnabled } from "../agent-registry.js";
+import { getLanguage, setLanguage } from "../i18n.js";
 import { getDefaultMaxTurns, getGraceTurns, getMaxEndHookRevisions, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "../agent-runner.js";
 import { showAgentsMenu } from "../output-handler.js";
 import type { AgentsOverviewSource } from "../agents-overview.js";
@@ -21,6 +22,8 @@ const settingsGetters: SettingsGetters = {
   getMaxEndHookRevisions,
   getDefaultJoinMode,
   isSchedulingEnabled,
+  isComputerUseEnabled,
+  getLanguage,
 };
 
 /** Write-side counterpart of `settingsGetters`. */
@@ -30,6 +33,8 @@ const settingsSetters: SettingsSetters = {
   setMaxEndHookRevisions,
   setDefaultJoinMode,
   setSchedulingEnabled,
+  setComputerUseEnabled,
+  setLanguage,
 };
 
 export function registerAgentsCommand(

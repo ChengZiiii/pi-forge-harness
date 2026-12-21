@@ -19,6 +19,7 @@ import { join, resolve, sep } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_AGENTS } from "../../default-agents.js";
 import { resolveProjectTrust } from "../../project-trust.js";
+import { t } from "../../i18n.js";
 import type { AgentConfig } from "../../types.js";
 
 export type RoleScope = "project" | "global" | "builtin";
@@ -283,7 +284,11 @@ export function roleFilePathRelativeToRoot(target: RoleTarget): string {
 }
 
 export function displayRoleScope(scope: RoleScope): string {
-  return scope === "project" ? "Project" : scope === "global" ? "Global" : "Built-in";
+  return scope === "project"
+    ? t("Project", "项目")
+    : scope === "global"
+      ? t("Global", "全局")
+      : t("Built-in", "内置");
 }
 
 /** True when a file path uses separators or dots that would escape the scope root. */

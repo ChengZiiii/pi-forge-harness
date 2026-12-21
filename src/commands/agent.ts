@@ -12,8 +12,9 @@ import type { AgentManager } from "../agent-manager.js";
 import { reloadCustomAgents } from "../agent-registry.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { loadAgentSourceCopies, loadAgentSourceCopiesSync, type AgentSourceCopies } from "../custom-agents.js";
-import { resolveAgentInvocationConfig } from "../invocation-config.js";
+import { resolveAgentInvocationConfig, resolveEffectiveModelSelection } from "../invocation-config.js";
 import { resolveModel } from "../model-resolver.js";
+import { loadSettings } from "../settings.js";
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "../output-file.js";
 import {
   buildRoleTargetSnapshot,
@@ -22,6 +23,7 @@ import {
   roleTargetSelectorOptions,
   roleTargetsForCompletion,
   type RoleTarget,
+  type RoleTargetContext,
   type RoleTargetSnapshot,
 } from "../role-targets.js";
 import { createActivityTracker } from "../tool-result-helpers.js";
@@ -142,14 +144,45 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
     return Boolean(identity && bindingKey(identity) === expected.key);
   }
 
-  async function freshSnapshot(expected: SessionBinding): Promise<RoleTargetSnapshot> {
+  function roleTargetContext(ctx: any, expected: SessionBinding): RoleTargetContext {
+    const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : expected.cwd;
+    let projectTrusted = expected.projectTrusted;
+    try {
+      if (ctx && typeof ctx.isProjectTrusted === "function") {
+        projectTrusted = ctx.isProjectTrusted() === true;
+      }
+    } catch {
+      projectTrusted = false;
+    }
+    let hostModelOverride: string | undefined;
+    try {
+      hostModelOverride = loadSettings(cwd, { projectTrusted }).subagentModel;
+    } catch {
+      hostModelOverride = undefined;
+    }
+    let parentThinking: string | undefined;
+    try {
+      parentThinking = (typeof ctx?.thinkingLevel === "string" ? ctx.thinkingLevel : undefined)
+        ?? deps.pi?.getThinkingLevel?.();
+    } catch {
+      parentThinking = undefined;
+    }
+    return {
+      parentModel: ctx?.model,
+      parentThinking,
+      hostModelOverride,
+      registry: ctx?.modelRegistry,
+    };
+  }
+
+  async function freshSnapshot(ctx: any, expected: SessionBinding): Promise<RoleTargetSnapshot> {
     const copies = await loader(expected.cwd, { projectTrusted: expected.projectTrusted });
-    return buildRoleTargetSnapshot(copies, expected.nonce);
+    return buildRoleTargetSnapshot(copies, expected.nonce, roleTargetContext(ctx, expected));
   }
 
   async function loadSnapshotForOperation(ctx: any, expected: SessionBinding): Promise<RoleTargetSnapshot | undefined> {
     try {
-      return await freshSnapshot(expected);
+      return await freshSnapshot(ctx, expected);
     } catch (error) {
       ctx?.ui?.notify?.(`Cannot load agent roles: ${error instanceof Error ? error.message : String(error)}`, "error");
       return undefined;
@@ -174,40 +207,71 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
     return false;
   }
 
-  function validateTargetForDispatch(ctx: any, target: RoleTarget, snapshot: RoleTargetSnapshot): { ok: true; roleName: string; copy: AgentSourceCopy } | { ok: false; reason: string } {
+  function effectiveSelectionForCopy(ctx: any, target: RoleTarget, copy: AgentSourceCopy):
+    | { ok: true; resolvedConfig: ReturnType<typeof resolveAgentInvocationConfig>; selection: Extract<ReturnType<typeof resolveEffectiveModelSelection>, { ok: true }> }
+    | { ok: false; reason: string } {
+    let resolvedConfig: ReturnType<typeof resolveAgentInvocationConfig>;
+    try {
+      resolvedConfig = resolveAgentInvocationConfig(copy.config, {});
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    const expected = binding ?? { key: "", nonce: "", sessionId: "", cwd: typeof ctx?.cwd === "string" ? ctx.cwd : "", projectTrusted: ctx?.isProjectTrusted?.() === true };
+    const context = roleTargetContext(ctx, expected);
+    const selection = resolveEffectiveModelSelection({
+      roleName: target.name,
+      agentModel: copy.config.model,
+      agentThinking: copy.config.thinking,
+      hostModelOverride: context.hostModelOverride,
+      parentModel: context.parentModel,
+      parentThinking: context.parentThinking,
+      registry: context.registry,
+    });
+    if (!selection.ok) return { ok: false, reason: selection.reason };
+    return { ok: true, resolvedConfig, selection };
+  }
+
+  function validateTargetForDispatch(ctx: any, target: RoleTarget, snapshot: RoleTargetSnapshot): { ok: true; roleName: string; copy: AgentSourceCopy; selection: Extract<ReturnType<typeof resolveEffectiveModelSelection>, { ok: true }> } | { ok: false; reason: string } {
     if (target.status !== "effective" || !target.selectable) {
       return { ok: false, reason: `role "${target.name}" is ${target.status}${target.reason ? `: ${target.reason}` : ""}` };
     }
     const copy = findRoleSourceCopy(snapshot, target);
     if (!copy) return { ok: false, reason: `role "${target.name}" is unavailable` };
     if (copy.config.enabled === false) return { ok: false, reason: `role "${target.name}" is disabled` };
-    const resolvedConfig = resolveAgentInvocationConfig(copy.config, {});
-    if (resolvedConfig.modelInput) {
-      const resolvedModel = resolveModelFn(resolvedConfig.modelInput, ctx.modelRegistry);
-      if (typeof resolvedModel === "string") return { ok: false, reason: resolvedModel };
+    const effective = effectiveSelectionForCopy(ctx, target, copy);
+    if (!effective.ok) return { ok: false, reason: effective.reason };
+    const selection = effective.selection;
+    if (target.model && target.model !== selection.modelRef) {
+      return { ok: false, reason: `role "${target.name}" model changed: preview ${target.model}, actual ${selection.modelRef}` };
     }
-    return { ok: true, roleName: target.name, copy };
+    if (target.modelMode && target.modelMode !== selection.modelMode) {
+      return { ok: false, reason: `role "${target.name}" model source changed: preview ${target.modelMode}, actual ${selection.modelMode}` };
+    }
+    if ((target.reasoning ?? undefined) !== (selection.reasoning ?? undefined)) {
+      return { ok: false, reason: `role "${target.name}" reasoning changed: preview ${target.reasoning ?? "inherit"}, actual ${selection.reasoning ?? "inherit"}` };
+    }
+    return { ok: true, roleName: target.name, copy, selection };
   }
 
   function spawnSingleBackground(ctx: any, target: RoleTarget, roleName: string, task: string, submissionKey: string, copy: AgentSourceCopy, preStartCheck: () => string | void): {
     ok: true; id: string; queued: boolean; description: string;
   } | { ok: false; error: string } {
-    const resolvedConfig = resolveAgentInvocationConfig(copy.config, {});
-    let model: any = ctx.model;
-    if (resolvedConfig.modelInput) {
-      const resolvedModel = resolveModelFn(resolvedConfig.modelInput, ctx.modelRegistry);
-      if (typeof resolvedModel === "string") return { ok: false, error: resolvedModel };
-      model = resolvedModel;
-    }
+    const effective = effectiveSelectionForCopy(ctx, target, copy);
+    if (!effective.ok) return { ok: false, error: effective.reason };
+    const { resolvedConfig, selection } = effective;
+    // Only explicit/pinned selections are forwarded as task input. Inherited
+    // host/parent selections are resolved by the manager/runner from live state.
+    const explicitModelInput = resolvedConfig.modelInput;
+    const model = explicitModelInput && selection.modelMode !== "inherit" ? (selection.model as any) : undefined;
     const thinking = resolvedConfig.thinking;
     const inheritContext = resolvedConfig.inheritContext;
     const isolated = resolvedConfig.isolated;
     const isolation = resolvedConfig.isolation;
     const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurnsFn());
     const parentModelId = ctx.model?.id;
-    const effectiveModelId = model?.id;
-    const modelName = effectiveModelId && effectiveModelId !== parentModelId
-      ? (model?.name ?? effectiveModelId).replace(/^Claude\s+/i, "").toLowerCase()
+    const effectiveModelId = selection.modelId;
+    const modelName = explicitModelInput && effectiveModelId && effectiveModelId !== parentModelId
+      ? (selection.model.name ?? effectiveModelId).replace(/^Claude\s+/i, "").toLowerCase()
       : undefined;
     const invocation = {
       modelName,
@@ -224,6 +288,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
       ...buildSpawnOptions({
         description,
         model,
+        ...(explicitModelInput ? { modelInput: explicitModelInput } : {}),
         maxTurns: effectiveMaxTurns,
         isolated,
         inheritContext,
@@ -326,7 +391,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
       try {
         const copies = await loader(expected.cwd, { projectTrusted: expected.projectTrusted });
         if (seq !== requestSeq || binding !== expected) return [];
-        const snapshot = buildRoleTargetSnapshot(copies, expected.nonce);
+        const snapshot = buildRoleTargetSnapshot(copies, expected.nonce, roleTargetContext(undefined, expected));
         return roleTargetsForCompletion(snapshot, prefix);
       } catch {
         return [];
@@ -449,7 +514,10 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
       }
       const previewTarget = previewSnapshot.byId.get(selected.id);
       if (!previewTarget || !previewTarget.selectable || (selected.digest && previewTarget.digest !== selected.digest)) {
-        ui.notify("Agent role changed or became unavailable after selection; run /agent again.", "warning");
+        ui.notify(
+          `Agent role changed or became unavailable after selection${previewTarget?.reason ? `: ${previewTarget.reason}` : ""}; run /agent again.`,
+          "warning",
+        );
         return;
       }
       const previewValidation = validateTargetForDispatch(ctx, previewTarget, previewSnapshot);
@@ -502,7 +570,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
         if (currentMode !== "normal") return `session mode changed to ${currentMode} before dispatch`;
         try {
           const copies = syncLoader(expected.cwd, { projectTrusted: expected.projectTrusted });
-          const currentSnapshot = buildRoleTargetSnapshot(copies, expected.nonce);
+          const currentSnapshot = buildRoleTargetSnapshot(copies, expected.nonce, roleTargetContext(ctx, expected));
           const currentTarget = currentSnapshot.byId.get(revalidated.target.id);
           if (!currentTarget || !currentTarget.selectable) {
             return "role changed, became shadowed/disabled/invalid or unavailable before dispatch";

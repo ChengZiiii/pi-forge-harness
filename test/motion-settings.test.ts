@@ -34,6 +34,8 @@ function appliers(setAnimationStyle: (style: Parameters<SettingsAppliers["setAni
     setDebugCapturePaths: noop,
     setDashboardKeybindings: noop,
     setFooterStatusConfig: noop,
+    setComputerUseEnabled: noop,
+    setLanguage: noop,
   };
 }
 
@@ -50,13 +52,13 @@ describe("motion profile settings", () => {
 
   it("round-trips every supported profile", () => {
     for (const profile of VALID_ANIMATION_STYLES) {
-      saveSettings({ animationStyle: profile }, projectDir);
+      saveSettings({ animationStyle: profile }, projectDir, { projectTrusted: true });
       expect(loadSettings(projectDir, { projectTrusted: true }).animationStyle).toBe(profile);
     }
   });
 
   it("drops unknown profiles", () => {
-    saveSettings({ animationStyle: "hyperdrive" as never }, projectDir);
+    saveSettings({ animationStyle: "hyperdrive" as never }, projectDir, { projectTrusted: true });
     expect(loadSettings(projectDir, { projectTrusted: true }).animationStyle).toBeUndefined();
   });
 

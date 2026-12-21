@@ -157,16 +157,16 @@ ${screen}`);
   await send('\u001b');
   await delay(200);
   await send(' status\r');
-  screen = await waitFor(t => t.includes('readOnly') || t.includes('"runtime"') || t.includes('"authorization"') || t.includes('desktop idle'), 'forge status output after Esc');
+  screen = await waitFor(t => t.includes('readOnly') || t.includes('"runtime"') || t.includes('"authorization"') || (t.includes('"desktop"') && t.includes('"switches"') && t.includes('"compatibility"')), 'forge status output after Esc');
   assertReadable(screen, 'forge status output');
   assert.equal(countProviderRequests(providerLog), 0, '/forge status must not call provider');
   stages.push('cancel-completion-continue-command');
 
   // /agents select cancels with Esc and does not block subsequent input.
   await send('/agents\r');
-  screen = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板'), 'overview select menu');
+  screen = await waitFor(t => t.includes('Runs') && t.includes('Roles'), 'overview select menu');
   await send('\u001b');
-  await waitFor(t => !t.includes('运行管理'), 'overview select closed');
+  await waitFor(t => !t.includes('Runs'), 'overview select closed');
   assert.equal(countProviderRequests(providerLog), 0, 'overview cancel must not call provider');
   await send('first keyboard input\r');
   await waitFor('keyboard-ok-1', 'first keyboard input response');

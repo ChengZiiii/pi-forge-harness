@@ -130,7 +130,7 @@ async function until(test, label, timeout = 30000) {
   throw new Error(`timeout waiting for ${label}`);
 }
 function writeSettings(extra) {
-  writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4, ...extra }));
+  writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4, ...extra }));
 }
 function launch(name, session, promptMessage) {
   const dataDir = path.join(root, `forge-${name}`);
@@ -197,7 +197,7 @@ try {
   const a01 = [];
   for (const [mode, background, join] of [['auto', false, 'smart'], ['single', false, 'group'], ['crew', false, 'smart'], ['swarm', false, 'swarm'], ['swarm', true, 'swarm']]) {
     writeSettings({ orchestrationMode: mode, defaultJoinMode: join });
-    const settingsFile = path.join(agent, 'subagents.json');
+    const settingsFile = path.join(agent, 'forgeharness.json');
     const before = readFileSync(settingsFile);
     scenario = 'a01'; a01Background = background;
     const beforeChildren = childRequests().length;

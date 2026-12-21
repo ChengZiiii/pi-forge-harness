@@ -1,3 +1,4 @@
+import { setLanguage } from "./i18n.js";
 import { logger } from "./logger.js";
 /**
  * pi-agents — A pi extension providing Claude Code-style autonomous sub-agents.
@@ -26,16 +27,21 @@ import { registerWorkflowCommands } from "./forge/workflows/commands.js";
 import { createAcceptReviewer } from "./forge/workflows/accept-review.js";
 import { registerDesktop } from "./forge/desktop/index.js";
 import { registerForgeTools } from "./forge/tools/index.js";
+import { bindBash } from "./forge/shell/tool.js";
+import { bindProgress } from "./forge/shell/progress.js";
+import { bindBackground } from "./forge/shell/background.js";
 import type { AgentsOverviewSnapshot, AgentsOverviewSource } from "./agents-overview.js";
 
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentManager } from "./agent-manager.js";
 import {
   getDebugCapturePaths,
+  isComputerUseEnabled,
   isDebugCaptureEnabled,
   isSchedulingEnabled,
   reloadCustomAgents,
   setAnimationStyle,
+  setComputerUseEnabled,
   setDashboardKeybindings,
   setDashboardRefreshInterval,
   setDebugCapture,
@@ -51,12 +57,11 @@ import {
   setShowTurnProgress,
   setUiStyle,
 } from "./agent-registry.js";
-import { globalCircuitBreaker, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "./agent-runner.js";
+import { getDefaultMaxTurns, globalCircuitBreaker, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "./agent-runner.js";
 import { BatchOrchestrator } from "./batch-orchestrator.js";
 import { registerAgentsCommand } from "./commands/agents.js";
 import { registerAgentCommand } from "./commands/agent.js";
 import { registerHooksCommand } from "./commands/hooks.js";
-import { registerTemplatesCommand } from "./commands/templates.js";
 import {
   createTokenAuthProvider,
   PROTOCOL_VERSION,
@@ -81,10 +86,8 @@ import { SubagentScheduler } from "./schedule.js";
 import { resolveStorePath, ScheduleStore } from "./schedule-store.js";
 import {
   applyAndEmitLoaded,
-  capturedDispatchNotices,
-  extractCapturedDispatchLimits,
+  createCapturedLimitNoticeTracker,
   type SettingsAppliers,
-  type SubagentsSettings,
 } from "./settings.js";
 import {
   sessionBudgetWarningMessage,
@@ -96,6 +99,7 @@ import { SwarmCoordinator, setActiveSwarmCoordinator } from "./swarm-join.js";
 import { onTelemetry } from "./telemetry.js";
 import { buildNotificationDetails, formatTaskNotification } from "./tool-result-helpers.js";
 import { createAgentTool } from "./tools/agent.js";
+import { bindAgentCatalog } from "./tools/agent-catalog.js";
 import { createGetResultTool } from "./tools/get-result.js";
 import { createSendMessageTool } from "./tools/send-message.js";
 import { createSteerTool } from "./tools/steer.js";
@@ -107,6 +111,7 @@ import type { AgentActivity } from "./ui/agent-ui-types.js";
 import { AgentWidget } from "./ui/agent-widget.js";
 import { WorkersWidget } from "./ui/workers-widget.js";
 import { setSpinnerStyle } from "./ui/animation.js";
+import { createContextualSlashMenu } from "./ui/contextual-slash.js";
 import { clearWidgetMetrics, setWidgetMetrics } from "./ui/global-registry.js";
 import { LiveWidgets } from "./ui/live-widgets.js";
 import { createNotificationRenderer } from "./ui/notification-renderer.js";
@@ -131,7 +136,7 @@ export default async function (pi: ExtensionAPI) {
   });
   registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds(),
     (object, taskId, ctx) => reviewAccept(object, taskId, ctx));
-  const desktop = registerDesktop(pi, { getSessionMode: sessionId => workflows.getMode(sessionId).mode });
+  const desktop = registerDesktop(pi, { getSessionMode: sessionId => workflows.getMode(sessionId).mode, isEnabled: isComputerUseEnabled });
   registerForgeTools(pi);
   // ---- Register custom notification renderer ----
   pi.registerMessageRenderer<NotificationDetails>(
@@ -333,6 +338,9 @@ export default async function (pi: ExtensionAPI) {
     });
   });
 
+  bindBash(pi);
+  bindProgress(pi);
+  bindBackground(pi, manager);
   manager.setMessaging(messaging);
   manager.setDesktopController(desktop, { getSessionMode: sessionId => workflows.getMode(sessionId).mode });
   backgroundTaskIds = () => manager.listAgents().filter(record => record.status === "running" || record.status === "queued").map(record => record.id);
@@ -1004,27 +1012,38 @@ export default async function (pi: ExtensionAPI) {
       setDebugCapturePaths,
       setDashboardKeybindings,
       setFooterStatusConfig,
+      setComputerUseEnabled,
+      setLanguage,
   };
   const emitSettingsEvent = (event: string, payload: unknown) => pi.events.emit(event, payload);
-  const applySettingsFor = (cwd: string, projectTrusted: boolean) =>
-    applyAndEmitLoaded(settingsAppliers, emitSettingsEvent, cwd, { projectTrusted });
-  const loadedSettings = applyAndEmitLoaded(settingsAppliers, emitSettingsEvent, process.cwd(), { projectTrusted: false });
+  const limitNoticeTracker = createCapturedLimitNoticeTracker({
+    emitEvent: emitSettingsEvent,
+    sendMessage: (message) => pi.sendMessage({ customType: "subagent-notification", content: message, display: true }),
+  });
+  const applySettingsFor = (cwd: string, projectTrusted: boolean) => {
+    const applied = applyAndEmitLoaded(settingsAppliers, emitSettingsEvent, cwd, { projectTrusted });
+    // Reloads/session switches sync the notice baseline to the effective runtime
+    // value (including the built-in 30-turn default when the file omits it)
+    // without treating the load itself as a user edit. Otherwise a later
+    // unrelated project save that writes the runtime snapshot would emit a
+    // false "unlimited -> 30" turn-limit notice.
+    limitNoticeTracker.syncBaseline({
+      ...applied,
+      defaultMaxTurns: getDefaultMaxTurns() ?? 0,
+    });
+    return applied;
+  };
+  applySettingsFor(process.cwd(), false);
 
   // R2 captured-value notices: dispatch-captured limits (the effective
   // per-agent max turns baked into every spawn by tools/agent.ts) reach only
   // the NEXT dispatch when changed mid-session. `subagents:settings_changed`
   // fires exactly once per accepted settings change (saveAndEmitChanged), so
   // diffing the captured limits here emits at most one notice per change —
-  // never per turn. Live-enforced limits (session agent/turn gates, the
-  // per-agent spend cap) are not part of the diff and never notify.
-  let capturedLimits = extractCapturedDispatchLimits(loadedSettings);
+  // never per turn. A payload without defaultMaxTurns does not change the
+  // baseline (e.g. a global language/computer-use edit).
   const unsubLimitNotices = pi.events.on("subagents:settings_changed", (payload) => {
-    const next = extractCapturedDispatchLimits((payload as { settings?: SubagentsSettings }).settings);
-    for (const notice of capturedDispatchNotices(capturedLimits, next)) {
-      pi.events.emit("subagents:limit_change_notice", notice);
-      pi.sendMessage({ customType: "subagent-notification", content: notice.message, display: true });
-    }
-    capturedLimits = next;
+    limitNoticeTracker.onSettingsChanged(payload);
   });
 
   // ---- Tool context — shared dependency bag for extracted tool modules ----
@@ -1036,10 +1055,28 @@ export default async function (pi: ExtensionAPI) {
   };
 
   // ---- Tools ----
-  pi.registerTool(createAgentTool(toolCtx));
+  const agentTool = createAgentTool(toolCtx);
+  const agentCatalog = bindAgentCatalog(pi, agentTool, () => runtime.isReady());
+  pi.registerTool(agentTool);
   pi.registerTool(createGetResultTool(toolCtx));
   pi.registerTool(createSendMessageTool(toolCtx));
   pi.registerTool(createSteerTool(toolCtx));
+
+  // Pi awaits session_start handlers in order: initialize the runtime and the
+  // catalog first. A cancellable before-switch event must not tear down the UI.
+  const slashMenu = createContextualSlashMenu(pi);
+  pi.on("session_start", (_event, ctx) => {
+    if (ctx !== currentCtx || !runtime.isReady() || ctx.mode !== "tui" || !ctx.hasUI) return;
+    const unsubscribe = runtime.onChange(() => {
+      if (runtime.isReady()) return;
+      unsubscribe();
+      slashMenu.dispose();
+    });
+    slashMenu.install(ctx, {
+      enabled: () => runtime.isReady() && agentCatalog.enabled(ctx),
+      roles: () => agentCatalog.roles(ctx),
+    });
+  });
 
   // Lazy, conflict-checked registration of `todo` + `/todos` and the
   // session-scoped `pi-forge-todos` widget. Registered last so its
@@ -1192,7 +1229,6 @@ export default async function (pi: ExtensionAPI) {
     getSessionMode: sessionId => workflows.getMode(sessionId).mode,
   });
   registerHooksCommand(pi, hookRegistry);
-  registerTemplatesCommand(pi);
 
   // ---- Forge diagnostics and recovery (read-only by default) ----
   const forgeDataRoot = () => process.env.PI_FORGE_DATA_DIR || path.join(homedir(), ".pi", "forge", "v1");
@@ -1245,6 +1281,7 @@ export default async function (pi: ExtensionAPI) {
         schedule: isSchedulingEnabled(),
         autoWake: autoWakeEnabled(),
         desktop: process.env.PI_FORGE_DESKTOP_ENABLED !== "0",
+        computerUse: isComputerUseEnabled(),
       },
       compatibility: {
         node: process.version,
@@ -1259,7 +1296,7 @@ export default async function (pi: ExtensionAPI) {
   };
   buildForgeStatusFn = buildForgeStatus;
   pi.registerCommand("forge", {
-    description: "Forge diagnostics, recovery and desktop authorization: /forge status | /forge recovery [plan|writer <dispatchId> <evidence>|control <oldOwner> <oldGeneration> <evidence>] | /forge computer-use allow|limit [read|background]|revoke",
+    description: "Forge diagnostics and recovery: /forge status | /forge recovery [plan|writer <dispatchId> <evidence>|control <oldOwner> <oldGeneration> <evidence>]",
     handler: async (args, ctx) => {
       const tokens = (args || "").trim().split(/\s+/).filter(Boolean);
       const action = tokens[0] || "status";
@@ -1268,62 +1305,7 @@ export default async function (pi: ExtensionAPI) {
       };
       try {
         if (action === "status") { reply(buildForgeStatus(ctx)); return; }
-        if (action === "computer-use") {
-          if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || typeof (ctx as any).isProjectTrusted !== "function" || (ctx as any).isProjectTrusted() !== true) {
-            throw new Error("Desktop authorization requires a trusted interactive session with a confirmation dialog");
-          }
-          const sessionId = ctx.sessionManager?.getSessionId?.();
-          if (!sessionId) throw new Error("Desktop authorization requires a valid session");
-          const mode = workflows.getMode(sessionId).mode;
-          if (mode === "plan" || mode === "corrupt") throw new Error(`Desktop authorization is not allowed while the session mode is ${mode}`);
-          const sub = tokens[1] || "";
-          let scope: "all" | "read" | "background-input" | null;
-          let summary: string;
-          if (sub === "allow") {
-            if (tokens[2] !== undefined) throw new Error("Usage: /forge computer-use allow");
-            scope = "all";
-            summary = "allow read, background input, and foreground (0 action dialogs for the seven-action sequence)";
-          } else if (sub === "revoke") {
-            if (tokens[2] !== undefined) throw new Error("Usage: /forge computer-use revoke");
-            scope = null;
-            summary = "revoke this session's desktop authorization and restore per-action confirmations";
-          } else if (sub === "limit") {
-            const which = tokens[2] ?? "read";
-            if (!["read", "background", "background-input"].includes(which) || tokens[3] !== undefined) throw new Error("Usage: /forge computer-use limit [read|background]");
-            scope = which === "read" ? "read" : "background-input";
-            summary = scope === "read"
-              ? "limit to read-only (read actions skip dialogs; input and foreground still ask: 4 dialogs for the seven-action sequence)"
-              : "limit to background input only (read and foreground still ask: 7 dialogs for the seven-action sequence)";
-          } else {
-            throw new Error("Usage: /forge computer-use allow | limit [read|background] | revoke");
-          }
-          const current = desktop.authorizationFor(sessionId).scope;
-          const detail = [
-            `Session: ${sessionId}`,
-            `Current scope: ${current}`,
-            `New scope: ${scope ?? "none"}`,
-            `Change: ${summary}`,
-            "Applies to: this main session and its eligible Workers (live lookup, never copied)",
-            "Duration: in memory until /forge computer-use revoke, session stop/switch/new, restart, or project trust loss",
-            "Still enforced: trusted project, role/seat limits, interactive UI, dangerous-input blocks, non-standard driver path confirmation, desktop lock and target checks.",
-          ].join("\n");
-          const yes = await ctx.ui.confirm(scope === null ? "Revoke desktop session authorization?" : "Confirm desktop session authorization?", detail);
-          if (!yes) { reply({ cancelled: true, authorization: desktop.authorizationFor(sessionId) }); return; }
-          if (ctx.sessionManager?.getSessionId?.() !== sessionId) throw new Error("Session changed during confirmation");
-          if (typeof (ctx as any).isProjectTrusted !== "function" || (ctx as any).isProjectTrusted() !== true) throw new Error("Desktop authorization requires a trusted interactive session with a confirmation dialog");
-          const modeAfter = workflows.getMode(sessionId).mode;
-          if (modeAfter === "plan" || modeAfter === "corrupt") throw new Error(`Desktop authorization is not allowed while the session mode is ${modeAfter}`);
-          const view = desktop.applySessionGrant(sessionId, scope, ctx.cwd);
-          reply({
-            updated: true,
-            requested: scope ?? "none",
-            summary,
-            authorization: view,
-            note: "Session authorization is held in memory only and applies until revoked, the session stops/switches, Pi restarts, or project trust is lost.",
-          });
-          return;
-        }
-        if (action !== "recovery") throw new Error("Usage: /forge status | /forge recovery ... | /forge computer-use allow|limit|revoke");
+        if (action !== "recovery") throw new Error("Usage: /forge status | /forge recovery ...");
         const sub = tokens[1] || "plan";
         if (sub === "plan") {
           const status = buildForgeStatus(ctx);

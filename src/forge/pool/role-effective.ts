@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { t } from "../../i18n.js";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { BUILTIN_TOOL_NAMES } from "../../agent-types.js";
 import {
@@ -167,7 +168,7 @@ function discoverSkills(
   }
   return {
     names: [...names].sort(),
-    ...(unverified ? { note: "Some skill directories could not be read; availability is unverified." } : {}),
+    ...(unverified ? { note: t("Some skill directories could not be read; availability is unverified.", "部分技能目录无法读取；可用性未验证。") } : {}),
   };
 }
 
@@ -290,21 +291,21 @@ export function evaluatePermissions(input: {
     configuredSkillsNotFound = skills.filter((skill) => !discovered.names.includes(skill));
     if (skillsNote) skillsStatus = "unverified";
     else if (configuredSkillsNotFound.length > 0) {
-      skillsNote = `Configured skill(s) not discovered: ${configuredSkillsNotFound.join(", ")}.`;
+      skillsNote = t(`Configured skill(s) not discovered: ${configuredSkillsNotFound.join(", ")}.`, `未发现已配置的技能：${configuredSkillsNotFound.join(", ")}。`);
     }
   }
 
   const notes: string[] = [];
   if (declaredTools === "default") {
-    notes.push(`Default tools: all built-in tools (${BUILTIN_TOOL_NAMES.join(", ")}) subject to runtime restrictions.`);
+    notes.push(t(`Default tools: all built-in tools (${BUILTIN_TOOL_NAMES.join(", ")}) subject to runtime restrictions.`, `默认工具：所有内置工具（${BUILTIN_TOOL_NAMES.join(", ")}），受运行时限制。`));
   }
   if (declaredTools === "wildcard") {
-    notes.push("tools: '*' expands to all built-in tools at runtime.");
+    notes.push(t("tools: '*' expands to all built-in tools at runtime.", "tools: '*' 在运行时展开为所有内置工具。"));
   }
-  if (extensions === false) notes.push("Extensions are explicitly disabled for this role.");
-  else notes.push("Extensions declared by frontmatter are still subject to runner/session isolation restrictions.");
+  if (extensions === false) notes.push(t("Extensions are explicitly disabled for this role.", "此角色的扩展已被显式禁用。"));
+  else notes.push(t("Extensions declared by frontmatter are still subject to runner/session isolation restrictions.", "frontmatter 声明的扩展仍受运行器/会话隔离限制。"));
   if (readOnlyPreset) {
-    notes.push(`Built-in read-only role is bounded to ${READ_ONLY_TOOLS.join(", ")} and extensions: false.`);
+    notes.push(t(`Built-in read-only role is bounded to ${READ_ONLY_TOOLS.join(", ")} and extensions: false.`, `内置只读角色限于 ${READ_ONLY_TOOLS.join(", ")} 且 extensions: false。`));
   }
 
   const readOnlyEnforced =
@@ -450,21 +451,22 @@ export async function buildRoleEffectiveViews(
 
     const sourceDiagnostics: string[] = [];
     if (target.scope === "project" && !env.projectTrusted) {
-      sourceDiagnostics.push("Project is not trusted: project role content is neither read nor applied.");
+      sourceDiagnostics.push(t("Project is not trusted: project role content is neither read nor applied.", "项目未受信任：项目角色内容既不会读取也不会生效。"));
     }
     if (!active) {
       const blocker = effectiveSource ?? higher;
       if (blocker) {
-        sourceDiagnostics.push(
+        sourceDiagnostics.push(t(
           `${target.scope === "project" ? "Project" : "Global"} copy is shadowed by ${blocker.scope} copy at ${blocker.path ?? "embedded definition"}.`,
-        );
+          `${target.scope === "project" ? "项目" : "全局"}副本被位于 ${blocker.path ?? "内嵌定义"} 的 ${blocker.scope === "project" ? "项目" : blocker.scope === "global" ? "全局" : "内置"}副本遮蔽。`,
+        ));
       }
     }
     if (active && parseErrors.length > 0) {
-      sourceDiagnostics.push("Selected copy has parse/validation errors and is not loaded as a valid role.");
+      sourceDiagnostics.push(t("Selected copy has parse/validation errors and is not loaded as a valid role.", "所选副本存在解析/校验错误，未作为有效角色加载。"));
     }
     if (effectiveCopy?.config.enabled === false) {
-      sourceDiagnostics.push("Effective copy is disabled; lower-priority copies do not silently take over.");
+      sourceDiagnostics.push(t("Effective copy is disabled; lower-priority copies do not silently take over.", "生效副本已停用；低优先级副本不会静默接管。"));
     }
 
     views.push({
@@ -494,21 +496,21 @@ export function findEffectiveView(views: RoleEffectiveView[], key: string): Role
 }
 
 export function effectiveSourceLabel(view: RoleEffectiveView): string {
-  if (!view.effectiveSource) return "none";
+  if (!view.effectiveSource) return t("none", "无");
   return view.effectiveSource.scope === "project"
-    ? `Project (${view.effectiveSource.path})`
+    ? t(`Project (${view.effectiveSource.path})`, `项目（${view.effectiveSource.path}）`)
     : view.effectiveSource.scope === "global"
-      ? `Global (${view.effectiveSource.path})`
-      : "Built-in";
+      ? t(`Global (${view.effectiveSource.path})`, `全局（${view.effectiveSource.path}）`)
+      : t("Built-in", "内置");
 }
 
 export function roleStatusLabel(view: RoleEffectiveView): string {
-  if (view.parseErrors.length > 0) return view.active ? "parse error" : "shadowed / invalid";
-  if (!view.enabled) return "disabled";
-  if (view.active && !view.effectiveBlocked) return "active";
-  if (view.shadowed) return "shadowed";
-  if (view.active && view.effectiveBlocked) return "blocked";
-  return view.target.exists ? "available" : "not created";
+  if (view.parseErrors.length > 0) return view.active ? t("parse error", "解析错误") : t("shadowed / invalid", "被遮蔽 / 无效");
+  if (!view.enabled) return t("disabled", "已停用");
+  if (view.active && !view.effectiveBlocked) return t("active", "生效中");
+  if (view.shadowed) return t("shadowed", "被遮蔽");
+  if (view.active && view.effectiveBlocked) return t("blocked", "被阻塞");
+  return view.target.exists ? t("available", "可用") : t("not created", "尚未创建");
 }
 
 export function summarizeEffectiveForView(view: RoleEffectiveView): string[] {

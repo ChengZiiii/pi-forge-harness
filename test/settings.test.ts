@@ -19,15 +19,17 @@ import {
  * - `globalDir`: redirected via PI_CODING_AGENT_DIR so getAgentDir() returns it.
  *   Simulates `~/.pi/agent/` — the global scope.
  * - `projectDir`: passed explicitly as cwd to load/save.
- *   Simulates the user's project root. Settings live at `<projectDir>/.pi/subagents.json`.
+ *   Simulates the user's project root. Settings live at `<projectDir>/.pi/forgeharness.json`.
  */
 describe("settings persistence", () => {
   let globalDir: string;
   let projectDir: string;
   let originalAgentDirEnv: string | undefined;
 
-  const globalFile = () => join(globalDir, "subagents.json");
-  const projectFile = () => join(projectDir, ".pi", "subagents.json");
+  const globalFile = () => join(globalDir, "forgeharness.json");
+  const globalLegacyFile = () => join(globalDir, "subagents.json");
+  const projectFile = () => join(projectDir, ".pi", "forgeharness.json");
+  const projectLegacyFile = () => join(projectDir, ".pi", "subagents.json");
 
   beforeEach(() => {
     globalDir = mkdtempSync(join(tmpdir(), "pi-settings-global-"));
@@ -98,19 +100,19 @@ describe("settings persistence", () => {
       defaultJoinMode: "smart" as const,
       schedulingEnabled: false,
     };
-    saveSettings(settings, projectDir);
+    saveSettings(settings, projectDir, { projectTrusted: true });
     expect(loadSettings(projectDir, { projectTrusted: true })).toEqual(settings);
   });
 
   it("round-trips schedulingEnabled (true and false), and absence stays absent", () => {
-    saveSettings({ schedulingEnabled: false }, projectDir);
+    saveSettings({ schedulingEnabled: false }, projectDir, { projectTrusted: true });
     expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({ schedulingEnabled: false });
 
-    saveSettings({ schedulingEnabled: true }, projectDir);
+    saveSettings({ schedulingEnabled: true }, projectDir, { projectTrusted: true });
     expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({ schedulingEnabled: true });
 
     // Absence — caller's "use default" signal — must not become a stored false.
-    saveSettings({}, projectDir);
+    saveSettings({}, projectDir, { projectTrusted: true });
     expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({});
   });
 
@@ -123,7 +125,7 @@ describe("settings persistence", () => {
 
   it("saveSettings writes only to the project file; global is untouched", () => {
     writeGlobal({ maxConcurrent: 16 });
-    saveSettings({ maxConcurrent: 2 }, projectDir);
+    saveSettings({ maxConcurrent: 2 }, projectDir, { projectTrusted: true });
 
     // Project file contains the new value
     expect(JSON.parse(readFileSync(projectFile(), "utf-8"))).toEqual({ maxConcurrent: 2 });
@@ -133,12 +135,12 @@ describe("settings persistence", () => {
 
   it("saveSettings creates <cwd>/.pi/ when missing", () => {
     expect(existsSync(join(projectDir, ".pi"))).toBe(false);
-    saveSettings({ maxConcurrent: 4 }, projectDir);
+    saveSettings({ maxConcurrent: 4 }, projectDir, { projectTrusted: true });
     expect(existsSync(projectFile())).toBe(true);
   });
 
   it("round-trips defaultMaxTurns: 0 (unlimited marker)", () => {
-    saveSettings({ defaultMaxTurns: 0 }, projectDir);
+    saveSettings({ defaultMaxTurns: 0 }, projectDir, { projectTrusted: true });
     expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({ defaultMaxTurns: 0 });
   });
 
@@ -283,7 +285,7 @@ describe("settings persistence", () => {
     });
 
     it("round-trips promptCompressionLevel", () => {
-      saveSettings({ promptCompressionLevel: "aggressive" }, projectDir);
+      saveSettings({ promptCompressionLevel: "aggressive" }, projectDir, { projectTrusted: true });
       expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({ promptCompressionLevel: "aggressive" });
     });
 
@@ -298,9 +300,9 @@ describe("settings persistence", () => {
     });
 
     it("round-trips subagentModel through save + load", () => {
-      saveSettings({ subagentModel: "inherit" }, projectDir);
+      saveSettings({ subagentModel: "inherit" }, projectDir, { projectTrusted: true });
       expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({ subagentModel: "inherit" });
-      saveSettings({ subagentModel: "anthropic/claude-haiku-4-5" }, projectDir);
+      saveSettings({ subagentModel: "anthropic/claude-haiku-4-5" }, projectDir, { projectTrusted: true });
       expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({ subagentModel: "anthropic/claude-haiku-4-5" });
     });
 
@@ -347,7 +349,7 @@ describe("settings persistence", () => {
 
   describe("save result + corrupt-file warning", () => {
     it("saveSettings returns true on success", () => {
-      expect(saveSettings({ maxConcurrent: 2 }, projectDir)).toBe(true);
+      expect(saveSettings({ maxConcurrent: 2 }, projectDir, { projectTrusted: true })).toBe(true);
       expect(JSON.parse(readFileSync(projectFile(), "utf-8"))).toEqual({ maxConcurrent: 2 });
     });
 
@@ -357,7 +359,7 @@ describe("settings persistence", () => {
       const filePosingAsCwd = join(tmpdir(), `pi-settings-notdir-${Date.now()}`);
       writeFileSync(filePosingAsCwd, "");
       try {
-        expect(saveSettings({ maxConcurrent: 1 }, filePosingAsCwd)).toBe(false);
+        expect(saveSettings({ maxConcurrent: 1 }, filePosingAsCwd, { projectTrusted: true })).toBe(false);
       } finally {
         rmSync(filePosingAsCwd, { force: true });
       }
@@ -412,6 +414,8 @@ describe("settings persistence", () => {
         setDebugCapturePaths: vi.fn(),
         setDashboardKeybindings: vi.fn(),
         setFooterStatusConfig: vi.fn(),
+        setComputerUseEnabled: vi.fn(),
+        setLanguage: vi.fn(),
       };
     });
 
@@ -426,6 +430,8 @@ describe("settings persistence", () => {
       expect(appliers.setShowActivityStream).not.toHaveBeenCalled();
       expect(appliers.setShowTokenUsage).not.toHaveBeenCalled();
       expect(appliers.setShowTurnProgress).not.toHaveBeenCalled();
+      expect(appliers.setComputerUseEnabled).toHaveBeenCalledWith(false);
+      expect(appliers.setLanguage).toHaveBeenCalledWith("en");
     });
 
     it("applies only the fields that are present", () => {
@@ -454,6 +460,7 @@ describe("settings persistence", () => {
           showActivityStream: false,
           showTokenUsage: true,
           showTurnProgress: false,
+          computerUse: true,
         },
         appliers,
       );
@@ -471,6 +478,7 @@ describe("settings persistence", () => {
       expect(appliers.setShowActivityStream).toHaveBeenCalledWith(false);
       expect(appliers.setShowTokenUsage).toHaveBeenCalledWith(true);
       expect(appliers.setShowTurnProgress).toHaveBeenCalledWith(false);
+      expect(appliers.setComputerUseEnabled).toHaveBeenCalledWith(true);
     });
 
     it("loads and applies a persisted per-agent token cap", () => {
@@ -604,6 +612,8 @@ describe("settings persistence", () => {
         setDebugCapturePaths: vi.fn(),
         setDashboardKeybindings: vi.fn(),
         setFooterStatusConfig: vi.fn(),
+        setComputerUseEnabled: vi.fn(),
+        setLanguage: vi.fn(),
       };
     });
 
@@ -656,7 +666,7 @@ describe("settings persistence", () => {
 
       const emit = vi.fn();
       // Menu changes maxConcurrent only; the snapshot omits subagentModel.
-      saveAndEmitChanged({ maxConcurrent: 8 }, "Max concurrency set to 8", emit, projectDir);
+      saveAndEmitChanged({ maxConcurrent: 8 }, "Max concurrency set to 8", emit, projectDir, { projectTrusted: true });
 
       // The snapshot field is updated; the file-only fields are carried through.
       expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({
@@ -677,7 +687,7 @@ describe("settings persistence", () => {
       const emit = vi.fn();
       const snapshot = { maxConcurrent: 5, graceTurns: 2 };
 
-      const toast = saveAndEmitChanged(snapshot, "Max concurrency set to 5", emit, projectDir);
+      const toast = saveAndEmitChanged(snapshot, "Max concurrency set to 5", emit, projectDir, { projectTrusted: true });
 
       expect(emit).toHaveBeenCalledTimes(1);
       expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
@@ -701,6 +711,7 @@ describe("settings persistence", () => {
         "Session limits updated",
         emit,
         projectDir,
+        { projectTrusted: true },
       );
       const persisted = JSON.parse(readFileSync(projectFile(), "utf-8"));
       expect(persisted.sessionMaxSpawns).toBeUndefined();
@@ -722,6 +733,7 @@ describe("settings persistence", () => {
           "Max concurrency set to 5",
           emit,
           filePosingAsCwd,
+          { projectTrusted: true },
         );
         expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
           settings: { maxConcurrent: 5 },

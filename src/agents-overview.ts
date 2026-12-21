@@ -9,20 +9,26 @@
 import type { AgentRecord } from "./types.js";
 import type { WorkflowState } from "./forge/workflows/index.js";
 import { parsePlan } from "./forge/workflows/plan-file.js";
+import { t } from "./i18n.js";
 import { truncateToWidth, visibleWidth } from "./ui/tui-shim.js";
 
 export const OVERVIEW_LINE_WIDTH = 60;
 
 export const OVERVIEW_ACTIONS = [
-  { id: "runs", label: "运行管理" },
-  { id: "roles", label: "角色与模板" },
-  { id: "workflows", label: "工作流" },
-  { id: "settings", label: "设置与定时任务" },
-  { id: "diagnostics", label: "健康检查与诊断" },
-  { id: "top-widget", label: "顶部统计栏" },
+  { id: "runs", en: "Runs", zh: "运行管理" },
+  { id: "roles", en: "Roles", zh: "角色" },
+  { id: "workflows", en: "Workflows", zh: "工作流" },
+  { id: "settings", en: "Settings & schedules", zh: "设置与定时任务" },
+  { id: "diagnostics", en: "Health & diagnostics", zh: "健康检查与诊断" },
+  { id: "top-widget", en: "Top widget", zh: "顶部统计栏" },
 ] as const;
 
 export type OverviewActionId = (typeof OVERVIEW_ACTIONS)[number]["id"];
+
+/** Current-language action labels in fixed order. */
+export function overviewActions(): Array<{ id: OverviewActionId; label: string }> {
+  return OVERVIEW_ACTIONS.map((entry) => ({ id: entry.id, label: t(entry.en, entry.zh) }));
+}
 
 export type SourceResult<T> =
   | { ok: true; value: T }
@@ -77,7 +83,7 @@ export interface OverviewSelectPayload {
 }
 
 function formatCount(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return "未知";
+  if (!Number.isFinite(value) || value < 0) return t("unknown", "未知");
   if (value > 999) return "999+";
   return String(Math.trunc(value));
 }
@@ -239,24 +245,36 @@ export function summarizeAgentsOverview(snapshot: AgentsOverviewSnapshot): Overv
 }
 
 function agentsText(summary: OverviewSummary["agents"]): string {
-  if (summary.kind !== "ready") return "子代理 未知";
-  return `子代理 运行${formatCount(summary.running)} 排队${formatCount(summary.queued)}`;
+  if (summary.kind !== "ready") return t("Subagents unknown", "子代理 未知");
+  return t(
+    `Subagents running${formatCount(summary.running)} queued${formatCount(summary.queued)}`,
+    `子代理 运行${formatCount(summary.running)} 排队${formatCount(summary.queued)}`,
+  );
 }
 
 function workflowsText(summary: OverviewSummary["workflows"]): string {
-  if (summary.kind !== "ready") return "工作流 未知";
-  return `工作流 执行${formatCount(summary.running)} 待审${formatCount(summary.pendingApproval)}`;
+  if (summary.kind !== "ready") return t("Workflows unknown", "工作流 未知");
+  return t(
+    `Workflows running${formatCount(summary.running)} pending${formatCount(summary.pendingApproval)}`,
+    `工作流 执行${formatCount(summary.running)} 待审${formatCount(summary.pendingApproval)}`,
+  );
 }
 
 function scheduleText(summary: OverviewScheduleSummary): string {
-  if (summary.kind === "off") return "定时任务 关闭";
-  if (summary.kind === "ready") return `定时任务 启用${formatCount(summary.enabled)}`;
-  return "定时任务 未知";
+  if (summary.kind === "off") return t("Schedule off", "定时任务 关闭");
+  if (summary.kind === "ready") return t(
+    `Schedule enabled${formatCount(summary.enabled)}`,
+    `定时任务 启用${formatCount(summary.enabled)}`,
+  );
+  return t("Schedule unknown", "定时任务 未知");
 }
 
 function healthText(summary: OverviewSummary["health"]): string {
-  if (summary.kind !== "ready") return "健康检查 未知";
-  return `健康检查 注意${formatCount(summary.attention)}`;
+  if (summary.kind !== "ready") return t("Health unknown", "健康检查 未知");
+  return t(
+    `Health attention${formatCount(summary.attention)}`,
+    `健康检查 注意${formatCount(summary.attention)}`,
+  );
 }
 
 function fitLine(line: string, width = OVERVIEW_LINE_WIDTH): string {
@@ -287,7 +305,7 @@ export function buildOverviewSelect(
 
   const options: string[] = [];
   const actions = new Map<string, OverviewActionId>();
-  for (const entry of OVERVIEW_ACTIONS) {
+  for (const entry of overviewActions()) {
     const label = entry.label.trim();
     if (!label || /[\r\n]/.test(label) || visibleWidth(label) === 0) {
       throw new Error("overview option label must be non-empty single-line text");

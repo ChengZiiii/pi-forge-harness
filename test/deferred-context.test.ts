@@ -111,8 +111,8 @@ function createSession(finalText: string) {
 
 const ctx = {
   cwd: "/tmp",
-  model: { provider: "test", id: "test-model" },
-  modelRegistry: { find: vi.fn(), getAvailable: vi.fn(() => []) },
+  model: { provider: "test", id: "test-model", name: "Test", reasoning: true },
+  modelRegistry: { find: vi.fn(), getAll: vi.fn(() => []), getAvailable: vi.fn(() => [{ provider: "test", id: "test-model", name: "Test", reasoning: true }]) },
   getSystemPrompt: vi.fn(() => "parent prompt"),
   sessionManager: { getBranch: vi.fn(() => []) },
 } as any;

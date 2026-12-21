@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentManager, activeAgentStorage } from "../src/agent-manager.js";
+import { isComputerUseEnabled, setComputerUseEnabled } from "../src/agent-registry.js";
 import { registerAgents, getAgentConfig, getAllTypes, getConfig, isValidType } from "../src/agent-types.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,7 +74,7 @@ class RecordingDesktopController implements DesktopController {
   released: string[] = [];
   created = 0;
   state() { return this.stateValue; }
-  status() { return { state: this.stateValue, enabled: false, reason: "", resolved: null, version: null, probed: false }; }
+  status() { return { state: this.stateValue, enabled: false, settingEnabled: false, reason: "", resolved: null, version: null, probed: false }; }
   async shutdown() {}
   releaseDriverSession(id: string) { this.released.push(id); }
   createToolsForBinding(binding: DesktopBinding): DesktopToolSet {
@@ -87,10 +88,10 @@ class RecordingDesktopController implements DesktopController {
       if (!eligible.ok) return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: eligible.reason }) }], details: {} };
       if (args.action && args.action !== "list_windows") {
         const approved = await binding.confirm({
-          kind: "permission",
-          permission: "computer",
-          title: `Desktop permission (${binding.label}): computer`,
-          detail: "Requested action",
+          kind: "path",
+          permission: "driver",
+          title: `Desktop driver path confirmation (${binding.label})`,
+          detail: "Non-standard driver path",
           timeoutMs: 1000,
           signal,
         });
@@ -141,8 +142,11 @@ describe("AgentManager worker desktop wiring", () => {
   let runner: ReturnType<typeof pendingRunner>;
   let main: ReturnType<typeof mainContext>;
   let getMode: (sessionId: string) => string | undefined;
+  let previousComputerUse: boolean;
 
   beforeEach(() => {
+    previousComputerUse = isComputerUseEnabled();
+    setComputerUseEnabled(true);
     dir = mkdtempSync(path.join(tmpdir(), "forge-worker-desktop-"));
     registerAgents(new Map([
       ["desk-worker", role("desk-worker")],
@@ -162,6 +166,7 @@ describe("AgentManager worker desktop wiring", () => {
   });
 
   afterEach(async () => {
+    setComputerUseEnabled(previousComputerUse);
     for (const finish of runner.finishes) finish();
     manager.dispose();
     registerAgents(new Map());
@@ -235,6 +240,21 @@ describe("AgentManager worker desktop wiring", () => {
     expect(explicitDeny.options.desktopToolsFor!(desktopInput(explicitDeny.id, "desk-worker", { agentConfig: { ...getAgentConfig("desk-worker")!, disallowedTools: ["computer"] } }))?.map((e) => e.name)).toEqual(["computer_status"]);
   });
 
+  it("respects the global computer-use switch for worker tools and eligibility", async () => {
+    const { id, options, record } = await start("desk-worker");
+    const tools = options.desktopToolsFor!(desktopInput(id, "desk-worker"));
+    expect(tools?.map((entry) => entry.name)).toEqual(["computer", "computer_status"]);
+    const binding = controller.bindings.at(-1)!;
+    expect(binding.checkEligible().ok).toBe(true);
+
+    setComputerUseEnabled(false);
+    const denied = binding.checkEligible();
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) expect(denied.reason).toMatch(/disabled in settings/i);
+    expect(options.desktopToolsFor!(desktopInput(id, "desk-worker"))?.map((entry) => entry.name)).toEqual(["computer_status"]);
+    expect(record.id).toBe(id);
+  });
+
   it("blocks nested workers when the parent role explicitly disables desktop tools", async () => {
     const parent = await start("desk-parent-off");
     vi.mocked(runAgent).mockClear();
@@ -275,7 +295,7 @@ describe("AgentManager worker desktop wiring", () => {
     expect(unique.size).toBe(controller.released.length);
   });
 
-  it("blocks stale worker handles after role shutdown, trust, UI, mode or session changes", async () => {
+  it("blocks stale worker handles after role shutdown, mode or session changes while untrusted/no-UI sessions stay eligible", async () => {
     const { id, options } = await start("desk-worker");
     expect(options.desktopToolsFor!(desktopInput(id, "desk-worker"))).toHaveLength(2);
     const binding = controller.bindings.at(-1)!;
@@ -295,10 +315,10 @@ describe("AgentManager worker desktop wiring", () => {
     getMode = () => "normal";
     expect(binding.checkEligible().ok).toBe(true);
     main.ctx.isProjectTrusted = () => false;
-    expect(binding.checkEligible().ok).toBe(false);
+    expect(binding.checkEligible().ok).toBe(true);
     main.ctx.isProjectTrusted = () => true;
     main.ctx.hasUI = false;
-    expect(binding.checkEligible().ok).toBe(false);
+    expect(binding.checkEligible().ok).toBe(true);
     main.ctx.hasUI = true;
     main.setSessionId("other-session");
     expect(binding.checkEligible().ok).toBe(false);
@@ -308,7 +328,7 @@ describe("AgentManager worker desktop wiring", () => {
     expect(binding.checkEligible().ok).toBe(false);
   });
 
-  it("routes missing permissions to the owning main UI, serializes concurrent prompts and matches answers", async () => {
+  it("routes driver path confirmations to the owning main UI, serializes concurrent prompts and matches answers", async () => {
     const first = await start("desk-worker");
     const second = await start("desk-worker");
     first.options.desktopToolsFor!(desktopInput(first.id, "desk-worker"));
@@ -319,7 +339,7 @@ describe("AgentManager worker desktop wiring", () => {
     const resolvers: Array<(value: boolean) => void> = [];
     main.setConfirm((title) => new Promise<boolean>((resolve) => { resolvers.push(resolve); }));
     const request = (binding: DesktopBinding, title: string): DesktopConfirmRequest => ({
-      kind: "permission", permission: "computer", title, detail: `detail for ${title}`, timeoutMs: 5000,
+      kind: "path", permission: "driver", title, detail: `detail for ${title}`, timeoutMs: 5000,
     });
     const p1 = firstBinding.confirm(request(firstBinding, "worker one"));
     await vi.waitFor(() => expect(main.confirmCalls).toHaveLength(1));
@@ -339,31 +359,35 @@ describe("AgentManager worker desktop wiring", () => {
     expect(await p2).toBe(true);
   });
 
-  it("rejects prompts on missing trusted UI and expires or cancels without dispatching", async () => {
+  it("creates bindings in untrusted or no-UI sessions but refuses path confirmation without UI and expires or cancels", async () => {
     const noUi = mainContext({ hasUI: false });
     const noUiResult = await start("desk-worker", noUi.ctx as any);
-    // Manager refuses to create a binding without trusted main UI.
-    expect(noUiResult.options.desktopToolsFor!(desktopInput(noUiResult.id, "desk-worker"))).toBeUndefined();
+    expect(noUiResult.options.desktopToolsFor!(desktopInput(noUiResult.id, "desk-worker"))).toHaveLength(2);
+    const noUiBinding = controller.bindings.find((b) => b.driverSessionId.includes(noUiResult.id))!;
+    expect(noUiBinding.checkEligible().ok).toBe(true);
+    expect(await noUiBinding.confirm({ kind: "path", permission: "driver", title: "path", detail: "", timeoutMs: 25 })).toBe(false);
 
     const { id, options } = await start("desk-worker");
     options.desktopToolsFor!(desktopInput(id, "desk-worker"));
     const binding = controller.bindings.at(-1)!;
     main.setConfirm(() => new Promise(() => {}));
     const expired = await binding.confirm({
-      kind: "permission", permission: "computer", title: "expire", detail: "", timeoutMs: 25,
+      kind: "path", permission: "driver", title: "expire", detail: "", timeoutMs: 25,
     });
     expect(expired).toBe(false);
 
     const ac = new AbortController();
     const pending = binding.confirm({
-      kind: "permission", permission: "computer", title: "cancel", detail: "", timeoutMs: 5000, signal: ac.signal,
+      kind: "path", permission: "driver", title: "cancel", detail: "", timeoutMs: 5000, signal: ac.signal,
     });
     ac.abort();
     expect(await pending).toBe(false);
 
     const untrusted = mainContext({ trusted: false });
     const untrustedWorker = await start("desk-worker", untrusted.ctx as any);
-    expect(untrustedWorker.options.desktopToolsFor!(desktopInput(untrustedWorker.id, "desk-worker"))).toBeUndefined();
+    expect(untrustedWorker.options.desktopToolsFor!(desktopInput(untrustedWorker.id, "desk-worker"))).toHaveLength(2);
+    const untrustedBinding = controller.bindings.find((b) => b.driverSessionId.includes(untrustedWorker.id))!;
+    expect(untrustedBinding.checkEligible().ok).toBe(true);
   });
 
   it("cancels a stopped worker prompt, releases the confirmation queue for siblings and rejects late answers", async () => {
@@ -380,9 +404,9 @@ describe("AgentManager worker desktop wiring", () => {
       if (title === "second") options.signal?.addEventListener("abort", () => { secondSignalAborted = true; });
       resolvers.push(resolve);
     }));
-    const p1 = firstBinding.confirm({ kind: "permission", permission: "computer", title: "first", detail: "", timeoutMs: 5000 });
+    const p1 = firstBinding.confirm({ kind: "path", permission: "driver", title: "first", detail: "", timeoutMs: 5000 });
     await vi.waitFor(() => expect(main.confirmCalls).toHaveLength(1));
-    const p2 = secondBinding.confirm({ kind: "permission", permission: "computer", title: "second", detail: "", timeoutMs: 5000 });
+    const p2 = secondBinding.confirm({ kind: "path", permission: "driver", title: "second", detail: "", timeoutMs: 5000 });
     await new Promise((r) => setTimeout(r, 10));
     expect(main.confirmCalls).toHaveLength(1);
 
@@ -395,7 +419,7 @@ describe("AgentManager worker desktop wiring", () => {
     resolvers[0]!(true);
     await new Promise((r) => setTimeout(r, 5));
     expect(firstBinding.checkEligible().ok).toBe(false);
-    expect(await firstBinding.confirm({ kind: "permission", permission: "computer", title: "late", detail: "", timeoutMs: 100 })).toBe(false);
+    expect(await firstBinding.confirm({ kind: "path", permission: "driver", title: "late", detail: "", timeoutMs: 100 })).toBe(false);
 
     manager.abortAll();
     expect(await p2).toBe(false);

@@ -384,12 +384,18 @@ export class SubagentScheduler {
       }
 
     // Resolve model at fire time — registry contents may have changed since the
-    // job was created (auth added/removed). Fall back silently to spawn-default
-    // if resolution fails; the spawn path handles undefined model gracefully.
+    // job was created (auth added/removed). A failed fixed-model resolution
+    // blocks this fire explicitly; it must never silently fall back to another
+    // model or drop the configured reference.
     let resolvedModel: any | undefined;
     if (job.model) {
       const r = resolveModel(job.model, ctx.modelRegistry);
-      if (typeof r !== "string") resolvedModel = r;
+      if (typeof r === "string") {
+        this.emit({ type: "error", jobId: id, error: r });
+        await store.update(id, { lastRun: new Date().toISOString(), lastStatus: "error" });
+        return;
+      }
+      resolvedModel = r;
     }
 
     let agentId: string;

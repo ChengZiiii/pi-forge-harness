@@ -44,7 +44,7 @@ async function inspect(label, installed, extensionPath) {
   assert(!records.some(r => r.type === 'extension_error'), `${label}: ${JSON.stringify(records)}`);
   assert(!/failed to load extension|extension path does not exist|extension.*error|extensions? failed|host-provided extension packages/i.test(stderr), stderr);
   const commands = records.find(r => r.id === 'commands' && r.success)?.data?.commands; assert(commands, JSON.stringify(records));
-  for (const name of ['agents', 'hooks', 'agents templates']) {
+  for (const name of ['agents', 'hooks']) {
     const matches = commands.filter(c => c.name === name && c.source === 'extension');
     assert.equal(matches.length, installed ? 1 : 0, `${label}: ${name}: ${JSON.stringify(matches)}`);
     if (installed) assert.equal(path.resolve(matches[0].sourceInfo?.path || '').toLowerCase(), extensionPath.toLowerCase());
@@ -55,7 +55,7 @@ async function inspect(label, installed, extensionPath) {
   const messages = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').map(r => r.message);
   assert(messages.length && messages.every(m => m.provider === 'offline-script' && m.usage.totalTokens === 0));
   assert(records.some(r => r.type === 'tool_execution_end' && r.toolName === 'offline_probe' && !r.isError));
-  return { label, commands: commands.filter(c => ['agents', 'hooks', 'agents templates', 'skill:computer-use'].includes(c.name)), messages: messages.length, tokens: 0 };
+  return { label, commands: commands.filter(c => ['agents', 'hooks', 'skill:computer-use'].includes(c.name)), messages: messages.length, tokens: 0 };
 }
 try {
   const versions = checkVersions(pi, env, path.join(root, 'coverage'));

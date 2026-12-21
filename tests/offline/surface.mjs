@@ -8,7 +8,7 @@ import { createIsolatedEnv, readJsonl } from './hardened-env.mjs';
 
 // Real Pi RPC surface fixture against the TypeScript source entry. It verifies
 // the current extension command set (including todo and excluding the removed
-// /forge-pool, /forge-desktop and /swarm-accept), navigates /agents -> 角色与模板 -> Role Pool through standard
+// /forge-pool, /forge-desktop and /swarm-accept), navigates /agents -> Roles -> Role Pool through standard
 // selects, cancels each layer, and only then sends the business prompt so the
 // menu phase is provably zero model calls. The same expectations run against
 // the built dist entry in agents-overview-rpc.mjs.
@@ -55,23 +55,23 @@ try {
       if (/^Pi Forge(?: · |\n)/.test(event.title ?? '')) {
         overviewCount++;
         if (overviewCount === 1) {
-          assert.deepEqual(event.options, ['运行管理', '角色与模板', '工作流', '设置与定时任务', '健康检查与诊断', '顶部统计栏']);
+          assert.deepEqual(event.options, ['Runs', 'Roles', 'Workflows', 'Settings & schedules', 'Health & diagnostics', 'Top widget']);
           assert.equal(event.title.split('\n').length, 3);
-          respond(event, { value: '角色与模板' });
+          respond(event, { value: 'Roles' });
         } else {
           respond(event, { cancelled: true });
         }
-      } else if (/^角色与模板\n/.test(event.title ?? '')) {
+      } else if (/^Roles\n/.test(event.title ?? '')) {
         rolesCount++;
-        assert(event.options.includes('Role Pool（查看、编辑、新建）'), `roles category lost Role Pool: ${JSON.stringify(event.options)}`);
-        if (rolesCount === 1) respond(event, { value: 'Role Pool（查看、编辑、新建）' });
+        assert(event.options.includes('Role Pool (view, edit, create)'), `roles category lost Role Pool: ${JSON.stringify(event.options)}`);
+        if (rolesCount === 1) respond(event, { value: 'Role Pool (view, edit, create)' });
         else respond(event, { cancelled: true });
       } else if (/^Role Pool \(/.test(event.title ?? '')) {
         poolCount++;
         assert(event.options.some(option => option.includes('general-purpose')), `Role Pool missing builtin general-purpose: ${JSON.stringify(event.options)}`);
         assert(!event.options.some(option => /legend/i.test(option)), 'legend must not be selectable');
         respond(event, { cancelled: true });
-      } else if (event.title === '运行管理\n查看代理、执行树、权限并干预或停止') {
+      } else if (event.title === 'Runs\nView agents, execution tree, permissions, and steer or stop') {
         respond(event, { cancelled: true });
       } else {
         unexpectedSelect = { title: event.title, options: event.options };
@@ -113,9 +113,9 @@ try {
           if (event.type === 'response' && event.id === 'commands') {
             assert.equal(event.success, true, `get_commands failed: ${JSON.stringify(event)}`);
             const names = event.data.commands.filter(c => c.source === 'extension').map(c => c.name);
-            const expected = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'agents templates', 'forge', 'todos'];
+            const expected = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
             assert.deepEqual([...names].sort(), [...expected].sort(), `extension commands mismatch: ${JSON.stringify(names)}`);
-            assert.equal(new Set(names).size, 10, `duplicate extension commands: ${JSON.stringify(names)}`);
+            assert.equal(new Set(names).size, 9, `duplicate extension commands: ${JSON.stringify(names)}`);
             assert(!names.some(name => ['forge-pool','forge-desktop','swarm-accept'].includes(name) || name.startsWith('forge-pool:') || name.startsWith('todos:')), `removed/duplicate commands: ${JSON.stringify(names)}`);
             for (const command of event.data.commands.filter(c => c.source === 'extension')) {
               assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} loaded from ${command.sourceInfo?.path}`);
@@ -140,9 +140,9 @@ try {
     assert.equal(calls[0].isError, false);
     // Desktop tools are registered by default; status is inert before the first
     // qualified request and never probes the driver on a read-only status call.
-    assert.match(text(calls[0]), /desktop idle/i);
+    assert.match(text(calls[0]), /state.{0,12}idle/i);
     assert.match(text(calls[0]), /probed.{0,8}false/i);
-    assert.match(text(calls[0]), /first qualified computer request/i);
+    assert.match(text(calls[0]), /Preparation happens on demand|first qualified computer request/i);
     for (const call of calls.slice(1, 3)) { assert.equal(call.isError, false); assert.match(text(call), /\.hidden-file/); assert.match(text(call), /\.hidden-dir/); assert.match(text(call), /forge search: (ripgrep|builtin-js)/); }
     assert.equal(calls[3].isError, true, `invalid regex must fail: ${text(calls[3])}`); assert.match(text(calls[3]), /regex|regular expression/i);
     const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);

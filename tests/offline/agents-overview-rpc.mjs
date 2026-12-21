@@ -164,10 +164,10 @@ try {
   const commandsResp = await proc.waitResponse('commands');
   assert.equal(commandsResp.success, true, JSON.stringify(commandsResp));
   const extensionCommands = commandsResp.data.commands.filter(command => command.source === 'extension');
-  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'agents templates', 'forge', 'todos'];
+  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
   const names = extensionCommands.map(command => command.name).sort();
   assert.deepEqual(names, [...expectedCommands].sort(), `extension commands mismatch: ${JSON.stringify(names)}`);
-  assert.equal(new Set(names).size, 10);
+  assert.equal(new Set(names).size, 9);
   assert(!names.some(name => ['forge-pool','forge-desktop','swarm-accept'].includes(name) || name.startsWith('forge-pool:') || name.startsWith('todos:')));
   for (const command of extensionCommands) {
     assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} source ${command.sourceInfo?.path}`);
@@ -205,10 +205,10 @@ try {
     trackSelects();
     const { lines } = assertOverviewPayload(select);
     assert.equal(lines.length, 3);
-    assert.match(select.title, /子代理 运行0 排队0/);
-    assert.match(select.title, /工作流 执行0 待审2/);
-    assert.match(select.title, /定时任务 启用0/);
-    assert.match(select.title, /健康检查 注意0/);
+    assert.match(select.title, /Subagents running0 queued0/);
+    assert.match(select.title, /Workflows running0 pending2/);
+    assert.match(select.title, /Schedule enabled0/);
+    assert.match(select.title, /Health attention\d+/);
     const countBeforeWait = proc.records.length;
     await new Promise(resolve => setTimeout(resolve, 350));
     assert.equal(proc.records.length, countBeforeWait, 'pending select must wait without auto-advancing or notifications');
@@ -241,31 +241,31 @@ try {
     const overview = await proc.waitUi('select');
     trackSelects();
     assertOverviewPayload(overview);
-    answerSelect(overview, '运行管理');
+    answerSelect(overview, 'Runs');
 
     // Duplicate response for the already-answered overview id must be ignored.
     proc.respond(overview, { value: '不存在的重复值' });
 
     let runs = await proc.waitUi('select');
     trackSelects();
-    assert.equal(runs.title, '运行管理\n查看代理、执行树、权限并干预或停止');
-    assert.deepEqual(runs.options, ['运行中与排队列表', '仪表盘', '执行树', '权限与范围', '蜂群操作', '干预运行中代理', '停止代理', '返回']);
+    assert.equal(runs.title, 'Runs\nView agents, execution tree, permissions, and steer or stop');
+    assert.deepEqual(runs.options, ['Running & queued list', 'Dashboard', 'Execution tree', 'Permissions & scope', 'Swarm actions', 'Steer running agents', 'Stop agents', 'Back']);
 
     // list -> empty-state notify, menu returns
-    answerSelect(runs, '运行中与排队列表');
+    answerSelect(runs, 'Running & queued list');
     await until(() => notifyLog.some(note => note.message === 'No agents.'), 'runs empty list notify');
     runs = await proc.waitUi('select');
     trackSelects();
-    assert.equal(runs.title, '运行管理\n查看代理、执行树、权限并干预或停止');
+    assert.equal(runs.title, 'Runs\nView agents, execution tree, permissions, and steer or stop');
 
     // dashboard -> explicit native-TUI-only limitation, no custom component, menu continues
-    answerSelect(runs, '仪表盘');
-    await until(() => notifyLog.some(note => /原生 TUI|RPC\/非终端/.test(note.message) && /仪表盘/.test(note.message)), 'dashboard fallback notify');
+    answerSelect(runs, 'Dashboard');
+    await until(() => notifyLog.some(note => /native TUI|RPC\/non-terminal/.test(note.message) && /dashboard/i.test(note.message)), 'dashboard fallback notify');
     runs = await proc.waitUi('select');
     trackSelects();
 
     // tree -> standard format select then empty state
-    answerSelect(runs, '执行树');
+    answerSelect(runs, 'Execution tree');
     const treeFormat = await proc.waitUi('select');
     trackSelects();
     assert.equal(treeFormat.title, 'Execution Tree Format');
@@ -276,27 +276,27 @@ try {
     trackSelects();
 
     // permissions -> native-only limitation
-    answerSelect(runs, '权限与范围');
-    await until(() => notifyLog.some(note => /原生 TUI|RPC\/非终端/.test(note.message) && /权限/.test(note.message)), 'permissions fallback notify');
+    answerSelect(runs, 'Permissions & scope');
+    await until(() => notifyLog.some(note => /native TUI|RPC\/non-terminal/.test(note.message) && /permissions/i.test(note.message)), 'permissions fallback notify');
     runs = await proc.waitUi('select');
     trackSelects();
 
     // steer / abort / swarm empty feedback
-    answerSelect(runs, '干预运行中代理');
+    answerSelect(runs, 'Steer running agents');
     await until(() => notifyLog.some(note => note.message === 'No running agents to steer.'), 'steer empty notify');
     runs = await proc.waitUi('select');
     trackSelects();
-    answerSelect(runs, '停止代理');
+    answerSelect(runs, 'Stop agents');
     await until(() => notifyLog.some(note => note.message === 'No running or queued agents to stop.'), 'abort empty notify');
     runs = await proc.waitUi('select');
     trackSelects();
-    answerSelect(runs, '蜂群操作');
+    answerSelect(runs, 'Swarm actions');
     const swarmInput = await proc.waitUi('input');
-    assert.equal(swarmInput.title, '代理 ID（逗号分隔）');
+    assert.equal(swarmInput.title, 'Agent IDs (comma-separated)');
     cancelUi(swarmInput);
     runs = await proc.waitUi('select');
     trackSelects();
-    answerSelect(runs, '返回');
+    answerSelect(runs, 'Back');
 
     const overviewAgain = await proc.waitUi('select');
     trackSelects();
@@ -304,7 +304,7 @@ try {
     cancelUi(overviewAgain);
     const resp = await proc.waitResponse('ov-runs');
     assert.equal(resp.success, true);
-    summary.runs = { selects: selectLog.length, fallbackNotifies: notifyLog.filter(note => /原生 TUI|RPC\/非终端/.test(note.message)).length };
+    summary.runs = { selects: selectLog.length, fallbackNotifies: notifyLog.filter(note => /native TUI|RPC\/non-terminal/.test(note.message)).length };
   }
 
   // ---- 6. Roles category: Role Pool standard list, builtin role, create wizard cancel, templates cancel ----
@@ -312,15 +312,15 @@ try {
     proc.send({ id: 'ov-roles', type: 'prompt', message: '/agents' });
     let current = await proc.waitUi('select');
     trackSelects();
-    answerSelect(current, '角色与模板');
+    answerSelect(current, 'Roles');
 
     let roles = await proc.waitUi('select');
     trackSelects();
-    assert.equal(roles.title, '角色与模板\n角色池、新建、编辑、预览与模板');
-    assert.deepEqual(roles.options, ['Role Pool（查看、编辑、新建）', '新建角色（手动或生成）', '角色模板', '返回']);
+    assert.equal(roles.title, 'Roles\nRole Pool and generated agent systems');
+    assert.deepEqual(roles.options, ['Role Pool (view, edit, create)', 'Generate agent system…', 'Back']);
 
     // Role Pool standard list
-    answerSelect(roles, 'Role Pool（查看、编辑、新建）');
+    answerSelect(roles, 'Role Pool (view, edit, create)');
     let pool = await proc.waitUi('select');
     trackSelects();
     assert.match(pool.title, /^Role Pool \(\d+\)$/);
@@ -344,40 +344,23 @@ try {
     assert.match(pool.title, /^Role Pool \(\d+\)$/);
     cancelUi(pool);
 
-    // Create wizard in RPC stays on standard selects and returns with zero writes/model calls
+    // Generate wizard in RPC stays on standard selects and returns with zero writes/model calls
     roles = await proc.waitUi('select');
     trackSelects();
-    answerSelect(roles, '新建角色（手动或生成）');
+    answerSelect(roles, 'Generate agent system…');
     let wizard = await proc.waitUi('select');
     trackSelects();
     assert.equal(wizard.title, 'Choose location');
     const personal = wizard.options.find(option => option.startsWith('Personal ('));
     assert(personal, `missing personal location: ${JSON.stringify(wizard.options)}`);
     answerSelect(wizard, personal);
-    wizard = await proc.waitUi('select');
-    trackSelects();
-    assert.equal(wizard.title, 'Creation method');
-    assert.deepEqual(wizard.options, [
-      'Generate complete agent system with Claude (recommended)',
-      'Manual single-agent configuration',
-    ]);
-    answerSelect(wizard, 'Manual single-agent configuration');
-    const nameInput = await proc.waitUi('input');
-    assert.match(nameInput.title, /^New role name/);
-    cancelUi(nameInput);
-
-    // Back to roles menu; templates menu cancel
-    roles = await proc.waitUi('select');
-    trackSelects();
-    answerSelect(roles, '角色模板');
-    const templates = await proc.waitUi('select');
-    trackSelects();
-    assert.equal(templates.title, 'Agent Templates');
-    cancelUi(templates);
+    const descriptionInput = await proc.waitUi('editor');
+    assert.match(descriptionInput.title, /^Describe the outcome/);
+    cancelUi(descriptionInput);
 
     roles = await proc.waitUi('select');
     trackSelects();
-    answerSelect(roles, '返回');
+    answerSelect(roles, 'Back');
     current = await proc.waitUi('select');
     trackSelects();
     assertOverviewPayload(current);
@@ -392,36 +375,36 @@ try {
     proc.send({ id: 'ov-workflows', type: 'prompt', message: '/agents' });
     let current = await proc.waitUi('select');
     trackSelects();
-    answerSelect(current, '工作流');
+    answerSelect(current, 'Workflows');
     let workflows = await proc.waitUi('select');
     trackSelects();
-    assert.equal(workflows.title, '工作流\n只读查看 Plan / Crew / Goal / Swarm；控制请用原命令');
-    assert.deepEqual(workflows.options, ['Plan 状态', 'Crew 状态', 'Goal 状态', 'Swarm 状态', '原命令用法', '返回']);
-    answerSelect(workflows, 'Plan 状态');
+    assert.equal(workflows.title, 'Workflows\nRead-only view of Plan / Crew / Goal / Swarm; use the original commands for control');
+    assert.deepEqual(workflows.options, ['Plan status', 'Crew status', 'Goal status', 'Swarm status', 'Original command usage', 'Back']);
+    answerSelect(workflows, 'Plan status');
 
     const objectSelect = await proc.waitUi('select');
     trackSelects();
-    assert.equal(objectSelect.title, '选择 plan 对象（只读）');
+    assert.equal(objectSelect.title, 'Select plan object (read-only)');
     assert.equal(objectSelect.options.length, 2, `expected 2 seeded plan objects: ${JSON.stringify(objectSelect.options)}`);
     const alphaLabel = objectSelect.options.find(option => option.startsWith('alpha · '));
     assert(alphaLabel, `missing alpha plan: ${JSON.stringify(objectSelect.options)}`);
     assert(objectSelect.options.some(option => option.startsWith('beta · ')));
     answerSelect(objectSelect, alphaLabel);
     const planEditor = await proc.waitUi('editor');
-    assert.equal(planEditor.title, 'plan — alpha（只读）');
+    assert.equal(planEditor.title, 'plan — alpha (read-only)');
     assert.match(planEditor.prefill ?? planEditor.text ?? '', /Workflow alpha .*draft/);
     cancelUi(planEditor);
 
     // Crew has no fixture objects: explicit empty state with guidance
     workflows = await proc.waitUi('select');
     trackSelects();
-    answerSelect(workflows, 'Crew 状态');
-    await until(() => notifyLog.some(note => /当前会话没有 crew 对象/.test(note.message)), 'crew empty notify');
+    answerSelect(workflows, 'Crew status');
+    await until(() => notifyLog.some(note => /No crew objects in this session/.test(note.message)), 'crew empty notify');
     workflows = await proc.waitUi('select');
     trackSelects();
-    answerSelect(workflows, '原命令用法');
+    answerSelect(workflows, 'Original command usage');
     const guidance = await proc.waitUi('editor');
-    assert.equal(guidance.title, '工作流原命令用法');
+    assert.equal(guidance.title, 'Workflow command usage');
     const guidanceText = guidance.prefill ?? guidance.text ?? '';
     assert.match(guidanceText, /\/plan list/);
     assert.match(guidanceText, /\/crew list/);
@@ -430,7 +413,7 @@ try {
     cancelUi(guidance);
     workflows = await proc.waitUi('select');
     trackSelects();
-    answerSelect(workflows, '返回');
+    answerSelect(workflows, 'Back');
     current = await proc.waitUi('select');
     trackSelects();
     assertOverviewPayload(current);
@@ -445,15 +428,15 @@ try {
     proc.send({ id: 'ov-settings', type: 'prompt', message: '/agents' });
     let current = await proc.waitUi('select');
     trackSelects();
-    answerSelect(current, '设置与定时任务');
+    answerSelect(current, 'Settings & schedules');
     let settings = await proc.waitUi('select');
     trackSelects();
-    assert.equal(settings.title, '设置与定时任务');
-    assert.equal(settings.options[0], '设置');
-    assert.equal(settings.options[1], '定时任务');
-    assert.equal(settings.options[2], '返回');
+    assert.equal(settings.title, 'Settings & schedules');
+    assert.equal(settings.options[0], 'Settings');
+    assert.equal(settings.options[1], 'Schedules');
+    assert.equal(settings.options[2], 'Back');
 
-    answerSelect(settings, '设置');
+    answerSelect(settings, 'Settings');
     const settingsMenu = await proc.waitUi('select');
     trackSelects();
     assert.equal(settingsMenu.title, 'Settings');
@@ -462,11 +445,11 @@ try {
 
     settings = await proc.waitUi('select');
     trackSelects();
-    answerSelect(settings, '定时任务');
-    await until(() => notifyLog.some(note => /No scheduled jobs\.|定时任务当前已关闭|定时调度器尚未激活/.test(note.message)), 'schedules read-only notify');
+    answerSelect(settings, 'Schedules');
+    await until(() => notifyLog.some(note => /No scheduled jobs\.|Scheduling is currently disabled|scheduler is not active/.test(note.message)), 'schedules read-only notify');
     settings = await proc.waitUi('select');
     trackSelects();
-    answerSelect(settings, '返回');
+    answerSelect(settings, 'Back');
     current = await proc.waitUi('select');
     trackSelects();
     assertOverviewPayload(current);
@@ -481,21 +464,21 @@ try {
     proc.send({ id: 'ov-diagnostics', type: 'prompt', message: '/agents' });
     let current = await proc.waitUi('select');
     trackSelects();
-    answerSelect(current, '健康检查与诊断');
+    answerSelect(current, 'Health & diagnostics');
     let diagnostics = await proc.waitUi('select');
     trackSelects();
-    assert.equal(diagnostics.title, '健康检查与诊断');
-    assert.deepEqual(diagnostics.options, ['健康检查报告', '轻量健康口径说明', 'Forge 状态（只读）', '返回']);
+    assert.equal(diagnostics.title, 'Health & diagnostics');
+    assert.deepEqual(diagnostics.options, ['Health check report', 'Lightweight health criteria', 'Forge status (read-only)', 'Back']);
 
-    answerSelect(diagnostics, '轻量健康口径说明');
+    answerSelect(diagnostics, 'Lightweight health criteria');
     let editor = await proc.waitUi('editor');
-    assert.equal(editor.title, '轻量健康口径说明');
-    assert.match(editor.prefill ?? editor.text ?? '', /不是完整健康检查/);
+    assert.equal(editor.title, 'Lightweight health criteria');
+    assert.match(editor.prefill ?? editor.text ?? '', /not the full health check/i);
     cancelUi(editor);
 
     diagnostics = await proc.waitUi('select');
     trackSelects();
-    answerSelect(diagnostics, 'Forge 状态（只读）');
+    answerSelect(diagnostics, 'Forge status (read-only)');
     editor = await proc.waitUi('editor');
     assert.equal(editor.title, 'Forge status (read-only)');
     const statusText = editor.prefill ?? editor.text ?? '';
@@ -506,7 +489,7 @@ try {
 
     diagnostics = await proc.waitUi('select');
     trackSelects();
-    answerSelect(diagnostics, '健康检查报告');
+    answerSelect(diagnostics, 'Health check report');
     editor = await proc.waitUi('editor');
     assert.equal(editor.title, 'Health check');
     assert.match(editor.prefill ?? editor.text ?? '', /Health/i);
@@ -514,7 +497,7 @@ try {
 
     diagnostics = await proc.waitUi('select');
     trackSelects();
-    answerSelect(diagnostics, '返回');
+    answerSelect(diagnostics, 'Back');
     current = await proc.waitUi('select');
     trackSelects();
     assertOverviewPayload(current);
@@ -530,13 +513,13 @@ try {
     proc.send({ id: 'ov-top', type: 'prompt', message: '/agents' });
     let current = await proc.waitUi('select');
     trackSelects();
-    answerSelect(current, '顶部统计栏');
+    answerSelect(current, 'Top widget');
     let top = await proc.waitUi('select');
     trackSelects();
-    assert.match(top.title, /^顶部统计栏：开启\n/);
-    assert.match(top.title, /不渲染工厂注册的终端统计栏/);
-    assert.deepEqual(top.options, ['关闭顶部统计栏', '返回']);
-    answerSelect(top, '返回');
+    assert.match(top.title, /^Top widget: on\n/);
+    assert.match(top.title, /does not render terminal widgets/);
+    assert.deepEqual(top.options, ['Disable top widget', 'Back']);
+    answerSelect(top, 'Back');
     current = await proc.waitUi('select');
     trackSelects();
     assert.deepEqual(
@@ -546,37 +529,37 @@ try {
     );
 
     // Re-enter and explicitly disable once
-    answerSelect(current, '顶部统计栏');
+    answerSelect(current, 'Top widget');
     top = await proc.waitUi('select');
     trackSelects();
     const notifyBeforeDisable = notifyLog.length;
-    answerSelect(top, '关闭顶部统计栏');
+    answerSelect(top, 'Disable top widget');
     await until(() => notifyLog.slice(notifyBeforeDisable).some(note => /Agent top widget setting disabled/.test(note.message) && /does not render terminal widgets/.test(note.message)), 'top widget disabled notify');
     assert.equal(notifyLog.slice(notifyBeforeDisable).filter(note => /Agent top widget setting/.test(note.message)).length, 1);
     current = await proc.waitUi('select');
     trackSelects();
     const disableChanges = diffSnapshots(beforeTop, snapshotTree(root))
       .filter(change => !change.path.startsWith('sessions/') && !change.path.endsWith('/'));
-    assert.deepEqual(disableChanges, [{ path: 'work/.pi/subagents.json', change: 'added' }], `unexpected toggle writes: ${JSON.stringify(disableChanges)}`);
-    assert.equal(JSON.parse(readFileSync(path.join(work, '.pi', 'subagents.json'), 'utf8')).showAgentTopWidget, false);
+    assert.deepEqual(disableChanges, [{ path: 'work/.pi/forgeharness.json', change: 'added' }], `unexpected toggle writes: ${JSON.stringify(disableChanges)}`);
+    assert.equal(JSON.parse(readFileSync(path.join(work, '.pi', 'forgeharness.json'), 'utf8')).showAgentTopWidget, false);
 
     // Re-enter and explicitly enable once (restores default)
-    answerSelect(current, '顶部统计栏');
+    answerSelect(current, 'Top widget');
     top = await proc.waitUi('select');
     trackSelects();
-    assert.match(top.title, /^顶部统计栏：关闭\n/);
-    assert.deepEqual(top.options, ['开启顶部统计栏', '返回']);
+    assert.match(top.title, /^Top widget: off\n/);
+    assert.deepEqual(top.options, ['Enable top widget', 'Back']);
     const notifyBeforeEnable = notifyLog.length;
-    answerSelect(top, '开启顶部统计栏');
+    answerSelect(top, 'Enable top widget');
     await until(() => notifyLog.slice(notifyBeforeEnable).some(note => /Agent top widget setting enabled/.test(note.message) && /does not render terminal widgets/.test(note.message)), 'top widget enabled notify');
     assert.equal(notifyLog.slice(notifyBeforeEnable).filter(note => /Agent top widget setting/.test(note.message)).length, 1);
     current = await proc.waitUi('select');
     trackSelects();
-    assert.equal(JSON.parse(readFileSync(path.join(work, '.pi', 'subagents.json'), 'utf8')).showAgentTopWidget, true);
+    assert.equal(JSON.parse(readFileSync(path.join(work, '.pi', 'forgeharness.json'), 'utf8')).showAgentTopWidget, true);
     cancelUi(current);
     const resp = await proc.waitResponse('ov-top');
     assert.equal(resp.success, true);
-    summary.topWidget = { rpcWording: true, toggles: 2, cancelWrites: 0, toggleSettingsFile: 'work/.pi/subagents.json' };
+    summary.topWidget = { rpcWording: true, toggles: 2, cancelWrites: 0, toggleSettingsFile: 'work/.pi/forgeharness.json' };
   }
 
   // ---- 11. Menu-phase invariants ----
@@ -596,7 +579,7 @@ try {
   const unexpectedChanges = stateChanges.filter(change =>
     !change.path.startsWith('sessions/') &&
     !change.path.endsWith('/') &&
-    change.path !== 'work/.pi/subagents.json');
+    change.path !== 'work/.pi/forgeharness.json');
   summary.menuPhase = {
     providerTurns: countProviderRequests(providerLog),
     providerDelta: countProviderRequests(providerLog) - prepProviderTurns,

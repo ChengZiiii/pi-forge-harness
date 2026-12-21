@@ -322,7 +322,7 @@ writeFileSync(path.join(agent, 'agents', 'msg-worker.md'), '---\nname: msg-worke
 writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
 // async join keeps every spawn an ordinary background agent (no smart-batch
 // terminal semantics), which messaging continuation is allowed to resume.
-writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 1, defaultJoinMode: 'async' }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 1, defaultJoinMode: 'async' }));
 const probeExtension = path.join(root, 'life-probe.mjs');
 writeFileSync(probeExtension, `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 export default function(pi) {

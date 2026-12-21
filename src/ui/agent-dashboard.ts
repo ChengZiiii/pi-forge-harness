@@ -13,6 +13,7 @@
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AgentManager } from "../agent-manager.js";
+import { t } from "../i18n.js";
 import { getSwarmCoordinator } from "../swarm-join.js";
 import { getDashboardKeybindings, getDashboardRefreshInterval, getUiStyle } from "../agent-registry.js";
 import type { SubagentScheduler } from "../schedule.js";
@@ -725,7 +726,7 @@ export class AgentDashboard implements Component {
           void this.options.onSteer(rec.id);
           return;
         }
-        this.showStatus("Steer is not available in this context.");
+        this.showStatus(t("Steer is not available in this context.", "此上下文中无法使用引导操作。"));
       }
     } else if (key("permissions")) {
       if (isSubViewActive) { this.dirty = true; this.requestRender(); return; }
@@ -735,7 +736,7 @@ export class AgentDashboard implements Component {
           void this.options.onShowPermissions(rec);
           return;
         }
-        this.showStatus("Permissions view is not available in this context.");
+        this.showStatus(t("Permissions view is not available in this context.", "此上下文中无法打开权限视图。"));
       }
     } else if (key("refresh")) {
       if (this.topViewMode) {
@@ -808,7 +809,7 @@ export class AgentDashboard implements Component {
           void pending;
           return;
         }
-        this.showStatus("Swarm actions are not available in this context.");
+        this.showStatus(t("Swarm actions are not available in this context.", "此上下文中无法执行蜂群操作。"));
       }
     }
 
@@ -952,7 +953,16 @@ export class AgentDashboard implements Component {
       const vh = this.getViewportHeight();
       this.topPageSize = Math.max(5, vh);
       const entries = sortEntries(getAgentTopEntries(this.agents, this.options.agentActivity), this.topSortKey, this.topSortAsc);
-      lines.push(...renderTopTable(entries, this.topSortKey, this.topSortAsc, this.topPage, this.topPageSize, th, safeWidth, "t: back to list"));
+      lines.push(...renderTopTable(
+        entries,
+        this.topSortKey,
+        this.topSortAsc,
+        this.topPage,
+        this.topPageSize,
+        th,
+        safeWidth,
+        t("t: back to list", "t: 返回列表"),
+      ));
     } else {
       // Body cache: rebuild when dirty OR when spinner changed (running agents need animation).
       const needsSpinnerRebuild = this.hasRunningAgents() && this.cachedSpinnerFrame !== this.spinnerFrame;
@@ -986,8 +996,8 @@ export class AgentDashboard implements Component {
       const cmdLine = `${th.accent}${this.commandBuffer}${cursor}${th.dim}▌${th.reset}`;
       lines.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
       lines.push(borderLine(safeWidth, th, box, "mid"));
-      lines.push(framedRow(`${th.title}cmd${th.reset}  ${cmdLine}`, innerW, th, box));
-      lines.push(framedRow(`${th.dim}Enter to run · Esc to cancel${th.reset}`, innerW, th, box));
+      lines.push(framedRow(`${th.title}${t("cmd", "命令")}${th.reset}  ${cmdLine}`, innerW, th, box));
+      lines.push(framedRow(`${th.dim}${t("Enter to run · Esc to cancel", "Enter 运行 · Esc 取消")}${th.reset}`, innerW, th, box));
       lines.push(...renderDashboardFooter(safeWidth, th, box, this.options.agentActivity));
     } else {
       lines.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));

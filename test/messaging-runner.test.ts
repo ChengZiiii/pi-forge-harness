@@ -1,15 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { createAgentSession, loaderOptions, getConfigMock, getAgentConfigMock, getToolNamesMock } = vi.hoisted(() => ({
+const { createAgentSession, loaderOptions, getConfigMock, getAgentConfigMock, getToolNamesMock, settingsManagerMock, createBashToolDefinition } = vi.hoisted(() => ({
   createAgentSession: vi.fn(),
   loaderOptions: [] as any[],
   getConfigMock: vi.fn(),
   getAgentConfigMock: vi.fn(),
   getToolNamesMock: vi.fn(),
+  // Worker Bash inherits the same shell settings Pi's native Bash resolves.
+  // Defaults mirror SettingsManager defaults (no override), tests may retarget.
+  settingsManagerMock: { getShellPath: vi.fn(() => undefined), getShellCommandPrefix: vi.fn(() => undefined) },
+  // Minimal native Bash definition: boundedBash spreads and wraps it, it is
+  // never executed here. Keep the same shape Pi exports (execute + description).
+  createBashToolDefinition: vi.fn((_cwd: string, _options?: unknown) => ({
+    name: "bash",
+    label: "Bash",
+    description: "Runs a shell command",
+    execute: vi.fn(),
+  })),
 }));
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   createAgentSession,
+  createBashToolDefinition,
   DefaultResourceLoader: class {
     constructor(options: any) {
       loaderOptions.push(options);
@@ -18,7 +30,7 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   },
   getAgentDir: vi.fn(() => "/mock/agent-dir"),
   SessionManager: { inMemory: vi.fn(() => ({ kind: "memory" })), create: vi.fn(() => ({ kind: "disk" })), forkFrom: vi.fn(() => ({ kind: "fork" })) },
-  SettingsManager: { create: vi.fn(() => ({})) },
+  SettingsManager: { create: vi.fn(() => settingsManagerMock) },
 }));
 
 vi.mock("../src/settings.js", () => ({ loadSettings: vi.fn(() => ({})) }));
@@ -80,8 +92,8 @@ function sessionFor(opts: any) {
 
 const ctx = {
   cwd: "/tmp",
-  model: { provider: "test", id: "m" },
-  modelRegistry: { find: vi.fn(), getAvailable: vi.fn(() => []) },
+  model: { provider: "test", id: "m", name: "M", reasoning: true },
+  modelRegistry: { find: vi.fn(), getAll: vi.fn(() => []), getAvailable: vi.fn(() => [{ provider: "test", id: "m", name: "M", reasoning: true }]) },
   getSystemPrompt: vi.fn(() => "parent"),
   sessionManager: { getBranch: vi.fn(() => []) },
 } as any;
@@ -93,6 +105,9 @@ beforeEach(() => {
   getConfigMock.mockReset();
   getAgentConfigMock.mockReset();
   getToolNamesMock.mockReset();
+  settingsManagerMock.getShellPath.mockReset().mockReturnValue(undefined);
+  settingsManagerMock.getShellCommandPrefix.mockReset().mockReturnValue(undefined);
+  createBashToolDefinition.mockClear();
   fixture();
 });
 
@@ -131,10 +146,19 @@ describe("child reply port injection", () => {
     const opts = createAgentSession.mock.calls[0][0];
     expect(opts.tools).toContain("respond_to_coordinator");
     expect(opts.customTools.some((t: any) => t === replyTool)).toBe(true);
+    // Worker Bash budget: a role with "bash" gets exactly one bounded Bash
+    // custom tool (never a second native registration), inheriting shell
+    // settings through the same SettingsManager accessors Pi uses.
+    const bashTools = opts.customTools.filter((t: any) => t.name === "bash");
+    expect(bashTools).toHaveLength(1);
+    expect(bashTools[0].execute).toBeTypeOf("function");
+    expect(settingsManagerMock.getShellPath).toHaveBeenCalled();
+    expect(settingsManagerMock.getShellCommandPrefix).toHaveBeenCalled();
     // Pi filters custom tools through excludeTools, so the injected reply port
     // is the sole deliberate exception to the orchestrator-tool exclusion list.
     expect(opts.excludeTools).toEqual(expect.arrayContaining(["Agent", "get_subagent_result", "steer_subagent", "send_subagent_message"]));
     expect(opts.excludeTools).not.toContain("respond_to_coordinator");
+    expect(opts.excludeTools).not.toContain("bash");
     const loader = loaderOptions.at(-1);
     const prompt = loader.systemPromptOverride();
     expect(prompt).toContain("# Coordinator Messaging");
@@ -169,6 +193,11 @@ describe("child reply port injection", () => {
     expect(opts.tools).not.toContain("respond_to_coordinator");
     expect(opts.excludeTools).toContain("respond_to_coordinator");
     expect(loaderOptions.at(-1).systemPromptOverride()).toContain("no reply port");
+    // Bounded Bash follows the permitted surface: injected exactly once when
+    // bash is permitted (shared fixture), never for bash-free roles.
+    const bashPermitted = getToolNamesMock.mock.results.at(-1)!.value.includes("bash");
+    expect((opts.customTools ?? []).filter((t: any) => t.name === "bash")).toHaveLength(bashPermitted ? 1 : 0);
+    if (!bashPermitted) expect(opts.tools).not.toContain("bash");
   });
 
   it("does not inject a reply port when scoped files restrict tools", async () => {

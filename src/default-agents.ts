@@ -209,7 +209,6 @@ export const DEFAULT_AGENTS: Map<string, AgentConfig> = new Map([
       disallowedTools: ["write", "edit"],
       extensions: false,
       skills: true,
-      model: "anthropic/claude-haiku-4-5",
       systemPrompt: createReadOnlyPrompt({
         role: "a file search specialist. You excel at thoroughly navigating and exploring codebases",
         task: "search and analyze existing code",
@@ -273,7 +272,6 @@ List 3-5 files most critical for implementing this plan:
       disallowedTools: ["write", "edit"],
       extensions: false,
       skills: false,
-      model: "anthropic/claude-sonnet-4-5-20250901",
       systemPrompt: createReadOnlyPrompt({
         role: "a data analysis specialist with sandboxed code execution capabilities",
         task: "analyze data, run computations, and produce insightful results",

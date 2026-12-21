@@ -265,7 +265,7 @@ describe("showManualWizard (guided Role Configurator flow)", () => {
     }
   });
 
-  it("rejects an unsupported thinking level, keeps the model cap label and writes nothing on discard", async () => {
+  it("offers only host-supported thinking levels, ignores stale unsupported choices, and writes nothing on discard", async () => {
     const t = makeRoleTestEnv();
     try {
       const model = {
@@ -294,20 +294,23 @@ describe("showManualWizard (guided Role Configurator flow)", () => {
         },
         configPick(CONFIG_OPTION.thinking),
         (title: string, options: string[]) => {
-          const offOption = options.find((option) => option.startsWith("off (disable reasoning)"));
-          expect(offOption).toBeDefined();
-          expect(offOption).toContain("unsupported");
-          expect(options.some((option) => option.startsWith("low — supported"))).toBe(true);
-          return offOption;
+          expect(title).toMatch(/Thinking level — model magpie\/group\/flash \(available\)/);
+          expect(title).toContain("Supported by host: low, high");
+          expect(options).toEqual([
+            "inherit (parent reasoning) ✓",
+            "low — supported",
+            "high — supported",
+          ]);
+          // An old/forged unsupported option is not an action: the field returns
+          // without changing the draft and the configurator remains open.
+          return "off (disable reasoning) — unsupported";
         },
-        // Unsupported choice re-prompts in place.
-        pick("Thinking level", "inherit (parent reasoning)"),
         configPick(CONFIG_OPTION.back),
         pick("Unsaved changes", "Discard changes"),
       );
       ctx.answer("input", "agent1", "Agent");
       await showManualWizard(ctx as any, t.env.projectAgentsDir);
-      expect(ctx._calls.notify.some((n) => /thinking/i.test(n.message) && n.level === "warning")).toBe(true);
+      expect(ctx._calls.select.filter((entry) => entry.title.startsWith("Thinking level — model"))).toHaveLength(1);
       expect(existsSync(rolePath(t.env, "project", "agent1"))).toBe(false);
     } finally {
       t.cleanup();
@@ -396,7 +399,7 @@ describe("showCreateWizard", () => {
     }
   });
 
-  it("routes Manual single-agent configuration into the guided Role flow", async () => {
+  it("opens the generation description directly after choosing a trusted project location", async () => {
     const t = makeRoleTestEnv();
     try {
       const ctx = ctxFor(t);
@@ -404,33 +407,24 @@ describe("showCreateWizard", () => {
         "select",
         (title: string, options: string[]) => {
           expect(title).toBe("Choose location");
-          return options.find((option) => option.startsWith("Project"))!;
+          expect(options).toEqual(["Project (.pi/agents/)", `Personal (${t.env.globalAgentsDir})`]);
+          return "Project (.pi/agents/)";
         },
-        (title: string, options: string[]) => {
-          expect(title).toBe("Creation method");
-          expect(options).toEqual([
-            "Generate complete agent system with Claude (recommended)",
-            "Manual single-agent configuration",
-          ]);
-          return "Manual single-agent configuration";
-        },
-        configPick(CONFIG_OPTION.preview),
-        pick("Preview — confirm before save", "Confirm"),
-        pick("Operation:", "Back to Role Pool"),
       );
-      ctx.answer("input", "manual-agent", "Manual agent");
+      ctx.answer("editor", "Build a small specialist");
+      ctx.answer("input", "bad name");
       await showCreateWizard(ctx as any, {} as any, {} as any);
-      const path = rolePath(t.env, "project", "manual-agent");
-      expect(existsSync(path)).toBe(true);
-      const doc = parseRoleDocument(readRole(path));
-      expect(doc.valid).toBe(true);
-      expect(doc.data.description).toBe("Manual agent");
+      expect(ctx._calls.select).toHaveLength(1);
+      expect(ctx._calls.editor).toHaveLength(1);
+      expect(ctx._calls.editor[0]?.title).toContain("Describe the outcome");
+      expect(ctx._calls.notify.some((entry) => entry.level === "warning")).toBe(true);
+      expect(existsSync(rolePath(t.env, "project", "bad name"))).toBe(false);
     } finally {
       t.cleanup();
     }
   });
 
-  it("offers only Personal when project is untrusted and writes global manual roles", async () => {
+  it("offers only Personal when project is untrusted and opens generation there", async () => {
     const t = makeRoleTestEnv();
     try {
       const ctx = ctxFor(t, false);
@@ -441,32 +435,26 @@ describe("showCreateWizard", () => {
           expect(options).toEqual([`Personal (${t.env.globalAgentsDir})`]);
           return options[0];
         },
-        "Manual single-agent configuration",
-        configPick(CONFIG_OPTION.preview),
-        pick("Preview — confirm before save", "Confirm"),
-        pick("Operation:", "Back to Role Pool"),
       );
-      ctx.answer("input", "untrusted-global", "Global only");
+      ctx.answer("editor", undefined);
       await showCreateWizard(ctx as any, {} as any, {} as any);
-      expect(existsSync(rolePath(t.env, "global", "untrusted-global"))).toBe(true);
-      expect(existsSync(rolePath(t.env, "project", "untrusted-global"))).toBe(false);
+      expect(ctx._calls.select).toHaveLength(1);
+      expect(ctx._calls.editor[0]?.title).toContain("Describe the outcome");
+      expect(existsSync(t.env.projectAgentsDir)).toBe(false);
+      expect(existsSync(t.env.globalAgentsDir)).toBe(false);
     } finally {
       t.cleanup();
     }
   });
 
-  it("keeps the Generate method entry and stops cleanly when description is cancelled", async () => {
+  it("stops cleanly when the generation description is cancelled", async () => {
     const t = makeRoleTestEnv();
     try {
       const ctx = ctxFor(t);
-      ctx.answer(
-        "select",
-        "Project (.pi/agents/)",
-        "Generate complete agent system with Claude (recommended)",
-      );
+      ctx.answer("select", "Project (.pi/agents/)");
       ctx.answer("editor", undefined);
       await showCreateWizard(ctx as any, {} as any, {} as any);
-      expect(ctx._calls.select.length).toBe(2);
+      expect(ctx._calls.select.length).toBe(1);
       expect(ctx._calls.editor[0]?.title).toContain("Describe the outcome");
       expect(existsSync(t.env.projectAgentsDir)).toBe(false);
     } finally {

@@ -9,6 +9,7 @@ import { buildAgentTreeText } from "../agent-tree.js";
 import type { AgentRecord } from "../types.js";
 import type { BoxChars, DashboardTheme } from "./theme.js";
 import { framedRow } from "./theme.js";
+import { t } from "../i18n.js";
 
 /** Theme color mapping for agent statuses in the tree view. */
 function statusColor(rec: AgentRecord, th: DashboardTheme): string {
@@ -83,11 +84,11 @@ export function renderTreeView(
   const lines: string[] = [];
 
   // Header
-  lines.push(framedRow(`${th.title}Execution Tree${th.reset}${th.dim} \u2014 agent parent\u2192child hierarchy${th.reset}`, innerW, th, box));
+  lines.push(framedRow(`${th.title}${t("Execution Tree", "执行树")}${th.reset}${th.dim} \u2014 ${t("agent parent\u2192child hierarchy", "代理父子层级")}${th.reset}`, innerW, th, box));
   lines.push(framedRow("", innerW, th, box));
 
   if (records.length === 0) {
-    lines.push(framedRow(`${th.dim}  No agents in this session \u2014 spawn an agent to see the tree.${th.reset}`, innerW, th, box));
+    lines.push(framedRow(`${th.dim}  ${t("No agents in this session \u2014 spawn an agent to see the tree.", "此会话没有代理 — 启动一个代理后可查看执行树。")}${th.reset}`, innerW, th, box));
     return lines;
   }
 
@@ -114,9 +115,9 @@ export function renderTreeFooter(
   box: BoxChars,
 ): string[] {
   const hints = [
-    `${th.dim}Export formats:${th.reset}`,
-    `  ${th.accent}y${th.reset} toggle tree view`,
-    `  ${th.accent}/agents${th.reset} \u2192 View execution tree \u2192 ${th.accent}Mermaid${th.reset} / ${th.accent}JSON${th.reset} / ${th.accent}Text${th.reset}`,
+    `${th.dim}${t("Export formats:", "导出格式：")}${th.reset}`,
+    `  ${th.accent}y${th.reset} ${t("toggle tree view", "切换执行树视图")}`,
+    `  ${th.accent}/agents${th.reset} \u2192 ${t("View execution tree", "查看执行树")} \u2192 ${th.accent}Mermaid${th.reset} / ${th.accent}JSON${th.reset} / ${th.accent}Text${th.reset}`,
   ];
   return hints.map((h) => framedRow(h, innerW, th, box));
 }

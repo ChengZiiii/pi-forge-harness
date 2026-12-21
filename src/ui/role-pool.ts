@@ -29,6 +29,7 @@ import {
   wrapTextWithAnsi,
 } from "./tui-shim.js";
 import { isExplicitNonTui } from "./host-capability.js";
+import { t as localize } from "../i18n.js";
 
 export type RoleScopeFilter = "all" | RoleScope;
 
@@ -83,20 +84,35 @@ function descriptionFor(target: RoleTarget, view?: RoleEffectiveView): string {
   }
   if (view?.config?.description) return view.config.description;
   if (target.builtinConfig?.description) return target.builtinConfig.description;
-  if (target.issue) return `Unavailable: ${target.issue}`;
-  return target.exists ? "(no description)" : "(not created)";
+  if (target.issue) return localize(`Unavailable: ${target.issue}`, `不可用：${target.issue}`);
+  return target.exists ? localize("(no description)", "（无描述）") : localize("(not created)", "（尚未创建）");
 }
 
 function modelLabelFor(view?: RoleEffectiveView): string {
-  if (!view) return "model: unknown";
+  if (!view) return localize("model: unknown", "模型：未知");
   const cap = view.modelCapability;
   if (cap.status === "inherit") {
-    if (view.thinkingCapability.value) return `model: inherit · thinking: ${view.thinkingCapability.value}`;
-    return "model: inherit";
+    if (view.thinkingCapability.value) return localize(`model: inherit · thinking: ${view.thinkingCapability.value}`, `模型：继承 · 推理：${view.thinkingCapability.value}`);
+    return localize("model: inherit", "模型：继承");
   }
   const ref = cap.modelRef ?? "?";
-  if (cap.status === "available") return `model: ${ref}${view.thinkingCapability.value ? ` · thinking: ${view.thinkingCapability.value}` : ""}`;
-  return `model: ${ref} (${cap.status})`;
+  if (cap.status === "available") return localize(`model: ${ref}${view.thinkingCapability.value ? ` · thinking: ${view.thinkingCapability.value}` : ""}`, `模型：${ref}${view.thinkingCapability.value ? ` · 推理：${view.thinkingCapability.value}` : ""}`);
+  return localize(`model: ${ref} (${cap.status})`, `模型：${ref}（${cap.status === "unavailable" ? "不可用" : cap.status === "invalid" ? "无效" : "未验证"}）`);
+}
+
+const STATUS_ZH: Record<string, string> = {
+  "parse error": "解析错误",
+  "disabled": "已停用",
+  "active": "生效中",
+  "shadowed": "被遮蔽",
+  "blocked": "被阻塞",
+  "not loaded": "未加载",
+  "unknown": "未知",
+  "not created": "尚未创建",
+};
+
+function displayStatusLabel(label: string): string {
+  return localize(label, STATUS_ZH[label] ?? label);
 }
 
 export function buildRoleRows(snapshot: RolePoolSnapshot, state: RolePoolState): RoleRow[] {
@@ -135,8 +151,8 @@ export function buildRoleRows(snapshot: RolePoolSnapshot, state: RolePoolState):
       : view?.effectiveSource
         ? effectiveSourceLabel(view)
         : target.hasBuiltin
-          ? "Built-in (available)"
-          : "none";
+          ? localize("Built-in (available)", "内置（可用）")
+          : localize("none", "无");
     rows.push({
       key: target.key,
       target,
@@ -192,11 +208,13 @@ export function reconcileRolePoolState(
 
 function rowText(row: RoleRow, width: number, focused: boolean, compact: boolean): string {
   const marker = focused ? "→" : " ";
+  const enabledLabel = localize(row.enabled ? "enabled" : "disabled", row.enabled ? "已启用" : "已停用");
+  const statusLabel = displayStatusLabel(row.statusLabel);
   const status = [
     row.scopeLabel,
-    row.enabled ? "enabled" : "disabled",
-    row.statusLabel === "active" ? "active" : row.statusLabel,
-    ...(row.shadowed ? ["shadowed"] : []),
+    enabledLabel,
+    statusLabel,
+    ...(row.shadowed ? [localize("shadowed", "被遮蔽")] : []),
   ].filter((part, index, list) => list.indexOf(part) === index).join(" · ");
   if (compact) {
     return truncateToWidth(`${marker} ${row.name}  [${status}]`, width);
@@ -219,21 +237,21 @@ export interface RolePoolRenderInput {
 }
 
 function rolePoolLegendLine(width: number): string {
-  const full = "• Project  ◦ Global  ◆ Built-in · legend is not selectable";
+  const full = localize("• Project  ◦ Global  ◆ Built-in · legend is not selectable", "• 项目  ◦ 全局  ◆ 内置 · 图例不可选择");
   if (visibleWidth(full) <= width) return full;
-  const compact = "• Project ◦ Global ◆ Built-in (not selectable)";
+  const compact = localize("• Project ◦ Global ◆ Built-in (not selectable)", "• 项目 ◦ 全局 ◆ 内置（不可选择）");
   if (visibleWidth(compact) <= width) return compact;
   return truncateToWidth(full, width);
 }
 
 function rolePoolHelpLines(width: number, empty: boolean): string[] {
   const full = empty
-    ? "n New role   / Search   t Change source   r Refresh   q Back"
-    : "↑/↓ move  Enter open  n New  / Search  t Source  r Refresh  q Back";
+    ? localize("n New role   / Search   t Change source   r Refresh   q Back", "n 新建角色   / 搜索   t 切换来源   r 刷新   q 返回")
+    : localize("↑/↓ move  Enter open  n New  / Search  t Source  r Refresh  q Back", "↑/↓ 移动  Enter 打开  n 新建  / 搜索  t 来源  r 刷新  q 返回");
   if (visibleWidth(full) <= width) return [full];
   const compact = empty
-    ? "n New · / Search · t Scope · r Refresh · q Back"
-    : "↑↓ Enter · n New · / Search · t Scope · r Refresh · q Back";
+    ? localize("n New · / Search · t Scope · r Refresh · q Back", "n 新建 · / 搜索 · t 范围 · r 刷新 · q 返回")
+    : localize("↑↓ Enter · n New · / Search · t Scope · r Refresh · q Back", "↑↓ Enter · n 新建 · / 搜索 · t 范围 · r 刷新 · q 返回");
   if (visibleWidth(compact) <= width) return [compact];
   return wrapTextWithAnsi(compact, Math.max(8, width)).map((line) => truncateToWidth(line, width));
 }
@@ -242,16 +260,18 @@ export function renderRolePoolLines(input: RolePoolRenderInput): string[] {
   const width = Math.max(12, input.width);
   const compact = width < 80;
   const lines: string[] = [];
-  const queryLabel = input.state.query.trim() ? `search "${input.state.query.trim()}"` : "no search";
-  const scopeLabel = input.state.scopeFilter === "all" ? "all sources" : displayRoleScope(input.state.scopeFilter);
-  const title = input.title ?? "Role Pool";
-  lines.push(truncateToWidth(`${title} (${input.rows.length}) — ${scopeLabel} · ${queryLabel}${input.env && !input.env.projectTrusted ? " · project untrusted" : ""}`, width));
+  const queryLabel = input.state.query.trim()
+    ? localize(`search "${input.state.query.trim()}"`, `搜索「${input.state.query.trim()}」`)
+    : localize("no search", "未搜索");
+  const scopeLabel = input.state.scopeFilter === "all" ? localize("all sources", "全部来源") : displayRoleScope(input.state.scopeFilter);
+  const title = input.title ?? localize("Role Pool", "角色池");
+  lines.push(truncateToWidth(`${title} (${input.rows.length}) — ${scopeLabel} · ${queryLabel}${input.env && !input.env.projectTrusted ? localize(" · project untrusted", " · 项目未受信任") : ""}`, width));
   if (!input.rows.length) {
     lines.push("");
     const message = input.emptyMessage
       ?? (input.state.query.trim()
-        ? `No roles match "${input.state.query.trim()}".`
-        : "No roles in this source.");
+        ? localize(`No roles match "${input.state.query.trim()}".`, `没有匹配「${input.state.query.trim()}」的角色。`)
+        : localize("No roles in this source.", "此来源没有角色。"));
     for (const line of wrapTextWithAnsi(message, width)) lines.push(truncateToWidth(line, width));
     lines.push("");
     for (const helpLine of rolePoolHelpLines(width, true)) lines.push(helpLine);
@@ -271,7 +291,7 @@ export function renderRolePoolLines(input: RolePoolRenderInput): string[] {
     lines.push(rowText(input.rows[i], width, i === focusIndex, compact));
   }
   if (input.rows.length > viewport) {
-    lines.push(truncateToWidth(`  ${offset + 1}-${end} of ${input.rows.length}`, width));
+    lines.push(truncateToWidth(localize(`  ${offset + 1}-${end} of ${input.rows.length}`, `  第 ${offset + 1}-${end} 项，共 ${input.rows.length} 项`), width));
   }
   lines.push(rolePoolLegendLine(width));
   for (const helpLine of helpLines) lines.push(helpLine);
@@ -437,23 +457,37 @@ export async function showRolePoolComponent(
     if (custom !== undefined) return custom;
   }
   // Minimal-context fallback (plain mock contexts and RPC mode where custom()
-  // resolves undefined without rendering).
-  const options = [
-    ...input.rows.map((row) => `${row.name} [${row.scopeLabel} · ${row.statusLabel}] — ${row.description}`),
-  ];
-  if (!options.length) {
-    const action = await ctx.ui.select(input.title ?? "Role Pool", ["New role", "Search", "Change source", "Refresh", "Back"]);
-    if (action === "New role") return { action: "new" };
-    if (action === "Search") return { action: "search" };
-    if (action === "Change source") return { action: "scope" };
-    if (action === "Refresh") return { action: "refresh" };
-    return action === "Back" || !action ? { action: "back" } : undefined;
+  // resolves undefined without rendering). It remains a single standard select
+  // for both non-empty and empty lists and never depends on custom().
+  const actionMap = new Map<string, RolePoolAction>();
+  const options: string[] = [];
+  const addAction = (label: string, action: RolePoolAction) => {
+    let unique = label;
+    let suffix = 2;
+    while (actionMap.has(unique)) unique = `${label} (${suffix++})`;
+    actionMap.set(unique, action);
+    options.push(unique);
+  };
+  for (const row of input.rows) {
+    addAction(
+      localize(
+        `${row.name} [${row.scopeLabel} · ${displayStatusLabel(row.statusLabel)}] — ${row.description}`,
+        `${row.name} [${row.scopeLabel} · ${displayStatusLabel(row.statusLabel)}] — ${row.description}`,
+      ),
+      { action: "open", key: row.key },
+    );
   }
-  const choice = await ctx.ui.select(`${input.title ?? "Role Pool"} (${input.rows.length})`, options);
+  addAction(localize("New role", "新建角色"), { action: "new" });
+  addAction(localize("Search", "搜索"), { action: "search" });
+  addAction(localize("Change source", "切换来源"), { action: "scope" });
+  addAction(localize("Refresh", "刷新"), { action: "refresh" });
+  addAction(localize("Back", "返回"), { action: "back" });
+  const title = input.rows.length
+    ? `${input.title ?? localize("Role Pool", "角色池")} (${input.rows.length})`
+    : (input.title ?? localize("Role Pool", "角色池"));
+  const choice = await ctx.ui.select(title, options);
   if (!choice) return { action: "back" };
-  const idx = options.indexOf(choice);
-  const row = input.rows[idx];
-  return row ? { action: "open", key: row.key } : { action: "back" };
+  return actionMap.get(choice) ?? { action: "back" };
 }
 
 export function cycleScopeFilter(current: RoleScopeFilter): RoleScopeFilter {

@@ -93,6 +93,25 @@ export function setSchedulingEnabled(enabled: boolean): void {
   schedulingEnabled = enabled;
 }
 
+// ---- Computer use switch ----
+
+/**
+ * Global computer-use feature switch persisted in the global settings file.
+ * Defaults to disabled; when enabled, sessions may use desktop tools without
+ * per-session or per-action authorization dialogs.
+ */
+let computerUseEnabled = false;
+
+/** Check whether desktop computer use is enabled in settings. */
+export function isComputerUseEnabled(): boolean {
+  return computerUseEnabled;
+}
+
+/** Enable or disable the global computer-use feature switch. */
+export function setComputerUseEnabled(enabled: boolean): void {
+  computerUseEnabled = enabled;
+}
+
 // ---- Free-models-only switch (session-only, not persisted) ----
 
 /**

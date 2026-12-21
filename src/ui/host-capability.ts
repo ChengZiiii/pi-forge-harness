@@ -1,6 +1,7 @@
 /** Host interaction capability checks shared by menu/list views. */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { t } from "../i18n.js";
 
 export function hostMode(ctx: Pick<ExtensionCommandContext, "mode"> | { mode?: string }): string | undefined {
   const mode = (ctx as { mode?: unknown }).mode;
@@ -38,7 +39,10 @@ export function notifyNativeTuiOnly(
   const mode = (ctx as { mode?: string }).mode ?? "current";
   try {
     ctx.ui?.notify?.(
-      `${feature}需要原生 TUI（终端自定义组件）；当前 ${mode} 宿主无法显示，已返回且未修改。请在原生 TUI 中通过 /agents 使用。`,
+      t(
+        `${feature} requires the native TUI (terminal custom components); the current ${mode} host cannot display it. Returned without changes. Use /agents from the native TUI.`,
+        `${feature}需要原生 TUI（终端自定义组件）；当前 ${mode} 宿主无法显示，已返回且未修改。请在原生 TUI 中通过 /agents 使用。`,
+      ),
       "warning",
     );
   } catch {

@@ -2,6 +2,7 @@
  * notification-renderer.ts — Custom renderer for subagent completion handoffs.
  */
 
+import { t } from "../i18n.js";
 import type { NotificationDetails } from "../types.js";
 import { formatMs, formatTokens, formatTurns } from "./agent-format.js";
 import { getTimeSpinnerFrameForRole } from "./animation.js";
@@ -18,8 +19,8 @@ function renderOne(details: NotificationDetails, expanded: boolean, theme: Notif
   const statusText = isError
     ? details.status
     : details.status === "steered"
-      ? "completed (steered)"
-      : "completed";
+      ? t("completed (steered)", "已完成（已引导）")
+      : t("completed", "已完成");
   const validationIcon = details.validated === undefined
     ? ""
     : details.validated
@@ -30,7 +31,7 @@ function renderOne(details: NotificationDetails, expanded: boolean, theme: Notif
 
   const stats: string[] = [];
   if (details.turnCount > 0) stats.push(formatTurns(details.turnCount, details.maxTurns));
-  if (details.toolUses > 0) stats.push(`${details.toolUses} tool use${details.toolUses === 1 ? "" : "s"}`);
+  if (details.toolUses > 0) stats.push(t(`${details.toolUses} tool use${details.toolUses === 1 ? "" : "s"}`, `${details.toolUses} 次工具调用`));
   if (details.totalTokens > 0) stats.push(formatTokens(details.totalTokens));
   if (details.durationMs > 0) stats.push(formatMs(details.durationMs));
   if (stats.length > 0) line += `\n  ${stats.map((part) => theme.fg("dim", part)).join(` ${theme.fg("dim", "·")} `)}`;
@@ -46,7 +47,7 @@ function renderOne(details: NotificationDetails, expanded: boolean, theme: Notif
     line += `\n  ${theme.fg("dim", `${handoffGlyph}  ${preview}`)}`;
   }
 
-  if (details.outputFile) line += `\n  ${theme.fg("muted", `transcript: ${details.outputFile}`)}`;
+  if (details.outputFile) line += `\n  ${theme.fg("muted", t(`transcript: ${details.outputFile}`, `会话记录：${details.outputFile}`))}`;
   return line;
 }
 

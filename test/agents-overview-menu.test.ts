@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OVERVIEW_ACTIONS, type AgentsOverviewSnapshot } from "../src/agents-overview.js";
+import { overviewActions, type AgentsOverviewSnapshot } from "../src/agents-overview.js";
+import { resetLanguage, setLanguage } from "../src/i18n.js";
 
 vi.mock("../src/forge/pool/role-target.js", () => ({
   resolveRoleEnvironment: vi.fn(() => ({ cwd: "C:/work/project" })),
@@ -10,9 +11,6 @@ vi.mock("../src/forge/pool/role-receipt.js", () => ({
 vi.mock("../src/ui/agent-list-views.js", () => ({
   showAllAgentsList: vi.fn(async () => {}),
   showRunningAgents: vi.fn(async () => {}),
-}));
-vi.mock("../src/commands/templates.js", () => ({
-  showTemplatesMenu: vi.fn(async () => {}),
 }));
 vi.mock("../src/ui/agent-dashboard.js", () => ({
   showAgentDashboard: vi.fn(async () => {}),
@@ -51,7 +49,6 @@ vi.mock("../src/agent-registry.js", () => ({
 import { showAgentsMenu, type AgentsMenuDeps } from "../src/output-handler.js";
 import { reloadRoleRegistry } from "../src/forge/pool/role-receipt.js";
 import { showAllAgentsList, showRunningAgents } from "../src/ui/agent-list-views.js";
-import { showTemplatesMenu } from "../src/commands/templates.js";
 import { showCreateWizard } from "../src/ui/agent-wizards.js";
 import { showHealth } from "../src/ui/health-view.js";
 import { showSchedulesMenu } from "../src/ui/schedule-menu.js";
@@ -60,7 +57,7 @@ import { renderWorkflowPanel } from "../src/forge/workflows/commands.js";
 import { isFreeModelsOnly, isShowAgentTopWidget, setShowAgentTopWidget } from "../src/agent-registry.js";
 import type { WorkflowState } from "../src/forge/workflows/index.js";
 
-const LABELS = OVERVIEW_ACTIONS.map(action => action.label);
+const LABELS = overviewActions().map(action => action.label);
 
 function workflow(object: string, overrides: Partial<WorkflowState> = {}): WorkflowState {
   return {
@@ -151,6 +148,7 @@ function makeHarness(options: {
     getMaxEndHookRevisions: () => 0,
     getDefaultJoinMode: () => "smart",
     isSchedulingEnabled: () => true,
+    isComputerUseEnabled: () => false,
   };
   const settingsSetters = {
     setDefaultMaxTurns: vi.fn(),
@@ -158,6 +156,7 @@ function makeHarness(options: {
     setMaxEndHookRevisions: vi.fn(),
     setDefaultJoinMode: vi.fn(),
     setSchedulingEnabled: vi.fn(),
+    setComputerUseEnabled: vi.fn(),
   };
   const pi: any = {
     registerCommand: vi.fn(),
@@ -200,6 +199,7 @@ function makeHarness(options: {
 }
 
 beforeEach(() => {
+  resetLanguage();
   vi.clearAllMocks();
   vi.mocked(isFreeModelsOnly).mockReturnValue(false);
   vi.mocked(isShowAgentTopWidget).mockReturnValue(false);
@@ -208,7 +208,7 @@ beforeEach(() => {
 
 describe("/agents lightweight overview navigation", () => {
   it("shows one plain select, returns to one refreshed overview from a category, and cancels cleanly", async () => {
-    const h = makeHarness({ answers: [LABELS[0], "返回", undefined] });
+    const h = makeHarness({ answers: [LABELS[0], "Back", undefined] });
     await showAgentsMenu(h.ctx, h.deps);
 
     expect(h.read).toHaveBeenCalledTimes(2);
@@ -219,8 +219,8 @@ describe("/agents lightweight overview navigation", () => {
     expect(first.title).toContain("Pi Forge · project");
     expect(first.options.every(option => !/\u001b|\r|\n/.test(option))).toBe(true);
     // Category page uses a standard select too; no custom terminal component.
-    expect(h.selects[1].title).toContain("运行管理");
-    expect(h.selects[1].options).toContain("返回");
+    expect(h.selects[1].title).toContain("Runs");
+    expect(h.selects[1].options).toContain("Back");
     expect(h.selects[2].options).toEqual(LABELS);
     expect(h.custom).not.toHaveBeenCalled();
     expect(reloadRoleRegistry).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe("/agents lightweight overview navigation", () => {
   });
 
   it("ignores unknown/stale responses, exits on cancellation, and never guesses an action", async () => {
-    const unknown = makeHarness({ answers: ["伪造的选项", "运行管理"] });
+    const unknown = makeHarness({ answers: ["forged option", "Runs"] });
     await showAgentsMenu(unknown.ctx, unknown.deps);
     expect(unknown.selects).toHaveLength(1);
     expect(showRunningAgents).not.toHaveBeenCalled();
@@ -258,7 +258,7 @@ describe("/agents lightweight overview navigation", () => {
       await showAgentsMenu(h.ctx, h.deps);
       expect(h.ctx.ui.select).not.toHaveBeenCalled();
       expect(h.custom).not.toHaveBeenCalled();
-      expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("需要交互选择"), "info");
+      expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("Interactive selection is required"), "info");
     }
     const noSelect = makeHarness();
     delete noSelect.ctx.ui.select;
@@ -267,32 +267,32 @@ describe("/agents lightweight overview navigation", () => {
     expect(noSelect.read).not.toHaveBeenCalled();
   });
 
-  it("routes runs, roles and templates only after explicit selection and keeps return behavior", async () => {
-    const runs = makeHarness({ answers: [LABELS[0], "运行中与排队列表", "返回", undefined] });
+  it("routes runs, roles, and agent-system generation only after explicit selection and keeps return behavior", async () => {
+    const runs = makeHarness({ answers: [LABELS[0], "Running & queued list", "Back", undefined] });
     await showAgentsMenu(runs.ctx, runs.deps);
     expect(showRunningAgents).toHaveBeenCalledTimes(1);
     expect(showRunningAgents).toHaveBeenCalledWith(runs.ctx, runs.manager, expect.any(Map));
 
-    const roles = makeHarness({ answers: [LABELS[1], "Role Pool（查看、编辑、新建）", "角色模板", "返回", undefined] });
+    const roles = makeHarness({ answers: [LABELS[1], "Role Pool (view, edit, create)", "Back", undefined] });
     await showAgentsMenu(roles.ctx, roles.deps);
     expect(reloadRoleRegistry).toHaveBeenCalledTimes(1);
     expect(showAllAgentsList).toHaveBeenCalledTimes(1);
     expect(showAllAgentsList).toHaveBeenCalledWith(roles.ctx, roles.ctx.modelRegistry);
-    expect(showTemplatesMenu).toHaveBeenCalledTimes(1);
+    expect(roles.selects[1].options).toEqual(["Role Pool (view, edit, create)", "Generate agent system…", "Back"]);
     expect(roles.custom).not.toHaveBeenCalled();
 
-    const create = makeHarness({ answers: [LABELS[1], "新建角色（手动或生成）"] });
+    const create = makeHarness({ answers: [LABELS[1], "Generate agent system…"] });
     await showAgentsMenu(create.ctx, create.deps);
     expect(showCreateWizard).toHaveBeenCalledTimes(1);
     // Native TUI wizard owns its flow; the outer menu must not re-open over it.
-    expect(create.selects.filter(entry => entry.options.includes("新建角色（手动或生成）"))).toHaveLength(1);
+    expect(create.selects.filter(entry => entry.options.includes("Generate agent system…"))).toHaveLength(1);
     expect(create.selects).toHaveLength(2);
   });
 
   it("reads full workflow detail only after a workflow row is selected and re-reads after object choice", async () => {
     const planStates = [workflow("one", { plan: "status: draft" as any }), workflow("two", { plan: "status: draft" as any })];
     const h = makeHarness({
-      answers: [LABELS[2], "Plan 状态", "返回", undefined],
+      answers: [LABELS[2], "Plan status", "Back", undefined],
       readWorkflowStates: () => ({ ok: true, value: planStates }),
     });
     await showAgentsMenu(h.ctx, h.deps);
@@ -300,13 +300,13 @@ describe("/agents lightweight overview navigation", () => {
     // Two objects require an explicit object select; since the test did not
     // answer it, the workflow page returns to its category select ("返回" was
     // consumed by the object select). No panel is rendered without a choice.
-    const workflowMenu = h.selects.find(entry => entry.title.startsWith("工作流\n"));
-    expect(workflowMenu?.options).toContain("Plan 状态");
+    const workflowMenu = h.selects.find(entry => entry.title.startsWith("Workflows\n"));
+    expect(workflowMenu?.options).toContain("Plan status");
     expect(vi.mocked(renderWorkflowPanel)).not.toHaveBeenCalled();
 
     vi.mocked(renderWorkflowPanel).mockClear();
     const selected = makeHarness({
-      answers: [LABELS[2], "Plan 状态", "two · solo · active · #two", "返回", undefined],
+      answers: [LABELS[2], "Plan status", "two · solo · active · #two", "Back", undefined],
       readWorkflowStates: () => ({ ok: true, value: planStates }),
     });
     // The second read after selection returns fresh content for the same object.
@@ -318,30 +318,30 @@ describe("/agents lightweight overview navigation", () => {
     expect(selected.editors.at(-1)?.title).toContain("plan — two");
     expect(selected.editors.at(-1)?.text).toContain("panel:two");
 
-    const empty = makeHarness({ answers: [LABELS[2], "Goal 状态", "返回", undefined] });
+    const empty = makeHarness({ answers: [LABELS[2], "Goal status", "Back", undefined] });
     await showAgentsMenu(empty.ctx, empty.deps);
     expect(empty.readWorkflowStates).toHaveBeenCalledTimes(1);
-    expect(empty.notify).toHaveBeenCalledWith(expect.stringContaining("当前会话没有 goal 对象"), "info");
+    expect(empty.notify).toHaveBeenCalledWith(expect.stringContaining("No goal objects in this session."), "info");
   });
 
   it("routes settings, diagnostics, health criteria and Forge read-only status without side effects", async () => {
-    const settings = makeHarness({ answers: [LABELS[3], "设置", "定时任务", "返回", undefined] });
+    const settings = makeHarness({ answers: [LABELS[3], "Settings", "Schedules", "Back", undefined] });
     settings.scheduler.isActive.mockReturnValue(false);
     await showAgentsMenu(settings.ctx, settings.deps);
     expect(showSettings).toHaveBeenCalledTimes(1);
-    expect(settings.notify).toHaveBeenCalledWith(expect.stringContaining("尚未激活"), "warning");
+    expect(settings.notify).toHaveBeenCalledWith(expect.stringContaining("The scheduler is not active or not bound to this session"), "warning");
     expect(showSchedulesMenu).not.toHaveBeenCalled();
     expect(settings.settingsSetters.setSchedulingEnabled).not.toHaveBeenCalled();
 
     const diagnostics = makeHarness({
-      answers: [LABELS[4], "健康检查报告", "轻量健康口径说明", "Forge 状态（只读）", "返回", undefined],
+      answers: [LABELS[4], "Health check report", "Lightweight health criteria", "Forge status (read-only)", "Back", undefined],
     });
     await showAgentsMenu(diagnostics.ctx, diagnostics.deps);
     expect(showHealth).toHaveBeenCalledTimes(1);
     expect(diagnostics.editors.map(entry => entry.title)).toEqual(
-      expect.arrayContaining(["轻量健康口径说明", "Forge status (read-only)"]),
+      expect.arrayContaining(["Lightweight health criteria", "Forge status (read-only)"]),
     );
-    const criteria = diagnostics.editors.find(entry => entry.title === "轻量健康口径说明");
+    const criteria = diagnostics.editors.find(entry => entry.title === "Lightweight health criteria");
     expect(criteria?.text).not.toMatch(/完整健康检查\s*是|Full health/);
     expect(diagnostics.readForgeStatus).toHaveBeenCalledTimes(1);
     expect(diagnostics.readWorkflowStates).not.toHaveBeenCalled();
@@ -349,15 +349,15 @@ describe("/agents lightweight overview navigation", () => {
   });
 
   it("toggles the top widget only on explicit choice and keeps RPC capability wording", async () => {
-    const cancel = makeHarness({ answers: [LABELS[5], "返回", undefined] });
+    const cancel = makeHarness({ answers: [LABELS[5], "Back", undefined] });
     await showAgentsMenu(cancel.ctx, cancel.deps);
     expect(setShowAgentTopWidget).not.toHaveBeenCalled();
     expect(cancel.onAgentTopWidgetToggle).not.toHaveBeenCalled();
     expect(notifyApplied).not.toHaveBeenCalled();
-    expect(cancel.selects[1].title).toContain("顶部统计栏：关闭");
-    expect(cancel.selects[1].options).toEqual(["开启顶部统计栏", "返回"]);
+    expect(cancel.selects[1].title).toContain("Top widget: off");
+    expect(cancel.selects[1].options).toEqual(["Enable top widget", "Back"]);
 
-    const toggle = makeHarness({ answers: [LABELS[5], "开启顶部统计栏", undefined] });
+    const toggle = makeHarness({ answers: [LABELS[5], "Enable top widget", undefined] });
     await showAgentsMenu(toggle.ctx, toggle.deps);
     expect(setShowAgentTopWidget).toHaveBeenCalledTimes(1);
     expect(setShowAgentTopWidget).toHaveBeenCalledWith(true);
@@ -366,9 +366,9 @@ describe("/agents lightweight overview navigation", () => {
     expect(notifyApplied.mock.calls[0][4]).toContain("Agent top widget enabled");
 
     vi.mocked(isShowAgentTopWidget).mockReturnValue(true);
-    const rpc = makeHarness({ mode: "rpc", answers: [LABELS[5], "关闭顶部统计栏", undefined] });
+    const rpc = makeHarness({ mode: "rpc", answers: [LABELS[5], "Disable top widget", undefined] });
     await showAgentsMenu(rpc.ctx, rpc.deps);
-    expect(rpc.selects[1].title).toContain("当前 rpc 宿主不渲染工厂注册的终端统计栏");
+    expect(rpc.selects[1].title).toContain("This rpc host does not render terminal widgets");
     expect(setShowAgentTopWidget).toHaveBeenLastCalledWith(false);
     expect(notifyApplied.mock.calls.at(-1)?.[4]).toContain("does not render terminal widgets");
     expect(rpc.custom).not.toHaveBeenCalled();
@@ -379,11 +379,69 @@ describe("/agents lightweight overview navigation", () => {
     h.read.mockImplementation(() => { throw new Error("source exploded"); });
     await showAgentsMenu(h.ctx, h.deps);
     expect(h.selects).toHaveLength(1);
-    expect(h.selects[0].title).toContain("子代理 未知");
-    expect(h.selects[0].title).toContain("工作流 未知");
-    expect(h.selects[0].title).toContain("定时任务 未知");
-    expect(h.selects[0].title).toContain("健康检查 未知");
+    expect(h.selects[0].title).toContain("Subagents unknown");
+    expect(h.selects[0].title).toContain("Workflows unknown");
+    expect(h.selects[0].title).toContain("Schedule unknown");
+    expect(h.selects[0].title).toContain("Health unknown");
     expect(h.selects[0].options).toEqual(LABELS);
     expect(h.ctx.ui.select).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the same /agents parent menu after a language switch inside Settings without stale labels", async () => {
+    vi.mocked(showSettings).mockImplementationOnce(async () => {
+      setLanguage("zh");
+    });
+    const h = makeHarness({
+      answers: [
+        "Settings & schedules",
+        "Settings",
+        "返回",
+        "角色",
+        "返回",
+        undefined,
+      ],
+    });
+
+    await showAgentsMenu(h.ctx, h.deps);
+
+    expect(h.selects).toHaveLength(6);
+    expect(h.selects[0].options).toEqual([
+      "Runs",
+      "Roles",
+      "Workflows",
+      "Settings & schedules",
+      "Health & diagnostics",
+      "Top widget",
+    ]);
+    expect(h.selects[1].title).toBe("Settings & schedules");
+    expect(h.selects[1].options).toEqual(["Settings", "Schedules", "Back"]);
+    expect(h.selects[2].title).toBe("设置与定时任务");
+    expect(h.selects[2].options).toEqual(["设置", "定时任务", "返回"]);
+    expect(h.selects[3].title).toContain("Pi Forge · project");
+    expect(h.selects[3].options).toEqual(["运行管理", "角色", "工作流", "设置与定时任务", "健康检查与诊断", "顶部统计栏"]);
+    expect(h.selects[4].title).toContain("角色\n角色池与生成代理系统");
+    expect(h.selects[4].options).toEqual(["角色池（查看、编辑、新建）", "生成代理系统（AI）", "返回"]);
+    expect(h.selects[5].title).toContain("Pi Forge · project");
+    expect(h.selects[5].options).toEqual(["运行管理", "角色", "工作流", "设置与定时任务", "健康检查与诊断", "顶部统计栏"]);
+    expect(h.custom).not.toHaveBeenCalled();
+    resetLanguage();
+  });
+
+  it("uses Chinese labels and action dispatch when language is Chinese", async () => {
+    setLanguage("zh");
+    try {
+      const labels = overviewActions().map(action => action.label);
+      expect(labels).toEqual(["运行管理", "角色", "工作流", "设置与定时任务", "健康检查与诊断", "顶部统计栏"]);
+      const h = makeHarness({ answers: [labels[1], "角色池（查看、编辑、新建）", "返回", undefined] });
+      await showAgentsMenu(h.ctx, h.deps);
+      expect(h.selects[0].options).toEqual(labels);
+      expect(h.selects[0].title).toContain("Pi Forge · project");
+      expect(h.selects[1].title).toContain("角色\n角色池与生成代理系统");
+      expect(h.selects[1].options).toEqual(["角色池（查看、编辑、新建）", "生成代理系统（AI）", "返回"]);
+      expect(showAllAgentsList).toHaveBeenCalledTimes(1);
+      expect(reloadRoleRegistry).toHaveBeenCalledTimes(1);
+    } finally {
+      resetLanguage();
+    }
   });
 });

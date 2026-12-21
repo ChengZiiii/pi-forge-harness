@@ -1,7 +1,8 @@
 import type { AgentManager } from "../../agent-manager.js";
+import { t } from "../../i18n.js";
 import { type BoxChars, borderLine, type DashboardTheme, framedRow } from "../theme.js";
 import { visibleWidth } from "../tui-shim.js";
-import { activityText, agentStats, getDisplayName } from "./helpers.js";
+import { activityText, agentStats, getDisplayName, localizedStatus } from "./helpers.js";
 import { renderTurnProgress } from "./progress.js";
 import type { DashboardRenderState } from "./types.js";
 
@@ -16,20 +17,23 @@ export function renderDashboardDetailPanel(
 ): string[] {
   const innerW = Math.max(1, width - 4);
   const rec = state.agents[state.selectedIndex];
-  const title = rec ? `◆ ${getDisplayName(rec.type)} · Details` : "◆ Details";
+  const title = rec
+    ? `◆ ${getDisplayName(rec.type)} · ${t("Details", "详情")}`
+    : `◆ ${t("Details", "详情")}`;
   const lines: string[] = [];
   lines.push(borderLine(width, th, box, "mid"));
   lines.push(framedRow(`${th.title}${title}${th.reset}`, innerW, th, box));
   if (!rec) {
-    lines.push(framedRow(`${th.dim}No agent selected${th.reset}`, innerW, th, box));
+    lines.push(framedRow(`${th.dim}${t("No agent selected", "未选择代理")}${th.reset}`, innerW, th, box));
     return lines;
   }
 
   const activity = state.agentActivity.get(rec.id);
-  const statusStr = rec.status === "running" ? `${th.accent}● ${rec.status}${th.reset}`
-    : rec.status === "completed" ? `${th.success}✓ ${rec.status}${th.reset}`
-    : rec.status === "error" || rec.status === "aborted" ? `${th.error}✗ ${rec.status}${th.reset}`
-    : `${th.dim}${rec.status}${th.reset}`;
+  const statusText = localizedStatus(rec.status);
+  const statusStr = rec.status === "running" ? `${th.accent}● ${statusText}${th.reset}`
+    : rec.status === "completed" ? `${th.success}✓ ${statusText}${th.reset}`
+    : rec.status === "error" || rec.status === "aborted" ? `${th.error}✗ ${statusText}${th.reset}`
+    : `${th.dim}${statusText}${th.reset}`;
   const metaLine1 = `${statusStr}  ${th.dim}${agentStats(rec, activity)}${th.reset}`;
   lines.push(framedRow(metaLine1, innerW, th, box));
   // Turn progress bar in detail panel
@@ -40,30 +44,33 @@ export function renderDashboardDetailPanel(
 
   const details: string[] = [];
   if (rec.description) details.push(`${th.muted}${rec.description}${th.reset}`);
-  if (rec.worktree) details.push(`${th.dim}worktree: ${rec.worktree.branch}${th.reset}`);
+  if (rec.worktree) details.push(`${th.dim}${t("worktree:", "工作树：")} ${rec.worktree.branch}${th.reset}`);
   if (rec.swarmId) {
     let count = 0;
     for (let i = 0; i < state.agents.length; i++) {
       if (state.agents[i].swarmId === rec.swarmId) count++;
     }
-    details.push(`${th.dim}swarm: ${rec.swarmId} (${count} members)${th.reset}`);
+    details.push(`${th.dim}${t("swarm:", "蜂群：")} ${rec.swarmId} (${t(`${count} members`, `${count} 个成员`)})${th.reset}`);
   }
-  if (rec.groupId) details.push(`${th.dim}group: ${rec.groupId}${th.reset}`);
-  if (rec.joinMode) details.push(`${th.dim}mode: ${rec.joinMode}${th.reset}`);
+  if (rec.groupId) details.push(`${th.dim}${t("group:", "组：")} ${rec.groupId}${th.reset}`);
+  if (rec.joinMode) details.push(`${th.dim}${t("mode:", "模式：")} ${rec.joinMode}${th.reset}`);
   if (rec.validationResults) {
     details.push(rec.validated === false
-      ? `${th.error}validation: FAILED${th.reset}`
-      : `${th.success}validation: passed${th.reset}`);
+      ? `${th.error}${t("validation: FAILED", "校验：失败")}${th.reset}`
+      : `${th.success}${t("validation: passed", "校验：通过")}${th.reset}`);
   }
-  if (rec.outputFile) details.push(`${th.dim}output: ${rec.outputFile}${th.reset}`);
+  if (rec.outputFile) details.push(`${th.dim}${t("output:", "输出：")} ${rec.outputFile}${th.reset}`);
 
   // Invocation details (thinking level, model, isolation)
   const inv = rec.invocation;
   if (inv) {
     const invokeParts: string[] = [];
     if (inv.thinking) invokeParts.push(`${th.accent}🧠 ${inv.thinking}${th.reset}`);
-    if (inv.modelName) invokeParts.push(`${th.dim}model: ${inv.modelName}${th.reset}`);
-    if (inv.isolated || inv.isolation) invokeParts.push(`${th.dim}isolated${inv.isolation === "worktree" ? " (worktree)" : ""}${th.reset}`);
+    if (inv.modelName) invokeParts.push(`${th.dim}${t("model:", "模型：")} ${inv.modelName}${th.reset}`);
+    if (inv.isolated || inv.isolation) {
+      const worktreeLabel = inv.isolation === "worktree" ? t(" (worktree)", "（工作树）") : "";
+      invokeParts.push(`${th.dim}${t("isolated", "隔离")}${worktreeLabel}${th.reset}`);
+    }
     if (invokeParts.length > 0) {
       details.push(invokeParts.join(`  ${th.border}│${th.reset}  `));
     }
@@ -84,15 +91,15 @@ export function renderDashboardDetailPanel(
       if (maxAgents > 0) {
         const pct = Math.round((usage.spawnedAgents / maxAgents) * 100);
         const color = pct >= 90 ? th.error : pct >= 75 ? th.dim : th.accent;
-        usageParts.push(`${color}⬡ agents: ${usage.spawnedAgents}/${maxAgents} (${pct}%)${th.reset}`);
+        usageParts.push(`${color}⬡ ${t("agents:", "代理：")} ${usage.spawnedAgents}/${maxAgents} (${pct}%)${th.reset}`);
       }
       if (maxTurns > 0) {
         const pct = Math.round((usage.totalTurns / maxTurns) * 100);
         const color = pct >= 90 ? th.error : pct >= 75 ? th.dim : th.dim;
-        usageParts.push(`${color}⟳ turns: ${usage.totalTurns}/${maxTurns} (${pct}%)${th.reset}`);
+        usageParts.push(`${color}⟳ ${t("turns:", "轮次：")} ${usage.totalTurns}/${maxTurns} (${pct}%)${th.reset}`);
       }
       if (usageParts.length > 0) {
-        lines.push(framedRow(`${th.dim}session:  ${usageParts.join(`  ${th.border}│${th.reset}  `)}${th.reset}`, innerW, th, box));
+        lines.push(framedRow(`${th.dim}${t("session:", "会话：")}  ${usageParts.join(`  ${th.border}│${th.reset}  `)}${th.reset}`, innerW, th, box));
       }
     }
   }
@@ -111,8 +118,14 @@ export function renderDashboardFooter(
   agentActivity?: Map<string, { turnCount: number; lastSeenMs?: number }>,
 ): string[] {
   const innerW = Math.max(1, width - 4);
-  const primary = "↑↓/jk navigate  ·  space select  ·  enter view  ·  s steer  ·  Shift+K kill";
-  const secondary = "y tree  ·  z sch  ·  p perms  ·  w swarm  ·  r refresh  ·  /:cmd  ·  ? help  ·  q/esc close";
+  const primary = t(
+    "↑↓/jk navigate  ·  space select  ·  enter view  ·  s steer  ·  Shift+K kill",
+    "↑↓/jk 导航  ·  space 选择  ·  enter 查看  ·  s 引导  ·  Shift+K 终止",
+  );
+  const secondary = t(
+    "y tree  ·  z sch  ·  p perms  ·  w swarm  ·  r refresh  ·  /:cmd  ·  ? help  ·  q/esc close",
+    "y 执行树  ·  z 定时  ·  p 权限  ·  w 蜂群  ·  r 刷新  ·  /:命令  ·  ? 帮助  ·  q/esc 关闭",
+  );
   const both = `${primary}  ·  ${secondary}`;
   const footerText = both.length <= innerW ? both : primary;
 
@@ -147,8 +160,8 @@ export function renderDashboardFooter(
         return `${th.dim}${blocks[level]}${th.reset}`;
       }).join("");
 
-      const activeLabel = `${th.accent}◉ ${activeCount} active${th.reset}`;
-      const heatLabel = `${th.dim}heat:${th.reset} ${heatBar}`;
+      const activeLabel = `${th.accent}◉ ${t(`${activeCount} active`, `${activeCount} 活跃`)}${th.reset}`;
+      const heatLabel = `${th.dim}${t("heat:", "热度：")}${th.reset} ${heatBar}`;
       const sep = "  ";
       const label = activeLabel + sep + heatLabel;
       heatmapLines.push(framedRow(label, innerW, th, box));
@@ -176,35 +189,41 @@ export function renderDashboardHelp(
   };
   const section = (label: string) => `  ${th.title}${label}${th.reset}`;
   const helpLines = [
-    section("Navigation"),
-    key("↑ / k", "Move selection up"),
-    key("↓ / j", "Move selection down"),
-    key("PgUp / Shift+↑", "Page up"),
-    key("PgDn / Shift+↓", "Page down"),
-    key("Home / End / g / G", "Jump to first/last"),
+    section(t("Navigation", "导航")),
+    key("↑ / k", t("Move selection up", "向上移动选择")),
+    key("↓ / j", t("Move selection down", "向下移动选择")),
+    key("PgUp / Shift+↑", t("Page up", "向上翻页")),
+    key("PgDn / Shift+↓", t("Page down", "向下翻页")),
+    key("Home / End / g / G", t("Jump to first/last", "跳到首个/末尾")),
     "",
-    section("Top View Sort Keys"),
-    key("t / r / d / u / l / n", "Sort by tokens / turns / duration / tools / lastSeen / name"),
-    key("← / →", "Page through agents"),
+    section(t("Top View Sort Keys", "Top 视图排序键")),
+    key(
+      "t / r / d / u / l / n",
+      t(
+        "Sort by tokens / turns / duration / tools / lastSeen / name",
+        "按令牌 / 轮次 / 时长 / 工具 / 最近活跃 / 名称排序",
+      ),
+    ),
+    key("← / →", t("Page through agents", "翻页浏览代理")),
     "",
-    section("Actions"),
-    key("Enter", "View full conversation"),
-    key("Space", "Toggle multi-select"),
-    key("Shift+K", "Kill selected (or current)"),
-    key("s", "Steer selected agent"),
-    key("p", "Show permissions & scope"),
-    key("t", "Toggle top/resource view"),
-    key("y", "Toggle execution tree view"),
-    key("z", "Toggle scheduled jobs view"),
-    key("w", "Create swarm from selection"),
+    section(t("Actions", "操作")),
+    key("Enter", t("View full conversation", "查看完整对话")),
+    key("Space", t("Toggle multi-select", "切换多选")),
+    key("Shift+K", t("Kill selected (or current)", "终止所选（或当前）")),
+    key("s", t("Steer selected agent", "引导所选代理")),
+    key("p", t("Show permissions & scope", "显示权限与范围")),
+    key("t", t("Toggle top/resource view", "切换 top/资源视图")),
+    key("y", t("Toggle execution tree view", "切换执行树视图")),
+    key("z", t("Toggle scheduled jobs view", "切换定时任务视图")),
+    key("w", t("Create swarm from selection", "从所选创建蜂群")),
     "",
-    section("General"),
-    key("r", "Force refresh"),
-    key("?:/perf", "Toggle help / perf panel"),
-    key("/perf widget", "Show widget render metrics"),
-    key("/perf dashboard", "Show dashboard render metrics"),
-    key("/perf reset", "Reset performance counters"),
-    key("q / Esc", "Close dashboard"),
+    section(t("General", "通用")),
+    key("r", t("Force refresh", "强制刷新")),
+    key("?:/perf", t("Toggle help / perf panel", "切换帮助 / 性能面板")),
+    key("/perf widget", t("Show widget render metrics", "显示挂件渲染指标")),
+    key("/perf dashboard", t("Show dashboard render metrics", "显示仪表盘渲染指标")),
+    key("/perf reset", t("Reset performance counters", "重置性能计数器")),
+    key("q / Esc", t("Close dashboard", "关闭仪表盘")),
   ];
   return helpLines.map(h => framedRow(h ? h : "", innerW, th, box));
 }
@@ -232,41 +251,43 @@ export function renderDashboardPerf(
     ? `${elapsedMins}m ${elapsedSecs}s`
     : `${elapsedSecs}s`;
 
-  const sourceLabel = source === "widget" ? `${th.highlight}⌂ widget${th.reset}` : `${th.accent}⬡ dashboard${th.reset}`;
+  const sourceLabel = source === "widget"
+    ? `${th.highlight}⌂ ${t("widget", "挂件")}${th.reset}`
+    : `${th.accent}⬡ ${t("dashboard", "仪表盘")}${th.reset}`;
   const switchHint = source === "widget"
-    ? `${th.dim}[${th.highlight}/perf${th.reset}${th.dim}] dashboard${th.reset}`
-    : `${th.dim}[${th.highlight}/perf widget${th.reset}${th.dim}] widget metrics${th.reset}`;
+    ? `${th.dim}[${th.highlight}/perf${th.reset}${th.dim}] ${t("dashboard", "仪表盘")}${th.reset}`
+    : `${th.dim}[${th.highlight}/perf widget${th.reset}${th.dim}] ${t("widget metrics", "挂件指标")}${th.reset}`;
 
   const lines = [
-    `  ${th.title}◈ Render Metrics ▸ ${sourceLabel}${th.reset}`,
+    `  ${th.title}◈ ${t("Render Metrics", "渲染指标")} ▸ ${sourceLabel}${th.reset}`,
     "",
-    section("Render Duration"),
-    key("last", `${fmt(metrics.lastMs, "ms")}`),
-    key("mean", `${fmt(metrics.meanMs, "ms")}`),
-    key("min", `${fmt(metrics.minMs, "ms")}`),
-    key("max", `${fmt(metrics.maxMs, "ms")}`),
+    section(t("Render Duration", "渲染耗时")),
+    key(t("last", "最近"), `${fmt(metrics.lastMs, "ms")}`),
+    key(t("mean", "平均"), `${fmt(metrics.meanMs, "ms")}`),
+    key(t("min", "最小"), `${fmt(metrics.minMs, "ms")}`),
+    key(t("max", "最大"), `${fmt(metrics.maxMs, "ms")}`),
     "",
-    section("Debounce Effectiveness"),
-    key("requested renders", `${metrics.requestedRenderCount}`),
-    key("actual renders", `${metrics.renderCount}`),
-    key("skipped (debounced)", `${metrics.skippedRenderCount}`),
-    key("request/actual ratio", `${metrics.requestToActualRatio}x`),
+    section(t("Debounce Effectiveness", "防抖效果")),
+    key(t("requested renders", "请求渲染次数"), `${metrics.requestedRenderCount}`),
+    key(t("actual renders", "实际渲染次数"), `${metrics.renderCount}`),
+    key(t("skipped (debounced)", "跳过（已防抖）"), `${metrics.skippedRenderCount}`),
+    key(t("request/actual ratio", "请求/实际比例"), `${metrics.requestToActualRatio}x`),
     "",
-    section("Agent Context"),
-    key("agent samples", `${metrics.activeAgentCount}`),
-    key("mean agents/render", `${fmt(metrics.activeAgentMean)}`),
-    key("min agents", `${metrics.activeAgentMin}`),
-    key("max agents", `${metrics.activeAgentMax}`),
+    section(t("Agent Context", "代理上下文")),
+    key(t("agent samples", "代理采样数"), `${metrics.activeAgentCount}`),
+    key(t("mean agents/render", "平均代理数/次渲染"), `${fmt(metrics.activeAgentMean)}`),
+    key(t("min agents", "最小代理数"), `${metrics.activeAgentMin}`),
+    key(t("max agents", "最大代理数"), `${metrics.activeAgentMax}`),
     "",
-    section("Timing"),
+    section(t("Timing", "时序")),
     ...(metrics.timeToFirstVisibleMs > 0
-      ? [key("time to first visible", `${fmt(metrics.timeToFirstVisibleMs, "ms")}`)]
+      ? [key(t("time to first visible", "首次可见耗时"), `${fmt(metrics.timeToFirstVisibleMs, "ms")}`)]
       : []),
-    key("renders/sec", `${fmt(metrics.rendersPerSecond)}`),
-    key("renders/min", `${fmt(metrics.rendersPerMinute)}`),
-    key("elapsed", elapsedStr),
+    key(t("renders/sec", "渲染/秒"), `${fmt(metrics.rendersPerSecond)}`),
+    key(t("renders/min", "渲染/分"), `${fmt(metrics.rendersPerMinute)}`),
+    key(t("elapsed", "已用时间"), elapsedStr),
     "",
-    `  ${th.dim}[${th.highlight}/perf reset${th.reset}${th.dim}] ${th.reset}${switchHint}  ${th.dim}[${th.highlight}q/esc${th.reset}${th.dim}] close${th.reset}`,
+    `  ${th.dim}[${th.highlight}/perf reset${th.reset}${th.dim}] ${th.reset}${switchHint}  ${th.dim}[${th.highlight}q/esc${th.reset}${th.dim}] ${t("close", "关闭")}${th.reset}`,
   ];
   return lines.map(h => framedRow(h ? h : "", innerW, th, box));
 }
@@ -279,8 +300,11 @@ export function renderDashboardEmpty(
   box: BoxChars,
 ): string[] {
   const icon = " ◈ ";
-  const msg = "No agents in this session";
-  const hint = "Spawn some with the Agent tool or /agents → Create";
+  const msg = t("No agents in this session", "此会话没有代理");
+  const hint = t(
+    "Spawn some with the Agent tool or /agents → Create",
+    "使用 Agent 工具或 /agents → Create 启动一些代理",
+  );
   const iconPad = " ".repeat(Math.max(0, Math.floor((innerW - visibleWidth(icon + msg)) / 2)));
   const hintPad = " ".repeat(Math.max(0, Math.floor((innerW - visibleWidth(hint)) / 2)));
   return [

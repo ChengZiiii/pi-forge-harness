@@ -12,6 +12,7 @@ import {
   type WorkerSourceRecord,
 } from "../src/ui/workers-widget.js";
 import { visibleWidth } from "../src/ui/tui-shim.js";
+import { resetLanguage, setLanguage } from "../src/i18n.js";
 
 function record(id: string, overrides: Partial<WorkerSourceRecord> = {}): WorkerSourceRecord {
   return {
@@ -155,7 +156,7 @@ describe("workers-widget pure projection", () => {
     expect(sanitizeWorkerRole("e\u0301")).toBe("e\u0301");
     expect(sanitizeWorkerRole("has space")).toBe("has space");
     for (const bad of ["", "   ", "a/b", "a\\b", "a.b", "a\nb", "a\u001b[31mb", "a\tb", "a\u0000b", "a:b", "a|b", undefined, 42]) {
-      expect(sanitizeWorkerRole(bad)).toBe("子代理");
+      expect(sanitizeWorkerRole(bad)).toBe("Agent");
     }
     const longAscii = "A".repeat(40);
     const truncated = sanitizeWorkerRole(longAscii);
@@ -184,16 +185,16 @@ describe("workers-widget pure projection", () => {
     ];
     const lines = renderWorkersLines(workers, 1_092_000);
     expect(lines).toEqual([
-      "Forge 子代理  运行 2  排队 2",
-      "运行 Architect 01:32",
-      "运行 Reviewer 01:32",
-      "排队 Worker-B",
-      "另有 1 名未显示",
+      "Forge workers  running 2  queued 2",
+      "running Architect 01:32",
+      "running Reviewer 01:32",
+      "queued Worker-B",
+      "1 more not shown",
     ]);
     expect(lines!.length).toBeLessThanOrEqual(5);
     expect(renderWorkersLines([], 1_092_000)).toBeUndefined();
     const single = renderWorkersLines([active("x", { type: "架构师", status: "queued" })], 1_092_000);
-    expect(single).toEqual(["Forge 子代理  运行 0  排队 1", "排队 架构师"]);
+    expect(single).toEqual(["Forge workers  running 0  queued 1", "queued 架构师"]);
     const onlyQueued = renderWorkersLines(
       [
         active("q1", { status: "queued", type: "用\u001b[31m色" }),
@@ -202,9 +203,9 @@ describe("workers-widget pure projection", () => {
       1_000_000,
     );
     expect(onlyQueued).toEqual([
-      "Forge 子代理  运行 0  排队 2",
-      "排队 子代理",
-      "排队 子代理",
+      "Forge workers  running 0  queued 2",
+      "queued Agent",
+      "queued Agent",
     ]);
     for (const line of lines!) {
       expect(line).not.toMatch(/[\u001b\u0000-\u001f\u007f-\u009f]/);
@@ -265,7 +266,7 @@ describe("WorkersWidget lifecycle", () => {
     expect(ui.setWidget).toHaveBeenCalledTimes(1);
     expect(ui.setWidget).toHaveBeenLastCalledWith(
       WORKERS_WIDGET_KEY,
-      ["Forge 子代理  运行 0  排队 1", "排队 Architect"],
+      ["Forge workers  running 0  queued 1", "queued Architect"],
       { placement: WORKERS_WIDGET_PLACEMENT },
     );
 
@@ -278,8 +279,8 @@ describe("WorkersWidget lifecycle", () => {
     vi.advanceTimersByTime(1000);
     expect(ui.setWidget).toHaveBeenCalledTimes(2);
     expect(ui.setWidget.mock.calls[1][1]).toEqual([
-      "Forge 子代理  运行 1  排队 0",
-      "运行 Architect 00:01",
+      "Forge workers  running 1  queued 0",
+      "running Architect 00:01",
     ]);
 
     // A running worker's duration change resends (clock advanced by 1s).
@@ -287,8 +288,8 @@ describe("WorkersWidget lifecycle", () => {
     vi.advanceTimersByTime(1000);
     expect(ui.setWidget).toHaveBeenCalledTimes(3);
     expect(ui.setWidget.mock.calls[2][1]).toEqual([
-      "Forge 子代理  运行 1  排队 0",
-      "运行 Architect 00:02",
+      "Forge workers  running 1  queued 0",
+      "running Architect 00:02",
     ]);
     widget.dispose();
   });
@@ -322,7 +323,7 @@ describe("WorkersWidget lifecycle", () => {
     expect(ui.setWidget).toHaveBeenCalledTimes(1);
     expect(ui.setWidget).toHaveBeenLastCalledWith(
       WORKERS_WIDGET_KEY,
-      ["Forge 子代理  运行 0  排队 1", "排队 Reviewer"],
+      ["Forge workers  running 0  queued 1", "queued Reviewer"],
       { placement: WORKERS_WIDGET_PLACEMENT },
     );
 
@@ -342,7 +343,7 @@ describe("WorkersWidget lifecycle", () => {
     manager.set("w2", "queued", { type: "Reviewer" });
     vi.advanceTimersByTime(1000);
     expect(ui.setWidget).toHaveBeenCalledTimes(3);
-    expect(ui.setWidget.mock.calls[2][1]).toEqual(["Forge 子代理  运行 0  排队 1", "排队 Reviewer"]);
+    expect(ui.setWidget.mock.calls[2][1]).toEqual(["Forge workers  running 0  queued 1", "queued Reviewer"]);
     widget.dispose();
   });
 
@@ -359,7 +360,7 @@ describe("WorkersWidget lifecycle", () => {
     expect(ui.setWidget).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1000);
     expect(ui.setWidget).toHaveBeenCalledTimes(2);
-    expect(ui.setWidget.mock.calls[1][1]).toEqual(["Forge 子代理  运行 0  排队 1", "排队 Architect"]);
+    expect(ui.setWidget.mock.calls[1][1]).toEqual(["Forge workers  running 0  queued 1", "queued Architect"]);
 
     // Clear failure keeps it displayed so it retries later.
     manager.records = [];
@@ -395,7 +396,7 @@ describe("WorkersWidget lifecycle", () => {
       undefined,
       { placement: WORKERS_WIDGET_PLACEMENT },
     ]);
-    expect(ui.setWidget.mock.calls[1][1]).toEqual(["Forge 子代理  运行 0  排队 1", "排队 Architect"]);
+    expect(ui.setWidget.mock.calls[1][1]).toEqual(["Forge workers  running 0  queued 1", "queued Architect"]);
     // Only one timer remains; advancing does not resurrect old session content.
     expect(vi.getTimerCount()).toBe(1);
     manager.records = [];
@@ -478,5 +479,28 @@ describe("WorkersWidget lifecycle", () => {
     expect(logs).toContain("workers widget withdraw failed");
     isolated.dispose();
     widget.dispose();
+  });
+});
+
+
+describe("workers widget localization", () => {
+  afterEach(() => resetLanguage());
+
+  it("renders exact Chinese lines when language is zh and keeps identifiers intact", () => {
+    setLanguage("zh");
+    const workers = [
+      active("a", { type: "Architect", status: "running", startedAt: 1_000_000 }),
+      active("b", { type: "Reviewer", status: "running", startedAt: 1_000_000 }),
+      active("c", { type: "Worker-B", status: "queued", spawnedAt: 1_000_000 }),
+      active("d", { type: "Worker-C", status: "queued", spawnedAt: 1_000_000 }),
+    ];
+    expect(renderWorkersLines(workers, 1_092_000)).toEqual([
+      "Forge 子代理  运行 2  排队 2",
+      "运行 Architect 01:32",
+      "运行 Reviewer 01:32",
+      "排队 Worker-B",
+      "另有 1 名未显示",
+    ]);
+    expect(sanitizeWorkerRole("a/b")).toBe("子代理");
   });
 });

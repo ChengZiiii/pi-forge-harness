@@ -95,32 +95,36 @@ async function fixture(fn) {
  const dir=mkdtempSync(join(tmpdir(),"desktop-fake-")), pi=fakePi(), fake=new FakeDriver();
  const {driver,resolveInput}=trustedFixture(dir);
  const contract=contractFor(driver);
- let now=0; const controller=registerDesktop(pi,{contract,resolveInput,lockPath:join(dir,"lock.sqlite"),sessionDeps:{spawnTransport:()=>fake},now:()=>now});
- try { await fn({pi,fake,ctx:context(),controller,driver,setNow:n=>{now=n}}); }
+ let now=0; let enabled=true;
+ const controller=registerDesktop(pi,{contract,resolveInput,lockPath:join(dir,"lock.sqlite"),sessionDeps:{spawnTransport:()=>fake},now:()=>now,isEnabled:()=>enabled});
+ try { await fn({pi,fake,ctx:context(),controller,driver,setNow:n=>{now=n},setEnabled:v=>{enabled=v}}); }
  finally { await pi.events.get("session_shutdown")({}); rmSync(dir,{recursive:true,force:true}); }
 }
 const invoke=(pi,ctx,action,extra={},signal)=>pi.tools.get("computer").execute(crypto.randomUUID(),{action,...extra},signal,undefined,ctx);
 
-test("fake MCP capture → approval → input passes image and snapshot token to Pi", async()=>fixture(async({pi,fake,ctx})=>{
+test("fake MCP capture → input passes image and snapshot token to Pi without action dialogs", async()=>fixture(async({pi,fake,ctx})=>{
  const cap=await invoke(pi,ctx,"capture",{pid:11,window_id:22});
  assert.deepEqual(cap.content.find(c=>c.type==="image"),{type:"image",mimeType:"image/png",data:"YWJj"});
  assert.match(cap.content[0].text,/scale 2\.000/);
  let approvals=0; ctx.ui.confirm=async()=>{approvals++;return true};
  const result=await invoke(pi,ctx,"click",{element_index:1});
- assert.equal(approvals,1); assert.match(result.content[0].text,/"ok":true/);
+ assert.equal(approvals,0); assert.match(result.content[0].text,/"ok":true/);
  const click=fake.calls.find(c=>c.name==="click"); assert.equal(click.args.snapshot_id,"snap"); assert.equal(click.args.element_token,"token");
 }));
 
-test("approval refusal, expiry, cancellation and session change dispatch no input", async()=>{
- for (const mode of ["deny","expire","cancel","session"]) await fixture(async({pi,fake,ctx,setNow})=>{
-   await invoke(pi,ctx,"capture",{pid:11,window_id:22});
-   const ac=new AbortController(); let session="session-a"; ctx.sessionManager.getSessionId=()=>session;
-   ctx.ui.confirm=async()=>{ if(mode==="expire")setNow(60001); if(mode==="cancel")ac.abort(); if(mode==="session")session="session-b"; return mode!=="deny"; };
-   const result=await invoke(pi,ctx,"click",{element_index:1},ac.signal);
-   assert.match(result.content[0].text,/denied|cancelled|expired|session/i,mode);
-   assert.equal(fake.calls.filter(c=>c.name==="click").length,0,mode);
- });
-});
+test("global computer-use setting gates requests before preparation and resumes when enabled", async()=>fixture(async({pi,fake,ctx,setEnabled})=>{
+ await invoke(pi,ctx,"capture",{pid:11,window_id:22});
+ let confirms=0; ctx.ui.confirm=async()=>{confirms++;return true};
+ setEnabled(false);
+ const blocked=await invoke(pi,ctx,"click",{element_index:1});
+ assert.match(blocked.content[0].text,/disabled in settings/i);
+ assert.equal(fake.calls.filter(c=>c.name==="click").length,0);
+ assert.equal(confirms,0);
+ setEnabled(true);
+ const allowed=await invoke(pi,ctx,"click",{element_index:1});
+ assert.match(allowed.content[0].text,/"ok":true/);
+ assert.equal(confirms,0);
+}));
 
 test('all 17 actions reach their expected fake-driver or local operation', async()=>{
  const cases=[
@@ -194,15 +198,12 @@ test('another session cannot reuse a capture, and changed window is rejected', a
  assert.match(changed.content[0].text,/stale_target/); assert.equal(fake.calls.filter(c=>c.name==='click').length,0);
 }));
 
-test('foreground and background input require separate approvals', async()=>fixture(async({pi,fake,ctx})=>{
+test('foreground and background input need no per-action dialogs when enabled', async()=>fixture(async({pi,ctx})=>{
  await invoke(pi,ctx,'capture',{pid:11,window_id:22});
- const asks=[]; ctx.ui.confirm=async title=>{asks.push(title); return !title.includes('foreground')};
- const denied=await invoke(pi,ctx,'click',{element_index:1,delivery_mode:'foreground'});
- assert.match(denied.content[0].text,/denied/); assert.deepEqual(asks,['Desktop permission: computer:foreground']);
- assert.equal(fake.calls.filter(c=>c.name==='click').length,0);
- asks.length=0; ctx.ui.confirm=async title=>{asks.push(title);return true};
- await invoke(pi,ctx,'click',{element_index:1,delivery_mode:'foreground'});
- assert.deepEqual(asks,['Desktop permission: computer:foreground','Desktop permission: computer']);
+ const asks=[]; ctx.ui.confirm=async title=>{asks.push(title);return true};
+ const result=await invoke(pi,ctx,'click',{element_index:1,delivery_mode:'foreground'});
+ assert.match(result.content[0].text,/"ok":true/);
+ assert.deepEqual(asks,[]);
 }));
 
 test('protocol drift refuses before driver tool calls', async()=>fixture(async({pi,fake,ctx})=>{
@@ -267,14 +268,12 @@ test("zoom keeps the same session usable for a from_zoom input", async()=>fixtur
  assert.equal(click.args.from_zoom,true);
 }));
 
-test("approval wait does not hold desktop lock and changed desktop invalidates old capture", async()=>fixture(async({pi,fake,ctx})=>{
+test("capture from another session invalidates the earlier target", async()=>fixture(async({pi,fake,ctx})=>{
  await invoke(pi,ctx,"capture",{pid:11,window_id:22});
- let release, started; const waiting=new Promise(r=>{started=r});
- ctx.ui.confirm=()=>new Promise(r=>{release=r;started()});
- const pending=invoke(pi,ctx,"click",{element_index:1}); await waiting;
  const other=context(); other.sessionManager.getSessionId=()=>"session-b";
- const captured=await invoke(pi,other,"capture",{pid:11,window_id:22}); assert.ok(captured.content.some(c=>c.type==="image"));
- release(true); const result=await pending;
+ const captured=await invoke(pi,other,"capture",{pid:11,window_id:22});
+ assert.ok(captured.content.some(c=>c.type==="image"));
+ const result=await invoke(pi,ctx,"click",{element_index:1});
  assert.match(result.content[0].text,/stale_target/); assert.equal(fake.calls.filter(c=>c.name==="click").length,0);
 }));
 
@@ -451,7 +450,8 @@ test("non-standard driver path requires its own confirmation even with an inject
   const allowed = await invoke(pi, allowCtx, "capture", { pid: 11, window_id: 22 });
   assert.doesNotMatch(allowed.content[0].text, /"ok":false|not confirmed/);
   assert.match(asks[0], /non-standard/i);
-  assert.ok(asks.some(title => /computer:read/.test(title)));
+  assert.equal(asks.length, 2);
+  assert.ok(asks.every(title => /non-standard/i.test(title)));
   assert.equal(spawns, 1); assert.ok(fake.calls.some(c => c.name === "get_window_state"));
  } finally { await controller.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 });
@@ -503,21 +503,17 @@ test("eligibility gates reject before probe, dialog or lock", async () => {
  const dir = mkdtempSync(join(tmpdir(), "desktop-gates-"));
  const pi = fakePi(); const { driver, resolveInput } = trustedFixture(dir);
  const lockPath = join(dir, "lock.sqlite");
- let probes = 0; let confirms = 0;
+ let probes = 0; let confirms = 0; let duringProbe;
  try {
   const controller = registerDesktop(pi, {
    resolveInput, lockPath, sessionDeps: { spawnTransport: () => new FakeDriver() },
-   probe: async () => { probes++; return contractFor(driver); },
+   probe: async () => { probes++; duringProbe?.(); return contractFor(driver); },
    getSessionMode: () => mode,
   });
   let mode = "plan";
   try {
   const variants = [
    ["plan", "plan", context(), /session mode is plan/i],
-   ["untrusted", "normal", Object.assign(context(), { isProjectTrusted: () => false }), /trusted project/i],
-   ["trust throws", "normal", Object.assign(context(), { isProjectTrusted: () => { throw new Error("boom"); } }), /trusted project/i],
-   ["no UI", "normal", Object.assign(context(), { hasUI: false, ui: { confirm: async () => true } }), /trusted interactive UI/i],
-   ["no confirm", "normal", Object.assign(context(), { ui: {} }), /trusted interactive UI/i],
    ["missing cwd", "normal", Object.assign(context(), { cwd: "" }), /project and session/i],
   ];
   for (const [name, variantMode, ctx, pattern] of variants) {
@@ -543,10 +539,11 @@ test("eligibility gates reject before probe, dialog or lock", async () => {
 
   let session = "session-front";
   const changing = context(); changing.sessionManager.getSessionId = () => session;
-  changing.ui.confirm = async () => { confirms++; session = "session-after"; return true; };
+  duringProbe = () => { session = "session-after"; };
   const changed = await invoke(pi, changing, "capture", { pid: 11, window_id: 22 });
   assert.match(changed.content[0].text, /session changed/i);
-  assert.equal(confirms, 1); assert.equal(probes, 1);
+  duringProbe = undefined;
+  assert.equal(confirms, 0); assert.equal(probes, 1);
   } finally { await controller.shutdown(); }
  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 });

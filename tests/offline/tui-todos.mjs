@@ -252,9 +252,9 @@ try {
   // Overview category menu opens and cancels without clearing the todo widget.
   const menuBefore = countProviderRequests(providerLog);
   await send('/agents\r');
-  screen = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), 'overview select');
+  screen = await waitFor(t => t.includes('Runs') && t.includes('Roles') && t.includes('Workflows') && t.includes('Settings & schedules') && t.includes('Health & diagnostics') && t.includes('Top widget'), 'overview select');
   await send('\u001b');
-  screen = await waitFor(t => !t.includes('运行管理') && t.includes('Todos: 0/2 completed') && t.includes('/todos'), 'widget after overview cancel');
+  screen = await waitFor(t => !t.includes('Runs') && t.includes('Todos: 0/2 completed') && t.includes('/todos'), 'widget after overview cancel');
   assert.equal(countProviderRequests(providerLog), menuBefore, 'overview open/cancel must not call provider');
   stages.push('overview-cancel-keeps-todo-widget');
 

@@ -6,17 +6,17 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { checkVersions } from './version-check.mjs';
 import { createIsolatedEnv, readJsonl, assertLoopbackOnly, assertZeroRealTokens } from './hardened-env.mjs';
-import { defaultPi, offlineDir, spawnPiRpc, until } from './rpc-harness.mjs';
+import { defaultPi, offlineDir, spawnPiRpc } from './rpc-harness.mjs';
 
-// Real Pi 1.10.0 RPC + real cua-driver Worker acceptance:
-// - default worker role receives computer + computer_status and performs the same
-//   seven actions as the main desktop fixture; all nine missing-permission prompts
-//   are relayed to the owning main RPC confirm UI with worker requester identity.
-// - denying one worker read prevents dispatch and the next read still recovers.
-// - computer_use: false role has neither desktop tool, emits no confirm or driver
-//   activity and never creates the desktop lock.
-// The copied canonical driver lives inside the isolated LOCALAPPDATA; the target
-// window is fixture-owned; loopback scripted provider only; zero real tokens.
+// Real Pi 1.10.0 RPC + real cua-driver Worker acceptance for the global
+// computer-use setting:
+// - with the global setting enabled, a default worker role receives both
+//   desktop tools and performs seven real actions with ZERO dialogs.
+// - a computer_use:false role receives neither tool.
+// - after toggling the global setting off through the real `/agents` settings
+//   menu, a default worker receives only computer_status (no computer action).
+// Copied canonical driver in isolated LOCALAPPDATA; fixture-owned window;
+// loopback scripted provider; zero real tokens.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = defaultPi;
@@ -72,44 +72,41 @@ const server = createServer(async (req, res) => {
     const toolResults = activeToolResults(messages);
     const toolTexts = toolResults.map(messageText);
     const id = `req-${++requestCounter}`;
-    const parent = /WORKER_DESKTOP_(RUN|DENY|OFF)/.test(user);
+    const parent = /WORKER_DESKTOP_(RUN|OFF_ROLE|SETTING_OFF)/.test(user);
     let reply;
     if (parent) {
-      parentRequests.push({ id, user: user.slice(0, 80), tools, toolCount: toolResults.length });
+      parentRequests.push({ id, user: user.slice(0, 100), tools, toolCount: toolResults.length });
       if (toolResults.length >= 1) {
         reply = textReply('parent completed worker task');
       } else if (user.includes('WORKER_DESKTOP_RUN')) {
         reply = toolCall('Agent', { prompt: 'worker-desktop-run-target', description: 'desktop worker', subagent_type: 'desktop-worker', isolated: true, model: 'offline-script/script', run_in_background: false }, `${id}-agent`);
-      } else if (user.includes('WORKER_DESKTOP_DENY')) {
-        reply = toolCall('Agent', { prompt: 'worker-desktop-deny-target', description: 'desktop worker deny', subagent_type: 'desktop-worker', isolated: true, model: 'offline-script/script', run_in_background: false }, `${id}-agent`);
+      } else if (user.includes('WORKER_DESKTOP_OFF_ROLE')) {
+        reply = toolCall('Agent', { prompt: 'worker-desktop-off-role-target', description: 'desktop off role', subagent_type: 'desktop-off', isolated: true, model: 'offline-script/script', run_in_background: false }, `${id}-agent`);
       } else {
-        reply = toolCall('Agent', { prompt: 'worker-desktop-off-target', description: 'desktop worker off', subagent_type: 'desktop-off', isolated: true, model: 'offline-script/script', run_in_background: false }, `${id}-agent`);
+        reply = toolCall('Agent', { prompt: 'worker-desktop-setting-off-target', description: 'desktop setting off', subagent_type: 'desktop-worker', isolated: true, model: 'offline-script/script', run_in_background: false }, `${id}-agent`);
       }
     } else {
-      const marker = user.includes('worker-desktop-deny-target') ? 'deny' : user.includes('worker-desktop-off-target') ? 'off' : 'run';
+      const marker = user.includes('worker-desktop-off-role-target') ? 'off-role'
+        : user.includes('worker-desktop-setting-off-target') ? 'setting-off'
+          : 'run';
       childRequests.push({ id, marker, tools, toolCount: toolResults.length, toolTexts });
-      if (marker === 'off') {
-        reply = textReply('desktop-off worker done');
-      } else if (marker === 'deny') {
-        if (toolResults.length === 0) reply = toolCall('computer', { action: 'capture', pid: targetPid, mode: 'ax' }, `${id}-capture`);
-        else if (toolResults.length === 1) reply = toolCall('computer', { action: 'list_windows' }, `${id}-list`);
-        else reply = textReply('deny worker done');
-      } else {
+      if (marker === 'run') {
         const script = [
           { action: 'list_windows' },
           { action: 'capture', pid: targetPid, mode: 'ax' },
           { action: 'capture', pid: targetPid, mode: 'vision' },
           { action: 'zoom', x: 0, y: 0, w: 200, h: 120 },
-          { action: 'type', text: currentGrantPhase === 'baseline' ? 'forge desktop smoke' : `forge grant worker ${currentGrantPhase}`, delivery_mode: 'foreground' },
+          { action: 'type', text: 'forge desktop smoke', delivery_mode: 'foreground' },
           { action: 'key', keys: 'ctrl+s', delivery_mode: 'foreground' },
           { action: 'capture', pid: targetPid, mode: 'ax' },
         ];
         if (toolResults.length < script.length) reply = toolCall('computer', script[toolResults.length], `${id}-action-${toolResults.length}`);
         else reply = textReply('desktop worker seven actions complete');
+      } else {
+        reply = textReply(marker === 'off-role' ? 'desktop role off done' : 'desktop setting off worker done');
       }
     }
-    if (reply.tool_calls) sse(res, id, reply);
-    else sse(res, id, reply);
+    sse(res, id, reply);
   } catch (error) {
     failure = error;
     try { res.writeHead(500); res.end(String(error)); } catch { /* ignore */ }
@@ -117,11 +114,11 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
-
 const fsState = createIsolatedEnv(root, { port });
 const env = fsState.env;
 const agent = fsState.agent;
 writeFileSync(path.join(agent, 'settings.json'), JSON.stringify({ defaultProjectTrust: 'always' }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ computerUse: true }));
 writeFileSync(path.join(agent, 'models.json'), JSON.stringify({
   providers: {
     'offline-script': {
@@ -175,14 +172,9 @@ await new Promise(resolve => setTimeout(resolve, 500));
 
 const versions = checkVersions(pi, env, path.join(root, 'coverage'));
 let proc;
-let expectedConfirms = [];
-let confirms = [];
-let confirmFailures = [];
-let unexpectedDialogs = [];
-let currentWorkerLabel;
-let currentGrantPhase = 'baseline';
-let commandConfirmDecision = true;
-const commandConfirms = [];
+const confirms = [];
+const unexpectedDialogs = [];
+const notifies = [];
 try {
   proc = spawnPiRpc({
     pi,
@@ -195,212 +187,88 @@ try {
     env,
     label: 'desktop-worker',
     onEvent(event) {
-      if (event.type === 'extension_ui_request' && event.method === 'confirm') {
-        const title = String(event.title ?? '');
-        const message = String(event.message ?? '');
-        if (/desktop session authorization/i.test(title)) {
-          commandConfirms.push({ id: event.id, title, message });
-          proc.respond(event, { confirmed: commandConfirmDecision });
-          return;
-        }
-        const expected = expectedConfirms[confirms.length];
-        confirms.push({ id: event.id, title, message, allowed: expected ? expected.allow : false });
-        let ok = expected ? expected.allow : false;
-        const fail = reason => confirmFailures.push({ index: confirms.length - 1, title, reason, message: message.slice(0, 500) });
-        if (!expected) fail('unexpected extra confirmation');
-        else {
-          const match = title.match(/^Desktop permission \(worker (desktop-worker #\w{8})\): (.+)$/);
-          if (!match) fail(`worker title shape: ${JSON.stringify(title)}`);
-          else {
-            if (!currentWorkerLabel) currentWorkerLabel = match[1];
-            if (match[1] !== currentWorkerLabel) fail(`worker label changed: ${match[1]} != ${currentWorkerLabel}`);
-            if (match[2] !== expected.permission) fail(`permission ${match[2]} != ${expected.permission}`);
-          }
-          if (!message.includes(`Requester: worker ${currentWorkerLabel ?? ''}`)) fail('missing worker requester identity');
-          if (!message.includes(`Action: ${expected.action}`)) fail('missing action');
-          if (!message.includes(`Permission: ${expected.permission}`)) fail('missing permission');
-          if (!message.includes('Scope: this single action only')) fail('missing single-action scope');
-          if (expected.target && !message.includes(`Target: ${expected.target}`)) fail('missing target');
-          if (expected.preview && !message.includes(expected.preview)) fail('missing preview');
-          if (expected.foreground && !message.includes(`Foreground: ${expected.foreground}`)) fail('missing foreground flag');
-          if (/Enable desktop driver|forge-desktop/i.test(title + message)) fail('old enable flow leaked');
-        }
-        proc.respond(event, { confirmed: ok });
-      } else if (event.type === 'extension_ui_request' && ['select', 'input', 'editor'].includes(event.method)) {
+      if (event.type !== 'extension_ui_request') return;
+      if (event.method === 'notify') notifies.push({ message: event.message, notifyType: event.notifyType });
+      if (event.method === 'confirm') {
+        confirms.push({ id: event.id, title: event.title, message: event.message });
+        proc.respond(event, { confirmed: false });
+      } else if (['input', 'editor'].includes(event.method)) {
         unexpectedDialogs.push({ method: event.method, title: event.title });
         proc.respond(event, { cancelled: true });
       }
     },
   });
-  const commandsStart = proc.records.length;
-  proc.send({ id: 'commands', type: 'get_commands' });
-  const commands = await proc.waitRecordFrom(commandsStart, e => e.type === 'response' && e.id === 'commands', 'get_commands');
-  assert.equal(commands.success, true);
-  const names = commands.data.commands.map(command => command.name);
-  assert(names.includes('agents') && names.includes('agent'));
-  assert(!names.includes('forge-desktop') && !names.includes('swarm-accept'));
-  assert.equal(proc.extensionErrors().length, 0, JSON.stringify(proc.extensionErrors()));
 
-  // Run 1: default worker role performs the seven actions with nine relayed prompts.
-  expectedConfirms = [
-    { allow: true, permission: 'computer:read', action: 'list_windows', target: 'current captured target' },
-    { allow: true, permission: 'computer:read', action: 'capture', target: `app=captured target pid=${targetPid} window=captured` },
-    { allow: true, permission: 'computer:read', action: 'capture', target: `app=captured target pid=${targetPid} window=captured` },
-    { allow: true, permission: 'computer:read', action: 'zoom', target: 'current captured target' },
-    { allow: true, permission: 'computer:foreground', action: 'type', preview: 'Text preview: forge desktop smoke', foreground: 'yes' },
-    { allow: true, permission: 'computer', action: 'type', preview: 'Text preview: forge desktop smoke', foreground: 'yes' },
-    { allow: true, permission: 'computer:foreground', action: 'key', preview: 'Keys: ctrl+s', foreground: 'yes' },
-    { allow: true, permission: 'computer', action: 'key', preview: 'Keys: ctrl+s', foreground: 'yes' },
-    { allow: true, permission: 'computer:read', action: 'capture', target: `app=captured target pid=${targetPid} window=captured` },
-  ];
-  const runStart = proc.records.length;
-  proc.send({ id: 'run', type: 'prompt', message: 'WORKER_DESKTOP_RUN perform the seven actions' });
-  const runResp = await proc.waitRecordFrom(runStart, e => e.type === 'response' && e.id === 'run', 'run response');
-  assert.equal(runResp.success, true, JSON.stringify(runResp));
-  await proc.waitRecordFrom(runStart, e => e.type === 'agent_settled', 'run settled', { timeout: 90000 });
-  assert.equal(confirmFailures.length, 0, JSON.stringify(confirmFailures));
-  assert.equal(confirms.length, 9, `default worker confirm count ${confirms.length}`);
-  assert.equal(unexpectedDialogs.length, 0, JSON.stringify(unexpectedDialogs));
-  assert.equal(new Set(confirms.map(c => c.id)).size, 9, 'confirm ids must be unique per request');
+  async function prompt(id, message, timeout = 120000) {
+    const start = proc.records.length;
+    proc.send({ id, type: 'prompt', message });
+    const response = await proc.waitRecordFrom(start, e => e.type === 'response' && e.id === id, `${id} response`);
+    assert.equal(response.success, true, `${id}: ${JSON.stringify(response)}`);
+    await proc.waitRecordFrom(start, e => e.type === 'agent_settled', `${id} settled`, { timeout });
+    return proc.records.slice(start);
+  }
+  async function toggleComputerUse(id, currentLabel) {
+    proc.send({ id, type: 'prompt', message: '/agents' });
+    let select = await proc.waitUi('select');
+    assert(select.options.includes('Settings & schedules'), `missing settings category: ${JSON.stringify(select.options)}`);
+    proc.respond(select, { value: 'Settings & schedules' });
+    select = await proc.waitUi('select');
+    assert.equal(select.title, 'Settings & schedules');
+    const settingsOption = select.options.find(option => option.startsWith('Settings'));
+    assert(settingsOption, `missing settings entry: ${JSON.stringify(select.options)}`);
+    proc.respond(select, { value: settingsOption });
+    select = await proc.waitUi('select');
+    assert.equal(select.title, 'Settings');
+    const label = select.options.find(option => option.startsWith('Computer use (current: '));
+    assert(label && label.includes(`(current: ${currentLabel})`), `unexpected Computer use label: ${JSON.stringify(select.options)}`);
+    proc.respond(select, { value: label });
+    select = await proc.waitUi('select');
+    assert.equal(select.title, 'Settings & schedules');
+    proc.respond(select, { value: 'Back' });
+    select = await proc.waitUi('select');
+    proc.respond(select, { cancelled: true });
+    const response = await proc.waitResponse(id);
+    assert.equal(response.success, true, `${id}: ${JSON.stringify(response)}`);
+  }
+
+  // Run 1: global setting enabled + default worker role = seven actions, zero dialogs.
+  await prompt('run', 'WORKER_DESKTOP_RUN perform the seven actions');
+  assert.equal(confirms.length, 0, `expected ZERO worker confirm dialogs: ${JSON.stringify(confirms)}`);
+  assert.deepEqual(unexpectedDialogs, [], JSON.stringify(unexpectedDialogs));
   const runChild = childRequests.filter(row => row.marker === 'run');
   assert.equal(runChild.length, 8, `child turns ${runChild.length}`);
   assert(runChild.every(row => row.tools.includes('computer') && row.tools.includes('computer_status')), `default worker tools: ${JSON.stringify(runChild[0]?.tools)}`);
   const actionResults = runChild.at(-1).toolTexts;
   assert.equal(actionResults.length, 7, `worker action results ${actionResults.length}`);
-  assert.match(actionResults[0], /forge/i);
+  assert.match(actionResults[0], /ForgeDesktopWorkerSmoke/);
   assert.match(actionResults[1], /capture\(ax\).*ForgeDesktopWorkerSmoke.*ok/i);
   assert.match(actionResults[2], /capture\(vision\).*ForgeDesktopWorkerSmoke.*ok/i);
   assert.match(actionResults[3], /zoom\(0,0,200,120\)/);
   assert.match(actionResults[4], /"ok":true/);
   assert.match(actionResults[5], /"ok":true/);
   assert.match(actionResults[6], /forge desktop smoke/);
-  assert.equal((actionResults[6].match(/forge desktop smoke/g) ?? []).length >= 1, true);
   const saved = readFileSync(smokeFile, 'utf8');
   assert.equal(saved, 'forge desktop smoke', `worker saved text exactly once: ${JSON.stringify(saved)}`);
-  const afterRun = confirms.length;
 
-  // Run 2: deny the first worker read; no input or capture-side effect, next read recovers.
-  expectedConfirms = [
-    ...expectedConfirms,
-    { allow: false, permission: 'computer:read', action: 'capture', target: `app=captured target pid=${targetPid} window=captured` },
-    { allow: true, permission: 'computer:read', action: 'list_windows', target: 'current captured target' },
-  ];
-  currentWorkerLabel = undefined;
-  const denyStart = proc.records.length;
-  proc.send({ id: 'deny', type: 'prompt', message: 'WORKER_DESKTOP_DENY deny one worker read' });
-  const denyResp = await proc.waitRecordFrom(denyStart, e => e.type === 'response' && e.id === 'deny', 'deny response');
-  assert.equal(denyResp.success, true, JSON.stringify(denyResp));
-  await proc.waitRecordFrom(denyStart, e => e.type === 'agent_settled', 'deny settled', { timeout: 60000 });
-  assert.equal(confirmFailures.length, 0, JSON.stringify(confirmFailures));
-  assert.equal(confirms.length - afterRun, 2, 'deny run must ask two worker reads');
-  const denyChild = childRequests.filter(row => row.marker === 'deny');
-  assert.equal(denyChild.length, 3, `deny child turns ${denyChild.length}`);
-  const denyResults = denyChild.at(-1).toolTexts;
-  assert.equal(denyResults.length, 2, `deny tool results ${denyResults.length}`);
-  assert.match(denyResults[0], /denied|failed|cancelled/i, `denied read result: ${denyResults[0].slice(0, 300)}`);
-  assert.match(denyResults[1], /"ok":true|list_windows/i, `recovered read result: ${denyResults[1].slice(0, 300)}`);
-  assert.equal(readFileSync(smokeFile, 'utf8'), 'forge desktop smoke', 'denied read must not alter saved text');
-  const afterDeny = confirms.length;
-
-  // Run 3: computer_use: false role gets neither desktop tool, no confirm, no lock.
-  expectedConfirms = [...expectedConfirms];
-  const offStart = proc.records.length;
-  proc.send({ id: 'off', type: 'prompt', message: 'WORKER_DESKTOP_OFF run disabled role' });
-  const offResp = await proc.waitRecordFrom(offStart, e => e.type === 'response' && e.id === 'off', 'off response');
-  assert.equal(offResp.success, true, JSON.stringify(offResp));
-  await proc.waitRecordFrom(offStart, e => e.type === 'agent_settled', 'off settled', { timeout: 60000 });
-  const offChild = childRequests.filter(row => row.marker === 'off');
-  assert.equal(offChild.length >= 1, true, 'disabled role child provider was called');
+  // Run 2: computer_use:false role gets neither desktop tool and no dialogs.
+  await prompt('off-role', 'WORKER_DESKTOP_OFF_ROLE run disabled role');
+  const offChild = childRequests.filter(row => row.marker === 'off-role');
+  assert(offChild.length >= 1, 'disabled role child provider was called');
   assert(offChild.every(row => !row.tools.includes('computer') && !row.tools.includes('computer_status')), `disabled role exposed desktop tools: ${JSON.stringify(offChild[0]?.tools)}`);
-  assert.equal(confirms.length, afterDeny, 'disabled role must not trigger confirmations');
+  assert.equal(confirms.length, 0, 'disabled role must not trigger confirmations');
 
-  // Grant matrix: default worker repeats seven actions under read-only,
-  // background-input-only, full grant, and revoked scopes (4/7/0/9 prompts).
-  const workerDialogsFor = (phase) => {
-    const text = `forge grant worker ${phase}`;
-    const read = (action, target) => ({ allow: true, permission: 'computer:read', action, target });
-    const input = (permission, action) => ({ allow: true, permission, action, preview: action === 'type' ? `Text preview: ${text}` : 'Keys: ctrl+s', foreground: 'yes' });
-    const all = [
-      read('list_windows', 'current captured target'),
-      read('capture', `app=captured target pid=${targetPid} window=captured`),
-      read('capture', `app=captured target pid=${targetPid} window=captured`),
-      read('zoom', 'current captured target'),
-      input('computer:foreground', 'type'), input('computer', 'type'),
-      input('computer:foreground', 'key'), input('computer', 'key'),
-      read('capture', `app=captured target pid=${targetPid} window=captured`),
-    ];
-    if (phase === 'read') return [all[4], all[5], all[6], all[7]];
-    if (phase === 'background') return [all[0], all[1], all[2], all[3], all[4], all[6], all[8]];
-    if (phase === 'revoked') return all;
-    if (phase === 'all') return [];
-    throw new Error(`unknown worker grant phase ${phase}`);
-  };
-  const grantPhases = [
-    { name: 'read', command: '/forge computer-use limit', scope: 'read' },
-    { name: 'background', command: '/forge computer-use limit background', scope: 'background-input' },
-    { name: 'all', command: '/forge computer-use allow', scope: 'all' },
-    { name: 'revoked', command: '/forge computer-use revoke', scope: 'none' },
-  ];
-  const grantResults = [];
-  for (const phase of grantPhases) {
-    commandConfirmDecision = true;
-    const cmdStart = proc.records.length;
-    const cmdConfirmsBefore = commandConfirms.length;
-    proc.send({ id: `grant-cmd-${phase.name}`, type: 'prompt', message: phase.command });
-    const cmdResp = await proc.waitRecordFrom(cmdStart, e => e.type === 'response' && e.id === `grant-cmd-${phase.name}`, `grant command ${phase.name}`);
-    assert.equal(cmdResp.success, true, JSON.stringify(cmdResp));
-    assert.equal(commandConfirms.length - cmdConfirmsBefore, 1, `${phase.command} must show one user confirmation`);
-    assert.match(commandConfirms.at(-1).message, /Current scope:/);
-    assert.match(commandConfirms.at(-1).message, new RegExp(`New scope: ${phase.scope}`));
-    const cmdNotify = proc.records.slice(cmdStart).filter(e => e.type === 'extension_ui_request' && e.method === 'notify').at(-1);
-    const cmdReply = JSON.parse(cmdNotify.message);
-    assert.equal(cmdReply.updated, true, JSON.stringify(cmdReply));
-    assert.equal(cmdReply.authorization.scope, phase.scope);
+  // Toggle the global switch off via the real settings menu.
+  await toggleComputerUse('disable', 'enabled');
+  assert(notifies.some(note => /Computer use disabled\./.test(note.message || '')), `missing disable notify: ${JSON.stringify(notifies)}`);
+  assert.equal(JSON.parse(readFileSync(path.join(agent, 'forgeharness.json'), 'utf8')).computerUse, false);
 
-    const statusStart = proc.records.length;
-    proc.send({ id: `grant-status-${phase.name}`, type: 'prompt', message: '/forge status' });
-    await proc.waitRecordFrom(statusStart, e => e.type === 'response' && e.id === `grant-status-${phase.name}`, `grant status ${phase.name}`);
-    const statusNotify = proc.records.slice(statusStart).filter(e => e.type === 'extension_ui_request' && e.method === 'notify').at(-1);
-    assert.equal(JSON.parse(statusNotify.message).desktop.authorization.scope, phase.scope);
-
-    expectedConfirms.push(...workerDialogsFor(phase.name));
-    currentGrantPhase = phase.name;
-    currentWorkerLabel = undefined;
-    const beforeConfirm = confirms.length;
-    const childBefore = childRequests.length;
-    const phaseStart = proc.records.length;
-    proc.send({ id: `grant-run-${phase.name}`, type: 'prompt', message: `WORKER_DESKTOP_RUN grant ${phase.name}` });
-    const phaseResp = await proc.waitRecordFrom(phaseStart, e => e.type === 'response' && e.id === `grant-run-${phase.name}`, `grant run ${phase.name} response`);
-    assert.equal(phaseResp.success, true, JSON.stringify(phaseResp));
-    await proc.waitRecordFrom(phaseStart, e => e.type === 'agent_settled', `grant run ${phase.name} settled`, { timeout: 120000 });
-    assert.equal(confirmFailures.length, 0, JSON.stringify(confirmFailures));
-    const phaseConfirms = confirms.slice(beforeConfirm);
-    const planned = workerDialogsFor(phase.name);
-    assert.equal(phaseConfirms.length, planned.length, `${phase.name}: worker confirms ${JSON.stringify(phaseConfirms.map(row => row.title))}`);
-    const childRows = childRequests.slice(childBefore).filter(row => row.marker === 'run');
-    assert.equal(childRows.length, 8, `${phase.name}: child turns ${childRows.length}`);
-    const phaseTexts = childRows.at(-1).toolTexts;
-    assert.equal(phaseTexts.length, 7, `${phase.name}: child tool results ${phaseTexts.length}`);
-    const suffix = 'Desktop authorization: session grant';
-    if (phase.scope === 'read') {
-      for (const i of [0, 1, 2, 3, 6]) assert.match(phaseTexts[i], /session grant \(read\) waived computer:read/);
-      for (const i of [4, 5]) assert(!phaseTexts[i].includes(suffix), `${phase.name} action ${i} unexpected waiver`);
-    } else if (phase.scope === 'background-input') {
-      for (const i of [0, 1, 2, 3, 6]) assert(!phaseTexts[i].includes(suffix), `${phase.name} action ${i} unexpected waiver`);
-      for (const i of [4, 5]) assert.match(phaseTexts[i], /session grant \(background-input\) waived computer(?!:)/);
-    } else if (phase.scope === 'all') {
-      assert(phaseTexts.every(text => /session grant \(all\) waived/.test(text)));
-    } else {
-      assert(phaseTexts.every(text => !text.includes(suffix)), `${phase.name}: revoked actions must not claim waiver`);
-    }
-    grantResults.push({
-      name: phase.name, scope: phase.scope, command: phase.command,
-      confirms: phaseConfirms.map(row => row.title),
-      suffixLines: phaseTexts.map(text => (text.match(/Desktop authorization: .*/) ?? [''])[0]).filter(Boolean),
-    });
-  }
-  const grantSaved = readFileSync(smokeFile, 'utf8');
-  assert.equal(grantSaved, 'forge desktop smoke' + grantPhases.map(phase => `forge grant worker ${phase.name}`).join(''), `worker grant saved text: ${JSON.stringify(grantSaved)}`);
+  // Run 3: default worker with global setting off gets status only, no computer tool.
+  await prompt('setting-off', 'WORKER_DESKTOP_SETTING_OFF run with global setting off');
+  const settingOffChild = childRequests.filter(row => row.marker === 'setting-off');
+  assert(settingOffChild.length >= 1, 'setting-off worker provider was called');
+  assert(settingOffChild.every(row => !row.tools.includes('computer')), `setting-off worker exposed computer: ${JSON.stringify(settingOffChild[0]?.tools)}`);
+  assert(settingOffChild.every(row => row.tools.includes('computer_status')), `setting-off worker should retain status: ${JSON.stringify(settingOffChild[0]?.tools)}`);
+  assert.equal(confirms.length, 0, 'setting-off worker must not trigger confirmations');
 
   const exitCode = await proc.stop();
   assert.equal(exitCode, 0, `Pi exit ${exitCode}: ${proc.stderr()}`);
@@ -408,12 +276,9 @@ try {
   assert.equal(failure, undefined, String(failure || ''));
 
   const outbound = assertLoopbackOnly(path.join(root, 'network.jsonl'), port);
-  const mainMessages = proc.records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);
-  assertZeroRealTokens(mainMessages);
-  for (const row of readJsonl(path.join(root, 'network.jsonl'))) assert.equal(row.kind, 'allowed-loopback');
+  assertZeroRealTokens(proc.records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message));
   assert(outbound.length > 0, 'loopback provider traffic must be recorded');
 
-  // Close our fixture window before process cleanup audit.
   if (targetPid) spawnSync('taskkill', ['/pid', String(targetPid), '/T', '/F'], { windowsHide: true });
   if (form?.pid) spawnSync('taskkill', ['/pid', String(form.pid), '/T', '/F'], { windowsHide: true });
   await new Promise(resolve => setTimeout(resolve, 1200));
@@ -436,29 +301,24 @@ try {
     driver: { path: driver, version: manifest.binary_version, canonicalCopy: true },
     target: { pid: targetPid, window: 'ForgeDesktopWorkerSmoke' },
     worker: {
-      label: currentWorkerLabel,
       defaultRoleTools: runChild[0].tools,
       actionResults: actionResults.map((text, index) => ({ index, preview: text.slice(0, 260) })),
       saved,
-      confirms: confirms.slice(0, afterRun).map(row => row.title),
-      deniedReadThenRecovered: true,
+      confirms: confirms.map(row => row.title),
       offRoleTools: offChild[0].tools,
-      offRoleConfirmations: confirms.length - afterDeny,
+      settingOffTools: settingOffChild[0].tools,
+      globalSettingsAfterDisable: false,
+      menuModelTurns: 0,
     },
     lock: { rows: lockCount, epoch },
     loopbackRequests: outbound.length,
     outboundAttempts: 0,
     realInference: 0,
-    grantMatrix: {
-      phases: grantResults,
-      commandConfirms: commandConfirms.map(row => ({ title: row.title, lines: row.message.split('\n').slice(0, 4) })),
-      saved: grantSaved,
-    },
-    confirmChecks: { total: confirms.length, uniqueIds: new Set(confirms.map(c => c.id)).size, failures: confirmFailures.length },
+    networkKinds: [...new Set(readJsonl(path.join(root, 'network.jsonl')).map(row => row.kind))],
   }, null, 2));
 } catch (error) {
   console.error(error.stack || String(error));
-  console.error(JSON.stringify({ confirmFailures, confirms, childRequests: childRequests.map(r => ({ marker: r.marker, tools: r.tools, toolCount: r.toolCount })), recent: proc?.records?.slice(-15), stderr: proc?.stderr?.() }, null, 2));
+  console.error(JSON.stringify({ confirms, childRequests: childRequests.map(r => ({ marker: r.marker, tools: r.tools, toolCount: r.toolCount })), recent: proc?.records?.slice(-15), stderr: proc?.stderr?.() }, null, 2));
   process.exitCode = 1;
 } finally {
   try { await proc?.stop?.(); } catch { /* best effort */ }

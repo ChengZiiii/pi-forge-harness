@@ -20,6 +20,8 @@ vi.mock("../src/agent-runner.js", () => ({
 // Mock agent-registry
 vi.mock("../src/agent-registry.js", () => ({
   isSchedulingEnabled: vi.fn(() => false),
+  isComputerUseEnabled: vi.fn(() => false),
+  setComputerUseEnabled: vi.fn(),
   isDebugCaptureEnabled: vi.fn(() => false),
   getDebugCapturePaths: vi.fn(() => ({ project: undefined, personal: undefined })),
   reloadCustomAgents: vi.fn(async () => {}),
@@ -142,6 +144,11 @@ vi.mock("../src/settings.js", () => ({
   loadSettings: vi.fn(() => ({})),
   extractCapturedDispatchLimits: vi.fn(() => ({})),
   capturedDispatchNotices: vi.fn(() => []),
+  createCapturedLimitNoticeTracker: vi.fn(() => ({
+    syncBaseline: vi.fn(),
+    onSettingsChanged: vi.fn(),
+    baseline: vi.fn(() => ({})),
+  })),
 }));
 
 // Mock output-file
@@ -161,6 +168,12 @@ vi.mock("../src/tool-result-helpers.js", () => ({
 
 // Mock tools
 vi.mock("../src/tools/agent.js", () => ({ createAgentTool: vi.fn(() => ({ name: "Agent" })) }));
+vi.mock("../src/tools/agent-catalog.js", () => ({
+  bindAgentCatalog: vi.fn(() => ({ enabled: vi.fn(() => true), roles: vi.fn(() => []) })),
+}));
+vi.mock("../src/ui/contextual-slash.js", () => ({
+  createContextualSlashMenu: vi.fn(() => ({ install: vi.fn(), dispose: vi.fn() })),
+}));
 vi.mock("../src/tools/get-result.js", () => ({
   createGetResultTool: vi.fn(() => ({ name: "get_subagent_result" })),
 }));
@@ -258,6 +271,23 @@ describe("extension entry point", () => {
     expect(names).toEqual(expect.arrayContaining(["Agent", "get_subagent_result", "steer_subagent", "computer_status"]));
   });
 
+  it("binds the registered Agent once and skips the menu when TUI startup degrades", async () => {
+    const { bindAgentCatalog } = await import("../src/tools/agent-catalog.js");
+    const { createContextualSlashMenu } = await import("../src/ui/contextual-slash.js");
+    const pi = buildPiMock();
+    await extensionInit(pi);
+    const agents = pi.registerTool.mock.calls.filter(([tool]) => tool.name === "Agent");
+    expect(agents).toHaveLength(1);
+    const bindings = vi.mocked(bindAgentCatalog).mock.calls.filter(([host]) => host === pi);
+    expect(bindings).toHaveLength(1);
+    expect(bindings[0][1]).toBe(agents[0][0]);
+    const menu = vi.mocked(createContextualSlashMenu).mock.results.at(-1)!.value;
+    const ctx = { mode: "tui", hasUI: true, ui: { setWidget: vi.fn(), setStatus: vi.fn() } };
+    for (const [name, handler] of pi.on.mock.calls) if (name === "session_start") await handler({}, ctx);
+    expect(bindings[0][2]()).toBe(false);
+    expect(menu.install).not.toHaveBeenCalled();
+  });
+
   it("registers tool names Agent, get_subagent_result, steer_subagent", async () => {
     const pi = buildPiMock();
     await extensionInit(pi);
@@ -343,12 +373,30 @@ describe("extension entry point", () => {
     expect(topWidget.dispose).toHaveBeenCalledOnce();
   });
 
+  it("syncs the captured turn-limit baseline with the effective runtime default", async () => {
+    const runner = await import("../src/agent-runner.js");
+    const settings = await import("../src/settings.js");
+    vi.mocked(runner.getDefaultMaxTurns).mockReturnValue(30);
+    const tracker = {
+      syncBaseline: vi.fn(),
+      onSettingsChanged: vi.fn(),
+      baseline: vi.fn(() => ({})),
+    };
+    vi.mocked(settings.createCapturedLimitNoticeTracker).mockReturnValueOnce(tracker);
+    await extensionInit(buildPiMock());
+    expect(tracker.syncBaseline).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultMaxTurns: 30 }),
+    );
+  });
+
   it("registers session_start handler", async () => {
     const pi = buildPiMock();
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_start");
-    // Two orchestrator handlers plus /agent snapshot binding and todo binding.
-    expect(calls.length).toBe(4);
+    // Runtime, widgets, slash menu, /agent and todo; plus bounded Bash bind,
+    // slow-call progress host bind and background-task session bind.
+    // Catalog hooks are mocked.
+    expect(calls.length).toBe(8);
   });
 
   it("binds widget UI context on session_start", async () => {
@@ -387,9 +435,10 @@ describe("extension entry point", () => {
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_before_switch");
     // Desktop registers its own handler and /agent adds a completion-snapshot
-    // invalidation handler; the original orchestrator must not add destructive
-    // pre-switch cleanup. Real cancellation is covered by RPC.
-    expect(calls).toHaveLength(2);
+    // invalidation handler; slow-call progress releases its per-session host
+    // and background tasks stop on switch. The original orchestrator must not
+    // add destructive pre-switch cleanup. Real cancellation is covered by RPC.
+    expect(calls).toHaveLength(4);
   });
 
   it("registers session_shutdown handler", async () => {
@@ -403,7 +452,8 @@ describe("extension entry point", () => {
     const pi = buildPiMock();
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "tool_execution_start");
-    expect(calls.length).toBe(1);
+    // Original handler plus slow-call progress for Forge grep/find.
+    expect(calls.length).toBe(2);
   });
 
   it("accounts the goal once and observes each delivery once without waking on turn_end", async () => {

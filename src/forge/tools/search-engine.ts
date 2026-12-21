@@ -361,7 +361,7 @@ export function createByteLineSplitter(
 
 export interface ReadBoundedOpen {
   /** node:fs/promises open (test seam). */
-  (path: string, flags: string): Promise<{ stat(): Promise<{ isFile(): boolean; size: number; ino: number; dev: number }>; read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
+  (path: string, flags: string): Promise<{ stat(options: { bigint: true }): Promise<{ isFile(): boolean; size: bigint; ino: bigint; dev: bigint }>; read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>; close(): Promise<void> }>
 }
 
 export interface ReadBoundedSeams {
@@ -377,31 +377,34 @@ export interface ReadBoundedSeams {
  * file returns the cap+1 sentinel buffer exactly like the sync seam did, so
  * the existing oversized-skip disclosure downstream is unchanged.
  */
-export async function readBounded(seams: ReadBoundedSeams, path: string, maxBytes: number): Promise<Buffer> {
+export async function readBounded(seams: ReadBoundedSeams, path: string, maxBytes: number, expected?: { ino?: bigint; dev?: bigint }, check = () => {}): Promise<Buffer> {
+  check()
   const fd = await seams.open(path, "r")
   try {
-    const before = await fd.stat()
-    if (!before.isFile() || before.size > maxBytes || (await seams.realpath(path)) !== path) return Buffer.alloc(maxBytes + 1)
+    const [before, initialPath] = await Promise.all([fd.stat({ bigint: true }), seams.realpath(path)])
+    if (!before.isFile() || (expected?.ino !== undefined && (expected.ino !== before.ino || expected.dev !== before.dev)) || initialPath !== path) throw new Error("Search target changed before read")
+    if (before.size > maxBytes) return Buffer.alloc(maxBytes + 1)
     // D4: allocate the file's ACTUAL size (+1 to detect growth during the
     // read), not the per-file cap.
-    const bytes = Buffer.allocUnsafe(before.size + 1)
+    const bytes = Buffer.allocUnsafe(Number(before.size) + 1)
     // Loop the read: a single read call may return fewer bytes than asked
     // (short read) — the buffer is only "complete" when the loop filled it
     // or the file said EOF, never from one call's return alone.
     let total = 0
     for (;;) {
+      check()
       const { bytesRead } = await fd.read(bytes, total, bytes.length - total, total)
       if (bytesRead <= 0) break
       total += bytesRead
       if (total >= bytes.length) break
     }
-    const after = await fd.stat()
+    const [after, finalPath] = await Promise.all([fd.stat({ bigint: true }), seams.realpath(path)])
     // A file that grew past the cap mid-read is OVERSIZED, not complete —
     // the prefix must never pass as the whole file (sentinel = skip).
     if (after.size > maxBytes) return Buffer.alloc(maxBytes + 1)
     // Shrink or identity change during the read fails loudly (TOCTOU guard).
-    if (before.ino !== after.ino || before.dev !== after.dev || after.size !== before.size || (await seams.realpath(path)) !== path) throw new Error("Search target changed")
-    return bytes.subarray(0, Math.min(total, before.size))
+    if (total !== Number(before.size) || before.ino !== after.ino || before.dev !== after.dev || after.size !== before.size || finalPath !== path) throw new Error("Search target changed")
+    return bytes.subarray(0, Math.min(total, Number(before.size)))
   } finally {
     await fd.close()
   }

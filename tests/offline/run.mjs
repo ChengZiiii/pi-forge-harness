@@ -48,7 +48,7 @@ async function run(scenario) {
     const commandResponse = records.find(e => e.type === 'response' && e.id === 'commands');
     assert(commandResponse?.success && Array.isArray(commandResponse.data?.commands), 'get_commands failed');
     const commands = commandResponse.data.commands;
-    for (const name of ['agents', 'hooks', 'agents templates']) {
+    for (const name of ['agents', 'hooks']) {
       const matches = commands.filter(c => c.name === name && c.source === 'extension');
       assert.equal(matches.length, 1, `missing or duplicate extension command /${name}: ${JSON.stringify(commands)}`);
       assert.equal(path.resolve(matches[0].sourceInfo?.path || '').toLowerCase(), baseExtension.toLowerCase(), `wrong source for /${name}`);
@@ -75,7 +75,7 @@ async function run(scenario) {
         assert(settledAt - streams[1].at >= 450, 'second scripted delay not observed');
       }
     }
-    console.log(JSON.stringify({ scenario, versions, baseExtension, commands: commands.filter(c => ['agents', 'hooks', 'agents templates'].includes(c.name)).map(c => ({ name: c.name, source: c.source, path: c.sourceInfo?.path })), streams: log.filter(e => e.event === 'stream').length, tools: log.filter(e => e.event === 'tool').length, blockedOutboundAttempts: outgoing.length, reportedTokens: messages.reduce((n, m) => n + m.usage.totalTokens, 0), elapsedMs: settledAt - start }));
+    console.log(JSON.stringify({ scenario, versions, baseExtension, commands: commands.filter(c => ['agents', 'hooks'].includes(c.name)).map(c => ({ name: c.name, source: c.source, path: c.sourceInfo?.path })), streams: log.filter(e => e.event === 'stream').length, tools: log.filter(e => e.event === 'tool').length, blockedOutboundAttempts: outgoing.length, reportedTokens: messages.reduce((n, m) => n + m.usage.totalTokens, 0), elapsedMs: settledAt - start }));
   } catch (e) { console.error(JSON.stringify({ scenario, records, log, outgoing, stderr })); throw e; }
 }
 try { for (const scenario of ['tool', 'disconnect', 'delay']) await run(scenario); }

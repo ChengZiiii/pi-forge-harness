@@ -11,7 +11,7 @@ const lock = JSON.parse(read("package-lock.json"));
 describe("Forge distribution contract", () => {
   it("is the current local harness package, not a configured public release pipeline", () => {
     expect(pkg.name).toBe("pi-forge-harness");
-    expect(pkg.version).toBe("0.1.1");
+    expect(pkg.version).toBe("0.5.0");
     expect(pkg.publishConfig?.access).not.toBe("public");
     expect(pkg.scripts.prepublishOnly).toBeUndefined();
     expect(existsSync(resolve(root, ".github/workflows/release.yml"))).toBe(false);
@@ -31,7 +31,7 @@ describe("Forge distribution contract", () => {
     expect(files.filter((file) => /^(src|test|tests|openspec)\//.test(file))).toEqual([]);
   });
   it("pins package and lock metadata and the supported Node minimum", () => {
-    expect(pkg.version).toBe("0.1.1");
+    expect(pkg.version).toBe("0.5.0");
     expect(pkg.engines.node).toBe(">=22.22.3");
     expect(lock.name).toBe(pkg.name);
     expect(lock.version).toBe(pkg.version);

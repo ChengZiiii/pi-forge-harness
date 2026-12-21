@@ -81,8 +81,8 @@ function jsonErr(action: string, err: unknown): string {
   return JSON.stringify({ ok: false, action, error: (err as Error).message ?? String(err) })
 }
 
-// Side-effect-free actions skip the v1 input prompt; v2 still evaluates
-// the host's computer permission so an explicit deny covers reads too.
+// Side-effect-free actions are still classified as reads; the permission
+// callback validates the global computer-use switch and session eligibility.
 const FREE_ACTIONS = new Set(["capture", "zoom", "verify", "wait", "list_apps", "list_windows"])
 
 async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args: Record<string, unknown>): Promise<string | { output: string; attachments?: Attachment[] }> {
@@ -94,9 +94,9 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
   const revision = s.revision
   const app = typeof args.app === "string" ? args.app : undefined
 
-  // Hard-blocked destructive input runs BEFORE approval: an "always" grant
-  // must never let these through. Writing actions all scan (type AND
-  // set_value — a value lands in the same editable fields).
+  // Hard-blocked destructive input runs BEFORE permission/preparation checks:
+  // enabling computer use must never let these through. Writing actions all
+  // scan (type AND set_value — a value lands in the same editable fields).
   if (action === "key") {
     const keys = String(args.keys ?? args.key ?? "")
     const blocked = blockedKeyReason(keys)
@@ -114,16 +114,16 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
   // Sticky target guard: input goes to the target from the last
   // capture/focus_app; a provably different `app` argument is refused.
   // focus_app is EXEMPT — selecting a different target is its whole purpose
-  // (the switch itself stays behind the input approval gate above).
+  // (the switch itself stays behind the input permission gate above).
   if (!FREE_ACTIONS.has(action) && action !== "focus_app") {
     const refusal = targetRefusal(s.sticky, app)
     if (refusal) return JSON.stringify({ ok: false, action, code: "input_target_mismatch", error: refusal })
   }
 
-  // Approval domains, two of them: background input ("computer") and
+  // Permission classes, two of them: background input ("computer") and
   // FOREGROUND input ("computer:foreground" — raise/bring_to_front/delivery
-  // foreground). A granted background approval never covers a foreground
-  // action; both default to ask; an explicit deny always wins.
+  // foreground). In Pi Forge the permission callback only validates the
+  // global setting and session eligibility; no dialog is shown when enabled.
   const wantsForeground =
     args.raise === true || args.delivery_mode === "foreground" || (action === "launch_app" && args.start_minimized === false)
   if (wantsForeground && action !== "capture" && action !== "wait") {
@@ -135,13 +135,12 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
         metadata: { title: `computer (foreground): ${action}${app ? ` on ${app}` : ""}`, tool: "computer", action, foreground: true },
       })
     } catch (err) {
-      return JSON.stringify({ ok: false, action, code: "denied", error: `user denied foreground: ${(err as Error).message ?? "permission rejected"}` })
+      return JSON.stringify({ ok: false, action, code: "denied", error: `denied foreground: ${(err as Error).message ?? "permission rejected"}` })
     }
   }
   // Reads (screenshots/AX/zoom/window lists) are a separate permission class
-  // from input and require explicit, per-operation authorization. Input actions
-  // that append a capture also need the read permission BEFORE dispatch, so a
-  // denied read never performs the input as a partial action.
+  // from input. Input actions that append a capture also pass the read check
+  // BEFORE dispatch, so a blocked read never performs the input as a partial action.
   const needsRead = FREE_ACTIONS.has(action) || args.capture_after === true;
   if (needsRead && (ctx as unknown as { computerGate?: boolean }).computerGate) {
     try {
@@ -166,7 +165,7 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
         metadata: { title: `computer: ${action}${app ? ` on ${app}` : ""}`, tool: "computer", action },
       })
     } catch (err) {
-      return JSON.stringify({ ok: false, action, code: "denied", error: `user denied: ${(err as Error).message ?? "permission rejected"}` })
+      return JSON.stringify({ ok: false, action, code: "denied", error: `denied: ${(err as Error).message ?? "permission rejected"}` })
     }
   }
 
@@ -175,7 +174,7 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
     const execute = async () => {
     if (signal?.aborted) throw new Error("cancelled before dispatch")
     if (s.shared && !FREE_ACTIONS.has(action) && action !== "focus_app" && action !== "launch_app") {
-      if (revision !== s.revision) throw new Error("stale_target: target or snapshot changed while awaiting approval; capture again")
+      if (revision !== s.revision) throw new Error("stale_target: target or snapshot changed while preparing; capture again")
       if (!s.sticky) throw new Error("no_target: capture or focus_app in this execution before input")
     }
     if (!FREE_ACTIONS.has(action) && action !== "focus_app") {
@@ -676,13 +675,13 @@ function attachWithDedup(s: ComputerSession, windowId: number | undefined, built
   }
 }
 
-export const ACTION_DESC = `Which action to perform. capture (side-effect free) returns screen state: mode=som (screenshot + numbered element list — click by [index]), mode=vision (plain screenshot), mode=ax (element list only, cheapest). zoom returns a native-resolution crop (≤500px) for reading dense UI; coordinates read off it go into the next input with from_zoom=true. verify evaluates deterministic predicates against the current window (three-state: passed/failed/unknown — unknown is never success). Input actions (click/double_click/right_click/drag/scroll/type/key/set_value/invoke_menu/launch_app) act on the sticky target set by the last capture/focus_app and require approval. set_value selects options/sliders directly; invoke_menu drives native menus by path (no pixel fallback); launch_app starts an app (hidden by default, auto-selects its window). wait sleeps locally. list_apps/list_windows are read-only. focus_app SELECTS a target without touching the foreground; raise=true (separate approval domain) brings it to the front.`
+export const ACTION_DESC = `Which action to perform. capture (side-effect free) returns screen state: mode=som (screenshot + numbered element list — click by [index]), mode=vision (plain screenshot), mode=ax (element list only, cheapest). zoom returns a native-resolution crop (≤500px) for reading dense UI; coordinates read off it go into the next input with from_zoom=true. verify evaluates deterministic predicates against the current window (three-state: passed/failed/unknown — unknown is never success). Input actions (click/double_click/right_click/drag/scroll/type/key/set_value/invoke_menu/launch_app) act on the sticky target set by the last capture/focus_app and require computer use to be enabled in settings. set_value selects options/sliders directly; invoke_menu drives native menus by path (no pixel fallback); launch_app starts an app (hidden by default, auto-selects its window). wait sleeps locally. list_apps/list_windows are read-only. focus_app SELECTS a target without touching the foreground; raise=true (foreground intent) brings it to the front.`
 
 export const COMPUTER_TOOL_DESCRIPTION =
-  "Desktop computer use for real app windows and OS UI tasks. The tool is visible by default but preparing the local cua-driver happens only on the first qualified request; every action is checked for trust, session ownership, permissions, and the exclusive desktop lock. Use only when a dedicated file, shell, or web tool cannot finish the task. Load the `computer-use` skill first for the full operating manual and when-to-use scope. Workflow: capture -> act by element index -> capture/verify to check. Verdicts classify every input (done / verify_fresh_state / escalate); never re-issue input on an escalation recommendation alone — re-capture first. The USER installs and upgrades cua-driver; this plugin never installs or upgrades it."
+  "Desktop computer use for real app windows and OS UI tasks. Enable Computer use in /agents -> Settings (off by default); once enabled, desktop actions work in every session without per-session or per-action approval. Preparing the local cua-driver happens only on the first qualified request; every action is checked for the global setting, session eligibility, session mode, driver identity, and the exclusive desktop lock. Use only when a dedicated file, shell, or web tool cannot finish the task. Load the `computer-use` skill first for the full operating manual and when-to-use scope. Workflow: capture -> act by element index -> capture/verify to check. Verdicts classify every input (done / verify_fresh_state / escalate); never re-issue input on an escalation recommendation alone — re-capture first. The USER installs and upgrades cua-driver; this plugin never installs or upgrades it."
 
 export const STATUS_TOOL_DESCRIPTION =
-  "Desktop readiness, driver version, health, permission guidance, and remediation. Reading this status never resolves the driver override, launches a probe or driver process, creates a lock, or asks for approval. The plugin never installs or upgrades cua-driver; when missing or rejected it prints the exact command the USER must run in their own terminal."
+  "Desktop readiness, driver version, health, computer-use setting guidance, and remediation. Reading this status never resolves the driver override, launches a probe or driver process, creates a lock, or prompts. The plugin never installs or upgrades cua-driver; when missing or rejected it prints the exact command the USER must run in their own terminal."
 
 export function computerToolArgs() {
   return {
@@ -698,8 +697,8 @@ export function computerToolArgs() {
       w: z.number().optional().describe("zoom: crop width (≤500)"),
       h: z.number().optional().describe("zoom: crop height (≤500)"),
       button: z.string().optional().describe("click mouse button: left | right | middle (action=click)"),
-      delivery_mode: z.string().optional().describe("background (default, never steals focus) | foreground (escalation ONLY after a background_unavailable error — never preemptively; needs the foreground approval)"),
-      raise: z.boolean().optional().describe("foreground intents: focus_app raise=true brings the window to the front; input actions with raise=true foreground them (separate approval domain computer:foreground)"),
+      delivery_mode: z.string().optional().describe("background (default, never steals focus) | foreground (escalation ONLY after a background_unavailable error — never preemptively; foreground intent)"),
+      raise: z.boolean().optional().describe("foreground intents: focus_app raise=true brings the window to the front; input actions with raise=true foreground them (separate foreground intent)"),
       from_zoom: z.boolean().optional().describe("coordinates were read off a zoom crop — remap them to native window coordinates before dispatch"),
       from_x: z.number().optional(),
       from_y: z.number().optional(),

@@ -1,7 +1,23 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  copyFileSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AnimationStyle, OrchestrationMode } from "./agent-registry.js";
+import { normalizeLanguage, setLanguage, t, type Language } from "./i18n.js";
 import { logger } from "./logger.js";
 import { isProjectRootTrusted } from "./project-trust.js";
 import type { JoinMode, PromptCompressionLevel } from "./types.js";
@@ -36,9 +52,7 @@ export interface SubagentsSettings {
   schedulingEnabled?: boolean;
   /**
    * Override the model used by spawned subagents.
-   * - `"inherit"`: use the session-default (parent) model — useful when a
-   *   built-in read-only agent's configured model (e.g. Explore's pinned
-   *   `anthropic/claude-haiku-4-5`) is unreachable in this install.
+   * - `"inherit"`: use the session-default (parent) model.
    * - `"<provider>/<modelId>"`: pin a specific model.
    * - `undefined` (default): each agent uses its own configured model.
    */
@@ -60,6 +74,10 @@ export interface SubagentsSettings {
   dashboardKeybindings?: DashboardKeybindingsOverride;
   /** Pi footer status slot configuration (the `subagents` bar). */
   footerStatus?: Partial<FooterStatusConfig>;
+  /** Global computer-use feature switch (default false). */
+  computerUse?: boolean;
+  /** Global management UI language (default en). */
+  language?: Language;
 }
 
 export interface SettingsAppliers {
@@ -84,6 +102,8 @@ export interface SettingsAppliers {
   setDebugCapturePaths: (paths: DebugCapturePathOverrides) => void;
   setDashboardKeybindings: (bindings?: DashboardKeybindingsOverride) => void;
   setFooterStatusConfig: (config?: Partial<FooterStatusConfig>) => void;
+  setComputerUseEnabled: (enabled: boolean) => void;
+  setLanguage: (language: Language) => void;
 }
 
 export interface SettingsGetters {
@@ -92,6 +112,8 @@ export interface SettingsGetters {
   getMaxEndHookRevisions: () => number;
   getDefaultJoinMode: () => JoinMode;
   isSchedulingEnabled: () => boolean;
+  isComputerUseEnabled: () => boolean;
+  getLanguage: () => Language;
 }
 
 export interface SettingsSetters {
@@ -100,9 +122,12 @@ export interface SettingsSetters {
   setMaxEndHookRevisions: (value: number) => void;
   setDefaultJoinMode: (mode: JoinMode) => void;
   setSchedulingEnabled: (enabled: boolean) => void;
+  setComputerUseEnabled: (enabled: boolean) => void;
+  setLanguage: (language: Language) => void;
 }
 
 export type SettingsEmit = (event: string, payload: unknown) => void;
+export type GlobalSettingKey = "computerUse" | "language";
 
 const VALID_JOIN_MODES = ["async", "group", "smart", "swarm"] as const;
 const VALID_ORCHESTRATION_MODES = ["auto", "single", "swarm", "crew"] as const;
@@ -127,6 +152,33 @@ const MAX_TOTAL_TURNS_PER_SESSION_CEILING = 100_000;
 const GRACE_TURNS_CEILING = 1_000;
 const MAX_END_HOOK_REVISIONS_CEILING = 10;
 const DEPRECATED_SESSION_LIMIT_ALIASES = ["sessionMaxSpawns", "sessionMaxTurns"] as const;
+
+const GLOBAL_FILE_NAME = "forgeharness.json";
+const LEGACY_FILE_NAME = "subagents.json";
+const GLOBAL_ONLY_KEYS = ["computerUse", "language"] as const;
+const EDITABLE_KEYS = [
+  "maxConcurrent",
+  "perAgentTokenLimit",
+  "maxAgentsPerSession",
+  "maxTotalTurnsPerSession",
+  "defaultMaxTurns",
+  "graceTurns",
+  "maxEndHookRevisions",
+  "defaultJoinMode",
+  "schedulingEnabled",
+  "animationStyle",
+  "uiStyle",
+  "showActivityStream",
+  "showTokenUsage",
+  "showTurnProgress",
+  "showAgentTopWidget",
+  "dashboardRefreshInterval",
+  "promptCompressionLevel",
+  "computerUse",
+  "language",
+] as const;
+
+export type SettingsScope = "global" | "project";
 
 function validateInt(
   raw: Record<string, unknown>,
@@ -153,13 +205,10 @@ function validateEnum<T extends string>(
 }
 
 /**
- * A `subagentModel` override must be either the literal `"inherit"` (fall back
- * to the session-default model) or a syntactically valid `"<provider>/<modelId>"`
- * pin with a non-empty provider and a non-empty modelId. Malformed values such
- * as `"provider"`, `"/model"`, or `"provider/"` are rejected here so they cannot
- * silently degrade to the parent-model fallback inside `resolveConfiguredModel` /
- * `resolveDefaultModel` (which would look like a broken pin, not an intentional
- * inherit). `modelId` may itself contain slashes, so only the first `/` splits.
+ * A `subagentModel` override must be either the literal `"inherit"` or a
+ * syntactically valid `"<provider>/<modelId>"` pin with a non-empty provider
+ * and modelId. Malformed values are dropped so they cannot silently degrade to
+ * the parent-model fallback.
  */
 function isValidSubagentModel(value: string): boolean {
   if (value === "inherit") return true;
@@ -189,11 +238,11 @@ function sanitize(raw: unknown): SubagentsSettings {
 
   // Migrate deprecated aliases into canonical keys without retaining duplicate state.
   if (settings.maxAgentsPerSession === undefined) {
-    const legacy = validateInt(source, "sessionMaxSpawns", 1, MAX_AGENTS_PER_SESSION_CEILING, 0);
+    const legacy = validateInt(source, "sessionMaxSpawns", 1, MAX_AGENTS_PER_SESSION_CEILING, -1);
     if (legacy > 0) settings.maxAgentsPerSession = legacy;
   }
   if (settings.maxTotalTurnsPerSession === undefined) {
-    const legacy = validateInt(source, "sessionMaxTurns", 1, MAX_TOTAL_TURNS_PER_SESSION_CEILING, 0);
+    const legacy = validateInt(source, "sessionMaxTurns", 1, MAX_TOTAL_TURNS_PER_SESSION_CEILING, -1);
     if (legacy > 0) settings.maxTotalTurnsPerSession = legacy;
   }
 
@@ -219,10 +268,6 @@ function sanitize(raw: unknown): SubagentsSettings {
   const compression = validateEnum(source, "promptCompressionLevel", VALID_COMPRESSION_LEVELS);
   if (compression) settings.promptCompressionLevel = compression;
 
-  // subagentModel override: accept only the documented shapes — "inherit"
-  // (session-default fallback) or a syntactically valid "provider/modelId" pin.
-  // Everything else (empty, malformed pins, non-strings) is dropped so each
-  // agent keeps its own configured model (resolveConfiguredModel contract).
   if (typeof source.subagentModel === "string" && isValidSubagentModel(source.subagentModel)) {
     settings.subagentModel = source.subagentModel;
   }
@@ -234,9 +279,14 @@ function sanitize(raw: unknown): SubagentsSettings {
     "showTurnProgress",
     "showAgentTopWidget",
     "debugCapture",
+    "computerUse",
   ] as const;
   for (const key of booleanFields) {
     if (typeof source[key] === "boolean") settings[key] = source[key];
+  }
+
+  if (source.language === "en" || source.language === "zh") {
+    settings.language = source.language;
   }
 
   const rawPaths = source.debugCapturePaths;
@@ -257,23 +307,279 @@ function sanitize(raw: unknown): SubagentsSettings {
   return settings;
 }
 
-function globalPath(): string {
-  return join(getAgentDir(), "subagents.json");
+function globalPaths(): { canonical: string; legacy: string } {
+  const dir = getAgentDir();
+  return {
+    canonical: join(dir, GLOBAL_FILE_NAME),
+    legacy: join(dir, LEGACY_FILE_NAME),
+  };
 }
 
-function projectPath(cwd: string): string {
-  return join(cwd, ".pi", "subagents.json");
+function projectPaths(cwd: string): { canonical: string; legacy: string } {
+  const dir = join(cwd, ".pi");
+  return {
+    canonical: join(dir, GLOBAL_FILE_NAME),
+    legacy: join(dir, LEGACY_FILE_NAME),
+  };
 }
 
-function readSettingsFile(path: string): SubagentsSettings {
-  if (!existsSync(path)) return {};
+type RawReadResult =
+  | { status: "missing" }
+  | {
+      status: "valid";
+      path: string;
+      raw: Record<string, unknown>;
+      bytes: Buffer;
+      isSymlink: boolean;
+    }
+  | { status: "corrupt"; path: string; reason: string }
+  | { status: "unreadable"; path: string; reason: string };
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isMissingError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+function warnMalformed(path: string, reason: string): void {
+  logger.warn(`Ignoring malformed settings at ${path}: ${reason}`);
+}
+
+function readSource(path: string): RawReadResult {
+  let lstat;
   try {
-    return sanitize(JSON.parse(readFileSync(path, "utf-8")));
+    lstat = lstatSync(path);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    logger.warn(`Ignoring malformed settings at ${path}: ${reason}`);
-    return {};
+    if (isMissingError(error)) return { status: "missing" };
+    const reason = errorMessage(error);
+    logger.warn(`Unable to read settings at ${path}: ${reason}`);
+    return { status: "unreadable", path, reason };
   }
+
+  const isSymlink = lstat.isSymbolicLink();
+  let targetStat = lstat;
+  if (isSymlink) {
+    try {
+      targetStat = statSync(path);
+    } catch (error) {
+      const reason = errorMessage(error);
+      logger.warn(`Unable to read settings at ${path}: ${reason}`);
+      return { status: "unreadable", path, reason };
+    }
+  }
+  if (!targetStat.isFile()) {
+    const reason = "not a regular file";
+    logger.warn(`Unable to read settings at ${path}: ${reason}`);
+    return { status: "unreadable", path, reason };
+  }
+
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(path);
+  } catch (error) {
+    const reason = errorMessage(error);
+    logger.warn(`Unable to read settings at ${path}: ${reason}`);
+    return { status: "unreadable", path, reason };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    const reason = errorMessage(error);
+    warnMalformed(path, reason);
+    return { status: "corrupt", path, reason };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const reason = "settings root must be a JSON object";
+    warnMalformed(path, reason);
+    return { status: "corrupt", path, reason };
+  }
+  return {
+    status: "valid",
+    path,
+    raw: parsed as Record<string, unknown>,
+    bytes,
+    isSymlink,
+  };
+}
+
+function cloneRaw(raw: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+}
+
+/** Remove keys that may only come from the global settings file. */
+function filterProjectRaw(raw: Record<string, unknown>): Record<string, unknown> {
+  const copy = cloneRaw(raw);
+  for (const key of GLOBAL_ONLY_KEYS) delete copy[key];
+  const paths = copy.debugCapturePaths;
+  if (paths && typeof paths === "object" && !Array.isArray(paths)) {
+    const pathRecord = paths as Record<string, unknown>;
+    delete pathRecord.personal;
+    if (pathRecord.project === undefined) delete copy.debugCapturePaths;
+  }
+  return copy;
+}
+
+function normalizeDeprecatedAliases(raw: Record<string, unknown>): Record<string, unknown> {
+  if (raw.maxAgentsPerSession === undefined) {
+    const legacy = validateInt(raw, "sessionMaxSpawns", 1, MAX_AGENTS_PER_SESSION_CEILING, -1);
+    if (legacy > 0) raw.maxAgentsPerSession = legacy;
+  }
+  if (raw.maxTotalTurnsPerSession === undefined) {
+    const legacy = validateInt(raw, "sessionMaxTurns", 1, MAX_TOTAL_TURNS_PER_SESSION_CEILING, -1);
+    if (legacy > 0) raw.maxTotalTurnsPerSession = legacy;
+  }
+  for (const key of DEPRECATED_SESSION_LIMIT_ALIASES) delete raw[key];
+  return raw;
+}
+
+function tempName(target: string): string {
+  const suffix = `${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`;
+  const base = target.split(/[\\/]/).pop() ?? "settings";
+  return join(dirname(target), `.${base}.${suffix}`);
+}
+
+function writeTempSameDirectory(target: string, bytes: Buffer): string {
+  mkdirSync(dirname(target), { recursive: true });
+  const temp = tempName(target);
+  let fd: number | undefined;
+  try {
+    fd = openSync(temp, "wx", 0o600);
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    return temp;
+  } catch (error) {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+    try { unlinkSync(temp); } catch { /* ignore */ }
+    throw error;
+  }
+}
+
+type PublishResult = "created" | "exists";
+
+/** Atomic create that never overwrites an existing target. */
+function atomicCreate(target: string, bytes: Buffer): PublishResult {
+  const temp = writeTempSameDirectory(target, bytes);
+  try {
+    try {
+      linkSync(temp, target);
+      return "created";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "EEXIST") return "exists";
+      if (code !== "EPERM" && code !== "ENOSYS" && code !== "EXDEV" && code !== "EACCES") throw error;
+    }
+    try {
+      copyFileSync(temp, target, fsConstants.COPYFILE_EXCL);
+      return "created";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") return "exists";
+      throw error;
+    }
+  } finally {
+    try { unlinkSync(temp); } catch { /* ignore */ }
+  }
+}
+
+/** Atomic replace for an existing canonical file. */
+function atomicReplace(target: string, bytes: Buffer): void {
+  const temp = writeTempSameDirectory(target, bytes);
+  try {
+    renameSync(temp, target);
+  } finally {
+    try { unlinkSync(temp); } catch { /* ignore */ }
+  }
+}
+
+function migrateLegacyFile(legacyPath: string, canonicalPath: string, bytes: Buffer): "created" | "exists" | "failed" {
+  try {
+    return atomicCreate(canonicalPath, bytes);
+  } catch (error) {
+    logger.warn(
+      `Failed to migrate legacy settings at ${legacyPath} to ${canonicalPath}: ${errorMessage(error)}; using legacy settings read-only`,
+    );
+    return "failed";
+  }
+}
+
+interface LoadedScope {
+  settings: SubagentsSettings;
+  raw: Record<string, unknown>;
+}
+
+function loadGlobalScope(): LoadedScope {
+  const paths = globalPaths();
+  const canonical = readSource(paths.canonical);
+  if (canonical.status === "valid") {
+    return { settings: sanitize(canonical.raw), raw: canonical.raw };
+  }
+  if (canonical.status === "corrupt" || canonical.status === "unreadable") {
+    // Selected source is corrupt: never fall back to same-domain legacy.
+    return { settings: {}, raw: {} };
+  }
+
+  const legacy = readSource(paths.legacy);
+  if (legacy.status !== "valid") {
+    return { settings: {}, raw: {} };
+  }
+
+  let effectiveRaw = legacy.raw;
+  if (!legacy.isSymlink) {
+    const migrated = migrateLegacyFile(paths.legacy, paths.canonical, legacy.bytes);
+    if (migrated === "exists") {
+      const winner = readSource(paths.canonical);
+      if (winner.status === "valid") effectiveRaw = winner.raw;
+      else return { settings: {}, raw: {} };
+    }
+  }
+  return { settings: sanitize(effectiveRaw), raw: effectiveRaw };
+}
+
+function loadProjectScope(cwd: string): LoadedScope {
+  const paths = projectPaths(cwd);
+  const canonical = readSource(paths.canonical);
+  if (canonical.status === "valid") {
+    const raw = filterProjectRaw(canonical.raw);
+    return { settings: sanitize(raw), raw };
+  }
+  if (canonical.status === "corrupt" || canonical.status === "unreadable") {
+    return { settings: {}, raw: {} };
+  }
+
+  // Trusted project first read may fall back to legacy without copying.
+  const legacy = readSource(paths.legacy);
+  if (legacy.status === "valid") {
+    const raw = filterProjectRaw(legacy.raw);
+    return { settings: sanitize(raw), raw };
+  }
+  return { settings: {}, raw: {} };
+}
+
+function mergeTrustedProjectSettings(
+  global: SubagentsSettings,
+  project: SubagentsSettings,
+): SubagentsSettings {
+  const merged: SubagentsSettings = { ...global, ...project };
+  if (project.debugCapturePaths) {
+    const paths: DebugCapturePathOverrides = {};
+    if (project.debugCapturePaths.project !== undefined) paths.project = project.debugCapturePaths.project;
+    if (global.debugCapturePaths?.personal !== undefined) paths.personal = global.debugCapturePaths.personal;
+    if (paths.project !== undefined || paths.personal !== undefined) merged.debugCapturePaths = paths;
+    else delete merged.debugCapturePaths;
+  }
+  // Global-only keys always come from the global scope.
+  if (typeof global.computerUse === "boolean") merged.computerUse = global.computerUse;
+  else delete merged.computerUse;
+  if (global.language !== undefined) merged.language = global.language;
+  else delete merged.language;
+  return merged;
 }
 
 export interface LoadSettingsOptions {
@@ -284,33 +590,152 @@ export interface LoadSettingsOptions {
   projectTrusted?: boolean;
 }
 
-function mergeTrustedProjectSettings(
-  global: SubagentsSettings,
-  project: SubagentsSettings,
-): SubagentsSettings {
-  const merged: SubagentsSettings = { ...global, ...project };
-  if (project.debugCapturePaths) {
-    // Personal capture roots are user-owned and may never be redirected by a
-    // project file, even a trusted one.
-    const paths: DebugCapturePathOverrides = {};
-    if (project.debugCapturePaths.project !== undefined) paths.project = project.debugCapturePaths.project;
-    if (global.debugCapturePaths?.personal !== undefined) paths.personal = global.debugCapturePaths.personal;
-    if (paths.project !== undefined || paths.personal !== undefined) merged.debugCapturePaths = paths;
-    else delete merged.debugCapturePaths;
-  }
-  return merged;
-}
-
 /** Load merged settings: global provides defaults, trusted project overrides. */
 export function loadSettings(
   cwd: string = process.cwd(),
   options: LoadSettingsOptions = {},
 ): SubagentsSettings {
-  const global = readSettingsFile(globalPath());
+  const globalScope = loadGlobalScope();
   const projectTrusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
-  if (!projectTrusted) return global;
-  const project = readSettingsFile(projectPath(cwd));
-  return mergeTrustedProjectSettings(global, project);
+  const projectScope = projectTrusted ? loadProjectScope(cwd) : { settings: {}, raw: {} };
+  return mergeTrustedProjectSettings(globalScope.settings, projectScope.settings);
+}
+
+type BaseReadResult =
+  | { ok: true; raw: Record<string, unknown>; canonicalExists: boolean }
+  | { ok: false; reason: string };
+
+function readWriteBase(scope: SettingsScope, cwd: string): BaseReadResult {
+  const paths = scope === "global" ? globalPaths() : projectPaths(cwd);
+  let canonicalLstat;
+  try {
+    canonicalLstat = lstatSync(paths.canonical);
+  } catch (error) {
+    if (!isMissingError(error)) {
+      const reason = errorMessage(error);
+      logger.warn(`Unable to inspect settings file at ${paths.canonical}: ${reason}`);
+      return { ok: false, reason };
+    }
+    canonicalLstat = undefined;
+  }
+
+  if (canonicalLstat) {
+    if (!canonicalLstat.isFile() || canonicalLstat.isSymbolicLink()) {
+      const reason = "canonical settings path is not a regular file";
+      logger.warn(`Refusing to save settings at ${paths.canonical}: ${reason}`);
+      return { ok: false, reason };
+    }
+    const canonical = readSource(paths.canonical);
+    if (canonical.status !== "valid") {
+      const reason = canonical.status === "missing" ? "canonical file disappeared" : canonical.reason;
+      logger.warn(`Refusing to overwrite settings at ${paths.canonical}: ${reason}`);
+      return { ok: false, reason };
+    }
+    const raw = scope === "project" ? filterProjectRaw(canonical.raw) : cloneRaw(canonical.raw);
+    return { ok: true, raw: normalizeDeprecatedAliases(raw), canonicalExists: true };
+  }
+
+  const legacy = readSource(paths.legacy);
+  if (legacy.status === "missing") {
+    return { ok: true, raw: {}, canonicalExists: false };
+  }
+  if (legacy.status !== "valid") {
+    const reason = legacy.reason;
+    logger.warn(`Refusing to create settings at ${paths.canonical}: ${reason}`);
+    return { ok: false, reason };
+  }
+  const raw = scope === "project" ? filterProjectRaw(legacy.raw) : cloneRaw(legacy.raw);
+  return { ok: true, raw: normalizeDeprecatedAliases(raw), canonicalExists: false };
+}
+
+function mergeSettingsPatch(
+  scope: SettingsScope,
+  baseRaw: Record<string, unknown>,
+  patch: SubagentsSettings,
+  replaceEditable: boolean,
+): Record<string, unknown> {
+  const raw = cloneRaw(baseRaw);
+  const incoming = patch as Record<string, unknown>;
+  const clean = sanitize(patch) as Record<string, unknown>;
+
+  if (replaceEditable) {
+    // Full settings saves replace menu/editable keys while preserving
+    // file-only/expert fields such as subagentModel, dashboardKeybindings,
+    // footerStatus, debugCapture settings and legacy orchestrationMode.
+    for (const key of EDITABLE_KEYS) delete raw[key];
+  }
+  // Explicit undefined clears a previously persisted optional setting.
+  for (const key of Object.keys(incoming)) {
+    if (incoming[key] === undefined) delete raw[key];
+  }
+  for (const [key, value] of Object.entries(clean)) {
+    raw[key] = value;
+  }
+  normalizeDeprecatedAliases(raw);
+
+  if (scope === "project") {
+    for (const key of GLOBAL_ONLY_KEYS) delete raw[key];
+    const paths = raw.debugCapturePaths;
+    if (paths && typeof paths === "object" && !Array.isArray(paths)) {
+      const pathRecord = paths as Record<string, unknown>;
+      delete pathRecord.personal;
+      if (pathRecord.project === undefined) delete raw.debugCapturePaths;
+    }
+  }
+  return raw;
+}
+
+interface ScopeSaveResult {
+  ok: boolean;
+  written?: Record<string, unknown>;
+  reason?: string;
+}
+
+function saveScopePatch(
+  scope: SettingsScope,
+  cwd: string,
+  patch: SubagentsSettings,
+  options: LoadSettingsOptions & { replaceEditable?: boolean } = {},
+): ScopeSaveResult {
+  if (scope === "project") {
+    const trusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
+    if (!trusted) return { ok: false, reason: "project is not trusted" };
+  }
+  const paths = scope === "global" ? globalPaths() : projectPaths(cwd);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const baseResult = readWriteBase(scope, cwd);
+    if (!baseResult.ok) return { ok: false, reason: baseResult.reason };
+    const merged = mergeSettingsPatch(scope, baseResult.raw, patch, options.replaceEditable !== false);
+    const bytes = Buffer.from(JSON.stringify(merged, null, 2), "utf8");
+
+    try {
+      if (baseResult.canonicalExists) {
+        atomicReplace(paths.canonical, bytes);
+        return { ok: true, written: merged };
+      }
+      const created = atomicCreate(paths.canonical, bytes);
+      if (created === "created") return { ok: true, written: merged };
+      // Concurrent first creator: re-read the winner and remix this edit over it.
+    } catch (error) {
+      const reason = errorMessage(error);
+      logger.warn(`Failed to save settings at ${paths.canonical}: ${reason}`);
+      return { ok: false, reason };
+    }
+  }
+  const reason = "concurrent settings creation kept winning";
+  logger.warn(`Failed to save settings at ${paths.canonical}: ${reason}`);
+  return { ok: false, reason };
+}
+
+/** Persist one setting in the global settings file without touching project files. */
+export function saveGlobalSetting(key: GlobalSettingKey, value: boolean | Language): boolean {
+  if (key === "computerUse" && typeof value !== "boolean") return false;
+  if (key === "language" && value !== "en" && value !== "zh") return false;
+  const patch: SubagentsSettings = key === "computerUse"
+    ? { computerUse: value as boolean }
+    : { language: value as Language };
+  return saveScopePatch("global", process.cwd(), patch, { replaceEditable: false }).ok;
 }
 
 /** Resolve canonical session limits. */
@@ -333,15 +758,12 @@ export function prepareSettingsForSave(settings: SubagentsSettings): SubagentsSe
 }
 
 /** Persist project-local settings. Global defaults are never mutated. */
-export function saveSettings(settings: SubagentsSettings, cwd: string = process.cwd()): boolean {
-  const path = projectPath(cwd);
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(prepareSettingsForSave(settings), null, 2), "utf-8");
-    return true;
-  } catch {
-    return false;
-  }
+export function saveSettings(
+  settings: SubagentsSettings,
+  cwd: string = process.cwd(),
+  options: LoadSettingsOptions = {},
+): boolean {
+  return saveScopePatch("project", cwd, settings, options).ok;
 }
 
 /** Drop deprecated session-limit aliases before persisting canonical keys. */
@@ -383,6 +805,9 @@ export function applySettings(settings: SubagentsSettings, appliers: SettingsApp
     appliers.setDashboardKeybindings(settings.dashboardKeybindings);
   }
   if (settings.footerStatus !== undefined) appliers.setFooterStatusConfig(settings.footerStatus);
+  appliers.setComputerUseEnabled(settings.computerUse === true);
+  appliers.setLanguage(normalizeLanguage(settings.language));
+  setLanguage(settings.language);
 }
 
 export function persistToastFor(
@@ -391,20 +816,18 @@ export function persistToastFor(
 ): { message: string; level: "info" | "warning" } {
   return persisted
     ? { message: successMessage, level: "info" }
-    : { message: `${successMessage} (session only; failed to persist)`, level: "warning" };
+    : {
+        message: t(
+          `${successMessage} (session only; failed to persist)`,
+          `${successMessage}（仅本会话生效；持久化失败）`,
+        ),
+        level: "warning",
+      };
 }
 
 // ---- R2: dispatch-captured limits and one-time change notices ----
 
-/**
- * Settings values that are provably CAPTURED at dispatch rather than read
- * live at enforcement: `tools/agent.ts` bakes the effective max turns into
- * every spawn and the runner resolves it once per run, so a change reaches
- * only the NEXT dispatch. Live-enforced limits (maxAgentsPerSession at the
- * spawn gate, maxTotalTurnsPerSession at the turn gate, perAgentTokenLimit in
- * the spend check) are deliberately absent — they already apply to the
- * running session at the next enforcement point and never emit a notice.
- */
+/** Settings values that are captured at dispatch rather than read live. */
 export interface CapturedDispatchLimits {
   /** Effective per-agent max turns; `undefined` = unlimited. */
   defaultMaxTurns?: number;
@@ -433,11 +856,7 @@ export function extractCapturedDispatchLimits(
 
 /**
  * Diff previously-applied vs newly-applied dispatch-captured limits (R2).
- * Returns at most one notice per changed value. The caller feeds it once per
- * `subagents:settings_changed` event — which fires exactly once per accepted
- * settings change — so notices are once-per-change, never per turn. Returns
- * `[]` when nothing captured changed, including changes that only touch
- * live-enforced limits.
+ * Returns at most one notice per changed value.
  */
 export function capturedDispatchNotices(
   previous: CapturedDispatchLimits,
@@ -451,12 +870,48 @@ export function capturedDispatchNotices(
       setting: "defaultMaxTurns",
       previous: previous.defaultMaxTurns,
       next: next.defaultMaxTurns,
-      message:
+      message: t(
         `Default max turns changed from ${from} to ${to}: the new value applies to agents ` +
-        `dispatched from now on (next dispatch) — running agents keep the turn budget they were dispatched with.`,
+          `dispatched from now on (next dispatch) — running agents keep the turn budget they were dispatched with.`,
+        `默认最大轮次已从 ${from} 改为 ${to}：新值仅对之后派发的代理生效（下一次派发）— 运行中的代理保留派发时的轮次预算。`,
+      ),
     });
   }
   return notices;
+}
+
+export interface CapturedLimitNoticeTracker {
+  /** Reset the comparison baseline when a full load/session switch applies settings. */
+  syncBaseline(settings: SubagentsSettings | undefined): void;
+  /** Handle one `subagents:settings_changed` payload; notify only on real turn changes. */
+  onSettingsChanged(payload: unknown): void;
+  /** Current captured baseline (for diagnostics/tests). */
+  baseline(): CapturedDispatchLimits;
+}
+
+export function createCapturedLimitNoticeTracker(sink: {
+  emitEvent: (event: string, payload: unknown) => void;
+  sendMessage: (message: string) => void;
+}): CapturedLimitNoticeTracker {
+  let captured = extractCapturedDispatchLimits(undefined);
+  return {
+    syncBaseline(settings) {
+      captured = extractCapturedDispatchLimits(settings);
+    },
+    onSettingsChanged(payload) {
+      const settingsPayload = (payload as { settings?: SubagentsSettings } | undefined)?.settings;
+      if (!settingsPayload || !Object.prototype.hasOwnProperty.call(settingsPayload, "defaultMaxTurns")) return;
+      const next = extractCapturedDispatchLimits(settingsPayload);
+      for (const notice of capturedDispatchNotices(captured, next)) {
+        sink.emitEvent("subagents:limit_change_notice", notice);
+        sink.sendMessage(notice.message);
+      }
+      captured = next;
+    },
+    baseline() {
+      return captured;
+    },
+  };
 }
 
 export function applyAndEmitLoaded(
@@ -471,28 +926,50 @@ export function applyAndEmitLoaded(
   return settings;
 }
 
+export interface SaveAndEmitOptions extends LoadSettingsOptions {
+  scope?: SettingsScope;
+  /** Stable edited-entry id; routes global-only edits to the global file. */
+  settingId?: string;
+}
+
 export function saveAndEmitChanged(
   snapshot: SubagentsSettings,
   successMessage: string,
   emit: SettingsEmit,
   cwd: string = process.cwd(),
+  options: SaveAndEmitOptions = {},
 ): { message: string; level: "info" | "warning" } {
-  // Preserve file-only/expert settings (e.g. `subagentModel`) that
-  // are not surfaced through the in-memory snapshot. They are consumed via
-  // loadSettings() at spawn time and must survive a menu save round-trip; a
-  // bare saveSettings(snapshot) would overwrite the project file and silently
-  // wipe them. Merge the snapshot over the persisted project file first, so
-  // any field absent from the snapshot is carried through unchanged.
-  const persistedFile = readSettingsFile(projectPath(cwd));
-  // A project save can never embed a personal capture path.
-  const safeSnapshot = { ...snapshot };
-  if (safeSnapshot.debugCapturePaths?.personal !== undefined) {
-    const nextPaths = { ...safeSnapshot.debugCapturePaths };
-    delete nextPaths.personal;
-    safeSnapshot.debugCapturePaths = nextPaths;
+  const scope: SettingsScope = options.scope
+    ?? (options.settingId === "computerUse" || options.settingId === "language" ? "global" : "project");
+
+  if (scope === "global") {
+    const patch: SubagentsSettings = {};
+    const keys = options.settingId === "computerUse"
+      ? (["computerUse"] as const)
+      : options.settingId === "language"
+        ? (["language"] as const)
+        : GLOBAL_ONLY_KEYS.filter((key) => snapshot[key] !== undefined);
+    for (const key of keys) {
+      if (key === "computerUse" && typeof snapshot.computerUse === "boolean") {
+        patch.computerUse = snapshot.computerUse;
+      } else if (key === "language" && (snapshot.language === "en" || snapshot.language === "zh")) {
+        patch.language = snapshot.language;
+      }
+    }
+    let persisted = false;
+    if (Object.keys(patch).length > 0) {
+      const result = saveScopePatch("global", cwd, patch, { replaceEditable: false });
+      persisted = result.ok;
+    }
+    emit("subagents:settings_changed", { settings: { ...patch }, persisted });
+    return persistToastFor(successMessage, persisted);
   }
-  const merged = prepareSettingsForSave({ ...persistedFile, ...safeSnapshot });
-  const persisted = saveSettings(merged, cwd);
-  emit("subagents:settings_changed", { settings: merged, persisted });
+
+  const result = saveScopePatch("project", cwd, snapshot, {
+    projectTrusted: options.projectTrusted,
+  });
+  const effective = result.ok ? sanitize(result.written) : sanitize(snapshot);
+  const persisted = result.ok;
+  emit("subagents:settings_changed", { settings: effective, persisted });
   return persistToastFor(successMessage, persisted);
 }

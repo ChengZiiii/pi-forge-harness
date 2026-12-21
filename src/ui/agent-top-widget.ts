@@ -11,6 +11,7 @@
 
 import type { AgentManager } from "../agent-manager.js";
 import { isShowAgentTopWidget } from "../agent-registry.js";
+import { getLanguage } from "../i18n.js";
 import type { AgentRecord } from "../types.js";
 import { AdaptiveTick } from "./adaptive-tick.js";
 import {
@@ -42,6 +43,7 @@ export class AgentTopWidget {
   private tui: TUI | undefined;
   private dirty = true;
   private snapshotHash = 0;
+  private lastLanguage = getLanguage();
   private finishedTurnAge = new Map<string, number>();
   private readonly tick: AdaptiveTick;
 
@@ -132,6 +134,12 @@ export class AgentTopWidget {
     if (!isShowAgentTopWidget()) {
       this.clearWidget();
       return;
+    }
+
+    const currentLanguage = getLanguage();
+    if (currentLanguage !== this.lastLanguage) {
+      this.lastLanguage = currentLanguage;
+      this.dirty = true;
     }
 
     const allAgents = this.manager.listAgents();

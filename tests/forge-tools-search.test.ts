@@ -99,7 +99,9 @@ describe("Pi Forge search", () => {
       const tools: any[] = []
       registerForgeTools({ registerTool: (t: unknown) => tools.push(t) } as any)
       const ctx = { cwd: root, hasUI: false, ui: {} }
-      await expect(tools[0].execute("call", { pattern: "needle" }, undefined, undefined, ctx)).rejects.toThrow("External search denied")
+      const denied = await tools[0].execute("call", { pattern: "needle" }, undefined, undefined, ctx)
+      expect(denied).toMatchObject({ isError: true, details: { status: "failed", complete: false } })
+      expect(denied.content[0].text).toContain("External search denied")
       const prompts: string[] = []
       ctx.hasUI = true
       ctx.ui = { confirm: async (_title: string, text: string) => { prompts.push(text); return true } }
@@ -169,11 +171,12 @@ describe("P2-A search coverage switch and bounds", () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
-  it("explicitly rejects unsupported context lines while accepting zero", async () => {
+  it("returns adjacent context with exact line numbers while accepting zero", async () => {
     const root = mkdtempSync(join(tmpdir(), "forge-context-"))
     try {
-      writeFileSync(join(root, "a.txt"), "needle\n")
-      await expect(runForgeSearch("grep", { pattern: "needle", context: 2 } as any, root, "test", allow, undefined, { engine: "builtin-js" })).rejects.toThrow(/context lines are not supported/)
+      writeFileSync(join(root, "a.txt"), "before\nneedle\nafter")
+      const contextual = await runForgeSearch("grep", { pattern: "needle", context: 2 }, root, "test", allow, undefined, { engine: "builtin-js" })
+      expect(contextual.output).toMatchObject([{ line: 2, context: [{ line: 1, text: "before" }, { line: 3, text: "after" }] }])
       const zero = await runForgeSearch("grep", { pattern: "needle", context: 0 }, root, "test", allow, undefined, { engine: "builtin-js" })
       expect(zero.content).toContain("a.txt")
     } finally { rmSync(root, { recursive: true, force: true }) }

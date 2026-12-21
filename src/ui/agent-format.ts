@@ -1,24 +1,31 @@
 import { getConfig } from "../agent-types.js";
+import { t } from "../i18n.js";
 import type { AgentInvocation, SubagentType } from "../types.js";
 import type { Theme } from "./theme.js";
 
-const TOOL_DISPLAY: Record<string, string> = {
-  read: "reading",
-  bash: "running command",
-  edit: "editing",
-  write: "writing",
-  grep: "searching",
-  find: "finding files",
-  ls: "listing",
-  glob: "matching patterns",
-  webSearch: "searching web",
-  webFetch: "fetching URL",
+type ToolDisplay = {
+  label(): string;
+  unit?: "patterns" | "files";
+};
+
+const TOOL_DISPLAY: Record<string, ToolDisplay> = {
+  read: { label: () => t("reading", "读取中") },
+  bash: { label: () => t("running command", "运行命令") },
+  edit: { label: () => t("editing", "编辑中") },
+  write: { label: () => t("writing", "写入中") },
+  grep: { label: () => t("searching", "搜索中"), unit: "patterns" },
+  find: { label: () => t("finding files", "查找文件") },
+  ls: { label: () => t("listing", "列出中") },
+  glob: { label: () => t("matching patterns", "匹配模式") },
+  webSearch: { label: () => t("searching web", "搜索网页") },
+  webFetch: { label: () => t("fetching URL", "获取 URL") },
 };
 
 export function formatTokens(count: number): string {
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M token`;
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k token`;
-  return `${count} token`;
+  const unit = t("token", "个 token");
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M ${unit}`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k ${unit}`;
+  return `${count} ${unit}`;
 }
 
 export function formatSessionTokens(
@@ -50,7 +57,8 @@ export function formatMs(ms: number): string {
 
 export function formatDuration(startedAt: number, completedAt?: number): string {
   if (completedAt) return formatMs(completedAt - startedAt);
-  return `${formatMs(Date.now() - startedAt)} (running)`;
+  const elapsed = formatMs(Date.now() - startedAt);
+  return t(`${elapsed} (running)`, `${elapsed}（运行中）`);
 }
 
 export function getDisplayName(type: SubagentType): string {
@@ -59,7 +67,7 @@ export function getDisplayName(type: SubagentType): string {
 
 export function getPromptModeLabel(type: SubagentType): string | undefined {
   const config = getConfig(type);
-  return config.promptMode === "append" ? "twin" : undefined;
+  return config.promptMode === "append" ? t("twin", "孪生") : undefined;
 }
 
 export function buildInvocationTags(
@@ -67,12 +75,12 @@ export function buildInvocationTags(
 ): { modelName?: string; tags: string[] } {
   const tags: string[] = [];
   if (!invocation) return { tags };
-  if (invocation.thinking) tags.push(`thinking: ${invocation.thinking}`);
-  if (invocation.isolated) tags.push("isolated");
-  if (invocation.isolation === "worktree") tags.push("worktree");
-  if (invocation.inheritContext) tags.push("inherit context");
-  if (invocation.runInBackground) tags.push("background");
-  if (invocation.maxTurns != null) tags.push(`max turns: ${invocation.maxTurns}`);
+  if (invocation.thinking) tags.push(t(`thinking: ${invocation.thinking}`, `思考：${invocation.thinking}`));
+  if (invocation.isolated) tags.push(t("isolated", "隔离"));
+  if (invocation.isolation === "worktree") tags.push(t("worktree", "工作树"));
+  if (invocation.inheritContext) tags.push(t("inherit context", "继承上下文"));
+  if (invocation.runInBackground) tags.push(t("background", "后台"));
+  if (invocation.maxTurns != null) tags.push(t(`max turns: ${invocation.maxTurns}`, `最大轮次：${invocation.maxTurns}`));
   return { modelName: invocation.modelName, tags };
 }
 
@@ -84,16 +92,23 @@ function truncateLine(text: string, len = 60): string {
 
 export function describeActivity(activeTools: Map<string, string>, responseText?: string): string {
   if (activeTools.size > 0) {
-    const groups = new Map<string, number>();
+    const groups = new Map<string, { count: number; unit: "patterns" | "files" }>();
     for (const toolName of activeTools.values()) {
-      const action = TOOL_DISPLAY[toolName] ?? toolName;
-      groups.set(action, (groups.get(action) ?? 0) + 1);
+      const display = TOOL_DISPLAY[toolName];
+      const action = display ? display.label() : toolName;
+      const existing = groups.get(action);
+      if (existing) {
+        existing.count++;
+      } else {
+        groups.set(action, { count: 1, unit: display?.unit ?? "files" });
+      }
     }
 
     const parts: string[] = [];
-    for (const [action, count] of groups) {
-      if (count > 1) {
-        parts.push(`${action} ${count} ${action === "searching" ? "patterns" : "files"}`);
+    for (const [action, group] of groups) {
+      if (group.count > 1) {
+        const unit = group.unit === "patterns" ? t("patterns", "模式") : t("files", "文件");
+        parts.push(`${action} ${group.count} ${unit}`);
       } else {
         parts.push(action);
       }
@@ -105,5 +120,5 @@ export function describeActivity(activeTools: Map<string, string>, responseText?
     return truncateLine(responseText);
   }
 
-  return "thinking…";
+  return t("thinking…", "思考中…");
 }

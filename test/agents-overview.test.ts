@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildOverviewSelect,
+  overviewActions,
   OVERVIEW_ACTIONS,
   OVERVIEW_LINE_WIDTH,
   sanitizeProjectName,
@@ -10,6 +11,7 @@ import {
 import { renderPlan } from "../src/forge/workflows/plan-file.js";
 import type { WorkflowState } from "../src/forge/workflows/index.js";
 import { visibleWidth } from "../src/ui/tui-shim.js";
+import { resetLanguage, setLanguage } from "../src/i18n.js";
 
 const draftPlan = renderPlan(
   {
@@ -104,24 +106,24 @@ describe("agents overview projection", () => {
     expect(payload.title).toBe(
       [
         "Pi Forge · 中文项目",
-        "子代理 运行1 排队1 | 工作流 执行1 待审1",
-        "定时任务 启用1 | 健康检查 注意2",
+        "Subagents running1 queued1 | Workflows running1 pending1",
+        "Schedule enabled1 | Health attention2",
       ].join("\n"),
     );
     expect(payload.title.split("\n")).toHaveLength(3);
     expect(payload.title.split("\n").every(line => visibleWidth(line) <= OVERVIEW_LINE_WIDTH)).toBe(true);
-    expect(payload.options).toEqual(OVERVIEW_ACTIONS.map(action => action.label));
+    expect(payload.options).toEqual(overviewActions().map(action => action.label));
     expect(new Set(payload.options).size).toBe(6);
     expect(payload.options).toEqual([
-      "运行管理",
-      "角色与模板",
-      "工作流",
-      "设置与定时任务",
-      "健康检查与诊断",
-      "顶部统计栏",
+      "Runs",
+      "Roles",
+      "Workflows",
+      "Settings & schedules",
+      "Health & diagnostics",
+      "Top widget",
     ]);
     expect(payload.options.every(option => option.length > 0 && !/[\r\n]/.test(option))).toBe(true);
-    for (const [index, action] of OVERVIEW_ACTIONS.entries()) {
+    for (const [index, action] of overviewActions().entries()) {
       expect(payload.actions.get(payload.options[index])).toBe(action.id);
     }
     expect(payload.actions.size).toBe(6);
@@ -169,8 +171,8 @@ describe("agents overview projection", () => {
     expect(huge.title).toBe(
       [
         "Pi Forge · 中文项目",
-        "子代理 运行999+ 排队0 | 工作流 未知",
-        "定时任务 关闭 | 健康检查 未知",
+        "Subagents running999+ queued0 | Workflows unknown",
+        "Schedule off | Health unknown",
       ].join("\n"),
     );
 
@@ -184,7 +186,11 @@ describe("agents overview projection", () => {
       "C:/fallback/project",
     );
     expect(empty.title).toBe(
-      ["Pi Forge · project", "子代理 运行0 排队0 | 工作流 执行0 待审0", "定时任务 启用0 | 健康检查 注意0"].join("\n"),
+      [
+        "Pi Forge · project",
+        "Subagents running0 queued0 | Workflows running0 pending0",
+        "Schedule enabled0 | Health attention0",
+      ].join("\n"),
     );
     const noProject = buildOverviewSelect(snapshot({ projectName: "" }));
     expect(noProject.title.split("\n")[0]).toBe("Pi Forge");
@@ -336,6 +342,58 @@ describe("agents overview projection", () => {
       snapshot({ workflows: { ok: true, value: [bad] } }),
     );
     expect(summary.workflows.kind).toBe("unknown");
+  });
+
+  it("localizes overview title, options, and action mapping when language is Chinese", () => {
+    setLanguage("zh");
+    try {
+      const snap = snapshot({
+        workflows: {
+          ok: true,
+          value: [
+            workflow("w1", {
+              swarm: {
+                version: 1,
+                runId: "w1",
+                owner: "s1",
+                objective: "obj",
+                revision: 1,
+                seats: 2,
+                state: "active",
+                tasks: [
+                  { id: "t1", state: "running", attempts: [{ callId: "a1", status: "running" }] } as any,
+                ],
+                ownedChildren: [],
+              },
+            }),
+          ],
+        },
+        schedule: { ok: true, value: { active: true, boundSessionId: "s1", load: { readable: true }, jobs: [{ enabled: true }] } },
+        circuit: { ok: true, value: "open" },
+      });
+      const payload = buildOverviewSelect(snap, "C:/fallback/project");
+      expect(payload.title).toBe(
+        [
+          "Pi Forge · 中文项目",
+          "子代理 运行1 排队1 | 工作流 执行1 待审0",
+          "定时任务 启用1 | 健康检查 注意1",
+        ].join("\n"),
+      );
+      expect(payload.options).toEqual(overviewActions().map(action => action.label));
+      expect(payload.options).toEqual([
+        "运行管理",
+        "角色",
+        "工作流",
+        "设置与定时任务",
+        "健康检查与诊断",
+        "顶部统计栏",
+      ]);
+      for (const [index, action] of OVERVIEW_ACTIONS.entries()) {
+        expect(payload.actions.get(payload.options[index])).toBe(action.id);
+      }
+    } finally {
+      resetLanguage();
+    }
   });
 });
 

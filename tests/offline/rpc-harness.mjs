@@ -208,7 +208,13 @@ export function assertOverviewPayload(event, { maxLines = 3, maxWidth = 60 } = {
     assert(visibleWidth(line) <= maxWidth, `title line exceeds ${maxWidth} columns: ${visibleWidth(line)} ${JSON.stringify(line)}`);
   }
   assert(/^Pi Forge(?: · |$)/.test(lines[0]), `unexpected title prefix: ${JSON.stringify(lines[0])}`);
-  assert.deepEqual(event.options, ['运行管理', '角色与模板', '工作流', '设置与定时任务', '健康检查与诊断', '顶部统计栏']);
+  const englishOptions = ['Runs', 'Roles', 'Workflows', 'Settings & schedules', 'Health & diagnostics', 'Top widget'];
+  const chineseOptions = ['运行管理', '角色', '工作流', '设置与定时任务', '健康检查与诊断', '顶部统计栏'];
+  const matchesLanguage = (expected) => JSON.stringify(event.options) === JSON.stringify(expected);
+  assert(
+    matchesLanguage(englishOptions) || matchesLanguage(chineseOptions),
+    `unexpected overview options: ${JSON.stringify(event.options)}`,
+  );
   assert.equal(new Set(event.options).size, 6);
   for (const option of event.options) {
     assert.equal(typeof option, 'string');

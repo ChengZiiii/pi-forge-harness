@@ -66,10 +66,10 @@ async function pickOption(substring, label, max = 40) {
 }
 async function openPoolViaOverview() {
   await send('/agents\r');
-  await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), 'overview select');
-  await pickOption('角色与模板', 'open roles category');
-  await waitFor(t => t.includes('Role Pool（查看、编辑、新建）') && t.includes('新建角色（手动或生成）') && t.includes('角色模板'), 'roles category');
-  await pickOption('Role Pool（', 'open Role Pool');
+  await waitFor(t => t.includes('Runs') && t.includes('Roles') && t.includes('Workflows') && t.includes('Settings & schedules') && t.includes('Health & diagnostics') && t.includes('Top widget'), 'overview select');
+  await pickOption('Roles', 'open roles category');
+  await waitFor(t => t.includes('Role Pool (view, edit, create)') && t.includes('Generate agent system…') && t.includes('Back'), 'roles category');
+  await pickOption('Role Pool (', 'open Role Pool');
   return waitFor(/Role Pool \(\d+\) — all sources · no search/, 'role pool');
 }
 async function pickPoolRow(name, label) {

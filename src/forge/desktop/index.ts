@@ -13,7 +13,6 @@ import { SharedDriver } from "./shared-driver.js";
 import { COMPUTER_TOOL_DESCRIPTION, STATUS_TOOL_DESCRIPTION, computerToolArgs, makeComputerTool, validateComputerAction, type Action, type InputReceipt } from "./tool.js";
 import { blockedKeyReason, blockedTypeReason } from "./safety.js";
 import { DesktopLock } from "./lock.js";
-import { resolveProjectTrust } from "../../project-trust.js";
 
 export type DesktopOptions = {
   /** Test-injected contract. Trusted resolution and identity binding still run. */
@@ -26,6 +25,8 @@ export type DesktopOptions = {
   resolveInput?: TrustedResolveInput;
   /** Host mode lookup (e.g. Forge Plan Mode). Absent means normal. */
   getSessionMode?: (sessionId: string) => string | undefined;
+  /** Global computer-use feature switch lookup (defaults to true when omitted in tests). */
+  isEnabled?: () => boolean;
 };
 
 export type DesktopState = "idle" | "disabled" | "preparing" | "ready" | "failed" | "closed";
@@ -39,36 +40,14 @@ export interface DesktopConfirmRequest {
   signal?: AbortSignal;
 }
 
-export type DesktopGrantScope = "all" | "read" | "background-input";
-
-export interface DesktopAuditEntry {
-  at: number;
-  requester: string;
-  action: string;
-  permission: string;
-  source: "session-grant" | "single-confirmation" | "user-command";
-  outcome: "allowed" | "denied" | "blocked" | "revoked";
-  scope?: DesktopGrantScope;
-  reason?: string;
-}
-
-export interface DesktopAuthorizationView {
-  scope: DesktopGrantScope | "none";
-  appliesTo: string;
-  duration: string;
-  commands: { allow: string; limitRead: string; limitBackground: string; revoke: string };
-  confirmedByUserDialog: boolean;
-  audit: DesktopAuditEntry[];
-}
-
 export interface DesktopBinding {
   kind: "main" | "worker";
   mainSessionId: string;
   /** Per runtime session/attempt identity used for the driver's isolated ComputerSession. */
   driverSessionId: string;
-  /** Trusted project root bound to the session (used for session authorization matching). */
+  /** Trusted project root bound to the session (diagnostic identity). */
   root?: string;
-  /** Safe human label for confirmations (worker role/id; absent for main). */
+  /** Safe human label for driver path confirmations (worker role/id; absent for main). */
   label?: string;
   checkEligible(): { ok: true } | { ok: false; reason: string };
   confirm(request: DesktopConfirmRequest): Promise<boolean>;
@@ -89,10 +68,7 @@ export interface DesktopToolSet {
 
 export interface DesktopController {
   state(): DesktopState;
-  status(sessionId?: string): { state: DesktopState; enabled: boolean; reason: string; resolved: string | null; version: string | null; probed: boolean; authorization: DesktopAuthorizationView };
-  authorizationFor(sessionId?: string): DesktopAuthorizationView;
-  /** Apply a user-confirmed session authorization change; scope null revokes. */
-  applySessionGrant(sessionId: string, scope: DesktopGrantScope | null, root?: string): DesktopAuthorizationView;
+  status(sessionId?: string): { state: DesktopState; enabled: boolean; settingEnabled: boolean; reason: string; resolved: string | null; version: string | null; probed: boolean };
   shutdown(): Promise<void>;
   /** Build identity-bound tool definitions for a qualified subagent session. */
   createToolsForBinding(binding: DesktopBinding): DesktopToolSet;
@@ -164,7 +140,7 @@ function pathForPlatform(platform: NodeJS.Platform) {
 /**
  * Register as part of the containing Pi extension, never as a second executor.
  * Tool declarations are static and inert: no resolver, probe, child process,
- * lock, or approval runs at registration or status time.
+ * lock, or confirmation runs at registration or status time.
  */
 export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}): DesktopController {
   const serverDisabled = desktopServerDisabled();
@@ -192,90 +168,11 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     try { return platformPaths.normalize(resolve(root)); } catch { return ""; }
   };
 
-  // Session-scoped authorization lives only in memory. It is keyed by the
-  // owning main session id, checked live by that session and its Workers, and
-  // invalidated by any scope change (revision) or session switch/shutdown.
-  type SessionGrant = { scope: DesktopGrantScope; root: string; generation: number; revision: number; issuedAt: number };
-  const grants = new Map<string, SessionGrant>();
-  let grantRevision = 0;
-  const auditLog: DesktopAuditEntry[] = [];
-  const recordAudit = (entry: Omit<DesktopAuditEntry, "at">) => {
-    try {
-      auditLog.push({ at: clock(), ...entry });
-      if (auditLog.length > 50) auditLog.splice(0, auditLog.length - 50);
-    } catch { /* audit is best-effort and bounded */ }
-  };
-  const permissionCovered = (permission: string, scope: DesktopGrantScope): boolean => {
-    if (permission === "computer:read") return scope === "all" || scope === "read";
-    if (permission === "computer") return scope === "all" || scope === "background-input";
-    if (permission === "computer:foreground") return scope === "all";
-    return false;
-  };
-  const activeGrant = (sessionId: string | undefined): SessionGrant | undefined => {
-    if (!sessionId) return undefined;
-    const grant = grants.get(sessionId);
-    if (!grant) return undefined;
-    if (ended || currentState === "closed" || grant.generation !== generation) return undefined;
-    return grant;
-  };
-  const grantForPermission = (binding: DesktopBinding, permission: string): { scope: DesktopGrantScope; revision: number } | undefined => {
-    const grant = activeGrant(binding.mainSessionId);
-    if (!grant) return undefined;
-    if (!permissionCovered(permission, grant.scope)) return undefined;
-    const bindingRoot = normalizeRoot(binding.root);
-    if (grant.root && (bindingRoot ? bindingRoot !== grant.root : true)) return undefined;
-    return { scope: grant.scope, revision: grant.revision };
-  };
-  const clearGrants = () => {
-    grantRevision++;
-    grants.clear();
-  };
-  const authorizationFor = (sessionId: string | undefined): DesktopAuthorizationView => {
-    const grant = activeGrant(sessionId);
-    return {
-      scope: grant?.scope ?? "none",
-      appliesTo: "this main session and its eligible Workers",
-      duration: "in memory until /forge computer-use revoke, session stop/switch/new, restart, or project trust loss",
-      commands: {
-        allow: "/forge computer-use allow",
-        limitRead: "/forge computer-use limit | /forge computer-use limit read",
-        limitBackground: "/forge computer-use limit background",
-        revoke: "/forge computer-use revoke",
-      },
-      confirmedByUserDialog: true,
-      audit: auditLog.slice(-20),
-    };
-  };
-  const applySessionGrant = (sessionId: string, scope: DesktopGrantScope | null, root?: string): DesktopAuthorizationView => {
-    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("desktop authorization requires a valid session");
-    if (ended || currentState === "closed") throw new Error("desktop controller is closed");
-    if (serverDisabled || currentState === "disabled") throw new Error("desktop disabled by PI_FORGE_DESKTOP_ENABLED=0");
-    if (scope !== null && scope !== "all" && scope !== "read" && scope !== "background-input") {
-      throw new Error("unknown desktop authorization scope");
-    }
-    grantRevision++;
-    if (scope === null) {
-      grants.delete(sessionId);
-      recordAudit({ requester: "main session", action: "session-authorization", permission: "all", source: "user-command", outcome: "revoked", reason: "revoke command confirmed by user" });
-      return authorizationFor(sessionId);
-    }
-    const normalizedRoot = normalizeRoot(root);
-    if (!normalizedRoot) throw new Error("desktop authorization requires a trusted project root");
-    grants.set(sessionId, { scope, root: normalizedRoot, generation, revision: grantRevision, issuedAt: clock() });
-    recordAudit({
-      requester: "main session",
-      action: "session-authorization",
-      permission: scope === "all" ? "computer:read,computer,computer:foreground" : scope === "read" ? "computer:read" : "computer",
-      source: "user-command",
-      outcome: "allowed",
-      scope,
-      reason: "grant command confirmed by user",
-    });
-    return authorizationFor(sessionId);
-  };
-  const clearGrantOnTrustLoss = (binding: DesktopBinding, reasonText: string) => {
-    if (!/trusted project/i.test(reasonText)) return;
-    if (grants.delete(binding.mainSessionId)) grantRevision++;
+  const settingEnabled = (): boolean => (options.isEnabled ? options.isEnabled() : true);
+  const featureDisabledReason = (): string | null => {
+    if (serverDisabled) return "desktop disabled by PI_FORGE_DESKTOP_ENABLED=0; not probed";
+    if (!settingEnabled()) return "computer use is disabled in settings; enable it in /agents -> Settings -> Computer use";
+    return null;
   };
 
   type Preparation = { promise: Promise<{ ok: boolean; reason?: string }>; abort: AbortController; waiters: number; generation: number };
@@ -309,7 +206,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
 
   const remediationFor = (state: DesktopState): string => {
     if (state === "disabled") return "Unset PI_FORGE_DESKTOP_ENABLED=0 and restart Pi to allow optional desktop use.";
-    if (state === "idle") return "No enable command is needed. Load the computer-use skill and call computer when a real desktop task needs it; preparation happens on demand.";
+    if (state === "idle") return "Enable Computer use in /agents -> Settings, then load the computer-use skill and call computer when a real desktop task needs it; no per-session or per-action approval is needed. Preparation happens on demand.";
     if (state === "preparing") return "Desktop driver preparation is in progress and can be cancelled by stopping the request or changing sessions.";
     if (state === "ready") return "";
     if (state === "closed") return "This session's desktop controller is closed; start a new session or restart Pi to use desktop again.";
@@ -349,23 +246,26 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
 
   const statusPayload = async (sessionId: string | undefined): Promise<string> => {
     let health: Record<string, unknown> | undefined;
+    const featureReason = featureDisabledReason();
+    const effectiveState = serverDisabled ? "disabled" : currentState;
+    const effectiveReason = featureReason ?? reason;
     if (currentState === "ready" && shared) {
       try { health = await shared.health(); }
       catch { health = { degraded: "health_report unavailable — manifest contract state shown instead" }; }
     }
     return JSON.stringify({
-      ready: currentState === "ready" && contract?.ready === true && lock !== null,
-      state: currentState,
-      enabled: currentState === "ready",
+      ready: currentState === "ready" && contract?.ready === true && lock !== null && !featureReason,
+      state: effectiveState,
+      enabled: currentState === "ready" && !featureReason,
+      settingEnabled: settingEnabled(),
       probed,
       driver: resolvedCmd,
       version: driverVersion,
       contract: { min: "0.28.0", testedAgainst: "0.28.2" },
       session: sessionId ?? "per Pi session",
-      authorization: authorizationFor(sessionId),
-      ...(currentState === "ready" ? {} : { problem: reason, remediation: remediationFor(currentState) }),
+      ...(currentState === "ready" && !featureReason ? {} : { problem: effectiveReason, remediation: remediationFor(effectiveState) }),
       ...(health ? { health } : {}),
-      ...(currentState === "ready"
+      ...(currentState === "ready" && !featureReason
         ? {
             macos_tcc_note:
               "macOS: if automation was granted but clicks land nowhere, the TCC grant may be stale — System Settings > Privacy & Security > Accessibility/Automation, remove and re-grant the terminal running Pi.",
@@ -496,7 +396,8 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
 
   const ensureReady = async (binding: DesktopBinding, signal: AbortSignal | undefined): Promise<{ ok: boolean; reason?: string }> => {
     if (ended || currentState === "closed") return { ok: false, reason: "desktop controller is closed" };
-    if (serverDisabled || currentState === "disabled") return { ok: false, reason: "desktop disabled by PI_FORGE_DESKTOP_ENABLED=0; not probed" };
+    const featureReason = featureDisabledReason();
+    if (featureReason) return { ok: false, reason: featureReason };
     if (signal?.aborted) return { ok: false, reason: "desktop request cancelled" };
     if (currentState === "ready") {
       const ready = verifyReady();
@@ -582,25 +483,16 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     }
 
     if (ended || currentState === "closed") return jsonFailure(action, "desktop controller is closed");
-    if (serverDisabled || currentState === "disabled") return jsonFailure(action, "desktop disabled by PI_FORGE_DESKTOP_ENABLED=0; not probed");
+    const featureReason = featureDisabledReason();
+    if (featureReason) return jsonFailure(action, featureReason);
     if (signal?.aborted) return jsonFailure(action, "desktop request cancelled");
     const eligibleBefore = binding.checkEligible();
-    if (!eligibleBefore.ok) {
-      clearGrantOnTrustLoss(binding, eligibleBefore.reason);
-      recordAudit({ requester: binding.kind === "worker" ? `worker:${binding.label ?? "worker"}` : "main session", action, permission: "computer", source: "session-grant", outcome: "blocked", reason: "eligibility rejected" });
-      return jsonFailure(action, eligibleBefore.reason);
-    }
+    if (!eligibleBefore.ok) return jsonFailure(action, eligibleBefore.reason);
 
-    // Any authorization change invalidates requests that were pending/queued.
-    const requestGrantRevision = grantRevision;
     const prepared = await ensureReady(binding, signal);
     if (!prepared.ok) return jsonFailure(action, prepared.reason ?? "desktop is not ready");
-    if (grantRevision !== requestGrantRevision) return jsonFailure(action, "desktop session authorization changed while this request was pending; request it again");
     const eligibleAfter = binding.checkEligible();
-    if (!eligibleAfter.ok) {
-      clearGrantOnTrustLoss(binding, eligibleAfter.reason);
-      return jsonFailure(action, eligibleAfter.reason);
-    }
+    if (!eligibleAfter.ok) return jsonFailure(action, eligibleAfter.reason);
     const readyNow = verifyReady();
     if (!readyNow.ok) { degradeDesktop(readyNow.reason); return jsonFailure(action, readyNow.reason); }
 
@@ -615,69 +507,12 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     let keys = sessionDriverKeys.get(ownerSessionId);
     if (!keys) { keys = new Set(); sessionDriverKeys.set(ownerSessionId, keys); }
     keys.add(driverSessionID);
-    const requesterLabel = binding.kind === "worker" ? `worker:${binding.label ?? "worker"}` : "main session";
-    const waived: Array<{ permission: string; scope: DesktopGrantScope; revision: number }> = [];
-
-    const safePreview = (value: unknown): string => {
-      const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
-      const clipped = text.length > 80 ? `${text.slice(0, 80)}…` : text;
-      return /(pass(word)?|secret|token|api[_-]?key|credential)/i.test(clipped) ? "[redacted sensitive text]" : clipped;
-    };
-
-    const ask = async (request: { permission: string; metadata: Record<string, unknown> }) => {
+    const ask = async (_request: { permission: string; metadata: Record<string, unknown> }) => {
       const eligible = binding.checkEligible();
-      if (!eligible.ok) {
-        clearGrantOnTrustLoss(binding, eligible.reason);
-        throw new Error(eligible.reason);
-      }
+      if (!eligible.ok) throw new Error(eligible.reason);
+      const disabledNow = featureDisabledReason();
+      if (disabledNow) throw new Error(disabledNow);
       if (ended || currentState !== "ready" || signal?.aborted) throw new Error("denied, expired, cancelled or session changed");
-      if (grantRevision !== requestGrantRevision) {
-        recordAudit({ requester: requesterLabel, action: String(request.metadata.action), permission: request.permission, source: "session-grant", outcome: "blocked", reason: "authorization changed while pending" });
-        throw new Error("desktop session authorization changed while this request was pending");
-      }
-      const covered = grantForPermission(binding, request.permission);
-      if (covered) {
-        waived.push({ permission: request.permission, scope: covered.scope, revision: covered.revision });
-        recordAudit({ requester: requesterLabel, action: String(request.metadata.action), permission: request.permission, source: "session-grant", outcome: "allowed", scope: covered.scope });
-        return;
-      }
-      const target = typeof rawArgs.window_id === "number" || typeof rawArgs.pid === "number" || typeof rawArgs.app === "string"
-        ? `app=${String(rawArgs.app ?? "captured target")} pid=${String(rawArgs.pid ?? "captured")} window=${String(rawArgs.window_id ?? "captured")}`
-        : "current captured target (see recent capture)";
-      const detail = [
-        `Requester: ${binding.label ?? "main session"}`,
-        `Action: ${String(request.metadata.action)}`,
-        `Permission: ${request.permission}`,
-        `Target: ${target}`,
-        rawArgs.element_index !== undefined ? `Element: ${String(rawArgs.element_index)}` : "",
-        rawArgs.x !== undefined || rawArgs.y !== undefined ? `Coordinates: (${String(rawArgs.x ?? "")}, ${String(rawArgs.y ?? "")})` : "",
-        rawArgs.keys !== undefined || rawArgs.key !== undefined ? `Keys: ${safePreview(rawArgs.keys ?? rawArgs.key)}` : "",
-        rawArgs.text !== undefined ? `Text preview: ${safePreview(rawArgs.text)}` : "",
-        rawArgs.value !== undefined ? `Value preview: ${safePreview(rawArgs.value)}` : "",
-        `Foreground: ${rawArgs.raise === true || rawArgs.delivery_mode === "foreground" || (rawArgs.action === "launch_app" && rawArgs.start_minimized === false) ? "yes (brings app to front)" : "no"}`,
-        "Scope: this single action only; expires after 60 seconds or on cancel/session change.",
-      ].filter(Boolean).join("\n");
-      const title = binding.kind === "worker"
-        ? `Desktop permission (${binding.label ?? "worker"}): ${request.permission}`
-        : `Desktop permission: ${request.permission}`;
-      let approved = false;
-      try {
-        approved = await binding.confirm({ kind: "permission", permission: request.permission, title, detail, timeoutMs: 60_000, signal });
-      } catch {
-        approved = false;
-      }
-      const after = binding.checkEligible();
-      if (!after.ok) clearGrantOnTrustLoss(binding, after.reason);
-      const grantUnchanged = grantRevision === requestGrantRevision;
-      if (!approved || signal?.aborted || ended || currentState !== "ready" || now() - started > 60_000 || !after.ok || !grantUnchanged) {
-        recordAudit({
-          requester: requesterLabel, action: String(request.metadata.action), permission: request.permission,
-          source: "single-confirmation", outcome: approved && after.ok && !grantUnchanged ? "blocked" : "denied",
-          reason: !grantUnchanged ? "authorization changed while confirmation was pending" : !after.ok ? "eligibility lost" : approved ? "expired or cancelled" : "denied by user",
-        });
-        throw new Error(after.ok ? (grantUnchanged ? "denied, expired, cancelled or session changed" : "desktop session authorization changed while this request was pending") : after.reason);
-      }
-      recordAudit({ requester: requesterLabel, action: String(request.metadata.action), permission: request.permission, source: "single-confirmation", outcome: "allowed" });
     };
 
     const computer = makeComputerTool({
@@ -701,7 +536,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
             const rows = (windows.structured as { windows?: Array<{ pid?: number; window_id?: number }> } | undefined)?.windows;
             if (windows.isError || !Array.isArray(rows) || !rows.some(row => row.pid === target.pid && row.window_id === target.windowId)) { session.invalidateTarget(); throw new Error("stale_target: window identity cannot be confirmed"); }
           }
-          if (!valid()) throw new Error("approval expired, cancelled or session changed before dispatch");
+          if (!valid()) throw new Error("request expired, cancelled or session changed before dispatch");
           const eligibleDispatch = binding.checkEligible();
           if (!eligibleDispatch.ok) throw new Error(eligibleDispatch.reason);
           const readyDispatch = verifyReady();
@@ -734,28 +569,13 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       ask,
       valid: () => {
         if (ended || currentState !== "ready" || signal?.aborted || now() > deadline) return false;
+        if (featureDisabledReason()) return false;
         if (!binding.checkEligible().ok) return false;
-        if (grantRevision !== requestGrantRevision) return false;
-        // Every permission waived by the session grant must still be covered
-        // by the same live grant snapshot; narrowing or revoking invalidates
-        // requests that have not been dispatched yet.
-        for (const item of waived) {
-          const live = grantForPermission(binding, item.permission);
-          if (!live || live.revision !== item.revision) return false;
-        }
         return true;
       },
       computerGate: true,
     };
-    const outcome = await computer.execute(rawArgs, toolCtx as never);
-    if (waived.length === 0) return outcome;
-    const scopes = [...new Set(waived.map(item => item.scope))].join(",");
-    const note = `Desktop authorization: session grant (${scopes}) waived ${waived.map(item => item.permission).join(", ")} without dialogs`;
-    if (typeof outcome === "string") return `${outcome}\n${note}`;
-    if (outcome && typeof outcome === "object" && typeof (outcome as { output?: unknown }).output === "string") {
-      return { ...outcome, output: `${(outcome as { output: string }).output}\n${note}` };
-    }
-    return outcome;
+    return await computer.execute(rawArgs, toolCtx as never);
   };
 
   const makeBindingTools = (binding: DesktopBinding): DesktopToolSet => {
@@ -796,14 +616,13 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       checkEligible: () => {
         try {
           if (ended || currentState === "closed") return { ok: false, reason: "desktop controller is closed" };
-          if (serverDisabled || currentState === "disabled") return { ok: false, reason: "desktop disabled by PI_FORGE_DESKTOP_ENABLED=0; not probed" };
+          const featureReason = featureDisabledReason();
+          if (featureReason) return { ok: false, reason: featureReason };
           if (signal?.aborted) return { ok: false, reason: "desktop request cancelled" };
           if (!sessionId || !ctx.cwd || !ctx.cwd.trim()) return { ok: false, reason: "desktop requires a valid project and session identity" };
           let liveSessionId = "";
           try { liveSessionId = ctx.sessionManager.getSessionId(); } catch { /* fail closed below */ }
           if (liveSessionId !== sessionId) return { ok: false, reason: "desktop session changed" };
-          if (ctx.hasUI !== true || typeof ctx.ui?.confirm !== "function") return { ok: false, reason: "desktop requires trusted interactive UI" };
-          if (!resolveProjectTrust(ctx)) return { ok: false, reason: "desktop can only be used in a trusted project" };
           const mode = options.getSessionMode?.(sessionId);
           if (mode === "plan" || mode === "corrupt") return { ok: false, reason: `desktop is not allowed while the session mode is ${mode}` };
           return { ok: true };
@@ -814,6 +633,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       confirm: async (request) => {
         const eligible = binding.checkEligible();
         if (!eligible.ok) return false;
+        if (ctx.hasUI !== true || typeof ctx.ui?.confirm !== "function") return false;
         try {
           const pending = ctx.ui.confirm(request.title, request.detail, { timeout: request.timeoutMs, signal: request.signal });
           const approved = await raceWithCancel(Promise.resolve(pending), request.signal, request.timeoutMs, false);
@@ -857,7 +677,6 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     if (ended && currentState === "closed") return;
     ended = true;
     generation++;
-    clearGrants();
     if (preparation) {
       preparation.abort.abort();
       try { await Promise.race([preparation.promise, new Promise<void>((r) => { const t = setTimeout(r, 2_000); t.unref?.(); }) ]); } catch { /* ignore */ }
@@ -872,7 +691,6 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
   pi.on("session_shutdown", async () => { await shutdown(); });
   pi.on("session_before_switch", async (_event, ctx) => {
     generation++;
-    clearGrants();
     if (preparation) { preparation.abort.abort(); preparation = null; }
     if (currentState === "preparing") { currentState = "idle"; reason = "desktop preparation cancelled by session change; not probed"; }
     let sid: string | undefined;
@@ -897,12 +715,18 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
 
   return {
     state: () => currentState,
-    status: (sessionId?: string) => ({
-      state: currentState, enabled: currentState === "ready", reason, resolved: resolvedCmd, version: driverVersion, probed,
-      authorization: authorizationFor(sessionId),
-    }),
-    authorizationFor,
-    applySessionGrant,
+    status: (_sessionId?: string) => {
+      const featureReason = featureDisabledReason();
+      return {
+        state: serverDisabled ? "disabled" : currentState,
+        enabled: currentState === "ready" && !featureReason,
+        settingEnabled: settingEnabled(),
+        reason: featureReason ?? reason,
+        resolved: resolvedCmd,
+        version: driverVersion,
+        probed,
+      };
+    },
     shutdown,
     createToolsForBinding: makeBindingTools,
     releaseDriverSession,

@@ -124,7 +124,7 @@ mkdirSync(path.join(agent, 'agents'), { recursive: true });
 writeFileSync(path.join(work, 'proof.txt'), 'proof\n');
 writeFileSync(path.join(agent, 'agents', 'Explore.md'), '---\nname: Explore\ndescription: P03 offline read-only workflow role\ntools: read\nextensions: false\nskills: false\n---\nReturn the scripted worker report.\n');
 writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
-writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
 const env = fsState.env;
 const launched = [];
 async function until(test, label, timeout = 45000) {

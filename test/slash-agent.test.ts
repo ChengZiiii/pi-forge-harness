@@ -58,6 +58,12 @@ function dirDigest(dirs: string[]): string {
   return hash.digest("hex");
 }
 
+const MODEL_CATALOG = [
+  { provider: "host", id: "host-model", name: "Host Model", reasoning: true },
+  { provider: "provider", id: "good", name: "Good Model", reasoning: true },
+  { provider: "provider", id: "shared", name: "Shared Model", reasoning: true },
+];
+
 function makeCtx(options: { cwd: string; sessionId?: string; trusted?: boolean; hasUI?: boolean; ui?: any } = { cwd: "" }) {
   let sessionId = options.sessionId ?? "session-1";
   let trusted = options.trusted ?? true;
@@ -75,8 +81,12 @@ function makeCtx(options: { cwd: string; sessionId?: string; trusted?: boolean; 
     },
     sessionManager: { getSessionId: () => sessionId },
     isProjectTrusted: () => trusted,
-    model: { provider: "host", id: "host-model" },
-    modelRegistry: {},
+    model: { provider: "host", id: "host-model", name: "Host Model", reasoning: true },
+    modelRegistry: {
+      getAvailable: () => MODEL_CATALOG,
+      getAll: () => MODEL_CATALOG,
+      find: (provider: string, id: string) => MODEL_CATALOG.find(m => m.provider === provider && m.id === id),
+    },
     isIdle: () => true,
     signal: undefined,
   };
@@ -351,7 +361,8 @@ describe("Batch B /agent command completion, selection, confirmation and single 
     modelCtx.ui.input.mockResolvedValue("task");
     await modelController.handler(modelItems[0].value, modelCtx.ctx);
     expect(spawns).toHaveLength(0);
-    expect(modelCtx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Model not found"), expect.anything());
+    const modelNotifications = modelCtx.ui.notify.mock.calls.map(call => String(call[0])).join("\n");
+    expect(modelNotifications).toMatch(/unavailable|not available|missing/i);
   });
 
   it("dispatches exactly one ordinary background single agent with the confirmed role, task, model and no workflow fan-out", async () => {

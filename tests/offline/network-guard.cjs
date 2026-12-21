@@ -23,6 +23,13 @@ net.Socket.prototype.connect = function (...args) {
   return deny('socket');
 };
 for (const key of ['lookup', 'resolve', 'resolve4', 'resolve6', 'reverse']) {
-  if (typeof dns[key] === 'function') dns[key] = () => deny(`dns.${key}`);
+  const original = dns[key];
+  if (typeof original === 'function') dns[key] = (host, ...args) => {
+    // Node calls lookup even for the literal IPv4 listen address. No DNS query is needed.
+    if (key === 'lookup' && host === '127.0.0.1' && process.env.PI_INTERACTIVE_PROVIDER_PORT) {
+      return original(host, ...args);
+    }
+    return deny(`dns.${key}`);
+  };
   if (typeof dns.promises[key] === 'function') dns.promises[key] = async () => deny(`dns.promises.${key}`);
 }

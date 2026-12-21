@@ -9,6 +9,7 @@
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getUiStyle } from "../agent-registry.js";
+import { t as tr } from "../i18n.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { ScheduledSubagent } from "../types.js";
 import { visibleWidth } from "./tui-shim.js";
@@ -31,16 +32,16 @@ function relTime(iso: string | undefined, now = Date.now()): string {
   const future = diff > 0;
   
   let timeStr = "";
-  if (abs < 60_000) timeStr = future ? "in <1m" : "<1m ago";
+  if (abs < 60_000) timeStr = future ? tr("in <1m", "<1分钟后") : tr("<1m ago", "<1分钟前");
   else {
     const m = Math.round(abs / 60_000);
-    if (m < 60) timeStr = future ? `in ${m}m` : `${m}m ago`;
+    if (m < 60) timeStr = future ? tr(`in ${m}m`, `${m}分钟后`) : tr(`${m}m ago`, `${m}分钟前`);
     else {
       const h = Math.round(abs / 3_600_000);
-      if (h < 24) timeStr = future ? `in ${h}h` : `${h}h ago`;
+      if (h < 24) timeStr = future ? tr(`in ${h}h`, `${h}小时后`) : tr(`${h}h ago`, `${h}小时前`);
       else {
         const d = Math.round(abs / 86_400_000);
-        timeStr = future ? `in ${d}d` : `${d}d ago`;
+        timeStr = future ? tr(`in ${d}d`, `${d}天后`) : tr(`${d}d ago`, `${d}天前`);
       }
     }
   }
@@ -71,25 +72,31 @@ function relTime(iso: string | undefined, now = Date.now()): string {
 /** Rich status pill indicator. */
 function statusIcon(j: ScheduledSubagent): string {
   const uiStyle = getUiStyle();
+  const labels = {
+    disabled: tr("DISABLED", "已停用"),
+    error: tr("ERROR", "错误"),
+    running: tr("RUNNING", "运行中"),
+    active: tr("ACTIVE", "活跃"),
+  };
   if (uiStyle === "plain") {
-    if (!j.enabled) return "X DISABLED";
-    if (j.lastStatus === "error") return "! ERROR";
-    if (j.lastStatus === "running") return "... RUNNING";
-    return "OK ACTIVE";
+    if (!j.enabled) return `X ${labels.disabled}`;
+    if (j.lastStatus === "error") return `! ${labels.error}`;
+    if (j.lastStatus === "running") return `... ${labels.running}`;
+    return `OK ${labels.active}`;
   }
 
   if (uiStyle === "retro") {
-    if (!j.enabled) return "\x1b[31m✗ DISABLED\x1b[0m";
-    if (j.lastStatus === "error") return "\x1b[31m⚠️  ERROR\x1b[0m";
-    if (j.lastStatus === "running") return "\x1b[33m⋯ RUNNING\x1b[0m";
-    return "\x1b[32m✓ ACTIVE\x1b[0m";
+    if (!j.enabled) return `\x1b[31m✗ ${labels.disabled}\x1b[0m`;
+    if (j.lastStatus === "error") return `\x1b[31m⚠️  ${labels.error}\x1b[0m`;
+    if (j.lastStatus === "running") return `\x1b[33m⋯ ${labels.running}\x1b[0m`;
+    return `\x1b[32m✓ ${labels.active}\x1b[0m`;
   }
 
   // premium (default)
-  if (!j.enabled) return "\x1b[38;2;220;50;50m✗ DISABLED\x1b[0m";
-  if (j.lastStatus === "error") return "\x1b[38;2;220;50;50m⚠️  ERROR\x1b[0m";
-  if (j.lastStatus === "running") return "\x1b[38;2;240;220;0m⋯ RUNNING\x1b[0m";
-  return "\x1b[38;2;40;200;100m✓ ACTIVE\x1b[0m";
+  if (!j.enabled) return `\x1b[38;2;220;50;50m✗ ${labels.disabled}\x1b[0m`;
+  if (j.lastStatus === "error") return `\x1b[38;2;220;50;50m⚠️  ${labels.error}\x1b[0m`;
+  if (j.lastStatus === "running") return `\x1b[38;2;240;220;0m⋯ ${labels.running}\x1b[0m`;
+  return `\x1b[38;2;40;200;100m✓ ${labels.active}\x1b[0m`;
 }
 
 /** Success rate reliability visual heatmap. */
@@ -126,7 +133,7 @@ function formatJob(j: ScheduledSubagent, scheduler: SubagentScheduler): string {
   const interval = `${j.schedule} (${j.scheduleType})`;
   const type = uiStyle === "plain" ? `agent ${j.subagent_type}` : `🤖 ${j.subagent_type}`;
   const reliability = reliabilityGauge(j);
-  const nextRun = uiStyle === "plain" ? `next ${relTime(next)}` : `🕒 ${relTime(next)}`;
+  const nextRun = uiStyle === "plain" ? tr(`next ${relTime(next)}`, `下次 ${relTime(next)}`) : `🕒 ${relTime(next)}`;
 
   const parts = [
     padVisible(status, 12),
@@ -157,15 +164,15 @@ function formatDetails(j: ScheduledSubagent, scheduler: SubagentScheduler): stri
 
   if (uiStyle === "plain") {
     const lines = [
-      `=== PENDING CANCELLATION ===`,
-      `  Job ID:      ${j.id}`,
-      `  Name:        ${j.name}`,
-      `  Schedule:    ${j.schedule} (${j.scheduleType})`,
-      `  Agent:       ${j.subagent_type}`,
-      `  Prompt:      ${promptSnippet}`,
-      `  Last Run:    ${j.lastRun ?? "—"}`,
-      `  Next Run:    ${next}`,
-      `  Run Count:   ${j.runCount}`,
+      `=== ${tr("PENDING CANCELLATION", "等待确认取消")} ===`,
+      `  ${tr("Job ID", "任务 ID")}:      ${j.id}`,
+      `  ${tr("Name", "名称")}:        ${j.name}`,
+      `  ${tr("Schedule", "计划")}:    ${j.schedule} (${j.scheduleType})`,
+      `  ${tr("Agent", "代理")}:       ${j.subagent_type}`,
+      `  ${tr("Prompt", "提示词")}:      ${promptSnippet}`,
+      `  ${tr("Last Run", "上次运行")}:    ${j.lastRun ?? "—"}`,
+      `  ${tr("Next Run", "下次运行")}:    ${next}`,
+      `  ${tr("Run Count", "运行次数")}:   ${j.runCount}`,
       `============================`,
     ];
     return lines.join("\n");
@@ -190,20 +197,20 @@ function formatDetails(j: ScheduledSubagent, scheduler: SubagentScheduler): stri
   };
 
   const bottomBorder = `${borderCol}${c_bl}${c_h.repeat(width - 2)}${c_br}\x1b[0m`;
-  const headerText = ` ⚠️  PENDING CANCELLATION `;
+  const headerText = ` ⚠️  ${tr("PENDING CANCELLATION", "等待确认取消")} `;
   const dashCount = Math.max(2, width - headerText.length - 2);
   const headerLine = `${borderCol}${c_tl}${c_h.repeat(2)}${headerText}${c_h.repeat(dashCount)}${c_tr}\x1b[0m`;
 
   const lines = [
     headerLine,
-    padLine("Job ID", j.id),
-    padLine("Name", j.name),
-    padLine("Schedule", `${j.schedule} (${j.scheduleType})`),
-    padLine("Agent", j.subagent_type),
-    padLine("Prompt", promptSnippet),
-    padLine("Last Run", j.lastRun ?? "—"),
-    padLine("Next Run", next),
-    padLine("Run Count", String(j.runCount)),
+    padLine(tr("Job ID", "任务 ID"), j.id),
+    padLine(tr("Name", "名称"), j.name),
+    padLine(tr("Schedule", "计划"), `${j.schedule} (${j.scheduleType})`),
+    padLine(tr("Agent", "代理"), j.subagent_type),
+    padLine(tr("Prompt", "提示词"), promptSnippet),
+    padLine(tr("Last Run", "上次运行"), j.lastRun ?? "—"),
+    padLine(tr("Next Run", "下次运行"), next),
+    padLine(tr("Run Count", "运行次数"), String(j.runCount)),
     bottomBorder,
   ];
   return lines.join("\n");
@@ -218,25 +225,25 @@ export async function showSchedulesMenu(
   scheduler: SubagentScheduler,
 ): Promise<void> {
   if (!scheduler.isActive()) {
-    ctx.ui.notify("Scheduler is not active in this session.", "warning");
+    ctx.ui.notify(tr("Scheduler is not active in this session.", "当前会话的调度器未激活。"), "warning");
     return;
   }
 
   const jobs = scheduler.list();
   if (jobs.length === 0) {
-    ctx.ui.notify("No scheduled jobs.", "info");
+    ctx.ui.notify(tr("No scheduled jobs.", "没有定时任务。"), "info");
     return;
   }
 
   const uiStyle = getUiStyle();
   // Pre-aligned columnar headers
   const headersList = [
-    padVisible("STATUS", 12),
-    padVisible("JOB NAME", 18),
-    padVisible("INTERVAL", 18),
-    padVisible("AGENT TYPE", 14),
-    padVisible("RELIABILITY", 16),
-    padVisible("NEXT RUN", 18),
+    padVisible(tr("STATUS", "状态"), 12),
+    padVisible(tr("JOB NAME", "任务名称"), 18),
+    padVisible(tr("INTERVAL", "周期"), 18),
+    padVisible(tr("AGENT TYPE", "代理类型"), 14),
+    padVisible(tr("RELIABILITY", "可靠性"), 16),
+    padVisible(tr("NEXT RUN", "下次运行"), 18),
   ];
   
   let headers = "";
@@ -249,7 +256,7 @@ export async function showSchedulesMenu(
   }
   
   const separator = (uiStyle === "plain" ? "-" : "─").repeat(headers.length);
-  const menuTitle = `Scheduled subagents (${jobs.length})\n\n${headers}\n${separator}`;
+  const menuTitle = `${tr(`Scheduled subagents (${jobs.length})`, `定时子代理（${jobs.length}）`)}\n\n${headers}\n${separator}`;
 
   const labels = jobs.map(j => formatJob(j, scheduler));
   const choice = await ctx.ui.select(menuTitle, labels);
@@ -259,9 +266,9 @@ export async function showSchedulesMenu(
   if (idx < 0) return;
   const job = jobs[idx];
 
-  const ok = await ctx.ui.confirm(`Cancel "${job.name}"?`, formatDetails(job, scheduler));
+  const ok = await ctx.ui.confirm(tr(`Cancel "${job.name}"?`, `取消“${job.name}”？`), formatDetails(job, scheduler));
   if (!ok) return;
 
   await scheduler.removeJob(job.id);
-  ctx.ui.notify(`Cancelled "${job.name}".`, "info");
+  ctx.ui.notify(tr(`Cancelled "${job.name}".`, `已取消“${job.name}”。`), "info");
 }

@@ -1,16 +1,23 @@
-import { describe, expect, it } from "vitest";
-import { type ModelRegistry, resolveModel } from "../src/model-resolver.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  findAvailableExact,
+  modelRefOf,
+  readAvailableModels,
+  resolveModel,
+  splitModelRef,
+  type ModelRegistry,
+} from "../src/model-resolver.js";
 
-// Mock model entries matching typical pi model registry shape
 const MODELS = [
   { id: "claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic" },
   { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "anthropic" },
   { id: "claude-haiku-4-5-20251001", name: "Claude Haiku 4.5", provider: "anthropic" },
   { id: "gpt-4o", name: "GPT-4o", provider: "openai" },
   { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", provider: "google" },
+  { id: "team/model", name: "Team Model", provider: "p" },
 ];
 
-function makeRegistry(models = MODELS, available?: typeof MODELS): ModelRegistry {
+function makeRegistry(models = MODELS, available: typeof MODELS | null = models): ModelRegistry {
   return {
     find(provider: string, modelId: string) {
       return models.find(m => m.provider === provider && m.id === modelId);
@@ -18,194 +25,169 @@ function makeRegistry(models = MODELS, available?: typeof MODELS): ModelRegistry
     getAll() {
       return models;
     },
-    getAvailable: available ? () => available : undefined,
+    ...(available !== null ? { getAvailable: () => available } : {}),
   };
 }
 
 describe("resolveModel", () => {
-  describe("exact match (provider/modelId)", () => {
+  describe("exact qualified match (first slash, case-sensitive)", () => {
     it("resolves exact provider/modelId", () => {
-      const result = resolveModel("anthropic/claude-opus-4-6", makeRegistry());
-      expect(result).toEqual(MODELS[0]);
+      expect(resolveModel("anthropic/claude-opus-4-6", makeRegistry())).toEqual(MODELS[0]);
+      expect(resolveModel("openai/gpt-4o", makeRegistry())).toEqual(MODELS[3]);
     });
 
-    it("resolves another exact provider/modelId", () => {
-      const result = resolveModel("openai/gpt-4o", makeRegistry());
-      expect(result).toEqual(MODELS[3]);
+    it("splits at the first slash so ids may contain slashes", () => {
+      expect(resolveModel("p/team/model", makeRegistry())).toEqual(MODELS[5]);
+      expect(splitModelRef("p/team/model")).toEqual({ provider: "p", modelId: "team/model" });
     });
 
-    it("falls through to fuzzy when exact provider/modelId not found", () => {
-      // "anthropic/haiku" is not an exact match, but fuzzy should find it
+    it("does not fuzzy-fallback for a qualified reference", () => {
       const result = resolveModel("anthropic/haiku", makeRegistry());
-      expect(result).toEqual(MODELS[2]); // haiku
+      expect(typeof result).toBe("string");
+      expect(result).toContain("Model not found");
+    });
+
+    it("is case-sensitive and exact", () => {
+      expect(typeof resolveModel("Anthropic/claude-opus-4-6", makeRegistry())).toBe("string");
+      expect(typeof resolveModel("anthropic/Claude-Opus-4-6", makeRegistry())).toBe("string");
+    });
+
+    it("distinguishes same model id under another provider", () => {
+      const models = [
+        { id: "shared", name: "A", provider: "p1" },
+        { id: "shared", name: "B", provider: "p2" },
+      ];
+      expect(resolveModel("p2/shared", makeRegistry(models))).toEqual(models[1]);
+      expect(resolveModel("p3/shared", makeRegistry(models))).toEqual(expect.stringContaining("Model not found"));
+    });
+
+    it("rejects malformed qualified references", () => {
+      expect(typeof resolveModel("/model", makeRegistry())).toBe("string");
+      expect(typeof resolveModel("provider/", makeRegistry())).toBe("string");
+      expect(typeof resolveModel("pro vider/model", makeRegistry())).toBe("string");
     });
   });
 
-  describe("fuzzy match — exact id", () => {
-    it("matches exact model id without provider", () => {
-      const result = resolveModel("claude-opus-4-6", makeRegistry());
-      expect(result).toEqual(MODELS[0]);
+  describe("explicit non-qualified search over available models", () => {
+    it("matches exact model id without provider, case-insensitively", () => {
+      expect(resolveModel("claude-opus-4-6", makeRegistry())).toEqual(MODELS[0]);
+      expect(resolveModel("Claude-Opus-4-6", makeRegistry())).toEqual(MODELS[0]);
+      expect(resolveModel("gpt-4o", makeRegistry())).toEqual(MODELS[3]);
     });
 
-    it("is case-insensitive", () => {
-      const result = resolveModel("Claude-Opus-4-6", makeRegistry());
-      expect(result).toEqual(MODELS[0]);
+    it("matches substring and name", () => {
+      expect(resolveModel("haiku", makeRegistry())).toEqual(MODELS[2]);
+      expect(resolveModel("sonnet", makeRegistry())).toEqual(MODELS[1]);
+      expect(resolveModel("Opus 4.6", makeRegistry())).toEqual(MODELS[0]);
+      expect(resolveModel("google pro", makeRegistry())).toEqual(MODELS[4]);
+      expect(resolveModel("anthropic opus", makeRegistry())).toEqual(MODELS[0]);
     });
 
-    it("matches exact id for non-anthropic models", () => {
-      const result = resolveModel("gpt-4o", makeRegistry());
-      expect(result).toEqual(MODELS[3]);
+    it("prefers tighter matches", () => {
+      const similar = [
+        { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "anthropic" },
+        { id: "claude-sonnet-4-5-20241022", name: "Claude Sonnet 4.5", provider: "anthropic" },
+      ];
+      expect(resolveModel("sonnet", makeRegistry(similar))).toEqual(similar[0]);
+      expect(resolveModel("sonnet 4.5", makeRegistry(similar))).toEqual(similar[1]);
     });
-  });
 
-  describe("fuzzy match — substring", () => {
-    it("matches 'haiku' to claude-haiku model", () => {
+    it("returns a concrete available entry whose full ref is locked for later validation", () => {
       const result = resolveModel("haiku", makeRegistry());
       expect(result).toEqual(MODELS[2]);
-    });
-
-    it("matches 'sonnet' to claude-sonnet model", () => {
-      const result = resolveModel("sonnet", makeRegistry());
-      expect(result).toEqual(MODELS[1]);
-    });
-
-    it("matches 'opus' to claude-opus model", () => {
-      const result = resolveModel("opus", makeRegistry());
-      expect(result).toEqual(MODELS[0]);
-    });
-
-    it("matches 'gemini' to gemini model", () => {
-      const result = resolveModel("gemini", makeRegistry());
-      expect(result).toEqual(MODELS[4]);
-    });
-
-    it("is case-insensitive for substring", () => {
-      const result = resolveModel("HAIKU", makeRegistry());
-      expect(result).toEqual(MODELS[2]);
+      expect(result).not.toBeInstanceOf(String);
+      expect(modelRefOf(result as typeof MODELS[number])).toBe("anthropic/claude-haiku-4-5-20251001");
     });
   });
 
-  describe("fuzzy match — name contains", () => {
-    it("matches 'Opus 4.6' via model name", () => {
-      const result = resolveModel("Opus 4.6", makeRegistry());
-      expect(result).toEqual(MODELS[0]);
-    });
-
-    it("matches 'Haiku 4.5' via model name", () => {
-      const result = resolveModel("Haiku 4.5", makeRegistry());
-      expect(result).toEqual(MODELS[2]);
-    });
-  });
-
-  describe("fuzzy match — multi-part", () => {
-    it("matches 'anthropic opus' across provider and id", () => {
-      const result = resolveModel("anthropic opus", makeRegistry());
-      expect(result).toEqual(MODELS[0]);
-    });
-
-    it("matches 'google pro' across provider and id", () => {
-      const result = resolveModel("google pro", makeRegistry());
-      expect(result).toEqual(MODELS[4]);
-    });
-  });
-
-  describe("fuzzy match — prefers tighter matches", () => {
-    it("prefers exact id over substring", () => {
-      const result = resolveModel("gpt-4o", makeRegistry());
-      expect(result).toEqual(MODELS[3]);
-    });
-
-    it("substring match prefers shorter model id (tighter fit)", () => {
-      // Both opus and sonnet contain their query as substring, but "opus" is a tighter match
-      // for "opus" than "sonnet" is for "sonnet" — each should resolve to itself
-      expect(resolveModel("opus", makeRegistry())).toEqual(MODELS[0]);
-      expect(resolveModel("sonnet", makeRegistry())).toEqual(MODELS[1]);
-    });
-  });
-
-  describe("no match", () => {
-    it("returns error string for unknown model", () => {
+  describe("no match and lookup failure", () => {
+    it("returns error string listing available models", () => {
       const result = resolveModel("nonexistent-model", makeRegistry());
       expect(typeof result).toBe("string");
       expect(result).toContain('Model not found: "nonexistent-model"');
       expect(result).toContain("Available models:");
-    });
-
-    it("error lists available models", () => {
-      const result = resolveModel("xyz", makeRegistry());
       expect(result).toContain("anthropic/claude-opus-4-6");
-      expect(result).toContain("openai/gpt-4o");
     });
 
-    it("empty string returns an error instead of the first model (CHE-21)", () => {
-      // A blank query makes id.includes("") / the multi-part every() vacuously
-      // true, which used to resolve to the first model. It must fail loudly so
-      // the RPC spawn path cannot launch an agent on an arbitrary model.
-      const result = resolveModel("", makeRegistry());
-      expect(typeof result).toBe("string");
-      expect(result).toContain("Model not found");
-      expect(result).toContain("Available models:");
+    it("empty and whitespace-only queries fail loudly", () => {
+      for (const query of ["", "   "]) {
+        const result = resolveModel(query, makeRegistry());
+        expect(typeof result).toBe("string");
+        expect(result).toContain("Model not found");
+      }
     });
 
-    it("whitespace-only string returns an error (CHE-21)", () => {
-      const result = resolveModel("   ", makeRegistry());
+    it("never proves availability from getAll when getAvailable is missing", () => {
+      const registry = makeRegistry(MODELS, null);
+      const result = resolveModel("anthropic/claude-opus-4-6", registry);
       expect(typeof result).toBe("string");
-      expect(result).toContain("Model not found");
+      expect(result).toContain("getAvailable");
+    });
+
+    it("reports a throwing getAvailable without falling back to getAll", () => {
+      const registry: ModelRegistry = {
+        find: makeRegistry().find,
+        getAll: () => MODELS,
+        getAvailable: () => { throw new Error("catalog offline"); },
+      };
+      const result = resolveModel("haiku", registry);
+      expect(typeof result).toBe("string");
+      expect(result).toContain("catalog offline");
+    });
+
+    it("reads availability fresh on every call (same instance revocation)", () => {
+      let available = [...MODELS];
+      const registry: ModelRegistry = {
+        find: makeRegistry().find,
+        getAll: () => MODELS,
+        getAvailable: () => available,
+      };
+      expect(resolveModel("anthropic/claude-opus-4-6", registry)).toEqual(MODELS[0]);
+      available = MODELS.filter(m => m.id !== "claude-opus-4-6");
+      const revoked = resolveModel("anthropic/claude-opus-4-6", registry);
+      expect(typeof revoked).toBe("string");
+      expect(revoked).toContain("Model not found");
     });
   });
 
-  describe("getAvailable filtering", () => {
-    it("uses getAvailable when present (filters to configured models)", () => {
-      const available = [MODELS[0], MODELS[2]]; // only opus and haiku
+  describe("available filtering", () => {
+    it("fuzzy search only over available models", () => {
+      const available = [MODELS[2]];
       const result = resolveModel("sonnet", makeRegistry(MODELS, available));
-      // sonnet is in getAll but not in getAvailable — should not fuzzy match
       expect(typeof result).toBe("string");
       expect(result).toContain("Model not found");
+      expect(resolveModel("haiku", makeRegistry(MODELS, available))).toEqual(MODELS[2]);
     });
 
-    it("exact match fails when model is not in getAvailable (no auth)", () => {
-      const available = [MODELS[0]]; // only opus available
+    it("exact match fails when model is in getAll but not available", () => {
+      const available = [MODELS[0]];
       const result = resolveModel("anthropic/claude-sonnet-4-6", makeRegistry(MODELS, available));
       expect(typeof result).toBe("string");
       expect(result).toContain("Model not found");
     });
 
-    it("fuzzy matches against available models only", () => {
-      const available = [MODELS[2]]; // only haiku available
-      const result = resolveModel("haiku", makeRegistry(MODELS, available));
-      expect(result).toEqual(MODELS[2]);
-    });
-  });
-
-  describe("ambiguous matches", () => {
-    const SIMILAR_MODELS = [
-      { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "anthropic" },
-      { id: "claude-sonnet-4-5-20241022", name: "Claude Sonnet 4.5", provider: "anthropic" },
-      { id: "claude-haiku-4-5-20251001", name: "Claude Haiku 4.5", provider: "anthropic" },
-    ];
-
-    it("'sonnet' prefers tighter id match (shorter id)", () => {
-      const result = resolveModel("sonnet", makeRegistry(SIMILAR_MODELS));
-      // "sonnet" is a larger fraction of "claude-sonnet-4-6" than "claude-sonnet-4-5-20241022"
-      expect(result).toEqual(SIMILAR_MODELS[0]);
-    });
-
-    it("'sonnet 4.5' resolves to the 4.5 model via name", () => {
-      const result = resolveModel("sonnet 4.5", makeRegistry(SIMILAR_MODELS));
-      expect(result).toEqual(SIMILAR_MODELS[1]);
-    });
-
-    it("'4-6' picks the 4.6 model", () => {
-      const result = resolveModel("4-6", makeRegistry(SIMILAR_MODELS));
-      expect(result).toEqual(SIMILAR_MODELS[0]);
-    });
-  });
-
-  describe("empty registry", () => {
-    it("returns error with empty available list", () => {
-      const result = resolveModel("haiku", makeRegistry([]));
+    it("empty available set is not treated as wildcard", () => {
+      const result = resolveModel("haiku", makeRegistry(MODELS, []));
       expect(typeof result).toBe("string");
       expect(result).toContain("Model not found");
+    });
+  });
+
+  describe("helpers", () => {
+    it("readAvailableModels distinguishes missing method, throw, and success", () => {
+      expect(readAvailableModels(undefined)).toMatchObject({ ok: false });
+      expect(readAvailableModels(makeRegistry(MODELS, null))).toMatchObject({ ok: false });
+      const throwing: ModelRegistry = { find: vi.fn(), getAll: () => MODELS, getAvailable: () => { throw new Error("boom"); } };
+      expect(readAvailableModels(throwing)).toMatchObject({ ok: false, reason: expect.stringContaining("boom") });
+      expect(readAvailableModels(makeRegistry(MODELS, MODELS))).toEqual({ ok: true, models: MODELS });
+    });
+
+    it("findAvailableExact returns the fresh matching entry", () => {
+      const registry = makeRegistry(MODELS, [MODELS[0]]);
+      const hit = findAvailableExact("anthropic/claude-opus-4-6", registry);
+      expect(hit).toEqual({ ok: true, model: MODELS[0] });
+      const miss = findAvailableExact("openai/gpt-4o", registry);
+      expect(miss.ok).toBe(false);
     });
   });
 });

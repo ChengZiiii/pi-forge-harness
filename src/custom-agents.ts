@@ -148,8 +148,36 @@ export interface AgentSourceCopies {
   builtin: AgentSourceCopy[];
 }
 
-function parseAgentContent(name: string, content: string, source: "project" | "global", filePath?: string): AgentSourceCopy {
+// The legacy editor/registry tolerates malformed optional fields. The live
+// dispatch projection must not silently turn those into broader defaults.
+function validDispatchFields(content: string, fm: Record<string, unknown>): boolean {
+  const normalized = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (normalized.startsWith("---") && !/^---[ \t]*\n(?:[\s\S]*?\n)?---[ \t]*(?:\n|$)/.test(normalized)) return false;
+  if (!fm || typeof fm !== "object" || Array.isArray(fm)) return false;
+  for (const key of ["display_name", "description", "model", "thinking", "version"]) {
+    if (fm[key] !== undefined && typeof fm[key] !== "string") return false;
+  }
+  for (const key of ["tools", "disallowed_tools", "extensions", "skills", "inherit_extensions", "inherit_skills"]) {
+    const value = fm[key];
+    if (value === undefined || typeof value === "string") continue;
+    if (typeof value === "boolean" && key !== "tools" && key !== "disallowed_tools") continue;
+    if (!Array.isArray(value) || !value.every(item => typeof item === "string" && item.trim())) return false;
+  }
+  for (const key of ["enabled", "computer_use", "isolated", "handoff", "inherit_context", "run_in_background", "template"]) {
+    if (key in fm && parseBooleanOptional(fm[key]) === undefined) return false;
+  }
+  return (fm.thinking === undefined || fm.thinking === "inherit" || parseThinkingLevel(fm.thinking) !== undefined) &&
+    (fm.max_turns === undefined || (Number.isSafeInteger(fm.max_turns) && Number(fm.max_turns) >= 0)) &&
+    (fm.memory === undefined || parseMemory(fm.memory) !== undefined) &&
+    (fm.prompt_mode === undefined || fm.prompt_mode === "replace" || fm.prompt_mode === "append") &&
+    (fm.prompt_compression === undefined || parseCompressionLevel(fm.prompt_compression) !== undefined) &&
+    (fm.isolation === undefined || fm.isolation === "worktree") &&
+    (fm.validators === undefined || (Array.isArray(fm.validators) && (!fm.validators.length || !!parseValidators(fm.validators))));
+}
+
+function parseAgentContent(name: string, content: string, source: "project" | "global", filePath?: string, strict = false): AgentSourceCopy {
   const { frontmatter: fm, body } = parseFrontmatter<Record<string, unknown>>(content);
+  if (strict && !validDispatchFields(content, fm)) throw new Error("Invalid role frontmatter");
   const config: AgentConfig = {
     name,
     displayName: parseString(fm.display_name),
@@ -218,9 +246,9 @@ function parseAgentContent(name: string, content: string, source: "project" | "g
 }
 
 /** Convert one raw role file into a copy; malformed files invalidate only that copy. */
-function copyFromContent(name: string, content: string, source: "project" | "global", filePath: string): AgentSourceCopy {
+function copyFromContent(name: string, content: string, source: "project" | "global", filePath: string, strict = false): AgentSourceCopy {
   try {
-    return parseAgentContent(name, content, source, filePath);
+    return parseAgentContent(name, content, source, filePath, strict);
   } catch {
     // Malformed frontmatter/fields invalidate only this copy; discovery never
     // fails the whole directory and never exposes the raw file content.
@@ -266,15 +294,16 @@ export async function scanAgentDir(dir: string, source: "project" | "global"): P
 }
 
 /** Synchronous variant used at dispatch/dequeue boundaries for drift checks. */
-export function scanAgentDirSync(dir: string, source: "project" | "global"): AgentSourceCopy[] {
+export function scanAgentDirSync(dir: string, source: "project" | "global", strict = false): AgentSourceCopy[] {
   const files = listRoleFiles(dir);
   const copies: AgentSourceCopy[] = [];
   for (const file of files) {
     try {
       const content = readFileSync(join(dir, file), "utf-8");
-      copies.push(copyFromContent(basename(file, ".md"), content, source, join(dir, file)));
+      copies.push(copyFromContent(basename(file, ".md"), content, source, join(dir, file), strict));
     } catch {
-      // Unreadable file is skipped; a concurrent removal is not a valid role copy.
+      // In the strict projection an unreadable override must still shadow lower copies.
+      if (strict) copies.push(copyFromContent(basename(file, ".md"), "---", source, join(dir, file), true));
     }
   }
   return copies;
@@ -309,13 +338,13 @@ export async function loadAgentSourceCopies(
 /** Synchronous read-only projection input for pre-start/dequeue revalidation. */
 export function loadAgentSourceCopiesSync(
   cwd: string,
-  options: { projectTrusted?: boolean; agentDir?: string } = {},
+  options: { projectTrusted?: boolean; agentDir?: string; strict?: boolean } = {},
 ): AgentSourceCopies {
   const builtin = builtinSourceCopies();
   const globalDir = join(options.agentDir ?? getAgentDir(), "agents");
-  const global = scanAgentDirSync(globalDir, "global");
+  const global = scanAgentDirSync(globalDir, "global", options.strict);
   const projectTrusted = options.projectTrusted === true;
-  const project = projectTrusted ? scanAgentDirSync(join(cwd, ".pi", "agents"), "project") : [];
+  const project = projectTrusted ? scanAgentDirSync(join(cwd, ".pi", "agents"), "project", options.strict) : [];
   return { project, global, builtin };
 }
 

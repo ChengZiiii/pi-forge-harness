@@ -61,10 +61,10 @@ async function pickOption(substring, label, max = 30) {
 }
 async function openPoolViaOverview() {
   await send('/agents\r');
-  await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), 'overview select');
-  await pickOption('角色与模板', 'open roles category');
-  await waitFor(t => t.includes('Role Pool（查看、编辑、新建）') && t.includes('新建角色（手动或生成）') && t.includes('角色模板'), 'roles category');
-  await pickOption('Role Pool（', 'open Role Pool');
+  await waitFor(t => t.includes('Runs') && t.includes('Roles') && t.includes('Workflows') && t.includes('Settings & schedules') && t.includes('Health & diagnostics') && t.includes('Top widget'), 'overview select');
+  await pickOption('Roles', 'open roles category');
+  await waitFor(t => t.includes('Role Pool (view, edit, create)') && t.includes('Generate agent system…') && t.includes('Back'), 'roles category');
+  await pickOption('Role Pool (', 'open Role Pool');
   return waitFor(/Role Pool \(\d+\) — all sources · no search/, 'role pool');
 }
 async function pickPoolRow(name, label) {
@@ -124,9 +124,9 @@ process.stdout.rows = ${ROWS};
   // overview back to the prompt and reopen cleanly.
   await send('\u001b');
   await send('\u001b');
-  await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏') && !/Role Pool \(\d+\) —/.test(t), 'overview after double-esc from pool', 10000);
+  await waitFor(t => t.includes('Runs') && t.includes('Top widget') && !/Role Pool \(\d+\) —/.test(t), 'overview after double-esc from pool', 10000);
   await send('\u001b');
-  await waitFor(t => !t.includes('Role Pool') && !t.includes('Built-in role') && !t.includes('顶部统计栏'), 'back at prompt after double-esc', 10000);
+  await waitFor(t => !t.includes('Role Pool') && !t.includes('Built-in role') && !t.includes('Top widget'), 'back at prompt after double-esc', 10000);
   screen = await openPoolViaOverview();
   await waitFor(/Role Pool \(4\) — all sources · no search/, 'pool after double-esc');
   stages.push('double-esc-recovers');
@@ -166,11 +166,11 @@ process.stdout.rows = ${ROWS};
   await send('\r');
   await waitFor(/Role Pool \(4\) — all sources · no search/, 'pool before q');
   await send('q');
-  await waitFor(t => t.includes('角色与模板') && t.includes('Role Pool（查看、编辑、新建）') && !/Role Pool \(\d+\) —/.test(t), 'roles category after q');
+  await waitFor(t => t.includes('Roles') && t.includes('Role Pool (view, edit, create)') && !/Role Pool \(\d+\) —/.test(t), 'roles category after q');
   await send('\u001b');
-  await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏'), 'overview after leaving pool');
+  await waitFor(t => t.includes('Runs') && t.includes('Top widget'), 'overview after leaving pool');
   await send('\u001b');
-  await waitFor(t => !t.includes('Role Pool') && !t.includes('顶部统计栏'), 'prompt after repeated-keys section', 10000);
+  await waitFor(t => !t.includes('Role Pool') && !t.includes('Top widget'), 'prompt after repeated-keys section', 10000);
   stages.push('repeated-keys-no-drift');
 
   // Write cn-agent while the pool is open, then refresh with `r`.
@@ -193,11 +193,11 @@ process.stdout.rows = ${ROWS};
   await send('\u001b');
   await waitFor(/Role Pool \(5\) — all sources · no search/, 'pool after closing clean config');
   await send('q');
-  await waitFor(t => t.includes('角色与模板') && t.includes('Role Pool（查看、编辑、新建）') && !/Role Pool \(\d+\) —/.test(t), 'roles category after final q');
+  await waitFor(t => t.includes('Roles') && t.includes('Role Pool (view, edit, create)') && !/Role Pool \(\d+\) —/.test(t), 'roles category after final q');
   await send('\u001b');
-  await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏'), 'overview after final pool exit');
+  await waitFor(t => t.includes('Runs') && t.includes('Top widget'), 'overview after final pool exit');
   await send('\u001b');
-  await waitFor(t => !t.includes('Role Pool') && !t.includes('顶部统计栏'), 'prompt after closing pool');
+  await waitFor(t => !t.includes('Role Pool') && !t.includes('Top widget'), 'prompt after closing pool');
 
   assert.equal(log(network), '', 'network attempt');
   assert.equal(log(provider), '', 'unexpected model invocation');

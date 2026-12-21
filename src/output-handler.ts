@@ -16,10 +16,10 @@ import {
   isShowAgentTopWidget,
   setShowAgentTopWidget,
 } from "./agent-registry.js";
+import { t } from "./i18n.js";
 import { resolveRoleEnvironment } from "./forge/pool/role-target.js";
 import { reloadRoleRegistry } from "./forge/pool/role-receipt.js";
 import { buildAgentTreeJson, buildAgentTreeMermaid, buildAgentTreeText } from "./agent-tree.js";
-import { showTemplatesMenu } from "./commands/templates.js";
 import type { SubagentScheduler } from "./schedule.js";
 import type { SettingsGetters, SettingsSetters } from "./settings.js";
 import { type SwarmCoordinator, uiCreateOrJoinSwarm } from "./swarm-join.js";
@@ -40,6 +40,7 @@ import {
   type OverviewActionId,
 } from "./agents-overview.js";
 import { renderWorkflowPanel } from "./forge/workflows/commands.js";
+import { showBackgroundCommandsMenu } from "./forge/shell/background-ui.js";
 import { renderGoalDashboard } from "./forge/workflows/goal-dashboard.js";
 import type { WorkflowState } from "./forge/workflows/index.js";
 import {
@@ -235,10 +236,10 @@ async function refreshRoleRegistryForPath(ctx: ExtensionCommandContext): Promise
   try {
     const reload = await reloadRoleRegistry(resolveRoleEnvironment(ctx));
     if (reload.status === "failed") {
-      ctx.ui.notify(`Role registry reload failed: ${reload.error ?? "unknown error"}`, "warning");
+      ctx.ui.notify(t(`Role registry reload failed: ${reload.error ?? "unknown error"}`, `角色注册表重载失败：${reload.error ?? "未知错误"}`), "warning");
     }
   } catch (error) {
-    ctx.ui.notify(`Role registry reload failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+    ctx.ui.notify(t(`Role registry reload failed: ${error instanceof Error ? error.message : String(error)}`, `角色注册表重载失败：${error instanceof Error ? error.message : String(error)}`), "warning");
   }
 }
 
@@ -255,33 +256,33 @@ async function steerRecord(
   const serviceHarness = typeof (deps.manager as any).setMessaging === "function";
   if (serviceHarness) {
     if (!deps.messaging) {
-      ctx.ui.notify("Steer failed: coordinator messaging unavailable.", "error");
+      ctx.ui.notify(t("Steer failed: coordinator messaging unavailable.", "干预失败：协调器消息服务不可用。"), "error");
     } else {
       const receipt = await deps.messaging.legacySteer(id, trimmed, randomUUID(), ctx);
       if (receipt.status === "accepted") {
         deps.pi.events.emit("subagents:steered", { id, messageId: receipt.messageId, direction: receipt.direction, phase: receipt.phase, seq: receipt.seq });
         if (receipt.phase === "pending" || receipt.phase === "queued" || !record.session) {
-          ctx.ui.notify(`Steering message queued for ${id}. Will be delivered when session is ready.`, "info");
+          ctx.ui.notify(t(`Steering message queued for ${id}. Will be delivered when session is ready.`, `干预消息已为 ${id} 排队，会话就绪后送达。`), "info");
         } else {
-          ctx.ui.notify(`Steering message sent to ${id}.`, "info");
+          ctx.ui.notify(t(`Steering message sent to ${id}.`, `干预消息已发送给 ${id}。`), "info");
         }
       } else if (receipt.status === "unknown") {
-        ctx.ui.notify(`Steer outcome unknown: ${receipt.reason ?? "host did not confirm submission"}`, "warning");
+        ctx.ui.notify(t(`Steer outcome unknown: ${receipt.reason ?? "host did not confirm submission"}`, `干预结果未知：${receipt.reason ?? "宿主未确认提交"}`), "warning");
       } else {
-        ctx.ui.notify(`Steer failed: ${receipt.reason ?? "message was not accepted"}`, "error");
+        ctx.ui.notify(t(`Steer failed: ${receipt.reason ?? "message was not accepted"}`, `干预失败：${receipt.reason ?? "消息未被接受"}`), "error");
       }
     }
   } else if (!record.session) {
     if (!record.pendingSteers) record.pendingSteers = [];
     record.pendingSteers.push(trimmed);
-    ctx.ui.notify(`Steering message queued for ${id}. Will be delivered when session is ready.`, "info");
+    ctx.ui.notify(t(`Steering message queued for ${id}. Will be delivered when session is ready.`, `干预消息已为 ${id} 排队，会话就绪后送达。`), "info");
   } else {
     try {
       const { steerAgent } = await import("./agent-runner.js");
       await steerAgent(record.session, trimmed);
-      ctx.ui.notify(`Steering message sent to ${id}.`, "info");
+      ctx.ui.notify(t(`Steering message sent to ${id}.`, `干预消息已发送给 ${id}。`), "info");
     } catch (e) {
-      ctx.ui.notify(`Steer failed: ${e instanceof Error ? e.message : String(e)}`, "error");
+      ctx.ui.notify(t(`Steer failed: ${e instanceof Error ? e.message : String(e)}`, `干预失败：${e instanceof Error ? e.message : String(e)}`), "error");
     }
   }
 }
@@ -289,26 +290,26 @@ async function steerRecord(
 async function runSteerMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps): Promise<void> {
   const running = deps.manager.listAgents().filter(record => record.status === "running");
   if (running.length === 0) {
-    ctx.ui.notify("No running agents to steer.", "info");
+    ctx.ui.notify(t("No running agents to steer.", "没有可干预的运行中代理。"), "info");
     return;
   }
   const rows = uniqueRecordRows(running);
   const labels = rows.map(row => row.label);
-  const choice = await ctx.ui.select("选择要干预的运行中代理", labels);
+  const choice = await ctx.ui.select(t("Select a running agent to steer", "选择要干预的运行中代理"), labels);
   if (!choice) return;
   const row = rows.find(entry => entry.label === choice);
   if (!row) return;
   const fresh = deps.manager.getRecord(row.id);
   if (!fresh) {
-    ctx.ui.notify("Selected agent no longer exists.", "warning");
+    ctx.ui.notify(t("Selected agent no longer exists.", "所选代理已不存在。"), "warning");
     return;
   }
   if (fresh.status !== "running") {
-    ctx.ui.notify(`Cannot steer — agent is ${fresh.status}.`, "warning");
+    ctx.ui.notify(t(`Cannot steer — agent is ${fresh.status}.`, `无法干预 — 代理状态为 ${fresh.status}。`), "warning");
     return;
   }
   const message = await ctx.ui.editor(
-    "Steering message (injected into agent conversation)",
+    t("Steering message (injected into agent conversation)", "干预消息（注入代理对话）"),
     "Continue working on X, but also do Y first. Be careful with Z.",
   );
   if (!message?.trim()) return;
@@ -318,46 +319,46 @@ async function runSteerMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps):
 async function runAbortMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps): Promise<void> {
   const active = deps.manager.listAgents().filter(record => record.status === "running" || record.status === "queued");
   if (active.length === 0) {
-    ctx.ui.notify("No running or queued agents to stop.", "info");
+    ctx.ui.notify(t("No running or queued agents to stop.", "没有可停止的运行中或排队代理。"), "info");
     return;
   }
   const rows = uniqueRecordRows(active);
   const labels = rows.map(row => row.label);
-  const choice = await ctx.ui.select("选择要停止的代理（运行中或排队）", labels);
+  const choice = await ctx.ui.select(t("Select an agent to stop (running or queued)", "选择要停止的代理（运行中或排队）"), labels);
   if (!choice) return;
   const row = rows.find(entry => entry.label === choice);
   if (!row) return;
   const fresh = deps.manager.getRecord(row.id);
   if (!fresh) {
-    ctx.ui.notify("Selected agent no longer exists.", "warning");
+    ctx.ui.notify(t("Selected agent no longer exists.", "所选代理已不存在。"), "warning");
     return;
   }
   if (fresh.status !== "running" && fresh.status !== "queued") {
-    ctx.ui.notify(`Cannot stop — agent is ${fresh.status}.`, "warning");
+    ctx.ui.notify(t(`Cannot stop — agent is ${fresh.status}.`, `无法停止 — 代理状态为 ${fresh.status}。`), "warning");
     return;
   }
   const ok = deps.manager.abort(fresh.id);
-  ctx.ui.notify(ok ? `Stop requested for ${fresh.id}.` : `Unable to stop ${fresh.id}.`, ok ? "info" : "warning");
+  ctx.ui.notify(ok ? t(`Stop requested for ${fresh.id}.`, `已请求停止 ${fresh.id}。`) : t(`Unable to stop ${fresh.id}.`, `无法停止 ${fresh.id}。`), ok ? "info" : "warning");
 }
 
 async function runPermissionsMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps): Promise<void> {
   if (!supportsCustomUi(ctx)) {
-    notifyNativeTuiOnly(ctx, "权限与范围页面");
+    notifyNativeTuiOnly(ctx, t("Permissions and scope page", "权限与范围页面"));
     return;
   }
   const records = deps.manager.listAgents();
   if (records.length === 0) {
-    ctx.ui.notify("No agents.", "info");
+    ctx.ui.notify(t("No agents.", "没有代理。"), "info");
     return;
   }
   const rows = uniqueRecordRows(records);
-  const choice = await ctx.ui.select("选择要查看权限的代理", rows.map(row => row.label));
+  const choice = await ctx.ui.select(t("Select an agent to view permissions", "选择要查看权限的代理"), rows.map(row => row.label));
   if (!choice) return;
   const row = rows.find(entry => entry.label === choice);
   if (!row) return;
   const fresh = deps.manager.getRecord(row.id);
   if (!fresh) {
-    ctx.ui.notify("Selected agent no longer exists.", "warning");
+    ctx.ui.notify(t("Selected agent no longer exists.", "所选代理已不存在。"), "warning");
     return;
   }
   await showAgentPermissions(ctx, fresh);
@@ -367,43 +368,44 @@ async function runSwarmMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps):
   const records = deps.manager.listAgents();
   const rows = uniqueRecordRows(records);
   const defaultIds = records.filter(record => record.status === "running" || record.status === "queued").map(record => record.id).join(",");
+  const idPrompt = t("Agent IDs (comma-separated)", "代理 ID（逗号分隔）");
   const raw = await ctx.ui.input(
-    rows.length ? `代理 ID（逗号分隔）\n${rows.map(row => row.label).join("\n")}` : "代理 ID（逗号分隔）",
+    rows.length ? `${idPrompt}\n${rows.map(row => row.label).join("\n")}` : idPrompt,
     defaultIds,
   );
   if (raw === undefined) return;
   const ids = raw.split(/[,\s]+/).map(id => id.trim()).filter(Boolean);
   if (ids.length === 0) {
-    ctx.ui.notify("No agent ids selected; no swarm created.", "info");
+    ctx.ui.notify(t("No agent ids selected; no swarm created.", "未选择代理 ID；未创建蜂群。"), "info");
     return;
   }
   const missing = ids.filter(id => !deps.manager.getRecord(id));
   if (missing.length) {
-    ctx.ui.notify(`Unknown agent id(s): ${missing.join(", ")}; no swarm created.`, "warning");
+    ctx.ui.notify(t(`Unknown agent id(s): ${missing.join(", ")}; no swarm created.`, `未知代理 ID：${missing.join(", ")}；未创建蜂群。`), "warning");
     return;
   }
   const swarmId = uiCreateOrJoinSwarm(ids, "Swarm");
-  ctx.ui.notify(swarmId ? `Swarm created: ${swarmId} — ${ids.length} agents joined.` : "Swarm coordinator unavailable.", swarmId ? "info" : "warning");
+  ctx.ui.notify(swarmId ? t(`Swarm created: ${swarmId} — ${ids.length} agents joined.`, `蜂群已创建：${swarmId} — 已加入 ${ids.length} 个代理。`) : t("Swarm coordinator unavailable.", "蜂群协调器不可用。"), swarmId ? "info" : "warning");
 }
 
 async function runTreeMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps): Promise<void> {
   const formats: Array<{ label: string; format: "text" | "mermaid" | "json" }> = [
-    { label: "Formatted Text Tree", format: "text" },
-    { label: "Mermaid Diagram Graph", format: "mermaid" },
-    { label: "Raw JSON Tree", format: "json" },
+    { label: t("Formatted Text Tree", "格式化文本树"), format: "text" },
+    { label: t("Mermaid Diagram Graph", "Mermaid 图表"), format: "mermaid" },
+    { label: t("Raw JSON Tree", "原始 JSON 树"), format: "json" },
   ];
   const labels = formats.map(entry => entry.label);
-  const choice = await ctx.ui.select("Execution Tree Format", labels);
+  const choice = await ctx.ui.select(t("Execution Tree Format", "执行树格式"), labels);
   if (!choice) return;
   const selected = formats.find(entry => entry.label === choice);
   if (!selected) return;
   const records = deps.manager.listAgents();
   if (records.length === 0) {
-    ctx.ui.notify("No agents.", "info");
+    ctx.ui.notify(t("No agents.", "没有代理。"), "info");
     return;
   }
   const treeData = buildExecutionTree(records, selected.format);
-  await ctx.ui.editor(`Execution Tree (${selected.format})`, treeData);
+  await ctx.ui.editor(t(`Execution Tree (${selected.format})`, `执行树（${selected.format}）`), treeData);
 }
 
 async function runRunsCategory(
@@ -411,26 +413,31 @@ async function runRunsCategory(
   deps: AgentsMenuDeps,
   alive: () => boolean = () => true,
 ): Promise<"back" | "exit"> {
-  const entries: MenuEntry[] = [
-    { id: "list", label: "运行中与排队列表" },
-    { id: "dashboard", label: "仪表盘" },
-    { id: "tree", label: "执行树" },
-    { id: "permissions", label: "权限与范围" },
-    { id: "swarm", label: "蜂群操作" },
-    { id: "steer", label: "干预运行中代理" },
-    { id: "abort", label: "停止代理" },
-    { id: "back", label: "返回" },
-  ];
   for (;;) {
     if (!alive()) return "exit";
-    const action = await chooseCategory(ctx, "运行管理\n查看代理、执行树、权限并干预或停止", entries);
+    const entries: MenuEntry[] = [
+      { id: "list", label: t("Running & queued list", "运行中与排队列表") },
+      { id: "dashboard", label: t("Dashboard", "仪表盘") },
+      { id: "tree", label: t("Execution tree", "执行树") },
+      { id: "permissions", label: t("Permissions & scope", "权限与范围") },
+      { id: "swarm", label: t("Swarm actions", "蜂群操作") },
+      { id: "steer", label: t("Steer running agents", "干预运行中代理") },
+      { id: "abort", label: t("Stop agents", "停止代理") },
+      { id: "background", label: t("Background commands", "后台命令") },
+      { id: "back", label: t("Back", "返回") },
+    ];
+    const action = await chooseCategory(
+      ctx,
+      t("Runs\nView agents, execution tree, permissions, and steer or stop", "运行管理\n查看代理、执行树、权限并干预或停止"),
+      entries,
+    );
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "list") {
       await showRunningAgents(ctx, deps.manager, deps.agentActivity);
     } else if (action === "dashboard") {
       if (!supportsCustomUi(ctx)) {
-        notifyNativeTuiOnly(ctx, "全屏仪表盘");
+        notifyNativeTuiOnly(ctx, t("Full-screen dashboard", "全屏仪表盘"));
         continue;
       }
       await launchAgentDashboard(ctx, deps);
@@ -446,6 +453,8 @@ async function runRunsCategory(
       await runSteerMenu(ctx, deps);
     } else if (action === "abort") {
       await runAbortMenu(ctx, deps);
+    } else if (action === "background") {
+      await showBackgroundCommandsMenu(ctx, deps.manager);
     }
     if (!alive()) return "exit";
   }
@@ -459,15 +468,18 @@ async function runRolesCategory(
   if (!alive()) return "exit";
   await refreshRoleRegistryForPath(ctx);
   if (!alive()) return "exit";
-  const entries: MenuEntry[] = [
-    { id: "pool", label: "Role Pool（查看、编辑、新建）" },
-    { id: "create", label: "新建角色（手动或生成）" },
-    { id: "templates", label: "角色模板" },
-    { id: "back", label: "返回" },
-  ];
   for (;;) {
     if (!alive()) return "exit";
-    const action = await chooseCategory(ctx, "角色与模板\n角色池、新建、编辑、预览与模板", entries);
+    const entries: MenuEntry[] = [
+      { id: "pool", label: t("Role Pool (view, edit, create)", "角色池（查看、编辑、新建）") },
+      { id: "create", label: t("Generate agent system…", "生成代理系统（AI）") },
+      { id: "back", label: t("Back", "返回") },
+    ];
+    const action = await chooseCategory(
+      ctx,
+      t("Roles\nRole Pool and generated agent systems", "角色\n角色池与生成代理系统"),
+      entries,
+    );
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "pool") {
@@ -476,21 +488,31 @@ async function runRolesCategory(
       await showCreateWizard(ctx, deps.pi, deps.manager, deps.scheduler);
       // Native TUI create wizard owns its flow; RPC falls back to this selectable menu.
       if (supportsCustomUi(ctx)) return "exit";
-    } else if (action === "templates") {
-      await showTemplatesMenu(ctx);
     }
     if (!alive()) return "exit";
   }
 }
 
-const WORKFLOW_GUIDANCE = [
-  "工作流总览仅展示当前会话已有对象，不改变模式、审批、派发、预算或验收。",
-  "完整控制请使用原命令：",
-  "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
-  "  /crew list | /crew show <object> | /crew begin|pause|resume|stop|accept|rework|close",
-  "  /goal dashboard | /goal show <object> | /goal attach|detach 等",
-  "  /swarm list | /swarm show <object> | /swarm begin|pause|resume|stop|accept|rework|close",
-].join("\n");
+function workflowGuidanceText(): string {
+  return t(
+    [
+      "The workflow overview only shows existing objects for the current session; it does not change mode, approvals, dispatch, budget, or acceptance.",
+      "Use the original commands for full control:",
+      "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
+      "  /crew list | /crew show <object> | /crew begin|pause|resume|stop|accept|rework|close",
+      "  /goal dashboard | /goal show <object> | /goal attach|detach ...",
+      "  /swarm list | /swarm show <object> | /swarm begin|pause|resume|stop|accept|rework|close",
+    ].join("\n"),
+    [
+      "工作流总览仅展示当前会话已有对象，不改变模式、审批、派发、预算或验收。",
+      "完整控制请使用原命令：",
+      "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
+      "  /crew list | /crew show <object> | /crew begin|pause|resume|stop|accept|rework|close",
+      "  /goal dashboard | /goal show <object> | /goal attach|detach 等",
+      "  /swarm list | /swarm show <object> | /swarm begin|pause|resume|stop|accept|rework|close",
+    ].join("\n"),
+  );
+}
 
 async function showWorkflowObjects(
   ctx: ExtensionCommandContext,
@@ -503,7 +525,7 @@ async function showWorkflowObjects(
   const detail = readWorkflowDetailStates(ctx, deps, baseline);
   if (!alive()) return;
   if (!detail.ok) {
-    ctx.ui.notify(`工作流状态不可用：${detail.reason ?? "unknown error"}`, "warning");
+    ctx.ui.notify(t(`Workflow state unavailable: ${detail.reason ?? "unknown error"}`, `工作流状态不可用：${detail.reason ?? "未知错误"}`), "warning");
     return;
   }
   const all = detail.value;
@@ -514,12 +536,17 @@ async function showWorkflowObjects(
     return Boolean(state.plan);
   });
   if (states.length === 0) {
-    const next = kind === "plan"
+    const nextEn = kind === "plan"
+      ? "Use /plan list or /plan new [object] to create a plan."
+      : kind === "goal"
+        ? "Use /goal dashboard to view; attach a Goal through workflow commands."
+        : `Use /${kind} list or /${kind} begin <object> ... to create one.`;
+    const nextZh = kind === "plan"
       ? "可用 /plan list 或 /plan new [object] 创建计划。"
       : kind === "goal"
         ? "可用 /goal dashboard 查看；通过工作流命令挂载 Goal。"
         : `可用 /${kind} list 或 /${kind} begin <object> ... 创建。`;
-    ctx.ui.notify(`当前会话没有 ${kind} 对象。${next}`, "info");
+    ctx.ui.notify(t(`No ${kind} objects in this session. ${nextEn}`, `当前会话没有 ${kind} 对象。${nextZh}`), "info");
     return;
   }
   const rows = states.map(state => {
@@ -531,10 +558,10 @@ async function showWorkflowObjects(
     const labels = rows.map(row => row.label);
     const unique = new Set(labels);
     if (unique.size !== labels.length || labels.some(label => !label || /[\r\n]/.test(label))) {
-      ctx.ui.notify("工作流对象列表无法安全显示，请使用原工作流命令查看。", "warning");
+      ctx.ui.notify(t("Workflow object list cannot be displayed safely; use the original workflow commands.", "工作流对象列表无法安全显示，请使用原工作流命令查看。"), "warning");
       return;
     }
-    const choice = await ctx.ui.select(`选择 ${kind} 对象（只读）`, labels);
+    const choice = await ctx.ui.select(t(`Select ${kind} object (read-only)`, `选择 ${kind} 对象（只读）`), labels);
     if (!alive()) return;
     if (!choice) return;
     const row = rows.find(entry => entry.label === choice);
@@ -545,22 +572,22 @@ async function showWorkflowObjects(
     const fresh = readWorkflowDetailStates(ctx, deps, baseline);
     if (!alive()) return;
     if (!fresh.ok) {
-      ctx.ui.notify(`工作流状态不可用：${fresh.reason ?? "unknown error"}`, "warning");
+      ctx.ui.notify(t(`Workflow state unavailable: ${fresh.reason ?? "unknown error"}`, `工作流状态不可用：${fresh.reason ?? "未知错误"}`), "warning");
       return;
     }
     const match = fresh.value.find(state => state.object === selectedObject);
     if (!match) {
-      ctx.ui.notify(`工作流对象 ${selectedObject} 已不存在，请重新查看。`, "warning");
+      ctx.ui.notify(t(`Workflow object ${selectedObject} no longer exists; refresh and try again.`, `工作流对象 ${selectedObject} 已不存在，请重新查看。`), "warning");
       return;
     }
     const text = kind === "goal" ? renderGoalDashboard([match]) : renderWorkflowPanel(match);
-    await showReadOnlyText(ctx, `${kind} — ${match.object}（只读）`, text);
+    await showReadOnlyText(ctx, t(`${kind} — ${match.object} (read-only)`, `${kind} — ${match.object}（只读）`), text);
     return;
   }
   const selected = states.find(state => state.object === selectedObject);
   if (!selected) return;
   const text = kind === "goal" ? renderGoalDashboard([selected]) : renderWorkflowPanel(selected);
-  await showReadOnlyText(ctx, `${kind} — ${selected.object}（只读）`, text);
+  await showReadOnlyText(ctx, t(`${kind} — ${selected.object} (read-only)`, `${kind} — ${selected.object}（只读）`), text);
 }
 
 async function runWorkflowsCategory(
@@ -569,21 +596,25 @@ async function runWorkflowsCategory(
   baseline: AgentsOverviewSnapshot,
   alive: () => boolean = () => true,
 ): Promise<"back" | "exit"> {
-  const entries: MenuEntry[] = [
-    { id: "plan", label: "Plan 状态" },
-    { id: "crew", label: "Crew 状态" },
-    { id: "goal", label: "Goal 状态" },
-    { id: "swarm", label: "Swarm 状态" },
-    { id: "help", label: "原命令用法" },
-    { id: "back", label: "返回" },
-  ];
   for (;;) {
     if (!alive()) return "exit";
-    const action = await chooseCategory(ctx, "工作流\n只读查看 Plan / Crew / Goal / Swarm；控制请用原命令", entries);
+    const entries: MenuEntry[] = [
+      { id: "plan", label: t("Plan status", "Plan 状态") },
+      { id: "crew", label: t("Crew status", "Crew 状态") },
+      { id: "goal", label: t("Goal status", "Goal 状态") },
+      { id: "swarm", label: t("Swarm status", "Swarm 状态") },
+      { id: "help", label: t("Original command usage", "原命令用法") },
+      { id: "back", label: t("Back", "返回") },
+    ];
+    const action = await chooseCategory(
+      ctx,
+      t("Workflows\nRead-only view of Plan / Crew / Goal / Swarm; use the original commands for control", "工作流\n只读查看 Plan / Crew / Goal / Swarm；控制请用原命令"),
+      entries,
+    );
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "help") {
-      await showReadOnlyText(ctx, "工作流原命令用法", WORKFLOW_GUIDANCE);
+      await showReadOnlyText(ctx, t("Workflow command usage", "工作流原命令用法"), workflowGuidanceText());
       if (!alive()) return "exit";
       continue;
     }
@@ -597,25 +628,30 @@ async function runSettingsCategory(
   deps: AgentsMenuDeps,
   alive: () => boolean = () => true,
 ): Promise<"back" | "exit"> {
-  const entries: MenuEntry[] = [
-    { id: "settings", label: isFreeModelsOnly() ? "设置（free-only ON，会话语义）" : "设置" },
-    { id: "schedules", label: "定时任务" },
-    { id: "back", label: "返回" },
-  ];
   for (;;) {
     if (!alive()) return "exit";
-    const action = await chooseCategory(ctx, "设置与定时任务", entries);
+    const entries: MenuEntry[] = [
+      {
+        id: "settings",
+        label: isFreeModelsOnly()
+          ? t("Settings (free-only ON, session semantics)", "设置（free-only ON，会话语义）")
+          : t("Settings", "设置"),
+      },
+      { id: "schedules", label: t("Schedules", "定时任务") },
+      { id: "back", label: t("Back", "返回") },
+    ];
+    const action = await chooseCategory(ctx, t("Settings & schedules", "设置与定时任务"), entries);
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "settings") {
       await showSettings(ctx, deps.manager, deps.pi, deps.scheduler, deps.settingsGetters, deps.settingsSetters);
     } else if (action === "schedules") {
       if (!deps.settingsGetters.isSchedulingEnabled()) {
-        ctx.ui.notify("定时任务当前已关闭；如需启用请在设置中调整，本次查看不会自动开启。", "info");
+        ctx.ui.notify(t("Scheduling is currently disabled; enable it in Settings if needed. Viewing does not enable it.", "定时任务当前已关闭；如需启用请在设置中调整，本次查看不会自动开启。"), "info");
         continue;
       }
       if (!deps.scheduler.isActive()) {
-        ctx.ui.notify("定时调度器尚未激活或未绑定当前会话；请检查设置与启动状态，本次查看不会自动启动。", "warning");
+        ctx.ui.notify(t("The scheduler is not active or not bound to this session; check settings and startup state. Viewing does not start it.", "定时调度器尚未激活或未绑定当前会话；请检查设置与启动状态，本次查看不会自动启动。"), "warning");
         continue;
       }
       await showSchedulesMenu(ctx, deps.scheduler);
@@ -624,15 +660,28 @@ async function runSettingsCategory(
   }
 }
 
-const HEALTH_CRITERIA_TEXT = [
-  "轻量健康注意项（总览摘要口径，不是完整健康检查）：",
-  "1. 子代理：当前会话存在 status=error 的代理（同一类只计 1 项）。",
-  "2. 调度：设置启用调度但调度器未激活或未绑定当前会话（计 1 项；调度存储可读性影响「定时任务」摘要）。",
-  "3. 模型熔断器：进程共享的 Circuit breaker 状态为 open 或 half-open（影响所有会话，计 1 项）。",
-  "",
-  "任一必要来源不可读时总览显示“未知”，不会把失败或缺失当作 0。",
-  "完整报告请选择「健康检查报告」；Forge 账本与运行时只读信息请选择「Forge 状态（只读）」。",
-].join("\n");
+function healthCriteriaText(): string {
+  return t(
+    [
+      "Lightweight health attention items (overview summary only, not the full health check):",
+      "1. Agents: this session has agents with status=error (counts as one item per category).",
+      "2. Schedule: scheduling is enabled but the scheduler is inactive or not bound to this session (counts as one item; schedule store readability affects the Schedule summary).",
+      "3. Model circuit breaker: the process-wide Circuit breaker is open or half-open (affects all sessions; counts as one item).",
+      "",
+      "When any required source is unreadable, the overview shows unknown rather than treating failures or missing data as 0.",
+      "For the full report choose Health check report; for read-only Forge ledger and runtime info choose Forge status (read-only).",
+    ].join("\n"),
+    [
+      "轻量健康注意项（总览摘要口径，不是完整健康检查）：",
+      "1. 子代理：当前会话存在 status=error 的代理（同一类只计 1 项）。",
+      "2. 调度：设置启用调度但调度器未激活或未绑定当前会话（计 1 项；调度存储可读性影响「定时任务」摘要）。",
+      "3. 模型熔断器：进程共享的 Circuit breaker 状态为 open 或 half-open（影响所有会话，计 1 项）。",
+      "",
+      "任一必要来源不可读时总览显示“未知”，不会把失败或缺失当作 0。",
+      "完整报告请选择「健康检查报告」；Forge 账本与运行时只读信息请选择「Forge 状态（只读）」。",
+    ].join("\n"),
+  );
+}
 
 async function runDiagnosticsCategory(
   ctx: ExtensionCommandContext,
@@ -640,15 +689,15 @@ async function runDiagnosticsCategory(
   baseline: AgentsOverviewSnapshot,
   alive: () => boolean = () => true,
 ): Promise<"back" | "exit"> {
-  const entries: MenuEntry[] = [
-    { id: "health", label: "健康检查报告" },
-    { id: "criteria", label: "轻量健康口径说明" },
-    { id: "forge", label: "Forge 状态（只读）" },
-    { id: "back", label: "返回" },
-  ];
   for (;;) {
     if (!alive()) return "exit";
-    const action = await chooseCategory(ctx, "健康检查与诊断", entries);
+    const entries: MenuEntry[] = [
+      { id: "health", label: t("Health check report", "健康检查报告") },
+      { id: "criteria", label: t("Lightweight health criteria", "轻量健康口径说明") },
+      { id: "forge", label: t("Forge status (read-only)", "Forge 状态（只读）") },
+      { id: "back", label: t("Back", "返回") },
+    ];
+    const action = await chooseCategory(ctx, t("Health & diagnostics", "健康检查与诊断"), entries);
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "health") {
@@ -659,10 +708,10 @@ async function runDiagnosticsCategory(
         getters: deps.settingsGetters,
       });
     } else if (action === "criteria") {
-      await showReadOnlyText(ctx, "轻量健康口径说明", HEALTH_CRITERIA_TEXT);
+      await showReadOnlyText(ctx, t("Lightweight health criteria", "轻量健康口径说明"), healthCriteriaText());
     } else if (action === "forge") {
       if (typeof baseline.readForgeStatus !== "function") {
-        ctx.ui.notify("Forge 只读状态读取接口不可用。", "warning");
+        ctx.ui.notify(t("Forge read-only status reader is unavailable.", "Forge 只读状态读取接口不可用。"), "warning");
         continue;
       }
       try {
@@ -670,7 +719,7 @@ async function runDiagnosticsCategory(
         if (!alive()) return "exit";
         await showReadOnlyText(ctx, "Forge status (read-only)", typeof status === "string" ? status : JSON.stringify(status, null, 2));
       } catch (error) {
-        ctx.ui.notify(`Forge 状态读取失败：${error instanceof Error ? error.message : String(error)}`, "error");
+        ctx.ui.notify(t(`Failed to read Forge status: ${error instanceof Error ? error.message : String(error)}`, `Forge 状态读取失败：${error instanceof Error ? error.message : String(error)}`), "error");
       }
     }
     if (!alive()) return "exit";
@@ -685,15 +734,26 @@ async function runTopWidgetCategory(
   if (!alive()) return "exit";
   const current = isShowAgentTopWidget();
   const nativeTui = supportsCustomUi(ctx);
-  const title = [
-    `顶部统计栏：${current ? "开启" : "关闭"}`,
-    nativeTui
-      ? "作用于原生 TUI；有活动代理时显示在编辑器上方。"
-      : `当前 ${ctx.mode ?? "非 TUI"} 宿主不渲染工厂注册的终端统计栏；仍可显式切换该设置，仅影响原生 TUI。`,
-    "选择切换会保存一次并反馈；取消或返回不写入。",
-  ].join("\n");
-  const toggleLabel = current ? "关闭顶部统计栏" : "开启顶部统计栏";
-  const choice = await ctx.ui.select(title, [toggleLabel, "返回"]);
+  const mode = ctx.mode ?? "current";
+  const title = t(
+    [
+      `Top widget: ${current ? "on" : "off"}`,
+      nativeTui
+        ? "Applies to the native TUI; shown above the editor while agents are active."
+        : `This ${mode} host does not render terminal widgets registered by the plugin; you can still toggle the setting, which only affects the native TUI.`,
+      "Choosing the toggle saves once and reports the result; cancel or back writes nothing.",
+    ].join("\n"),
+    [
+      `顶部统计栏：${current ? "开启" : "关闭"}`,
+      nativeTui
+        ? "作用于原生 TUI；有活动代理时显示在编辑器上方。"
+        : `当前 ${ctx.mode ?? "非 TUI"} 宿主不渲染工厂注册的终端统计栏；仍可显式切换该设置，仅影响原生 TUI。`,
+      "选择切换会保存一次并反馈；取消或返回不写入。",
+    ].join("\n"),
+  );
+  const toggleLabel = current ? t("Disable top widget", "关闭顶部统计栏") : t("Enable top widget", "开启顶部统计栏");
+  const backLabel = t("Back", "返回");
+  const choice = await ctx.ui.select(title, [toggleLabel, backLabel]);
   if (!alive()) return "exit";
   if (choice !== toggleLabel) return "back";
   const next = !isShowAgentTopWidget();
@@ -701,12 +761,18 @@ async function runTopWidgetCategory(
   deps.onAgentTopWidgetToggle?.();
   const message = next
     ? nativeTui
-      ? "Agent top widget enabled — appears above the session when agents run"
-      : `Agent top widget setting enabled; this ${ctx.mode ?? "current"} host does not render terminal widgets (native TUI only).`
+      ? t("Agent top widget enabled — appears above the session when agents run", "顶部统计栏已开启 — 代理运行时会显示在会话上方")
+      : t(
+          `Agent top widget setting enabled; this ${mode} host does not render terminal widgets (native TUI only).`,
+          `顶部统计栏设置已开启；当前 ${ctx.mode ?? "当前"} 宿主不渲染终端统计栏（仅原生 TUI）。`,
+        )
     : nativeTui
-      ? "Agent top widget disabled"
-      : `Agent top widget setting disabled; this ${ctx.mode ?? "current"} host does not render terminal widgets (native TUI only).`;
-  notifyApplied(ctx, deps.pi, deps.manager, deps.settingsGetters, message);
+      ? t("Agent top widget disabled", "顶部统计栏已关闭")
+      : t(
+          `Agent top widget setting disabled; this ${mode} host does not render terminal widgets (native TUI only).`,
+          `顶部统计栏设置已关闭；当前 ${ctx.mode ?? "当前"} 宿主不渲染终端统计栏（仅原生 TUI）。`,
+        );
+  notifyApplied(ctx, deps.pi, deps.manager, deps.settingsGetters, message, "showAgentTopWidget");
   return "back";
 }
 
@@ -757,17 +823,17 @@ async function launchAgentDashboard(
   const onSteer = async (id: string) => {
     const record = manager.getRecord(id);
     if (!record) {
-      ctx.ui.notify("Agent not found.", "warning");
+      ctx.ui.notify(t("Agent not found.", "未找到代理。"), "warning");
       await reopen();
       return;
     }
     if (record.status !== "running") {
-      ctx.ui.notify(`Cannot steer — agent is ${record.status}.`, "warning");
+      ctx.ui.notify(t(`Cannot steer — agent is ${record.status}.`, `无法干预 — 代理状态为 ${record.status}。`), "warning");
       await reopen();
       return;
     }
     const message = await ctx.ui.editor(
-      "Steering message (injected into agent conversation)",
+      t("Steering message (injected into agent conversation)", "干预消息（注入代理对话）"),
       "Continue working on X, but also do Y first. Be careful with Z.",
     );
     if (message?.trim()) await steerRecord(ctx, deps, record, message);
@@ -781,17 +847,17 @@ async function launchAgentDashboard(
 
   const onSwarm = async (action: string, ids: string[]) => {
     if (ids.length === 0) {
-      ctx.ui.notify("Select agents first (Space) then press w for swarm actions.", "info");
+      ctx.ui.notify(t("Select agents first (Space) then press w for swarm actions.", "请先选择代理（空格），再按 w 执行蜂群操作。"), "info");
       await reopen();
       return;
     }
     if (action === "menu" || action === "create") {
       const swarmId = uiCreateOrJoinSwarm(ids, "Dashboard Swarm");
       if (swarmId) {
-        ctx.ui.notify(`Swarm created: ${swarmId} — ${ids.length} agents joined.`, "info");
+        ctx.ui.notify(t(`Swarm created: ${swarmId} — ${ids.length} agents joined.`, `蜂群已创建：${swarmId} — 已加入 ${ids.length} 个代理。`), "info");
       }
     } else {
-      ctx.ui.notify(`Swarm action: ${action} on ${ids.length} agents`, "info");
+      ctx.ui.notify(t(`Swarm action: ${action} on ${ids.length} agents`, `蜂群操作：${action}，涉及 ${ids.length} 个代理`), "info");
     }
     await reopen();
   };
@@ -815,7 +881,7 @@ export async function showAgentsMenu(
 ): Promise<void> {
   if (isNonInteractiveHost(ctx)) {
     try {
-      ctx.ui?.notify?.("需要交互选择才能打开 Pi Forge 管理总览；当前宿主无可用标准选择。", "info");
+      ctx.ui?.notify?.(t("Interactive selection is required to open the Pi Forge management overview; this host has no standard selection UI.", "需要交互选择才能打开 Pi Forge 管理总览；当前宿主无可用标准选择。"), "info");
     } catch {
       /* headless feedback unavailable */
     }

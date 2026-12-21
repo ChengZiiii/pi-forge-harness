@@ -16,6 +16,7 @@ import {
   wrapTextWithAnsi,
 } from "./tui-shim.js";
 import { isExplicitNonTui, notifyNativeTuiOnly } from "./host-capability.js";
+import { t } from "../i18n.js";
 
 export interface BoundedDiffResult {
   lines: string[];
@@ -53,19 +54,19 @@ export function buildBoundedDiff(
     oldLines.length * newLines.length > limits.maxCells
   ) {
     const lines: string[] = [
-      `Detailed line diff omitted (resource limit: ${oldLines.length} old lines × ${newLines.length} new lines).`,
-      "Full baseline and candidate content follow below for manual review:",
+      t(`Detailed line diff omitted (resource limit: ${oldLines.length} old lines × ${newLines.length} new lines).`, `详细行差异已省略（资源限制：旧 ${oldLines.length} 行 × 新 ${newLines.length} 行）。`),
+      t("Full baseline and candidate content follow below for manual review:", "以下为完整基线与候选项内容，供人工查看："),
       "",
-      "--- baseline content ---",
-      ...(oldText ? oldText.split(/\r?\n/) : ["(no previous file)"]),
+      t("--- baseline content ---", "--- 基线内容 ---"),
+      ...(oldText ? oldText.split(/\r?\n/) : [t("(no previous file)", "（无旧文件）")]),
       "",
-      "+++ candidate content +++",
-      ...(newText ? newText.split(/\r?\n/) : ["(file will be deleted)"]),
+      t("+++ candidate content +++", "+++ 候选内容 +++"),
+      ...(newText ? newText.split(/\r?\n/) : [t("(file will be deleted)", "（文件将被删除）")]),
     ];
     return {
       lines,
       fallback: true,
-      fallbackReason: "Diff exceeds line/DP resource bounds; showing complete old/new content instead.",
+      fallbackReason: t("Diff exceeds line/DP resource bounds; showing complete old/new content instead.", "差异超出资源边界；改为显示完整旧/新内容。"),
       added: 0,
       removed: 0,
     };
@@ -106,7 +107,7 @@ export function buildBoundedDiff(
     if (op.kind === "-") removed++;
     return `${op.kind}${op.line}`;
   });
-  if (!lines.length) lines.push("(no textual difference)");
+  if (!lines.length) lines.push(t("(no textual difference)", "（无文本差异）"));
   return { lines, fallback: false, added, removed };
 }
 
@@ -139,24 +140,24 @@ export function createPreviewModel(input: Omit<PreviewModel, "diff"> & { diff?: 
 
 export function previewSummaryText(model: PreviewModel): string[] {
   return [
-    `Operation: ${model.operation}`,
-    `Role: ${model.roleName}`,
-    `Target: ${model.targetLabel}`,
+    t(`Operation: ${model.operation}`, `操作：${model.operation}`),
+    t(`Role: ${model.roleName}`, `角色：${model.roleName}`),
+    t(`Target: ${model.targetLabel}`, `目标：${model.targetLabel}`),
     ...model.summaryLines,
     ...(model.blockingErrors.length
-      ? ["", "BLOCKING ERRORS:", ...model.blockingErrors.map((line) => `ERROR: ${line}`)]
+      ? ["", t("BLOCKING ERRORS:", "阻塞错误："), ...model.blockingErrors.map((line) => t(`ERROR: ${line}`, `错误：${line}`))]
       : []),
     ...(model.warnings.length
-      ? ["", "WARNINGS / UNVERIFIED:", ...model.warnings.map((line) => `WARNING: ${line}`)]
+      ? ["", t("WARNINGS / UNVERIFIED:", "警告 / 未验证："), ...model.warnings.map((line) => t(`WARNING: ${line}`, `警告：${line}`))]
       : []),
     ...(model.canSave
       ? [
           "",
           model.requiresUnverifiedConfirm
-            ? "Unverified configuration: press u to explicitly confirm and save, Esc to return."
-            : "Press Enter to confirm and save, Esc to return and edit.",
+            ? t("Unverified configuration: press u to explicitly confirm and save, Esc to return.", "未验证配置：按 u 明确确认并保存，按 Esc 返回。")
+            : t("Press Enter to confirm and save, Esc to return and edit.", "按 Enter 确认并保存，按 Esc 返回编辑。"),
         ]
-      : ["", "Saving is blocked; fix the errors above and return to the editor."]),
+      : ["", t("Saving is blocked; fix the errors above and return to the editor.", "保存被阻止；请修复上述错误并返回编辑器。")]),
   ];
 }
 
@@ -172,6 +173,7 @@ export class PreviewComponent implements Component {
   private wrappedCache: { width: number; tab: PreviewTab; lines: string[] } | undefined;
   private closed = false;
   private notice = "";
+  private noticeKind: "" | "blocked" | "unverified" = "";
 
   constructor(
     private tui: TUI,
@@ -181,10 +183,10 @@ export class PreviewComponent implements Component {
 
   private contentLines(): string[] {
     if (this.tab === "summary") return previewSummaryText(this.model);
-    if (this.tab === "diff") return this.model.diff?.lines ?? ["(no diff available)"];
+    if (this.tab === "diff") return this.model.diff?.lines ?? [t("(no diff available)", "（无可用差异）")];
     if (this.model.newContent !== undefined) return this.model.newContent.split(/\r?\n/);
-    if (this.model.deleted) return ["(file will be deleted; no candidate content)"];
-    return ["(no candidate content)"];
+    if (this.model.deleted) return [t("(file will be deleted; no candidate content)", "（文件将被删除；无候选内容）")];
+    return [t("(no candidate content)", "（无候选内容）")];
   }
 
   private wrapped(width: number): string[] {
@@ -212,6 +214,7 @@ export class PreviewComponent implements Component {
     this.tab = tab;
     this.scrollOffset = 0;
     this.notice = "";
+    this.noticeKind = "";
   }
 
   handleInput(data: string): void {
@@ -269,6 +272,7 @@ export class PreviewComponent implements Component {
     if (matchesKey(data, "home")) {
       this.scrollOffset = 0;
       this.notice = "";
+      this.noticeKind = "";
       this.tui.requestRender();
       return;
     }
@@ -279,12 +283,20 @@ export class PreviewComponent implements Component {
     }
     if (matchesKey(data, "enter") || matchesKey(data, "return") || matchesKey(data, "u")) {
       if (!this.model.canSave) {
-        this.notice = `Cannot save: ${this.model.blockingErrors.join("; ") || "validation errors"}`;
+        this.notice = t(
+          `Cannot save: ${this.model.blockingErrors.join("; ") || "validation errors"}`,
+          `无法保存：${this.model.blockingErrors.join("; ") || "校验错误"}`,
+        );
+        this.noticeKind = "blocked";
         this.tui.requestRender();
         return;
       }
       if (this.model.requiresUnverifiedConfirm && !matchesKey(data, "u")) {
-        this.notice = "Unverified configuration: press u to explicitly confirm saving unverified settings, or Esc to return.";
+        this.notice = t(
+          "Unverified configuration: press u to explicitly confirm saving unverified settings, or Esc to return.",
+          "未验证配置：按 u 明确确认保存未验证设置，或按 Esc 返回。",
+        );
+        this.noticeKind = "unverified";
         this.tui.requestRender();
         return;
       }
@@ -309,46 +321,61 @@ export class PreviewComponent implements Component {
     const maxScroll = Math.max(0, wrapped.length - this.viewport());
     this.scrollOffset = Math.max(0, Math.min(maxScroll, this.scrollOffset));
     const header = this.model.requiresUnverifiedConfirm
-      ? `Preview — ${this.model.operation} ${this.model.roleName} — UNVERIFIED (u to confirm)`
-      : `Preview — ${this.model.operation} ${this.model.roleName}`;
-    const tabs = `[${this.tab === "summary" ? "*" : " "} Summary s] [${this.tab === "diff" ? "*" : " "} Diff d] [${this.tab === "full" ? "*" : " "} Full content f]`;
+      ? t(`Preview — ${this.model.operation} ${this.model.roleName} — UNVERIFIED (u to confirm)`, `预览 — ${this.model.operation} ${this.model.roleName} — 未验证（按 u 确认）`)
+      : t(`Preview — ${this.model.operation} ${this.model.roleName}`, `预览 — ${this.model.operation} ${this.model.roleName}`);
+    const tabs = t(
+      `[${this.tab === "summary" ? "*" : " "} Summary s] [${this.tab === "diff" ? "*" : " "} Diff d] [${this.tab === "full" ? "*" : " "} Full content f]`,
+      `[${this.tab === "summary" ? "*" : " "} 摘要 s] [${this.tab === "diff" ? "*" : " "} 差异 d] [${this.tab === "full" ? "*" : " "} 完整内容 f]`,
+    );
     const range = wrapped.length
       ? `${this.scrollOffset + 1}-${Math.min(wrapped.length, this.scrollOffset + this.viewport())}/${wrapped.length}`
       : "";
     const rangePrefix = range ? `${range} · ` : "";
-    const blockedNotice = this.notice.startsWith("Cannot save");
-    const unverifiedNotice = this.notice.startsWith("Unverified");
+    const blockedNotice = this.noticeKind === "blocked";
+    const unverifiedNotice = this.noticeKind === "unverified";
     const footerCandidates = blockedNotice
       ? [
-          `Cannot save (${this.model.blockingErrors.length || 1} blocking ${this.model.blockingErrors.length === 1 ? "error" : "errors"}) · Esc back · s/d/f · ↑↓ PgDn`,
-          `Cannot save (${this.model.blockingErrors.length || 1}) · Esc back · ↑↓ PgDn`,
-          "Cannot save · Esc back",
+          t(
+            `Cannot save (${this.model.blockingErrors.length || 1} blocking ${this.model.blockingErrors.length === 1 ? "error" : "errors"}) · Esc back · s/d/f · ↑↓ PgDn`,
+            `无法保存（${this.model.blockingErrors.length || 1} 个阻塞错误）· Esc 返回 · s/d/f · ↑↓ PgDn`,
+          ),
+          t(`Cannot save (${this.model.blockingErrors.length || 1}) · Esc back · ↑↓ PgDn`, `无法保存（${this.model.blockingErrors.length || 1}）· Esc 返回 · ↑↓ PgDn`),
+          t("Cannot save · Esc back", "无法保存 · Esc 返回"),
         ]
       : unverifiedNotice
         ? [
-            "Unverified — press u to explicitly confirm · Esc back · s/d/f · ↑↓ PgDn",
-            "Unverified — press u to explicitly confirm · Esc back",
-            "Unverified — u confirm · Esc back",
+            t("Unverified — press u to explicitly confirm · Esc back · s/d/f · ↑↓ PgDn", "未验证 — 按 u 明确确认 · Esc 返回 · s/d/f · ↑↓ PgDn"),
+            t("Unverified — press u to explicitly confirm · Esc back", "未验证 — 按 u 明确确认 · Esc 返回"),
+            t("Unverified — u confirm · Esc back", "未验证 — u 确认 · Esc 返回"),
           ]
         : this.model.canSave
       ? [
-          `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u confirm unverified" : "Enter confirm"}  Esc back  s/d/f tabs  ↑/↓/PgUp/PgDn scroll`,
-          `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u confirm" : "Enter confirm"} · Esc back · s/d/f · ↑↓ PgUp/PgDn`,
-          `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u confirm" : "Enter confirm"} · Esc · s/d/f · ↑↓ PgDn`,
-          "Esc back · ↑↓ PgUp/PgDn",
+          t(
+            `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u confirm unverified" : "Enter confirm"}  Esc back  s/d/f tabs  ↑/↓/PgUp/PgDn scroll`,
+            `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u 确认未验证" : "Enter 确认"}  Esc 返回  s/d/f 切换标签  ↑/↓/PgUp/PgDn 滚动`,
+          ),
+          t(
+            `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u confirm" : "Enter confirm"} · Esc back · s/d/f · ↑↓ PgUp/PgDn`,
+            `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u 确认" : "Enter 确认"} · Esc 返回 · s/d/f · ↑↓ PgUp/PgDn`,
+          ),
+          t(
+            `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u confirm" : "Enter confirm"} · Esc · s/d/f · ↑↓ PgDn`,
+            `${rangePrefix}${this.model.requiresUnverifiedConfirm ? "u 确认" : "Enter 确认"} · Esc · s/d/f · ↑↓ PgDn`,
+          ),
+          t("Esc back · ↑↓ PgUp/PgDn", "Esc 返回 · ↑↓ PgUp/PgDn"),
         ]
       : [
-          `${rangePrefix}Saving blocked — Esc back  s/d/f  ↑/↓/PgUp/PgDn`,
-          `${rangePrefix}Blocked · Esc back · s/d/f · ↑↓ PgUp/PgDn`,
-          `${rangePrefix}Blocked · Esc · ↑↓ PgDn`,
-          "Esc back · ↑↓ PgUp/PgDn",
+          t(`${rangePrefix}Saving blocked — Esc back  s/d/f  ↑/↓/PgUp/PgDn`, `${rangePrefix}保存被阻止 — Esc 返回  s/d/f  ↑/↓/PgUp/PgDn`),
+          t(`${rangePrefix}Blocked · Esc back · s/d/f · ↑↓ PgUp/PgDn`, `${rangePrefix}已阻止 · Esc 返回 · s/d/f · ↑↓ PgUp/PgDn`),
+          t(`${rangePrefix}Blocked · Esc · ↑↓ PgDn`, `${rangePrefix}已阻止 · Esc · ↑↓ PgDn`),
+          t("Esc back · ↑↓ PgUp/PgDn", "Esc 返回 · ↑↓ PgUp/PgDn"),
         ];
     const footer = footerCandidates.find((line) => visibleWidth(line) <= safeWidth) ?? footerCandidates[footerCandidates.length - 1];
     const lines: string[] = [
       truncateToWidth(header, safeWidth),
       truncateToWidth(tabs, safeWidth),
       ...(this.tab === "diff" && this.model.diff?.fallback
-        ? [truncateToWidth(this.model.diff.fallbackReason ?? "Diff fallback", safeWidth)]
+        ? [truncateToWidth(this.model.diff.fallbackReason ?? t("Diff fallback", "差异降级显示"), safeWidth)]
         : []),
     ];
     const body = wrapped.slice(this.scrollOffset, this.scrollOffset + this.viewport());
@@ -376,7 +403,7 @@ export async function showRolePreview(
   model: PreviewModel,
 ): Promise<PreviewResult | undefined> {
   if (isExplicitNonTui(ctx)) {
-    notifyNativeTuiOnly(ctx, "完整预览与保存确认");
+    notifyNativeTuiOnly(ctx, t("Full preview and save confirmation", "完整预览与保存确认"));
     return undefined;
   }
   if (typeof ctx.ui.custom === "function") {
@@ -386,13 +413,15 @@ export async function showRolePreview(
     );
   }
   // Fallback for minimal contexts: explicit select preserves confirmation intent.
-  const title = `Preview — confirm before save\n\n${previewSummaryText(model).join("\n")}\n\n${model.newContent ?? ""}`;
+  const title = t(`Preview — confirm before save\n\n${previewSummaryText(model).join("\n")}\n\n${model.newContent ?? ""}`, `预览 — 保存前确认\n\n${previewSummaryText(model).join("\n")}\n\n${model.newContent ?? ""}`);
+  const confirmSave = t("Confirm save", "确认保存");
+  const confirmUnverified = t("Confirm unverified save", "确认未验证保存");
+  const back = t("Back to editor", "返回编辑器");
   const options = model.canSave
-    ? [model.requiresUnverifiedConfirm ? "Confirm unverified save" : "Confirm save", "Back to editor"]
-    : ["Back to editor"];
+    ? [model.requiresUnverifiedConfirm ? confirmUnverified : confirmSave, back]
+    : [back];
   const choice = await ctx.ui.select(title, options);
-  if (choice === "Confirm save" || choice === "Confirm unverified save") {
-    return { action: "confirm", unverifiedConfirmed: choice === "Confirm unverified save" };
-  }
+  if (choice === confirmSave) return { action: "confirm", unverifiedConfirmed: false };
+  if (choice === confirmUnverified) return { action: "confirm", unverifiedConfirmed: true };
   return choice ? { action: "back" } : undefined;
 }

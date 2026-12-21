@@ -62,11 +62,24 @@ export function hostSupportedThinkingLevels(model: unknown): string[] {
 }
 
 function safeAvailable<T extends ModelEntry>(registry: ModelRegistry<T>): T[] {
-  return registry.getAvailable?.() ?? registry.getAll();
+  if (typeof registry.getAvailable !== "function") {
+    throw new Error("Model registry does not expose getAvailable()");
+  }
+  const available = registry.getAvailable();
+  if (!Array.isArray(available)) return [];
+  return [...new Set(available.map((model) => `${model.provider}/${model.id}`))].map(
+    (ref) => available.find((model) => `${model.provider}/${model.id}` === ref)!,
+  );
 }
 
-function safeAll<T extends ModelEntry>(registry: ModelRegistry<T>): T[] {
-  return registry.getAll();
+/** getAll is diagnostic only: it can never prove a model is usable. */
+function diagnosticAll<T extends ModelEntry>(registry: ModelRegistry<T>): T[] {
+  try {
+    const all = registry.getAll();
+    return Array.isArray(all) ? all : [];
+  } catch {
+    return [];
+  }
 }
 
 export function evaluateModel(
@@ -116,10 +129,8 @@ export function evaluateModel(
   }
 
   let available: ModelEntry[];
-  let all: ModelEntry[];
   try {
     available = safeAvailable(registry);
-    all = safeAll(registry);
   } catch (error) {
     return {
       ...base,
@@ -130,6 +141,7 @@ export function evaluateModel(
       reason: `Model catalog could not be read: ${(error as Error).message}`,
     };
   }
+  const all = diagnosticAll(registry);
 
   const matchesRef = (entry: ModelEntry) =>
     entry.provider === parsed.provider && entry.id === parsed.modelId;
@@ -160,6 +172,17 @@ export function evaluateModel(
     };
   }
 
+  if (available.length === 0) {
+    return {
+      ...base,
+      status: "unavailable",
+      verified: true,
+      canDispatch: false,
+      blocking: true,
+      reason: "The available model catalog is empty; the fixed model cannot be used in this host.",
+    };
+  }
+
   const known = all.find(matchesRef) as ModelLike | undefined;
   if (known) {
     return {
@@ -173,24 +196,13 @@ export function evaluateModel(
     };
   }
 
-  if (available.length === 0 && all.length === 0) {
-    return {
-      ...base,
-      status: "unavailable",
-      verified: true,
-      canDispatch: false,
-      blocking: true,
-      reason: "The model catalog is empty; the fixed model does not exist in this host.",
-    };
-  }
-
   return {
     ...base,
     status: "unavailable",
     verified: true,
     canDispatch: false,
     blocking: true,
-    reason: `Model ${parsed.ref} is not registered in the model catalog (exact match required; no fuzzy substitution).`,
+    reason: `Model ${parsed.ref} is not available in the host's current available models (exact match required; no fuzzy substitution).`,
   };
 }
 
@@ -375,6 +387,108 @@ export function reviewThinkingAfterModelChange(
   registry?: ModelRegistry,
 ): ModelThinkingEvaluation {
   return evaluateModelAndThinking(modelRef, thinking, registry);
+}
+
+export interface ModelPickerEntry {
+  ref: string;
+  provider: string;
+  id: string;
+  model: ModelLike;
+  /** Host-supported thinking levels, or undefined when the host lookup failed. */
+  supportedThinking?: string[];
+  capabilityError?: string;
+  summary: string;
+}
+
+export interface ModelPickerGroup {
+  provider: string;
+  entries: ModelPickerEntry[];
+}
+
+export interface ModelPickerCatalog {
+  ok: boolean;
+  error?: string;
+  groups: ModelPickerGroup[];
+  entries: ModelPickerEntry[];
+  total: number;
+}
+
+function modelEntrySummary(model: ModelLike, supportedThinking: string[] | undefined, capabilityError?: string): string {
+  const reasoning = model.reasoning === false
+    ? "no reasoning"
+    : model.reasoning === true
+      ? "reasoning"
+      : "reasoning unknown";
+  const thinking = capabilityError
+    ? `thinking unknown (${capabilityError})`
+    : supportedThinking && supportedThinking.length
+      ? `thinking: ${supportedThinking.join(", ")}`
+      : "thinking: none";
+  return `${reasoning} · ${thinking}`;
+}
+
+/**
+ * Build the picker catalog strictly from the host's current available models.
+ * getAll() is never consulted: a model present only in the full catalog can
+ * never be offered or treated as usable. Duplicate full references collapse
+ * to one entry and providers are grouped deterministically.
+ */
+export function buildModelPickerCatalog(registry?: ModelRegistry): ModelPickerCatalog {
+  if (!registry) {
+    return {
+      ok: false,
+      error: "Model registry is unavailable; available models cannot be listed.",
+      groups: [],
+      entries: [],
+      total: 0,
+    };
+  }
+  let available: ModelLike[];
+  try {
+    available = safeAvailable(registry) as ModelLike[];
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Available model catalog could not be read: ${(error as Error).message}`,
+      groups: [],
+      entries: [],
+      total: 0,
+    };
+  }
+  const seen = new Set<string>();
+  const entries: ModelPickerEntry[] = [];
+  for (const model of available) {
+    const ref = `${model.provider}/${model.id}`;
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    let supportedThinking: string[] | undefined;
+    let capabilityError: string | undefined;
+    try {
+      supportedThinking = hostSupportedThinkingLevels(model);
+    } catch (error) {
+      capabilityError = (error as Error).message;
+    }
+    entries.push({
+      ref,
+      provider: model.provider,
+      id: model.id,
+      model,
+      ...(supportedThinking !== undefined ? { supportedThinking } : {}),
+      ...(capabilityError ? { capabilityError } : {}),
+      summary: modelEntrySummary(model, supportedThinking, capabilityError),
+    });
+  }
+  entries.sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
+  const byProvider = new Map<string, ModelPickerEntry[]>();
+  for (const entry of entries) {
+    const list = byProvider.get(entry.provider) ?? [];
+    list.push(entry);
+    byProvider.set(entry.provider, list);
+  }
+  const groups = [...byProvider.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([provider, groupEntries]) => ({ provider, entries: groupEntries }));
+  return { ok: true, groups, entries, total: entries.length };
 }
 
 export function describeModelChoice(model: ModelLike): string {

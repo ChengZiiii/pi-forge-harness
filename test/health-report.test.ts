@@ -55,6 +55,7 @@ const baseGetters: SettingsGetters = {
   getMaxEndHookRevisions,
   getDefaultJoinMode,
   isSchedulingEnabled,
+  isComputerUseEnabled: () => false,
 };
 
 function makeDeps(overrides: Partial<{

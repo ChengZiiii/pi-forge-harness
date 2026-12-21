@@ -11,7 +11,7 @@
 // loudly (query error) instead of silently missing a row. Pure core — the
 // wiring injects parseInline/extract, tests drive it directly.
 import { createByteLineSplitter } from "./search-engine.js"
-import type { SearchMatch } from "./search-authorized.js"
+import type { SearchMatch } from "./search-types.js"
 
 /** Fixed in-flight rgfeed window (review round 4): chunks beyond the window
  * wait in a bounded backlog and the stdout flow is PAUSED — the event bytes

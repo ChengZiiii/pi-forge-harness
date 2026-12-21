@@ -120,7 +120,7 @@ writeFileSync(path.join(work, 'local.txt'), 'local-content\n');
 writeFileSync(path.join(agent, 'agents', 'p02-reader.md'), '---\nname: p02-reader\ndescription: P02 verified read-only role\ntools: read\nextensions: false\nskills: false\n---\nRead local.txt and return the scripted result.\n');
 writeFileSync(path.join(agent, 'agents', 'p02-writer.md'), '---\nname: p02-writer\ndescription: P02 writable role\ntools: read,write\nextensions: false\nskills: false\n---\nWrite files only when authorized.\n');
 writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
-writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
 const probeExtension = path.join(root, 'p02-probe.mjs');
 writeFileSync(probeExtension, `import { appendFileSync } from 'node:fs';
 export default function(pi) {

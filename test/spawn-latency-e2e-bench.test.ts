@@ -27,6 +27,7 @@ const {
   getAgentDir,
   sessionManagerInMemory,
   settingsManagerCreate,
+  createBashToolDefinition,
   mockCreateWorktree,
   mockCleanupWorktree,
   mockPruneWorktrees,
@@ -35,7 +36,21 @@ const {
   defaultResourceLoaderCtor: vi.fn(),
   getAgentDir: vi.fn(() => "/mock/agent-dir"),
   sessionManagerInMemory: vi.fn(() => ({ kind: "memory-session-manager" })),
-  settingsManagerCreate: vi.fn(() => ({ kind: "settings-manager" })),
+  settingsManagerCreate: vi.fn(() => ({
+    kind: "settings-manager",
+    // runAgent resolves Worker Bash shell settings through the same accessors
+    // Pi's native Bash uses; defaults mean no shell override.
+    getShellPath: vi.fn(() => undefined),
+    getShellCommandPrefix: vi.fn(() => undefined),
+  })),
+  // Minimal native Bash definition: boundedBash spreads and wraps it; it is
+  // never executed in these latency benchmarks.
+  createBashToolDefinition: vi.fn(() => ({
+    name: "bash",
+    label: "Bash",
+    description: "Runs a shell command",
+    execute: vi.fn(),
+  })),
   mockCreateWorktree: vi.fn(async () => ({ path: "/tmp/pi-bench-worktree", branch: "bench-branch" })),
   mockCleanupWorktree: vi.fn(() => ({ hasChanges: false })),
   mockPruneWorktrees: vi.fn(),
@@ -43,6 +58,7 @@ const {
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   createAgentSession,
+  createBashToolDefinition,
   DefaultResourceLoader: class {
     constructor(options: any) {
       defaultResourceLoaderCtor(options);
@@ -124,12 +140,21 @@ function createSession() {
     }),
     abort: vi.fn(),
     steer: vi.fn(),
-    getActiveToolNames: vi.fn(() => ["read", "write"]),
+    getActiveToolNames: vi.fn(() => ["read", "write", "edit", "bash", "grep", "glob", "find"]),
     setActiveToolsByName: vi.fn(),
     setSessionName: vi.fn(),
     bindExtensions: vi.fn(async () => {}),
     dispose: vi.fn(),
   };
+  // runAgent verifies the injected custom tool surface (bounded Bash, child
+  // grep/find) landed on the session: mirror a real session's identity lookup
+  // over the custom tools the runner actually passed in.
+  session.getToolDefinition = vi.fn((name: string) =>
+    (session as any).customTools?.find((t: any) => t.name === name));
+  session.getAllTools = vi.fn(() => [
+    ...["read", "write", "edit", "bash", "grep", "glob", "find"].map(name => ({ name })),
+    ...((session as any).customTools ?? []).map((t: any) => ({ name: t.name })),
+  ]);
   return { session, listeners };
 }
 
@@ -147,8 +172,8 @@ function buildCtx(parentContextSize = 0): any {
   }
   return {
     cwd: "/tmp",
-    model: { provider: "test", id: "test-model" },
-    modelRegistry: { find: vi.fn(), getAvailable: vi.fn(() => []) },
+    model: { provider: "test", id: "test-model", name: "Test", reasoning: true },
+    modelRegistry: { find: vi.fn(), getAll: vi.fn(() => []), getAvailable: vi.fn(() => [{ provider: "test", id: "test-model", name: "Test", reasoning: true }]) },
     getSystemPrompt: vi.fn(() => "parent system prompt"),
     sessionManager: { getBranch: vi.fn(() => entries) },
   };
@@ -170,7 +195,10 @@ describe("Benchmark: spawn latency — minimal (no inherit, no context)", () => 
 
   it("no-inherit spawn latency under 50ms (setup overhead only)", async () => {
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
     const ctx = buildCtx(0);
     const pi = {} as any;
 
@@ -190,7 +218,10 @@ describe("Benchmark: spawn latency — minimal (no inherit, no context)", () => 
   it("records latencyToFirstTokenMs in RunMetrics and fires agent:spawned telemetry", async () => {
     const { onTelemetry } = await import("../src/telemetry.js");
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
     const ctx = buildCtx(0);
     const pi = {} as any;
 
@@ -234,7 +265,10 @@ describe("Benchmark: spawn latency — with inheritContext", () => {
 
   it("inherit-context with 10 parent messages under 50ms", async () => {
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
     const ctx = buildCtx(10);
     const pi = {} as any;
 
@@ -250,7 +284,10 @@ describe("Benchmark: spawn latency — with inheritContext", () => {
 
   it("inherit-context with 50 parent messages under 60ms", async () => {
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
     const ctx = buildCtx(50);
     const pi = {} as any;
 
@@ -272,7 +309,10 @@ describe("Benchmark: spawn latency — agent-manager pipeline", () => {
     vi.clearAllMocks();
     createAgentSession.mockReset();
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
     const mod = await import("../src/agent-manager.js");
     AgentManager = mod.AgentManager;
   });
@@ -319,9 +359,10 @@ describe("Benchmark: setup pipeline breakdown (performance.now() precision)", ()
     let sessionCreatedAt = 0;
     let promptCalledAt = 0;
 
-    createAgentSession.mockImplementation(async () => {
+    createAgentSession.mockImplementation(async (opts: any) => {
       sessionCreatedAt = performance.now();
       const { session, listeners } = createRawSession();
+      (session as any).customTools = opts?.customTools ?? [];
       session.prompt = vi.fn(async () => {
         promptCalledAt = performance.now();
         for (const l of listeners) l({ type: "message_start" });
@@ -367,9 +408,10 @@ describe("Benchmark: setup pipeline breakdown (performance.now() precision)", ()
   it("inherit-context 200 adds overhead to setup→session", async () => {
     let sessionCreatedAt = 0;
 
-    createAgentSession.mockImplementation(async () => {
+    createAgentSession.mockImplementation(async (opts: any) => {
       sessionCreatedAt = performance.now();
       const { session, listeners } = createRawSession();
+      (session as any).customTools = opts?.customTools ?? [];
       session.prompt = vi.fn(async () => {
         for (const l of listeners) l({ type: "message_start" });
         for (const l of listeners) l({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Hello!" } });
@@ -408,10 +450,11 @@ describe("Benchmark: AgentManager queueing pipeline", () => {
   it("queues background agents when maxConcurrent=1 and drains on completion", async () => {
     // Create sessions with a small delay on the first so queue timing is observable
     let sessionCount = 0;
-    createAgentSession.mockImplementation(async () => {
+    createAgentSession.mockImplementation(async (opts: any) => {
       sessionCount++;
       const current = sessionCount;
       const { session, listeners } = createRawSession();
+      (session as any).customTools = opts?.customTools ?? [];
       session.prompt = vi.fn(async () => {
         // First agent's prompt takes ~5ms so queue fills up before it completes
         if (current === 1) {
@@ -486,7 +529,10 @@ describe("Benchmark: AgentManager worktree isolation", () => {
     mockCreateWorktree.mockReset();
     mockCreateWorktree.mockResolvedValue({ path: "/tmp/pi-bench-worktree", branch: "bench-branch" });
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
   });
 
   it("foreground spawn with isolation:worktree adds worktree creation overhead", async () => {
@@ -547,7 +593,10 @@ describe("Benchmark: AgentManager permission inheritance", () => {
     vi.clearAllMocks();
     createAgentSession.mockReset();
     const { session } = createSession();
-    createAgentSession.mockResolvedValue({ session });
+    createAgentSession.mockImplementation(async (opts: any) => {
+      (session as any).customTools = opts?.customTools ?? [];
+      return { session };
+    });
   });
 
   it("full pipeline with parent on active stack triggers parentConfig lookup", async () => {
@@ -619,11 +668,20 @@ function createRawSession() {
     prompt: vi.fn(async () => {}),
     abort: vi.fn(),
     steer: vi.fn(),
-    getActiveToolNames: vi.fn(() => ["read", "write"]),
+    getActiveToolNames: vi.fn(() => ["read", "write", "edit", "bash", "grep", "glob", "find"]),
     setActiveToolsByName: vi.fn(),
     setSessionName: vi.fn(),
     bindExtensions: vi.fn(async () => {}),
     dispose: vi.fn(),
   };
+  // Same tool-surface verification as createSession: bounded Bash and child
+  // grep/find land on every worker with those tools permitted, and runAgent
+  // verifies their identity against the session's definitions.
+  session.getToolDefinition = vi.fn((name: string) =>
+    (session as any).customTools?.find((t: any) => t.name === name));
+  session.getAllTools = vi.fn(() => [
+    ...["read", "write", "edit", "bash", "grep", "glob", "find"].map(name => ({ name })),
+    ...((session as any).customTools ?? []).map((t: any) => ({ name: t.name })),
+  ]);
   return { session, listeners };
 }

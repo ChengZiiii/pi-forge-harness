@@ -86,18 +86,18 @@ const flat = text => text.replace(/\s+/g, ' ');
 async function ensureDashboard() {
   let text = await screenText();
   if (text.includes('PI ORCHESTRATOR')) return text;
-  if (!text.includes('运行管理') || !text.includes('顶部统计栏')) {
+  if (!text.includes('Runs') || !text.includes('Top widget')) {
     await send('/agents\r');
-    await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏'), 'overview menu');
+    await waitFor(t => t.includes('Runs') && t.includes('Top widget'), 'overview menu');
     text = await screenText();
   }
-  if (!text.includes('运行管理') || text.includes('运行中与排队列表')) {
+  if (!text.includes('Runs') || text.includes('Running & queued list')) {
     await send('\u001b');
-    await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏'), 'overview after runs category');
+    await waitFor(t => t.includes('Runs') && t.includes('Top widget'), 'overview after runs category');
   }
-  await pickOption('运行管理', 'open runs category');
-  await waitFor(t => t.includes('运行中与排队列表') && t.includes('仪表盘'), 'runs category');
-  await pickOption('仪表盘', 'open dashboard');
+  await pickOption('Runs', 'open runs category');
+  await waitFor(t => t.includes('Running & queued list') && t.includes('Dashboard'), 'runs category');
+  await pickOption('Dashboard', 'open dashboard');
   return waitFor(/PI ORCHESTRATOR/, 'dashboard reopen');
 }
 
@@ -108,7 +108,7 @@ try {
   mkdirSync(path.join(work, '.pi', 'agents'), { recursive: true });
   writeFileSync(path.join(work, '.pi', 'agents', 'fixture-reader.md'),
     '---\nname: fixture-reader\ndescription: Restricted fixture reader\ntools: read\nextensions: false\nskills: false\nprompt_mode: replace\n---\nROLE-TUI-FIXTURE Read the assigned fixture task.\n');
-  writeFileSync(path.join(work, '.pi', 'subagents.json'), JSON.stringify({ maxConcurrent: 1 }));
+  writeFileSync(path.join(work, '.pi', 'forgeharness.json'), JSON.stringify({ maxConcurrent: 1 }));
   controlDir = path.join(root, 'control'); mkdirSync(controlDir);
   network = path.join(root, 'network.jsonl');
   provider = path.join(root, 'provider.jsonl');
@@ -226,15 +226,15 @@ try {
 
   // /agents overview
   await send('/agents\r');
-  const menu = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), '/agents overview');
+  const menu = await waitFor(t => t.includes('Runs') && t.includes('Roles') && t.includes('Workflows') && t.includes('Settings & schedules') && t.includes('Health & diagnostics') && t.includes('Top widget'), '/agents overview');
   assert.match(flat(menu), /Pi Forge/, `overview title missing Pi Forge:\n${menu}`);
-  assert.match(flat(menu), /子代理 运行1 排队2/, `overview running/queued counts missing:\n${menu}`);
+  assert.match(flat(menu), /Subagents running1 queued2/, `overview running/queued counts missing:\n${menu}`);
   stages.push('overview-shows-running-counts-and-categories');
 
-  // Open dashboard through 运行管理 -> 仪表盘.
-  await pickOption('运行管理', 'open runs category');
-  await waitFor(t => t.includes('运行中与排队列表') && t.includes('仪表盘') && t.includes('执行树'), 'runs category');
-  await pickOption('仪表盘', 'open dashboard');
+  // Open dashboard through Runs -> Dashboard.
+  await pickOption('Runs', 'open runs category');
+  await waitFor(t => t.includes('Running & queued list') && t.includes('Dashboard') && t.includes('Execution tree'), 'runs category');
+  await pickOption('Dashboard', 'open dashboard');
   let screen = await waitFor(/PI ORCHESTRATOR/, 'dashboard');
   assert.match(screen, /1 running/);
   assert.match(screen, /2 queued/);
@@ -320,15 +320,15 @@ try {
   await send('q');
   await delay(300);
   screen = await screenText();
-  if (screen.includes('运行管理') && screen.includes('顶部统计栏')) await send('\u001b');
-  await waitFor(t => !t.includes('运行管理') && !t.includes('顶部统计栏') && !t.includes('PI ORCHESTRATOR'), 'prompt after closing menus', 8000);
+  if (screen.includes('Runs') && screen.includes('Top widget')) await send('\u001b');
+  await waitFor(t => !t.includes('Runs') && !t.includes('Top widget') && !t.includes('PI ORCHESTRATOR'), 'prompt after closing menus', 8000);
   await send('/reload\r');
   await waitLog(e => e.event === 'child-stream-abort' && e.task === 'gamma', 'gamma abort on reload', 20000);
   await waitFor(/Reloaded keybindings/, 'reload complete', 20000);
   await delay(2500);
   await send('/agents\r');
-  screen = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('顶部统计栏'), '/agents overview after reload', 20000);
-  assert.match(flat(screen), /子代理 运行0 排队0/, `overview should show zero agents after reload:\n${screen}`);
+  screen = await waitFor(t => t.includes('Runs') && t.includes('Roles') && t.includes('Top widget'), '/agents overview after reload', 20000);
+  assert.match(flat(screen), /Subagents running0 queued0/, `overview should show zero agents after reload:\n${screen}`);
   assert.doesNotMatch(screen, /Running agents/, `stale Running agents after reload:\n${screen}`);
   assert.doesNotMatch(screen, /Interactive dashboard/, `stale dashboard entry after reload:\n${screen}`);
   stages.push('reload-clears-agents');

@@ -243,7 +243,7 @@ try {
   const commands = await proc.waitRecordFrom(start, e => e.type === 'response' && e.id === 'commands', 'commands');
   assert.equal(commands.success, true);
   const extensionCommands = commands.data.commands.filter(c => c.source === 'extension').map(c => c.name).sort();
-  assert.deepEqual(extensionCommands, ['agent', 'agents', 'agents templates', 'crew', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos']);
+  assert.deepEqual(extensionCommands, ['agent', 'agents', 'crew', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos']);
   await until(() => proc.extensionErrors().length === 0, 'no extension errors');
 
   // 1. Initial idle: no worker frames after a couple of refresh periods.
@@ -255,10 +255,10 @@ try {
   await until(() => childRequests.length >= 1, 'direct worker request');
   await until(() => {
     const lines = latestLines(proc.records);
-    return Array.isArray(lines) && lines.some(line => /^运行 fixture-reader \d\d:\d\d$/.test(line));
+    return Array.isArray(lines) && lines.some(line => /^running fixture-reader \d\d:\d\d$/.test(line));
   }, 'direct running widget line');
   const directLines = latestLines(proc.records);
-  assert.equal(directLines[0], 'Forge 子代理  运行 1  排队 0');
+  assert.equal(directLines[0], 'Forge workers  running 1  queued 0');
   const framesBeforeAbort = workerFrames(proc.records).length;
   proc.send({ id: 'abort-direct', type: 'abort' });
   const abortResp = await proc.waitRecordFrom(proc.records.length - 1, e => e.type === 'response' && e.id === 'abort-direct', 'abort response');
@@ -274,12 +274,12 @@ try {
   await until(() => pendingChildren.size >= 3, 'three running child requests');
   await until(() => {
     const lines = latestLines(proc.records);
-    return Array.isArray(lines) && lines.length === 5 && lines[0] === 'Forge 子代理  运行 3  排队 1';
+    return Array.isArray(lines) && lines.length === 5 && lines[0] === 'Forge workers  running 3  queued 1';
   }, 'four-worker capped widget', { timeout: 10000 });
   const fourLines = latestLines(proc.records);
   assert.equal(fourLines.length, 5);
-  assert.equal(fourLines[4], '另有 1 名未显示');
-  assert.equal(fourLines.slice(1, 4).every(line => /^运行 fixture-reader \d\d:\d\d$/.test(line)), true);
+  assert.equal(fourLines[4], '1 more not shown');
+  assert.equal(fourLines.slice(1, 4).every(line => /^running fixture-reader \d\d:\d\d$/.test(line)), true);
   assert.equal(childRequests.length, 4, `started children ${childRequests.length} (expected one queued waiting)`);
   assert.equal(pendingChildren.size, 3, 'only three children may hold streams while capacity is 3');
   summary.frames.four = { lines: fourLines };
@@ -289,11 +289,11 @@ try {
   await until(() => pendingChildren.size >= 3, 'queued child transitioned to running');
   await until(() => {
     const lines = latestLines(proc.records);
-    return Array.isArray(lines) && lines[0] === 'Forge 子代理  运行 3  排队 0';
+    return Array.isArray(lines) && lines[0] === 'Forge workers  running 3  queued 0';
   }, 'transition widget 3 running 0 queued', { timeout: 10000 });
   const transitionLines = latestLines(proc.records);
   assert.equal(transitionLines.length, 4);
-  assert.equal(transitionLines.every((line, i) => i === 0 || /^运行 fixture-reader \d\d:\d\d$/.test(line)), true);
+  assert.equal(transitionLines.every((line, i) => i === 0 || /^running fixture-reader \d\d:\d\d$/.test(line)), true);
   summary.frames.transition = { lines: transitionLines };
 
   // 5. Todo coexistence and independent withdrawal.
@@ -327,7 +327,7 @@ try {
   // 6. Session switch withdraws old worker key and starts clean.
   await prompt(proc, 'two', 'WORKERS_TWO dispatch two');
   await until(() => pendingChildren.size >= 2, 'two workers after switch prep');
-  await until(() => Array.isArray(latestLines(proc.records)) && latestLines(proc.records)[0] === 'Forge 子代理  运行 2  排队 0', 'two-worker frame');
+  await until(() => Array.isArray(latestLines(proc.records)) && latestLines(proc.records)[0] === 'Forge workers  running 2  queued 0', 'two-worker frame');
   const switchStart = proc.records.length;
   proc.send({ id: 'new-session', type: 'new_session' });
   const switchResp = await proc.waitRecordFrom(switchStart, e => e.type === 'response' && e.id === 'new-session', 'new_session response');

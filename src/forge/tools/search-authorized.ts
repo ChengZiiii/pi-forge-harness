@@ -1,21 +1,10 @@
-// Local search traversal; all filesystem and permission operations are injected.
-// fix-search-server-blocking: the seams are async-tolerant (`T | Promise<T>` —
-// `await` accepts both, so the historical sync fake seams in tests keep
-// working), the walker checks an AbortSignal between entries, file READ+MATCH
-// work runs through a bounded per-call limiter with process-wide budget
-// (src/search-pool.ts), and every admission boundary yields the event loop.
-// All authorization/identity/bytes-only semantics are unchanged.
 import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path"
 import { setImmediate as setImmediateTick } from "node:timers"
-import { globToRegExp, matchGlob, strictGlobToRegExp, MAX_WALK_ENTRIES, MAX_FILE_BYTES } from "./search-js.js"
-import { createScanLimiter, type ScanLimiter } from "./search-pool.js"
+import { strictGlobToRegExp, MAX_WALK_ENTRIES, MAX_FILE_BYTES } from "./search-js.js"
+import type { SearchResults } from "./search-results.js"
 
-export type SearchKind = "grep" | "glob"
-export const MAX_SEARCH_RESULTS = 5000
-export const MAX_SEARCH_OUTPUT_BYTES = 256 * 1024
-export interface SearchInput { pattern: string; path?: string; include?: string; literal?: boolean; caseSensitive?: boolean; hidden?: boolean; follow?: boolean; limit?: number; context?: number }
-export interface SearchInvocation { sessionID: string; agent: string; messageID: string; id: string }
-export interface SearchMatch { line: number; offset: number; text: string; submatches: { text: string; start: number; end: number }[] }
+import { MAX_SEARCH_RESULTS, type SearchKind, type SearchInput, type SearchInvocation, type SearchMatch } from "./search-types.js"
+export { MAX_SEARCH_RESULTS, MAX_SEARCH_OUTPUT_BYTES, type SearchKind, type SearchInput, type SearchInvocation, type SearchMatch } from "./search-types.js"
 
 /** A seam may be synchronous (historical fakes) or async (the live wiring). */
 export type SeamValue<T> = T | Promise<T>
@@ -31,38 +20,18 @@ export class SearchStopped extends Error {
   }
 }
 
+type Info = { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean; size?: number; ino?: bigint; dev?: bigint }
 export interface SearchSeams {
   realpath(path: string): SeamValue<string>
-  stat(path: string): SeamValue<{ isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean; size?: number }>
-  list(path: string): SeamValue<string[]>
-  read(path: string): SeamValue<Buffer>
-  assert(input: unknown): Promise<void>
-  /** The third argument is the disclosure sink: engine-branch notices (js
-   * worker skips, deadline skips) flow into the SAME collection as the
-   * walker's own disclosures and land in the result content before the
-   * engine footnote — one channel, never a disconnected side array. */
-  grep?(bytes: Buffer, input: SearchInput, onNotice?: (line: string) => void): SeamValue<SearchMatch[]>
-  glob?(pattern: string, paths: string[]): SeamValue<boolean[]>
-  engine?(): string
-  /** Cancellation surface: checked between walk entries, before/after reads,
-   * after permission asserts, and before the native delegate. Engine
-   * subprocess termination is owned by the wiring that created the children,
-   * which listens on the SAME signal. */
-  signal?: AbortSignal
-  globalIgnore?: { home: string; xdg?: string; parseConfig?(bytes: Buffer): string | undefined }
-  /** Receives the combined search signal: a native delegate that returns
-   * after an abort must not be presented as a completed search — the wiring
-   * re-checks the signal on return and settles aborted. */
-  delegateNative?(signal?: AbortSignal): Promise<unknown>
-  /** Off-loop matcher (review round 3): pre-compiled (src, flags) regex
-   * tests run on the serialized matcher worker. The host compiles every
-   * pattern with its own globToRegExp/strictGlobToRegExp — only the compiled
-   * source crosses, so there is no second glob implementation to drift.
-   * Throws on worker unavailability: the walker propagates the LOUD query
-   * error (review round 4: no host fallback, never an over-inclusive success
-   * that could contain unauthorized ignored paths) — it NEVER re-runs the
-   * user regex in-process. */
-  matcher?: { matchBatch(tests: { src: string; flags: string; subject: string }[]): Promise<boolean[]> }
+  stat(path: string): SeamValue<Info>
+  list(path: string): AsyncIterable<string>
+  read(path: string, expected: Info): Promise<Buffer>
+  assert(input: unknown, signal?: AbortSignal): Promise<void>
+  grep(files: Buffer[], remaining: () => number, emit: (index: number, row: SearchMatch) => void, complete: () => void): Promise<void>
+  check(): void
+  signal: AbortSignal
+  globalIgnore: { home: string; xdg?: string }
+  matcher: { matchBatch(tests: { src: string; flags: string; subject: string }[]): Promise<boolean[]> }
 }
 const slash = (s: string) => s.split(sep).join("/")
 const contains = (root: string, path: string) => { const r = relative(root, path); return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith(".." + sep)) }
@@ -126,176 +95,46 @@ export function jsGrep(bytes: Buffer, input: SearchInput): SearchMatch[] {
   return matches
 }
 
-const yieldLoop = (): Promise<void> => new Promise(resolve => setImmediateTick(resolve))
 
-export async function authorizedSearch(kind: SearchKind, input: SearchInput, invocation: SearchInvocation, directory: string, project: string, seams: SearchSeams) {
+type Target = { logical: string; real: string; info: Info }
+export async function authorizedSearch(kind: SearchKind, input: SearchInput, invocation: SearchInvocation, directory: string, project: string, seams: SearchSeams, results: SearchResults) {
   const source = { type: "tool", messageID: invocation.messageID, id: invocation.id }
   const permission = { sessionID: invocation.sessionID, agent: invocation.agent, source }
   if (!invocation.sessionID || !invocation.agent || !invocation.messageID || !invocation.id) throw new Error("Search invocation context unavailable")
   const signal = seams.signal
-  const stopped = () => signal?.aborted === true
-  const checkStopped = () => { if (stopped()) throw new SearchStopped("aborted") }
-  // Independent cancellation settlement (review round 3): a raced operation
-  // settles the MOMENT the signal fires — it never waits for the underlying
-  // host operation (a pending permission ask, a delegate, a full drain) to
-  // resolve on its own. Each call owns its listener and removes it in its
-  // own finally — no leaked listeners on any exit path.
-  const raceAbort = async <T>(p: SeamValue<T>): Promise<T> => {
-    if (!signal) return await p
-    if (signal.aborted) throw new SearchStopped("aborted")
-    let fire: () => void
-    const settled = new Promise<void>(resolve => { fire = resolve })
-    const listener = () => fire()
-    signal.addEventListener("abort", listener, { once: true })
-    try {
-      return await Promise.race([
-        Promise.resolve(p),
-        settled.then((): T => { throw new SearchStopped("aborted") }),
-      ])
-    } finally {
-      signal.removeEventListener("abort", listener)
-    }
-  }
+  const checkStopped = seams.check
   const path = kind === "glob" && (input.path === "undefined" || input.path === "null") ? undefined : input.path
   if (path && ambiguousSearchPath(path)) throw new Error("Search path cannot be resolved in the local environment")
   if ((kind === "grep" && !input.pattern) || (input.limit !== undefined && (!Number.isSafeInteger(input.limit) || input.limit < 1))) throw new Error("Invalid search input")
   if (input.context !== undefined && (!Number.isSafeInteger(input.context) || input.context < 0)) throw new Error("Invalid search context")
-  if (kind === "grep" && input.context !== undefined && input.context !== 0) throw new Error("context lines are not supported by Forge grep; rerun without context and read the matched file explicitly")
-  if (kind === "glob") strictGlobToRegExp(input.pattern)
-  if (input.include) strictGlobToRegExp(input.include)
-  // The include pattern is compiled ONCE with this host's own converter; the
-  // compiled source crosses to the matcher worker (never user regex on-loop).
-  const includeRe = kind === "grep" && input.include ? globToRegExp(input.include) : null
+  if ((input.context ?? 0) > 50) throw new Error("Invalid search context")
+  const filter = kind === "glob" ? strictGlobToRegExp(input.pattern) : input.include ? strictGlobToRegExp(input.include) : undefined
+  const checked = new Set<string>(), seen = new Set<string>(), ancestors = new Set<string>()
   const root = resolve(directory, path ?? ".")
-  const checked = new Set<string>(), outside = new Set<string>(), skipped = new Set<string>()
-  const notices: string[] = []
-  const notice = (line: string) => { if (notices.length < 16) notices.push(line) }
-  const limiter: ScanLimiter = createScanLimiter()
-  // Queued/running scan jobs and their failures: collected (never inline-
-  // awaited) so the walk stays responsive, and so an abort can flush the
-  // queue via limiter.stop() instead of waiting behind occupied slots.
-  const scanJobs: Promise<void>[] = []
-  const scanErrors: unknown[] = []
-  // Bounded production window (review round 3, probe 3): at most this many
-  // scans may be queued+running before the walk PAUSES enqueueing — a
-  // stalled scan must never turn traversal into whole-tree queueing.
-  const SCAN_QUEUE_WINDOW = 8
-  // Fixed tests-per-message target for the ignore rule stream (review round
-  // 4): the engine independently enforces its own per-message cap — the
-  // walker slices rules so a pathological ignore stack produces a bounded
-  // sequence of small messages, one in flight, never an N×R payload.
-  const MATCH_BATCH_MESSAGE_TESTS = 512
-  let queuedScans = 0
-  let windowWake: (() => void) | null = null
-  const scanSettled = () => {
-    queuedScans--
-    const wake = windowWake
-    windowWake = null
-    wake?.()
-  }
-  // Queue, don't await inline: an inline await serializes scans AND leaves
-  // the walk hanging behind occupied slots. The job promise is collected;
-  // rejections land in scanErrors and surface after drain (query-error and
-  // cancellation semantics preserved — never swallowed). The production
-  // window bounds how far the walk may run ahead of its scans.
-  const enqueueScan = async (logical: string, real: string, size?: number) => {
-    while (queuedScans >= SCAN_QUEUE_WINDOW) {
-      checkStopped()
-      await raceAbort(new Promise<void>(wake => { windowWake = wake }))
-    }
-    queuedScans++
-    scanJobs.push(limiter.run(() => scanRecord(logical, real, size)).catch(error => { scanErrors.push(error) }).then(scanSettled, scanSettled))
-  }
-  // Matcher failure posture (review round 4): the user's ignore/include
-  // semantics are NEVER approximated. All rules are evaluated off-loop in
-  // fixed-size messages; a matcher failure propagates as a loud query error
-  // — never a successful result that silently includes ignored paths.
   const internal = (p: string) => contains(directory, p) || (project !== parse(project).root && contains(project, p))
-  async function authorize(p: string, dir: boolean, report = true) {
+  async function authorize(p: string, dir: boolean) {
+    checkStopped()
     if (internal(p)) return true
     const boundary = dir ? p : dirname(p)
     const resource = slash(join(boundary, "*"))
-    if (checked.has(resource)) { if (report) outside.add(p); return true }
-    // Persist only the precise requested boundary, never a broader guessed project.
-    // The host-owned ask cannot be interrupted, but the SEARCH settles the
-    // moment the signal fires (raceAbort) — an aborted search never waits
-    // for the ask, and its post-resolve continuation never reads.
-    await raceAbort(seams.assert({ ...permission, action: "external_directory", resources: [resource], save: [resource] }))
+    if (checked.has(resource)) return true
+    await seams.assert({ ...permission, action: "external_directory", resources: [resource], save: [resource] }, signal)
     checkStopped()
     checked.add(resource)
-    if (report) outside.add(p)
+    results.external++; results.notice("outside-workspace target authorized: " + resource)
     return true
   }
-  // Glob declares directory kind; grep needs metadata to classify the boundary.
-  const rootReal = await seams.realpath(root)
-  const rootDir = (await seams.stat(rootReal)).isDirectory()
-  await authorize(root, kind === "glob" || rootDir)
-  await raceAbort(seams.assert({ ...permission, action: kind, resources: [input.pattern], save: ["*"], metadata: kind === "grep" ? { root: ".", path, include: input.include, literal: input.literal, caseSensitive: input.caseSensitive, limit: input.limit } : { root: path ?? ".", path, hidden: input.hidden, limit: input.limit } }))
-  const records: { path: string; real: string; match?: SearchMatch }[] = []
-  const limit = Math.min(input.limit ?? 100, MAX_SEARCH_RESULTS)
-  // Retain the best limit + 1 records, independently of the walk budget.
-  // A full heap never stops traversal or alias discovery.
-  const recordCap = Math.min(limit + 1, Number.MAX_SAFE_INTEGER)
-  const recorded = new Map<string, typeof records[number]>()
-  const keyOf = (r: typeof records[number]) => JSON.stringify([r.real, r.match?.line])
-  const compare = (a: typeof records[number], b: typeof records[number]) => a.path < b.path ? -1 : a.path > b.path ? 1 : (a.match?.line ?? 0) - (b.match?.line ?? 0)
-  const positions = new Map<typeof records[number], number>()
-  function swap(a: number, b: number) {
-    const x = records[a]!, y = records[b]!
-    records[a] = y; records[b] = x; positions.set(x, b); positions.set(y, a)
-  }
-  function down(i: number) {
-    while (2 * i + 1 < records.length) {
-      let j = 2 * i + 1
-      if (j + 1 < records.length && compare(records[j + 1]!, records[j]!) > 0) j++
-      if (compare(records[i]!, records[j]!) >= 0) break
-      swap(i, j); i = j
-    }
-  }
-  let duplicates = 0, collectionCapped = false
-  function record(path: string, real: string, match?: SearchMatch) {
-    const value = { path, real, match }, key = keyOf(value)
-    const previous = recorded.get(key)
-    if (previous) { duplicates++; if (path < previous.path) { previous.path = path; down(positions.get(previous)!) }; return }
-    if (records.length >= recordCap) {
-      collectionCapped = true
-      if (compare(value, records[0]!) >= 0) return
-      const removed = records[0]!
-      recorded.delete(keyOf(removed)); positions.delete(removed)
-      records[0] = value; positions.set(value, 0); recorded.set(key, value); down(0)
-      return
-    }
-    recorded.set(key, value)
-    let i = records.length; records.push(value); positions.set(value, i)
-    while (i > 0) {
-      const parent = Math.floor((i - 1) / 2)
-      if (compare(records[parent]!, value) >= 0) break
-      swap(i, parent); i = parent
-    }
-  }
-  const ancestors = new Set<string>()
-  let visited = 0, capped = false
   const hidden = input.hidden !== false
   const follow = input.follow !== false
   const equal = (a: string,b: string) => normalize(a) === normalize(b)
-  type IgnoreRule = { global?: boolean; base: string; matcher: RegExp; src: string; flags: string; negate: boolean; directory: boolean }
-  function ignored(rules: IgnoreRule[], logical: string, directory: boolean, anyGit: boolean) {
-    let excluded = false
-    for (const rule of rules) {
-      if (rule.global && !anyGit) continue
-      const path = slash(relative(rule.base, logical))
-      if (rule.directory && !directory) continue
-      if (rule.matcher.test(path)) excluded = !rule.negate
-    }
-    return excluded
-  }
+  type IgnoreRule = { global?: boolean; base: string; src: string; flags: string; negate: boolean; directory: boolean }
   // Async with periodic yields (review round 3): a huge ignore file must not
   // monopolize the server loop while compiling its rules; semantics
   // (negation, anchoring, directory rules, order) are unchanged.
   async function parseIgnoreRules(bytes: Buffer, logical: string, rules: IgnoreRule[]) {
     const lines = bytes.toString("utf8").split(/\r?\n/)
     for (let idx = 0; idx < lines.length; idx++) {
-      if (idx % 256 === 255) await yieldLoop()
+      if (idx % 256 === 255) { await new Promise<void>(resolve => setImmediateTick(resolve)); checkStopped() }
       let line = lines[idx]!.trimEnd()
       if (!line || line.startsWith("#")) continue
       const negate = line.startsWith("!")
@@ -305,209 +144,159 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       const anchored = line.startsWith("/") || line.includes("/")
       if (line.startsWith("/")) line = line.slice(1)
       if (line) {
-        try {
-          const matcher = strictGlobToRegExp(line, anchored)
-          rules.push({ base: logical, matcher, src: matcher.source, flags: matcher.flags, negate, directory })
-        } catch { /* invalid rule, keep siblings */ }
+        const matcher = strictGlobToRegExp(line, anchored)
+        rules.push({ base: logical, src: matcher.source, flags: matcher.flags, negate, directory })
       }
     }
   }
-  async function loadIgnoreRules(logical: string, real: string, entries: string[], rules: IgnoreRule[]) {
-    if (kind === "grep" && !input.include) {
-    for (const ignoreName of [".gitignore", ".ignore", ".rgignore"]) {
-      if (!entries.includes(ignoreName)) continue
-      const ignorePath = join(real, ignoreName)
-      try {
-        // Never follow ignore-file links; they are not authorization roots.
-        const info = await seams.stat(ignorePath)
-        checkStopped()
-        if (info.isSymbolicLink() || !info.isFile() || (await seams.realpath(ignorePath)) !== ignorePath || (info.size ?? 0) > MAX_FILE_BYTES) continue
-        // Abort check between the LAST identity check and the read (review
-        // round 4): an abort delivered here stops the read from starting.
-        checkStopped()
-        const bytes = await seams.read(ignorePath)
-        checkStopped()
-        if (bytes.length > MAX_FILE_BYTES) continue
-        await parseIgnoreRules(bytes, logical, rules)
-      } catch (error) {
-        // Cancellation propagates — an aborted search never treats its
-        // ignore reads as merely "unavailable ignore file".
-        if (error instanceof SearchStopped) throw error
-      }
+
+  async function optionalStat(p: string) {
+    checkStopped()
+    try { return await seams.stat(p) } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e }
+  }
+  async function loadIgnoreRules(logical: string, real: string, rules: IgnoreRule[]) {
+    for (const name of [".gitignore", ".ignore", ".rgignore"]) {
+      const p = join(real, name)
+      const info = await optionalStat(p)
+      if (!info || info.isSymbolicLink()) continue
+      if (!info.isFile() || await seams.realpath(p) !== p || (info.size ?? 0) > MAX_FILE_BYTES) throw new Error("Ignore source unavailable")
+      checkStopped()
+      const bytes = await seams.read(p, info)
+      if (bytes.length > MAX_FILE_BYTES) throw new Error("Ignore source changed")
+      await parseIgnoreRules(bytes, logical, rules)
     }
   }
-  }
-  async function scanRecord(logical: string, real: string, size?: number) {
-    // Runs inside the bounded limiter: read + engine work for one file.
-    // The size guard re-checks AFTER the queued wait (TOCTOU guard kept).
-    checkStopped()
-    if (typeof size === "number" && size > MAX_FILE_BYTES) { skipped.add(logical); return }
-    let bytes: Buffer
-    try { bytes = await seams.read(real) } catch { return }
-    checkStopped()
-    if (bytes.length > MAX_FILE_BYTES) { skipped.add(logical); return }
-    for (const match of await (seams.grep ?? jsGrep)(bytes, { ...input, limit: recordCap + 1 }, notice)) {
-      record(logical, real, match)
-    }
-  }
-  async function visit(logical: string, candidate: string, explicit = false, rules: IgnoreRule[] = [], globMatch?: boolean, anyGit = false, precomputed?: { include?: boolean; ignoreIdx?: number[] }) {
-    if (++visited > MAX_WALK_ENTRIES) { capped = true; return }
+  async function inspect(logical: string, candidate: string, explicit = false): Promise<Target | undefined> {
     checkStopped()
     if (git(logical) || git(candidate)) return
-    const name = relative(root, logical) || relative(dirname(root), logical)
-    if (!explicit && !hidden && name.split(sep).some(s => s.startsWith("."))) return
-    let real: string, st: Awaited<ReturnType<SearchSeams["stat"]>>
     try {
       const lexical = await seams.stat(candidate)
       if (lexical.isSymbolicLink() && !follow && !explicit) return
-      real = await seams.realpath(candidate)
+      // The parent is canonical. Plain grep files are opened by that path
+      // and their lstat identity is bound to the handle before any bytes
+      // are read; readBounded also checks realpath before AND after I/O.
+      if (!explicit && kind === "grep" && lexical.isFile() && !lexical.isSymbolicLink() && lexical.ino) {
+        return { logical, real: candidate, info: lexical }
+      }
+      const real = await seams.realpath(candidate)
       if (git(real)) return
-      // Determine a link's directory/file classification from metadata only.
-      st = await seams.stat(real)
-    } catch { return }
-    // Permission exceptions propagate: a plain user rejection must terminate
-    // the step, not be converted into successful tool output.
-    try { await authorize(real, st.isDirectory()) } catch (error) {
-      // Explicit roots and plain declines retain the native error semantics.
-      // A typed permission failure on an implicit link skips that branch.
-      if (explicit || !(error instanceof Error) || !(["Tool.Error", "ToolError"].includes(error.name) || (error as { _tag?: string })._tag === "Tool.Error")) throw error
-      skipped.add(real); return
-    }
-    try {
-      if (!equal(await seams.realpath(candidate), real) || !equal(await seams.realpath(real), real)) { skipped.add(logical); return }
-    } catch { skipped.add(logical); return }
-    if (explicit && kind === "glob" && !st.isDirectory()) throw new Error("Search path is not a directory")
-    if (!explicit) {
-      // Ignore evaluation: with the matcher worker the per-rule regex tests
-      // ran off-loop and left, per entry, the LAST matching rule index per
-      // applicability context — visit-time consumption is bit-exact with
-      // ignored()'s last-match-wins walk (same order, same applicability).
-      // Without a matcher seam (historical fake tests) the bounded host
-      // evaluation runs. The host path is never reached from the live
-      // wiring (review round 4: matcher failure = loud query error).
-      const idxs = precomputed?.ignoreIdx
-      let excluded = false
-      if (idxs) {
-        const c = (anyGit ? 2 : 0) | (st.isDirectory() ? 1 : 0)
-        const idx = idxs[c] ?? -1
-        if (idx >= 0) excluded = !rules[idx]!.negate
-      } else {
-        excluded = ignored(rules, logical, st.isDirectory(), anyGit)
+      const info = lexical.isSymbolicLink() ? await seams.stat(real) : lexical
+      if (!lexical.isSymbolicLink() && !equal(candidate, real) && !explicit) {
+        results.skip(logical, "path changed"); return
       }
-      if (excluded && (st.isDirectory() || (kind === "grep" && !input.include))) return
-    }
-    if (st.isDirectory()) {
-      if (ancestors.has(real)) return
-      ancestors.add(real)
-      try {
-        let entries: string[]
-        try { entries = (await seams.list(real)).sort() } catch { return }
-        anyGit ||= entries.includes(".git")
-        const localRules = [...rules]
-        await loadIgnoreRules(logical, real, entries, localRules)
-        const matches = kind === "glob" && seams.glob ? await seams.glob(input.pattern, entries.map(entry => slash(relative(root, join(logical, entry))))) : undefined
-        // Off-loop matching batches (review round 3): include and ignore
-        // regex tests run on the serialized matcher worker; the host
-        // compiled every pattern with its own converter and only (src,
-        // flags, subject) crosses. A matcher failure is a LOUD query error
-        // (review round 4: no over-inclusive skip, no host re-run of the
-        // user regex) — the exact rule semantics are never approximated.
-        let includeVerdicts: boolean[] | null = null
-        let ignoreIdx: number[][] | null = null
-        if (kind === "grep" && seams.matcher) {
-          const entryLogicals = entries.map(entry => join(logical, entry))
-          const chunkSize = 256
-          try {
-            if (input.include) {
-              const re = includeRe!
-              includeVerdicts = []
-              for (let start = 0; start < entryLogicals.length; start += chunkSize) {
-                checkStopped()
-                const tests = entryLogicals.slice(start, start + chunkSize).map(el => ({ src: re.source, flags: re.flags, subject: slash(relative(root, el)) }))
-                includeVerdicts.push(...await seams.matcher.matchBatch(tests))
-              }
-            }
-            if (!input.include && localRules.length > 0) {
-              // ALL rules, in order, streamed in fixed-size messages (≤512
-              // tests each, one in flight — the walker awaits every batch).
-              // Consumption keeps, per entry, only the LAST matching rule's
-              // absolute index for each applicability context
-              // c = (anyGit?2:0) | (isDir?1:0): visit-time consumption is
-              // then bit-exact with ignored()'s last-match-wins walk — with
-              // O(entries) state and no N×R matrix retained anywhere.
-              ignoreIdx = entryLogicals.map(() => [-1, -1, -1, -1])
-              for (let start = 0; start < entryLogicals.length; start += chunkSize) {
-                checkStopped()
-                const chunk = entryLogicals.slice(start, start + chunkSize)
-                const rulesPerMessage = Math.max(1, Math.floor(MATCH_BATCH_MESSAGE_TESTS / Math.max(1, chunk.length)))
-              for (let rs = 0; rs < localRules.length; rs += rulesPerMessage) {
-                // Every batch re-checks the signal BEFORE it may start
-                // (review round 5): an abort that landed during the previous
-                // matchBatch must not let later batches start at all.
-                checkStopped()
-                const ruleSlice = localRules.slice(rs, rs + rulesPerMessage)
-                  const tests: { src: string; flags: string; subject: string }[] = []
-                  for (const el of chunk) {
-                    for (const rule of ruleSlice) tests.push({ src: rule.matcher.source, flags: rule.matcher.flags, subject: slash(relative(rule.base, el)) })
-                  }
-                  const flat = await seams.matcher.matchBatch(tests)
-                  for (let e = 0; e < chunk.length; e++) {
-                    for (let ri = 0; ri < ruleSlice.length; ri++) {
-                      if (!flat[e * ruleSlice.length + ri]) continue
-                      const rule = ruleSlice[ri]
-                      for (const ag of rule.global ? [1] : [0, 1]) {
-                        for (const idir of rule.directory ? [1] : [0, 1]) ignoreIdx[start + e][(ag << 1) | idir] = rs + ri
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          } catch (error) {
-            // Loud failure (review round 4): a matcher failure is a query
-            // error for the whole search — it must never be folded into a
-            // successful result that silently includes ignored paths.
-            // SearchStopped propagates unchanged.
-            throw error
-          }
-        }
-        for (let i = 0; i < entries.length; i++) {
-          if (capped || limiter.stopped || stopped()) break
-          const entry = entries[i]!
-          await visit(join(logical, entry), join(real, entry), false, localRules, matches?.[i], anyGit, kind === "grep" ? { include: includeVerdicts?.[i], ignoreIdx: ignoreIdx?.[i] } : undefined)
-          // Traversal interleave: let server work and queued scans run.
-          await yieldLoop()
-        }
-      } finally { ancestors.delete(real) }
-    } else if (st.isFile()) {
-      if (kind === "glob") {
-        if (globMatch ?? matchGlob(input.pattern, slash(name))) record(logical, real)
-      } else if (input.include) {
-        // Include evaluation NEVER falls back to in-process user regex
-        // (review round 4): the verdict comes from the precomputed batch or
-        // — for explicit paths outside any batch (the root file itself) —
-        // from a single off-loop matcher test whose failure propagates as a
-        // loud query error (never a fake include, never an over-inclusive
-        // success). The host matchGlob below is reachable only for
-        // historical fake seams without a matcher (tests), never from the
-        // live wiring.
-        let inc = precomputed?.include
-        if (inc === undefined && seams.matcher && includeRe) {
-          // Explicit path outside any batch: a single off-loop matcher test
-          // on the BASENAME — the same subject rule as the original host
-          // matchGlob fallback below (for the root file itself a
-          // root-relative subject would be the empty string and could never
-          // match). Failure propagates — a loud query error, never a fake
-          // include.
-          checkStopped()
-          inc = (await seams.matcher.matchBatch([{ src: includeRe.source, flags: includeRe.flags, subject: slash(name) }]))[0] === true
-        }
-        if (inc ?? matchGlob(input.include, slash(name))) await enqueueScan(logical, real, st.size)
-      } else {
-        await enqueueScan(logical, real, st.size)
-      }
+      return { logical, real, info }
+    } catch (e) {
+      if (explicit) throw e
+      results.skip(logical, (e as NodeJS.ErrnoException).code ?? "metadata unavailable")
     }
   }
+  async function verify(t: Target) {
+    const { logical, real, info } = t
+    await authorize(real, info.isDirectory())
+    checkStopped()
+    const now = await seams.stat(real)
+    if (await seams.realpath(logical) !== real || now.ino !== info.ino || now.dev !== info.dev || now.isDirectory() !== info.isDirectory()) {
+      results.skip(logical, "identity changed"); return false
+    }
+    return true
+  }
+  async function scan(targets: Target[]) {
+    checkStopped()
+    const batch = targets.splice(0)
+    const files: Buffer[] = [], names: string[] = []
+    const reads = await Promise.allSettled(batch.map(async ({ real, info }) => {
+      checkStopped(); results.read++
+      return seams.read(real, info)
+    }))
+    for (const [i, read] of reads.entries()) {
+      checkStopped()
+      const t = batch[i]!
+      if (read.status === "rejected") throw read.reason
+      const raw = read.value
+      // rg autodetects a UTF-8 BOM only at stream start. Normalize each
+      // file separately so offsets and context refer to the decoded input.
+      const bytes = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf ? raw.subarray(3) : raw
+      if (raw.length > MAX_FILE_BYTES) { results.skip(t.logical, "file size limit"); continue }
+      if (bytes.subarray(0, 8192).includes(0)) { results.binary++; continue }
+      files.push(bytes); names.push(t.logical)
+    }
+    if (files.length) await seams.grep(files, () => results.limit - results.records.length, (i, row) => {
+      checkStopped(); results.add(names[i]!, row, files[i])
+    }, () => { results.scanned++ })
+  }
+  async function processBatch(targets: Target[], rules: IgnoreRule[], anyGit: boolean) {
+    if (!targets.length) return
+    const excluded = targets.map(() => false)
+    const width = Math.max(1, Math.floor(512 / targets.length))
+    for (let start = 0; start < rules.length; start += width) {
+      checkStopped()
+      const chunk = rules.slice(start, start + width)
+      const flags = await seams.matcher.matchBatch(targets.flatMap(t => chunk.map(r => ({ src: r.src, flags: r.flags, subject: slash(relative(r.base, t.logical)) }))))
+      for (const [i, t] of targets.entries()) for (const [j, r] of chunk.entries()) {
+        if (flags[i * chunk.length + j] && (!r.global || anyGit) && (!r.directory || t.info.isDirectory())) excluded[i] = !r.negate
+      }
+    }
+    checkStopped()
+    const matches = filter && await seams.matcher.matchBatch(targets.map(t => ({ src: filter.source, flags: filter.flags, subject: slash(relative(root, t.logical) || relative(dirname(root), t.logical)) })))
+    const pending: Target[] = []
+    let pendingBytes = 0
+    for (const [i, t] of targets.entries()) {
+      checkStopped()
+      const { logical, real, info } = t
+      if (excluded[i]) continue
+      if (kind === "glob" || info.isDirectory() || !internal(real) || logical !== real) {
+        if (pending.length) { await scan(pending); pendingBytes = 0 }
+        if (!await verify(t)) continue
+      }
+      if (info.isDirectory()) { await walk(t, rules, anyGit); continue }
+      if (!info.isFile() || matches && !matches[i]) continue
+      const identity = info.ino && info.dev !== undefined ? `${info.dev}:${info.ino}` : real
+      if (seen.has(identity)) { results.duplicates++; continue }
+      seen.add(identity)
+      if (kind === "glob") { results.scanned++; results.add(logical); continue }
+      if ((info.size ?? 0) > MAX_FILE_BYTES) { results.skip(logical, "file size limit"); continue }
+      if (pending.length && pendingBytes + (info.size ?? 0) > MAX_FILE_BYTES) { await scan(pending); pendingBytes = 0 }
+      pending.push(t); pendingBytes += info.size ?? 0
+      if (pending.length === 16) { await scan(pending); pendingBytes = 0 }
+    }
+    if (pending.length) await scan(pending)
+  }
+  async function walk(t: Target, inherited: IgnoreRule[], anyGit: boolean) {
+    const { logical, real } = t
+    if (ancestors.has(real)) return
+    ancestors.add(real)
+    try {
+      const rules = [...inherited]
+      if (kind === "grep" && !input.include) {
+        anyGit ||= !!await optionalStat(join(real, ".git"))
+        await loadIgnoreRules(logical, real, rules)
+      }
+      const names: string[] = []
+      const flush = async () => {
+        const targets = await Promise.all(names.splice(0).sort().map(name => inspect(join(logical, name), join(real, name))))
+        await processBatch(targets.filter((t): t is Target => !!t), rules, anyGit)
+      }
+      checkStopped()
+      for await (const name of seams.list(real)) {
+        checkStopped()
+        if (results.visited >= MAX_WALK_ENTRIES) { await flush(); results.stop("walk limit reached") }
+        results.visited++
+        if (name.startsWith(".") && !hidden) continue
+        names.push(name)
+        if (names.length >= 32) await flush()
+      }
+      if (names.length) await flush()
+    } finally { ancestors.delete(real) }
+  }
+  const target = await inspect(root, root, true)
+  if (!target) throw new Error("Search root excluded")
+  const rootDir = target.info.isDirectory()
+  if (path !== undefined && rootDir) results.root = root
+  await authorize(root, rootDir)
+  checkStopped()
+  await seams.assert({ ...permission, action: kind, resources: [input.pattern], save: ["*"], metadata: { ...input, root: path ?? "." } }, signal)
+  checkStopped()
+  if (!await verify(target)) return
   if (kind === "glob" && !rootDir) throw new Error("Search path is not a directory")
   const inherited: IgnoreRule[] = []
   let anyGit = false
@@ -521,139 +310,52 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       // directory before applying global excludes. Nested repositories acquire
       // that flag as their authorized directories are listed.
       for (let p = cwd;; p = dirname(p)) {
-        try { const marker = await seams.stat(join(p, ".git")); if (marker.isFile() || marker.isDirectory() || marker.isSymbolicLink()) { anyGit = true; break } } catch { /* no marker */ }
+        if (await optionalStat(join(p, ".git"))) { anyGit = true; break }
         if (p === dirname(p)) break
       }
       async function readOptional(path: string): Promise<Buffer | undefined> {
-        try { await seams.stat(path) } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
-          throw error
-        }
+        if (!await optionalStat(path)) return undefined
         // An abort delivered while discovery was pending must stop the
         // discovery reads right here.
         checkStopped()
-        await authorize(path, false, false)
         const real = await seams.realpath(path)
-        await authorize(real, false, false)
         const st = await seams.stat(real)
+        await authorize(path, false)
+        await authorize(real, false)
         if (!st.isFile() || (st.size ?? 0) > MAX_FILE_BYTES || !equal(await seams.realpath(path), real)) throw new Error("Global ignore source unavailable")
         // The abort check sits between the LAST realpath identity check and
         // the read (review round 3): an abort delivered during identity
         // verification stops the read from ever starting.
         checkStopped()
-        const bytes = await seams.read(real)
+        const bytes = await seams.read(real, st)
         checkStopped()
         if (bytes.length > MAX_FILE_BYTES || !equal(await seams.realpath(path), real)) throw new Error("Global ignore source changed")
         return bytes
       }
-      try {
+      {
         if (!isAbsolute(source.home) || (source.xdg && !isAbsolute(source.xdg))) throw new Error("Unknown global ignore environment")
         const configDir = source.xdg || join(source.home, ".config")
         let excludes: string | undefined
         for (const config of [join(source.home, ".gitconfig"), join(configDir, "git", "config")]) {
           const bytes = await readOptional(config)
           checkStopped()
-          if (bytes !== undefined) excludes = (source.parseConfig ?? parseGlobalExcludes)(bytes)
+          if (bytes !== undefined) excludes = parseGlobalExcludes(bytes)
           if (excludes !== undefined) break
         }
         const file = excludes === undefined ? join(configDir, "git", "ignore") : excludes.startsWith("~/") ? resolve(source.home, excludes.slice(2)) : resolve(cwd, excludes)
         if (excludes !== undefined && (!excludes || ambiguousSearchPath(excludes) && !excludes.startsWith("~/"))) throw new Error("Unknown global ignore path")
         const bytes = await readOptional(file)
         if (bytes !== undefined) { await parseIgnoreRules(bytes, cwd, inherited); for (const rule of inherited) rule.global = true }
-      } catch (error) {
-        // A search aborted during global-ignore discovery settles as aborted
-        // — the native delegate must not run (and its result must never be
-        // presented as a completed search after an abort; the wiring-side
-        // delegate re-checks the same signal on return).
-        if (stopped()) throw new SearchStopped("aborted")
-        if (seams.delegateNative) return await raceAbort(seams.delegateNative(signal))
-        throw error
       }
     }
     // Explicit subdirectory searches inherit authorized workspace ancestors.
     const parents: string[] = []
     for (let p = dirname(root); p !== dirname(p) && internal(p); p = dirname(p)) parents.unshift(p)
     for (const p of parents) {
-      try {
-        if ((await seams.realpath(p)) !== p) continue
-        await loadIgnoreRules(p, p, await seams.list(p), inherited)
-      } catch { /* unavailable ancestor */ }
+      if ((await seams.realpath(p)) === p) await loadIgnoreRules(p, p, inherited)
     }
   }
-  try {
-    await visit(root, root, true, inherited, undefined, anyGit)
-    // Abort during the drain/settle phase settles INDEPENDENTLY of the scan
-    // work (review round 4): the race is re-armed for the ACTIVE jobs too —
-    // a scan parked on a read owned by an unrelated search (or a wedged
-    // engine) can never hold an aborted search open. Every drain/await is
-    // raced; the abort listener of each race is removed in its own finally.
-    if (signal) {
-      let fire: () => void
-      let aborted = false
-      const armed: Promise<boolean>[] = []
-      const armAbort = (): Promise<boolean> => {
-        // An already-aborted signal never fires "abort" again — settle now.
-        if (signal.aborted) return Promise.resolve(true)
-        const settled = new Promise<boolean>(resolve => { fire = () => resolve(true) })
-        const listener = () => fire()
-        signal.addEventListener("abort", listener, { once: true })
-        armed.push(settled.finally(() => signal.removeEventListener("abort", listener)))
-        return settled
-      }
-      try {
-        const abort1 = armAbort()
-        const drained = await Promise.race([limiter.drain().then(() => false), abort1])
-        if (drained === false && !stopped()) {
-          // Fully drained without abort: settle the remaining listeners.
-          limiter.stop()
-        } else {
-          aborted = stopped()
-          if (aborted) limiter.stop()
-          // Bounded settle: queued work was flushed by stop(); ACTIVE jobs
-          // settle on their own signal-aware paths — raced against abort.
-          await Promise.race([Promise.allSettled(scanJobs), armAbort()])
-          aborted = stopped()
-        }
-      } finally {
-        for (const a of armed) a.catch(() => { /* listener bookkeeping */ })
-      }
-      if (aborted || stopped()) throw new SearchStopped("aborted")
-    } else {
-      await limiter.drain()
-      await Promise.allSettled(scanJobs)
-    }
-    // First collected failure keeps its original semantics (query error or
-    // SearchStopped) — a scan error can never vanish into a success.
-    if (scanErrors.length > 0) throw scanErrors[0]
-    checkStopped()
-  } finally {
-    // Stop-the-dispatch: a stopped or settled search admits no further work.
-    limiter.stop()
-  }
-  records.sort(compare)
-  const shown = records.slice(0, limit), truncated = records.length > shown.length || capped || collectionCapped
-  const outputRoot = path !== undefined && rootDir ? root : directory
-  const displayPath = (p: string) => path !== undefined && rootDir ? relative(root, p) : p
-  const output = shown.map(r => { const entry = { path: relative(outputRoot, r.path), type: "file" }; return r.match ? { entry, ...r.match } : entry })
-  const lines = kind === "grep" ? [shown.length ? `Found ${shown.length} matches` : "No matches found"] : shown.length ? [] : ["No files found"]
-  let current = ""
-  for (const r of shown) {
-    if (!r.match) lines.push(displayPath(r.path))
-    else { if (current !== r.path) { if (current) lines.push(""); lines.push(displayPath(r.path) + ":"); current = r.path }; lines.push(`  Line ${r.match.line}: ${r.match.text}`) }
-  }
-  if (truncated) lines.push("", `(Results are truncated: showing first ${shown.length} results. Consider using a more specific path or pattern.)`)
-  for (const p of outside) lines.push(`outside-workspace target searched: ${p}`)
-  for (const p of skipped) lines.push(`skipped target: ${p}`)
-  if (duplicates) lines.push(`+${duplicates} duplicate paths merged`)
-  for (const n of notices) lines.push(n)
-  lines.push(`(forge search: ${seams.engine?.() ?? ((kind === "grep" ? seams.grep : seams.glob) ? "ripgrep" : "builtin-js")})`)
-  let content = lines.join("\n")
-  if (Buffer.byteLength(content) > MAX_SEARCH_OUTPUT_BYTES) {
-    const suffix = "\n(Results are truncated: output byte limit reached.)"
-    let room = Math.max(0, MAX_SEARCH_OUTPUT_BYTES - Buffer.byteLength(suffix))
-    while (room > 0 && Buffer.byteLength(content.slice(0, room)) > MAX_SEARCH_OUTPUT_BYTES - Buffer.byteLength(suffix)) room--
-    content = content.slice(0, room) + suffix
-    return { output, content, metadata: { [kind === "grep" ? "matches" : "count"]: shown.length, truncated: true, outputBytes: MAX_SEARCH_OUTPUT_BYTES } }
-  }
-  return { output, content, metadata: { [kind === "grep" ? "matches" : "count"]: shown.length, truncated } }
+  if (!await verify(target)) return
+  if (rootDir) await walk(target, inherited, anyGit)
+  else { results.visited++; await processBatch([target], [], anyGit) }
 }

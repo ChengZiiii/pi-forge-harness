@@ -1,4 +1,5 @@
 import type { AgentRecord } from "../../types.js";
+import { t } from "../../i18n.js";
 import type { BoxChars, DashboardTheme } from "../theme.js";
 import { renderCompactRow } from "./compact-row.js";
 import { renderRunningCard } from "./running-card.js";
@@ -47,14 +48,14 @@ function renderAgentSections(
 
   if (running.length > 0) {
     lines.push("");
-    lines.push(renderSectionTitle("▶ RUNNING", `${running.length} active`, innerW, th, box));
+    lines.push(renderSectionTitle(t("▶ RUNNING", "▶ 运行中"), t(`${running.length} active`, `${running.length} 活跃`), innerW, th, box));
     for (const rec of running) {
       focus.set(rec.id, baseLine + lines.length + 1);
       lines.push(...renderRunningCard(rec, innerW, th, box, state));
     }
   }
-  appendCompact("◔ QUEUED", queued);
-  appendCompact("✓ DONE", done);
+  appendCompact(t("◔ QUEUED", "◔ 排队中"), queued);
+  appendCompact(t("✓ DONE", "✓ 已完成"), done);
   return lines;
 }
 
@@ -192,73 +193,84 @@ function buildVirtualBodyLines(
   const showAllSwarms = swarmsCount <= SWARM_VIRTUAL_WINDOW;
   if (swarmsCount > 0) {
     lines.push("");
-    lines.push(renderSectionTitle("◆ SWARMS", `${swarmsCount} swarms · ${total} agents`, innerW, th, box));
+    lines.push(renderSectionTitle(
+      t("◆ SWARMS", "◆ 蜂群"),
+      t(`${swarmsCount} swarms · ${total} agents`, `${swarmsCount} 个蜂群 · ${total} 个代理`),
+      innerW,
+      th,
+      box,
+    ));
     for (const first of displaySwarms) {
       focusLineByAgentId.set(first.id, lines.length);
       lines.push(`  ${renderCompactRow(first, innerW - 2, th, state)}`);
     }
     if (!showAllSwarms) {
-      lines.push(`  ${th.dim}+ ${swarmsCount - SWARM_VIRTUAL_WINDOW} more swarms${th.reset}`);
+      const more = swarmsCount - SWARM_VIRTUAL_WINDOW;
+      lines.push(`  ${th.dim}${t(`+ ${more} more swarms`, `+ 还有 ${more} 个蜂群`)}${th.reset}`);
     } else if (swarmsCount > 5) {
-      lines.push(`  ${th.dim}+ ${swarmsCount - 5} more swarms${th.reset}`);
+      const more = swarmsCount - 5;
+      lines.push(`  ${th.dim}${t(`+ ${more} more swarms`, `+ 还有 ${more} 个蜂群`)}${th.reset}`);
     }
   }
 
   // Running section
   if (runningCount > 0) {
     lines.push("");
-    lines.push(renderSectionTitle("▶ RUNNING", `${runningCount} active`, innerW, th, box));
+    lines.push(renderSectionTitle(t("▶ RUNNING", "▶ 运行中"), t(`${runningCount} active`, `${runningCount} 活跃`), innerW, th, box));
     for (let i = 0; i < runningSlice.length; i++) {
       const rec = runningSlice[i];
       focusLineByAgentId.set(rec.id, lines.length + 1);
       lines.push(...renderRunningCard(rec, innerW, th, box, state));
     }
     if (winRunStart > 0) {
-      lines.push(`  ${th.dim}+ ${winRunStart} earlier running agents${th.reset}`);
+      lines.push(`  ${th.dim}${t(`+ ${winRunStart} earlier running agents`, `+ 前面还有 ${winRunStart} 个运行中的代理`)}${th.reset}`);
     }
     if (winRunEnd < runningCount) {
-      lines.push(`  ${th.dim}+ ${runningCount - winRunEnd} more running agents${th.reset}`);
+      const more = runningCount - winRunEnd;
+      lines.push(`  ${th.dim}${t(`+ ${more} more running agents`, `+ 还有 ${more} 个运行中的代理`)}${th.reset}`);
     }
   }
 
   // Queued section
   if (queuedCount > 0) {
     lines.push("");
-    lines.push(renderSectionTitle("◔ QUEUED", `${queuedCount} queued`, innerW, th, box));
+    lines.push(renderSectionTitle(t("◔ QUEUED", "◔ 排队中"), t(`${queuedCount} queued`, `${queuedCount} 排队`), innerW, th, box));
     for (let i = 0; i < queuedSlice.length; i++) {
       const rec = queuedSlice[i];
       focusLineByAgentId.set(rec.id, lines.length);
       lines.push(`  ${renderCompactRow(rec, innerW - 2, th, state)}`);
     }
     if (winQStart > 0) {
-      lines.push(`  ${th.dim}+ ${winQStart} earlier queued${th.reset}`);
+      lines.push(`  ${th.dim}${t(`+ ${winQStart} earlier queued`, `+ 前面还有 ${winQStart} 个排队中`)}${th.reset}`);
     }
     if (winQEnd < queuedCount) {
-      lines.push(`  ${th.dim}+ ${queuedCount - winQEnd} more queued${th.reset}`);
+      const more = queuedCount - winQEnd;
+      lines.push(`  ${th.dim}${t(`+ ${more} more queued`, `+ 还有 ${more} 个排队中`)}${th.reset}`);
     }
   }
 
   // Done section
   if (doneCount > 0) {
     lines.push("");
-    lines.push(renderSectionTitle("✓ DONE", `${doneCount} finished`, innerW, th, box));
+    lines.push(renderSectionTitle(t("✓ DONE", "✓ 已完成"), t(`${doneCount} finished`, `${doneCount} 已完成`), innerW, th, box));
     for (let i = 0; i < doneSlice.length; i++) {
       const rec = doneSlice[i];
       focusLineByAgentId.set(rec.id, lines.length);
       lines.push(`  ${renderCompactRow(rec, innerW - 2, th, state)}`);
     }
     if (winDStart > 0) {
-      lines.push(`  ${th.dim}+ ${winDStart} earlier finished agents${th.reset}`);
+      lines.push(`  ${th.dim}${t(`+ ${winDStart} earlier finished agents`, `+ 前面还有 ${winDStart} 个已完成的代理`)}${th.reset}`);
     }
     if (winDEnd < doneCount) {
-      lines.push(`  ${th.dim}+ ${doneCount - winDEnd} more finished agents${th.reset}`);
+      const more = doneCount - winDEnd;
+      lines.push(`  ${th.dim}${t(`+ ${more} more finished agents`, `+ 还有 ${more} 个已完成的代理`)}${th.reset}`);
     }
   }
 
   // Virtual scroll indicator
   if (total > VIRTUAL_WINDOW) {
     lines.push("");
-    lines.push(`  ${th.dim}◈ ${total} total agents — showing window around selection${th.reset}`);
+    lines.push(`  ${th.dim}◈ ${t(`${total} total agents — showing window around selection`, `共 ${total} 个代理 — 仅显示选区附近的窗口`)}${th.reset}`);
   }
 
   return { lines, focusLineByAgentId };

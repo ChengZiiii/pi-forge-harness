@@ -248,8 +248,8 @@ function createSessionWithAuthFallback(errorMessage: string, recoveredText: stri
 
 const ctx = {
   cwd: "/tmp",
-  model: { provider: "test", id: "test-model" },
-  modelRegistry: { find: vi.fn(), getAvailable: vi.fn(() => []) },
+  model: { provider: "test", id: "test-model", name: "Test Model", reasoning: true },
+  modelRegistry: { find: vi.fn(), getAll: vi.fn(() => []), getAvailable: vi.fn(() => []) },
   getSystemPrompt: vi.fn(() => "parent prompt"),
   sessionManager: { getBranch: vi.fn(() => []) },
 } as any;
@@ -264,6 +264,7 @@ beforeEach(() => {
   loadSettingsMock.mockReturnValue({});
   sessionManagerInMemory.mockClear();
   settingsManagerCreate.mockClear();
+  (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([ctx.model]);
   // Soft 401s now increment the model breaker (CHE-17); keep cases isolated.
   globalCircuitBreaker.reset();
 });
@@ -350,7 +351,7 @@ describe("pinned-model failures do not trigger fallback", () => {
       isolated: false,
     } as ReturnType<typeof getAgentConfig>);
     (ctx.modelRegistry.find as ReturnType<typeof vi.fn>).mockReset();
-    (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([]);
+    (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([ctx.model]);
   });
 
   it("reports a pinned-model 401 without switching models", async () => {

@@ -36,8 +36,25 @@ import { addUsage } from "./usage.js";
 import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js";
 import type { DesktopBinding, DesktopConfirmRequest, DesktopController } from "./forge/desktop/index.js";
 import { desktopServerDisabled } from "./forge/desktop/index.js";
+import { isComputerUseEnabled } from "./agent-registry.js";
+import { loadSettings } from "./settings.js";
+import { findAvailableExact, modelRefOf } from "./model-resolver.js";
 import { selectWorkerDesktopTools } from "./forge/desktop/worker-policy.js";
-import { resolveProjectTrust } from "./project-trust.js";
+import type {
+  BackgroundAuthorizationInput,
+  BackgroundAuthorizationResult,
+  BackgroundCommandAdmission,
+  BackgroundRequesterInspection,
+  BackgroundRequesterSnapshot,
+} from "./forge/shell/background-contract.js";
+export type {
+  BackgroundAdmissionFailureCode,
+  BackgroundAuthorizationInput,
+  BackgroundAuthorizationResult,
+  BackgroundCommandAdmission,
+  BackgroundRequesterInspection,
+  BackgroundRequesterSnapshot,
+} from "./forge/shell/background-contract.js";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
@@ -99,6 +116,8 @@ export type SpawnPolicyResult = { ok: boolean; reason?: string } | string | bool
 export interface SpawnOptions {
   description: string;
   model?: Model<any>;
+  /** Explicit task model input (raw provider/model or fuzzy query). */
+  modelInput?: string;
   maxTurns?: number;
   /**
    * Per-run token cap (input + output). When exceeded the runner aborts the
@@ -191,6 +210,25 @@ interface WorkerDesktopRun {
 
 export type DispatchGuardResult = { ok: boolean; reason?: string } | string | undefined | boolean;
 
+interface BackgroundAttemptHistory {
+  token: string;
+  attemptNumber: number;
+  status: string;
+  type: SubagentType;
+  ownerKey?: string;
+  parentId?: string;
+  snapshotDigest?: string;
+  updatedAt: number;
+}
+
+interface BackgroundRoleObservation {
+  configRef?: unknown;
+  ok: boolean;
+  fingerprint?: string;
+  bashAllowed: boolean;
+  reason?: string;
+}
+
 export class AgentManager {
   private agents = new Map<string, AgentRecord>();
   private dispatchEnabled = true;
@@ -243,6 +281,31 @@ export class AgentManager {
 
   private persistence?: { ledger: ForgeLedger; runId: string; generation: number };
   private deliveries = new Map<string, { runId: string; receiptId: string; toolName: string; token: string }>();
+  /** Shared background capacity seats held by approved background commands. */
+  private backgroundCommandSeats = new Map<string, { requestId: string; worker?: string; cwd?: string }>();
+  private backgroundSeatSeq = 0;
+  /**
+   * Active durable attempt claims tracked for conflict admission. Entries are
+   * pruned when the attempt is confirmed stopped; unresolved observations keep
+   * their protection.
+   */
+  private activeAttemptClaims = new Map<string, {
+    ledger: ForgeLedger;
+    claims: Claim[];
+    scopeRoot?: string;
+    unknownWrite: boolean;
+    autoTask: boolean;
+  }>();
+  private ownerStopListeners = new Set<(ownerId: string, reason: string) => void>();
+  private unconfirmedShellProbe?: (cwd: string) => boolean;
+  /** Per-record attempt tokens; a resumed/replaced worker ID gets a new token. */
+  private attemptTokens = new WeakMap<object, string>();
+  private attemptTokenSeq = 0;
+  /** Retained attempt identity even after completed records are cleaned up. */
+  private attemptHistory = new Map<string, BackgroundAttemptHistory>();
+  /** Last observed role authorization state and its monotonic generation. */
+  private roleAuthObservations = new Map<string, BackgroundRoleObservation>();
+  private roleAuthEpochs = new Map<string, number>();
 
   delivery(toolCallId: string, toolName: string, receiptId: string): { forgeReceipt: { token: string } } | undefined {
     const p = this.persistence;
@@ -281,6 +344,559 @@ export class AgentManager {
     this.persistence = { ledger, runId, generation };
   }
   clearPersistence(): void { this.persistence = undefined; this.deliveries.clear(); }
+
+  /** Inject the foreground shell uncertainty probe (owned by forge/shell/execution). */
+  setUnconfirmedShellProbe(probe: ((cwd: string) => boolean) | undefined): void {
+    this.unconfirmedShellProbe = probe;
+  }
+
+  /** Observe explicit/owner cancellation so dependent background commands can stop. */
+  onOwnerStopped(listener: (ownerId: string, reason: string) => void): () => void {
+    this.ownerStopListeners.add(listener);
+    return () => this.ownerStopListeners.delete(listener);
+  }
+
+  private notifyOwnerStopped(ownerId: string, reason: string): void {
+    for (const listener of [...this.ownerStopListeners]) {
+      try { listener(ownerId, reason); } catch { /* listeners must not break cancellation */ }
+    }
+  }
+
+  private backgroundOccupancy(): number {
+    return this.runningBackground + this.startingBackground + this.backgroundCommandSeats.size;
+  }
+
+  /** Shared live background accounting (agents + approved background commands). */
+  getBackgroundCapacity(): { active: number; max: number; running: number; starting: number; commands: number } {
+    return {
+      active: this.backgroundOccupancy(),
+      max: this.maxConcurrent,
+      running: this.runningBackground,
+      starting: this.startingBackground,
+      commands: this.backgroundCommandSeats.size,
+    };
+  }
+
+  private static pathsOverlap(a: string, b: string): boolean {
+    return a === b
+      || a.startsWith(b.endsWith("/") ? b : `${b}/`)
+      || b.startsWith(a.endsWith("/") ? a : `${a}/`);
+  }
+
+  private static pathInside(child: string, root: string): boolean {
+    return child === root || child.startsWith(root.endsWith("/") ? root : `${root}/`);
+  }
+
+  /** Normalize declared claim paths for overlap checks; an invalid path must never bypass protection. */
+  private static claimPathForOverlap(input: string): string {
+    try {
+      return canonicalClaimPath(input);
+    } catch {
+      return input.replace(/\\/g, "/").replace(/\/$/, "") || "/";
+    }
+  }
+
+  private newAttemptToken(): string {
+    this.attemptTokenSeq++;
+    return `attempt-${this.attemptTokenSeq}-${randomUUID().slice(0, 8)}`;
+  }
+
+  private assignAttemptToken(record: AgentRecord, statusOverride?: string): string {
+    const prior = this.attemptHistory.get(record.id);
+    const token = this.newAttemptToken();
+    this.attemptTokens.set(record as object, token);
+    const owner = this.agentOwners.get(record.id);
+    this.attemptHistory.set(record.id, {
+      token,
+      attemptNumber: (prior?.attemptNumber ?? 0) + 1,
+      status: statusOverride ?? record.status,
+      type: record.type,
+      ...(owner ? { ownerKey: owner } : {}),
+      ...(record.parentId ? { parentId: record.parentId } : {}),
+      ...(record.roleSnapshot?.digest ? { snapshotDigest: record.roleSnapshot.digest } : {}),
+      updatedAt: Date.now(),
+    });
+    return token;
+  }
+
+  private attemptTokenFor(record: AgentRecord): string {
+    return this.attemptTokens.get(record as object) ?? this.assignAttemptToken(record);
+  }
+
+  private rotateAttemptToken(record: AgentRecord, statusOverride?: string): string {
+    return this.assignAttemptToken(record, statusOverride);
+  }
+
+  /** Current parent-ID chain for a worker attempt (record or retained history). */
+  private currentAncestorIds(workerId: string): string[] {
+    const record = this.agents.get(workerId);
+    const history = this.attemptHistory.get(workerId);
+    let cursor = record?.parentId ?? history?.parentId;
+    const result: string[] = [];
+    const seen = new Set<string>([workerId]);
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      result.push(cursor);
+      const parent = this.agents.get(cursor);
+      const parentHistory = this.attemptHistory.get(cursor);
+      cursor = parent?.parentId ?? parentHistory?.parentId;
+    }
+    return result;
+  }
+
+  private syncAttemptHistory(record: AgentRecord, statusOverride?: string): void {
+    const token = this.attemptTokens.get(record as object);
+    if (!token) {
+      this.assignAttemptToken(record, statusOverride);
+      return;
+    }
+    const prior = this.attemptHistory.get(record.id);
+    // A stale record must never overwrite a newer attempt that reused its ID.
+    if (prior && prior.token !== token) return;
+    const owner = this.agentOwners.get(record.id);
+    const preservedStatus = prior && prior.token === token && prior.status === "superseded"
+      ? "superseded"
+      : undefined;
+    this.attemptHistory.set(record.id, {
+      token,
+      attemptNumber: prior?.attemptNumber ?? 1,
+      status: statusOverride ?? preservedStatus ?? record.status,
+      type: record.type,
+      ...(owner ? { ownerKey: owner } : {}),
+      ...(record.parentId ? { parentId: record.parentId } : {}),
+      ...(record.roleSnapshot?.digest ? { snapshotDigest: record.roleSnapshot.digest } : {}),
+      updatedAt: Date.now(),
+    });
+  }
+
+  private backgroundRoleState(type: string): BackgroundRoleObservation {
+    try {
+      const cfg = getAgentConfig(type);
+      if (!cfg) return { ok: false, bashAllowed: false, reason: `role "${type}" is unavailable` };
+      if (cfg.enabled === false) return { ok: false, bashAllowed: false, reason: `role "${type}" is disabled`, configRef: cfg };
+      if (this.roleRegistryReady() && !this.roleAvailable(type)) {
+        return { ok: false, bashAllowed: false, reason: `role "${type}" is unavailable or disabled`, configRef: cfg };
+      }
+      const base = getConfig(type);
+      const rawTools = cfg.builtinToolNames ?? base.builtinToolNames ?? [];
+      const disallowed = new Set(cfg.disallowedTools ?? []);
+      const tools = [...new Set(rawTools.filter(name => !disallowed.has(name)))].sort();
+      const payload = {
+        name: cfg.name,
+        enabled: cfg.enabled ?? true,
+        tools,
+        extensions: cfg.extensions ?? null,
+        skills: cfg.skills ?? null,
+        model: cfg.model ?? null,
+        thinking: cfg.thinking ?? null,
+        maxTurns: cfg.maxTurns ?? null,
+        isolation: cfg.isolation ?? null,
+        promptMode: cfg.promptMode,
+        systemPrompt: cfg.systemPrompt ?? "",
+      };
+      return {
+        ok: true,
+        fingerprint: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+        bashAllowed: tools.includes("bash"),
+        configRef: cfg,
+      };
+    } catch (error) {
+      return { ok: false, bashAllowed: false, reason: `role "${type}" could not be verified: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+
+  /**
+   * Observe role authorization state and advance its generation on any
+   * revocation or reconfiguration. Once revoked, restoring the old role
+   * configuration does not revive earlier approvals.
+   */
+  private observeRoleAuthorization(type: string): BackgroundRoleObservation & { epoch: number } {
+    const current = this.backgroundRoleState(type);
+    const prev = this.roleAuthObservations.get(type);
+    let epoch = this.roleAuthEpochs.get(type) ?? 0;
+    if (prev) {
+      const changed = prev.configRef !== current.configRef
+        || prev.ok !== current.ok
+        || prev.fingerprint !== current.fingerprint
+        || prev.bashAllowed !== current.bashAllowed;
+      if (changed) epoch++;
+    }
+    this.roleAuthEpochs.set(type, epoch);
+    this.roleAuthObservations.set(type, current);
+    return { ...current, epoch };
+  }
+
+  private backgroundAuthDigest(parts: {
+    project: string;
+    sessionId: string;
+    worker?: string;
+    workerType?: string;
+    workerAttempt?: string;
+    ancestors: string[];
+    ancestorAttempts: string[];
+    roleFingerprint?: string;
+    roleEpoch?: number;
+    snapshotDigest?: string;
+  }): string {
+    return createHash("sha256").update(JSON.stringify({
+      project: parts.project,
+      sessionId: parts.sessionId,
+      worker: parts.worker ?? null,
+      workerType: parts.workerType ?? null,
+      workerAttempt: parts.workerAttempt ?? null,
+      ancestors: parts.ancestors,
+      ancestorAttempts: parts.ancestorAttempts,
+      roleFingerprint: parts.roleFingerprint ?? null,
+      roleEpoch: parts.roleEpoch ?? null,
+      snapshotDigest: parts.snapshotDigest ?? null,
+      generation: this.persistence?.generation ?? null,
+    })).digest("hex");
+  }
+
+  /** Revalidate requester identity, role and Bash permission without reserving anything. */
+  inspectBackgroundRequester(ctx: ExtensionContext, worker?: string): BackgroundRequesterInspection {
+    try {
+      const denied = this.dispatchDeniedReason();
+      if (denied) return { ok: false, code: "dispatch", reason: `Forge runtime not ready: ${denied}` };
+      const sessionId = ctx?.sessionManager?.getSessionId?.();
+      if (typeof sessionId !== "string" || !sessionId.trim()) {
+        return { ok: false, code: "identity", reason: "session identity unavailable" };
+      }
+      if (!ctx || typeof ctx.cwd !== "string" || !ctx.cwd.trim()) {
+        return { ok: false, code: "identity", reason: "project directory unavailable" };
+      }
+      const project = canonicalClaimPath(ctx.cwd);
+      let workerType: string | undefined;
+      let workerAttempt: string | undefined;
+      let ancestors: string[] = [];
+      let ancestorAttempts: string[] = [];
+      let roleFingerprint: string | undefined;
+      let roleEpoch: number | undefined;
+      let snapshotDigest: string | undefined;
+      if (worker !== undefined && worker !== null && worker !== "") {
+        const record = this.agents.get(worker);
+        if (!record) return { ok: false, code: "identity", reason: "worker attempt is unavailable" };
+        if (record.status !== "running") return { ok: false, code: "identity", reason: `worker is not running (${record.status})` };
+        const owner = this.agentOwners.get(worker);
+        const expectedOwner = this.ownerKey(ctx);
+        if (!expectedOwner || !owner || owner !== expectedOwner) {
+          return { ok: false, code: "identity", reason: "worker ownership changed" };
+        }
+        const role = this.observeRoleAuthorization(record.type);
+        if (!role.ok) return { ok: false, code: "role", reason: role.reason ?? `role "${record.type}" is unavailable` };
+        if (!role.bashAllowed) return { ok: false, code: "permission", reason: `role "${record.type}" is not allowed to run Bash` };
+        const snapshot = record.roleSnapshot;
+        if (snapshot) {
+          if (snapshot.enabled === false) return { ok: false, code: "role", reason: `role "${record.type}" is disabled in its captured snapshot` };
+          if (snapshot.tools && snapshot.tools.length > 0 && !snapshot.tools.includes("bash")) {
+            return { ok: false, code: "permission", reason: `role "${record.type}" snapshot does not allow Bash` };
+          }
+          if (snapshot.deniedTools?.includes("bash")) {
+            return { ok: false, code: "permission", reason: `role "${record.type}" snapshot denies Bash` };
+          }
+          snapshotDigest = snapshot.digest;
+        }
+        workerType = record.type;
+        workerAttempt = this.attemptTokenFor(record);
+        roleFingerprint = role.fingerprint;
+        roleEpoch = role.epoch;
+        let cursor = record.parentId;
+        const seen = new Set<string>([record.id]);
+        while (cursor && !seen.has(cursor)) {
+          seen.add(cursor);
+          const parentRecord = this.agents.get(cursor);
+          const parentHistory = this.attemptHistory.get(cursor);
+          const parentToken = parentRecord ? this.attemptTokenFor(parentRecord) : parentHistory?.token;
+          if (!parentToken) {
+            return { ok: false, code: "identity", reason: `parent attempt identity unavailable (${cursor})` };
+          }
+          ancestors.push(cursor);
+          ancestorAttempts.push(parentToken);
+          cursor = parentRecord?.parentId ?? parentHistory?.parentId;
+        }
+      }
+      const authDigest = this.backgroundAuthDigest({
+        project,
+        sessionId,
+        worker,
+        workerType,
+        workerAttempt,
+        ancestors,
+        ancestorAttempts,
+        roleFingerprint,
+        roleEpoch,
+        snapshotDigest,
+      });
+      return {
+        ok: true,
+        value: {
+          sessionId,
+          project,
+          ...(worker ? { worker } : {}),
+          ...(workerType ? { workerType } : {}),
+          ...(workerAttempt ? { workerAttempt } : {}),
+          ...(ancestorAttempts.length ? { ancestorAttempts } : {}),
+          ...(roleEpoch !== undefined ? { roleEpoch } : {}),
+          ancestors,
+          ...(roleFingerprint ? { roleFingerprint } : {}),
+          authDigest,
+        },
+      };
+    } catch (error) {
+      return { ok: false, code: "identity", reason: `requester identity could not be verified: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+
+  private backgroundConflict(cwdCanonical: string, requesterWorker?: string): string | undefined {
+    for (const [dispatchId, entry] of [...this.activeAttemptClaims]) {
+      // The requesting attempt's own claims are the scope it already owns; it
+      // may start a build there. Conflicts with any other active attempt stay.
+      if (requesterWorker && dispatchId === requesterWorker) continue;
+      let stopped = 0;
+      try { stopped = Number(entry.ledger.getAttempt(dispatchId).stopped ?? 0); } catch { stopped = 0; }
+      if (stopped === 1) {
+        this.activeAttemptClaims.delete(dispatchId);
+        continue;
+      }
+      const otherWrites = entry.claims.filter(c => c.mode !== "read");
+      if (otherWrites.some(c => AgentManager.pathsOverlap(cwdCanonical, AgentManager.claimPathForOverlap(c.path)))) {
+        return `resource conflict with active attempt ${dispatchId}`;
+      }
+      // Unknown-write automatic tasks protect their whole workspace root;
+      // overlap (parent/child), not string equality, decides the conflict.
+      if (entry.unknownWrite && entry.autoTask && entry.scopeRoot && AgentManager.pathsOverlap(cwdCanonical, entry.scopeRoot)) {
+        return `resource conflict with active automatic task ${dispatchId}`;
+      }
+    }
+    return undefined;
+  }
+
+  /** Reverse admission: later protected/automatic claims must see running background commands. */
+  private backgroundConflictForReservation(
+    claims: Claim[],
+    scopeRoot: string | undefined,
+    unknownWrite: boolean,
+    autoTask: boolean,
+  ): string | undefined {
+    const newWrites = claims.filter(c => c.mode !== "read");
+    if (newWrites.length === 0 && !(unknownWrite && autoTask)) return undefined;
+    const scopeCanonical = scopeRoot ? AgentManager.claimPathForOverlap(scopeRoot) : undefined;
+    for (const [seatId, seat] of [...this.backgroundCommandSeats]) {
+      if (!seat.cwd) continue;
+      if (newWrites.some(c => AgentManager.pathsOverlap(AgentManager.claimPathForOverlap(c.path), seat.cwd!))) {
+        return `resource conflict with background command ${seatId}`;
+      }
+      // Unknown-write automatic tasks must not overlap an approved background
+      // command's workspace (parent/child), not just an exact match.
+      if (unknownWrite && autoTask && scopeCanonical && AgentManager.pathsOverlap(scopeCanonical, seat.cwd)) {
+        return `resource conflict with background command ${seatId}`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Atomically revalidate requester, capacity, foreground uncertainty and
+   * existing claims, then reserve one shared background command seat.
+   */
+  admitBackgroundCommand(input: { ctx: ExtensionContext; worker?: string; cwd: string; requestId: string }): BackgroundCommandAdmission {
+    const inspect = this.inspectBackgroundRequester(input.ctx, input.worker);
+    if (!inspect.ok) return inspect;
+    const requester = inspect.value;
+    let cwdCanonical: string;
+    try {
+      cwdCanonical = canonicalClaimPath(input.cwd);
+    } catch (error) {
+      return { ok: false, code: "identity", reason: `background cwd is invalid: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    // Protected marks placed under this project must match the requester's
+    // project; an isolated worker may also build inside its own worktree.
+    let cwdAllowed = AgentManager.pathInside(cwdCanonical, requester.project);
+    if (!cwdAllowed && input.worker) {
+      const worktree = this.agents.get(input.worker)?.worktree?.path;
+      if (worktree) {
+        try {
+          const worktreeCanonical = canonicalClaimPath(worktree);
+          cwdAllowed = AgentManager.pathInside(cwdCanonical, worktreeCanonical);
+        } catch { /* invalid worktree path cannot authorize a cwd */ }
+      }
+    }
+    if (!cwdAllowed) {
+      return { ok: false, code: "identity", reason: "background cwd is outside the owning project" };
+    }
+    if (this.backgroundOccupancy() >= this.maxConcurrent) {
+      return {
+        ok: false,
+        code: "capacity",
+        reason: `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`,
+      };
+    }
+    try {
+      if (this.unconfirmedShellProbe?.(input.cwd)) {
+        return { ok: false, code: "unconfirmed", reason: "an unconfirmed foreground shell may still be writing in this workspace" };
+      }
+    } catch {
+      return { ok: false, code: "unconfirmed", reason: "foreground shell state could not be verified" };
+    }
+    const conflict = this.backgroundConflict(cwdCanonical, input.worker);
+    if (conflict) return { ok: false, code: "conflict", reason: conflict };
+    const seatId = `bg-seat-${++this.backgroundSeatSeq}`;
+    this.backgroundCommandSeats.set(seatId, {
+      requestId: input.requestId,
+      ...(input.worker ? { worker: input.worker } : {}),
+      cwd: cwdCanonical,
+    });
+    let released = false;
+    const release = () => {
+      if (released) return false;
+      released = true;
+      const removed = this.backgroundCommandSeats.delete(seatId);
+      if (removed) this.drainQueue();
+      return removed;
+    };
+    return { ok: true, seatId, requester, release };
+  }
+
+  /** Revalidate a background command's owner/role/attempt authorization after approval. */
+  validateBackgroundAuthorization(input: BackgroundAuthorizationInput): BackgroundAuthorizationResult {
+    try {
+      const denied = this.dispatchDeniedReason();
+      if (denied) return { ok: false, code: "dispatch", reason: `Forge runtime not ready: ${denied}` };
+      const sessionId = input.ctx?.sessionManager?.getSessionId?.();
+      if (typeof sessionId !== "string" || sessionId !== input.sessionId) {
+        return { ok: false, code: "identity", reason: "owning session changed or is unavailable" };
+      }
+      if (typeof input.ctx?.cwd !== "string" || !input.ctx.cwd.trim()) {
+        return { ok: false, code: "identity", reason: "project directory is unavailable" };
+      }
+      const project = canonicalClaimPath(input.ctx.cwd);
+      if (project !== input.project) {
+        return { ok: false, code: "identity", reason: "project directory changed" };
+      }
+      if (input.worker) {
+        const record = this.agents.get(input.worker);
+        const history = this.attemptHistory.get(input.worker);
+        if (!record && !history) {
+          return { ok: false, code: "revoked", reason: "worker attempt is no longer available" };
+        }
+        const currentToken = record ? this.attemptTokenFor(record) : history!.token;
+        const currentHistory = this.attemptHistory.get(input.worker) ?? history;
+        const attemptNumber = currentHistory?.token === currentToken
+          ? currentHistory.attemptNumber
+          : (currentHistory?.attemptNumber ?? 1);
+        const status = (currentHistory?.token === currentToken ? currentHistory.status : undefined)
+          ?? record?.status
+          ?? history?.status
+          ?? "unknown";
+        if (input.workerAttempt !== undefined) {
+          if (input.workerAttempt !== currentToken) {
+            return { ok: false, code: "revoked", reason: "worker attempt changed after approval" };
+          }
+        } else if (attemptNumber > 1) {
+          return { ok: false, code: "revoked", reason: "worker attempt identity is missing after the worker was resumed or replaced" };
+        }
+        if (["stopped", "aborted", "error", "superseded"].includes(status)) {
+          return { ok: false, code: "revoked", reason: `worker is ${status}` };
+        }
+        if (input.requireActive && status !== "running") {
+          return { ok: false, code: "revoked", reason: `worker attempt is no longer running (${status})` };
+        }
+        const expectedOwner = this.ownerKey(input.ctx);
+        if (record) {
+          const owner = this.agentOwners.get(input.worker);
+          if (owner && expectedOwner && owner !== expectedOwner) {
+            return { ok: false, code: "revoked", reason: "worker ownership changed" };
+          }
+        } else if (history?.ownerKey && expectedOwner && history.ownerKey !== expectedOwner) {
+          return { ok: false, code: "revoked", reason: "worker ownership changed" };
+        }
+        const effectiveType = input.workerType ?? record?.type ?? history?.type;
+        let liveRole: (BackgroundRoleObservation & { epoch: number }) | undefined;
+        if (effectiveType) {
+          liveRole = this.observeRoleAuthorization(effectiveType);
+          if (!liveRole.ok) {
+            return { ok: false, code: "revoked", reason: liveRole.reason ?? `role "${effectiveType}" is unavailable or disabled` };
+          }
+          if (!liveRole.bashAllowed) {
+            return { ok: false, code: "revoked", reason: `role "${effectiveType}" is no longer allowed to run Bash` };
+          }
+          if (input.roleFingerprint && liveRole.fingerprint !== input.roleFingerprint) {
+            return { ok: false, code: "revoked", reason: `role "${effectiveType}" changed after approval` };
+          }
+          if (input.roleEpoch !== undefined) {
+            if (input.roleEpoch !== liveRole.epoch) {
+              return { ok: false, code: "revoked", reason: "authorization generation changed after approval" };
+            }
+          } else if (liveRole.epoch > 0) {
+            return { ok: false, code: "revoked", reason: "authorization was revoked or changed after approval" };
+          }
+        }
+        const ancestors = input.ancestors ?? [];
+        const expectedAncestors = this.currentAncestorIds(input.worker);
+        if (expectedAncestors.length !== ancestors.length
+          || expectedAncestors.some((id, index) => id !== ancestors[index])) {
+          return { ok: false, code: "revoked", reason: "worker ancestry changed after approval" };
+        }
+        const ancestorTokens: string[] = [];
+        for (let i = 0; i < ancestors.length; i++) {
+          const ancestorId = ancestors[i];
+          const parent = this.agents.get(ancestorId);
+          const parentHistory = this.attemptHistory.get(ancestorId);
+          const capturedToken = input.ancestorAttempts?.[i];
+          if (!parent && !parentHistory) {
+            return { ok: false, code: "revoked", reason: `parent attempt ${ancestorId} is no longer available` };
+          }
+          const parentToken = parent ? this.attemptTokenFor(parent) : parentHistory!.token;
+          const currentParentHistory = this.attemptHistory.get(ancestorId) ?? parentHistory;
+          const parentAttemptNumber = currentParentHistory?.token === parentToken
+            ? currentParentHistory.attemptNumber
+            : (currentParentHistory?.attemptNumber ?? 1);
+          if (capturedToken !== undefined) {
+            if (capturedToken !== parentToken) {
+              return { ok: false, code: "revoked", reason: `parent attempt ${ancestorId} changed after approval` };
+            }
+          } else if (parentAttemptNumber > 1) {
+            return { ok: false, code: "revoked", reason: `parent attempt ${ancestorId} identity is missing after reuse` };
+          }
+          const parentStatus = parent?.status ?? parentHistory?.status ?? "unknown";
+          if (["stopped", "aborted", "error", "superseded"].includes(parentStatus)) {
+            return { ok: false, code: "revoked", reason: `parent attempt ${ancestorId} is ${parentStatus}` };
+          }
+          ancestorTokens.push(parentToken);
+        }
+        if (input.authDigest) {
+          const digest = this.backgroundAuthDigest({
+            project,
+            sessionId,
+            worker: input.worker,
+            workerType: effectiveType,
+            workerAttempt: currentToken,
+            ancestors,
+            ancestorAttempts: ancestorTokens,
+            roleFingerprint: liveRole?.fingerprint,
+            roleEpoch: liveRole?.epoch,
+            snapshotDigest: record?.roleSnapshot?.digest ?? history?.snapshotDigest,
+          });
+          if (digest !== input.authDigest) {
+            return { ok: false, code: "revoked", reason: "approval binding changed after approval" };
+          }
+        }
+      } else if (input.authDigest) {
+        const digest = this.backgroundAuthDigest({
+          project,
+          sessionId,
+          ancestors: [],
+          ancestorAttempts: [],
+        });
+        if (digest !== input.authDigest) {
+          return { ok: false, code: "revoked", reason: "approval binding changed after approval" };
+        }
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, code: "identity", reason: `authorization could not be verified: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
   recoveredResult(id: string): string | undefined {
     return this.persistence?.ledger.pendingReceipt(this.persistence.runId, id);
   }
@@ -302,9 +918,26 @@ export class AgentManager {
         return;
       }
       d.ledger.recordResult(record.id, d.generation, d.childId!, record.id, JSON.stringify({ id: record.id, type: record.type, description: record.description, status: record.status, result: record.result, error: record.error, outcome: record.outcome, outcomeReason: record.outcomeReason, background: d.background }));
-      const reason = !d.resolved ? "Runner did not resolve normally" : record.abortController?.signal.aborted || record.status === "aborted" || record.status === "stopped" ? "Worker was cancelled or interrupted" : d.uncertainty ?? (d.active.size ? `Tool calls still active: ${[...d.active.keys()].join(", ")}` : undefined);
+      // A worker cannot be declared cleanly stopped while a foreground shell
+      // in its workspace still has an unverified stop (spec: 未知停写保留保护).
+      let shellUnconfirmed = false;
+      const workspace = record.worktree?.path ?? this.agentContexts.get(record.id)?.ctx?.cwd;
+      if (workspace) {
+        try { shellUnconfirmed = this.unconfirmedShellProbe?.(workspace) === true; }
+        catch { shellUnconfirmed = true; }
+      }
+      const reason = !d.resolved
+        ? "Runner did not resolve normally"
+        : record.abortController?.signal.aborted || record.status === "aborted" || record.status === "stopped"
+          ? "Worker was cancelled or interrupted"
+          : shellUnconfirmed
+            ? "Foreground shell stop could not be confirmed in the worker workspace"
+            : d.uncertainty ?? (d.active.size ? `Tool calls still active: ${[...d.active.keys()].join(", ")}` : undefined);
       if (reason) d.ledger.retainForObservation(record.id, reason);
-      else d.ledger.confirmStopped(record.id, "Runner resolved without cancellation; all observed ordinary file tool calls ended and no external tool was observed");
+      else {
+        d.ledger.confirmStopped(record.id, "Runner resolved without cancellation; all observed ordinary file tool calls ended and no external tool was observed");
+        this.activeAttemptClaims.delete(record.id);
+      }
     } catch (error) {
       // Persistence failure must never look like a normal completion. Retain
       // the durable attempt for reconciliation and degrade the runtime.
@@ -374,7 +1007,7 @@ export class AgentManager {
     while (current?.parentId && !visited.has(current.id)) {
       visited.add(current.id);
       const parentCtx = this.agentContexts.get(current.parentId)?.ctx;
-      if (parentCtx?.hasUI === true && typeof parentCtx.ui?.confirm === "function") return parentCtx;
+      if (parentCtx) return parentCtx;
       current = this.agents.get(current.parentId);
     }
     return fallback;
@@ -395,9 +1028,9 @@ export class AgentManager {
       if (!stored || stored.ctx !== run.spawnCtx) return { ok: false, reason: "Worker host context is unavailable" };
       const denied = this.dispatchDeniedReason();
       if (denied) return { ok: false, reason: `Forge runtime not ready: ${denied}` };
+      if (!isComputerUseEnabled()) return { ok: false, reason: "computer use is disabled in settings; enable it in /agents -> Settings -> Computer use" };
       const main = run.mainCtx;
-      if (!main || main.hasUI !== true || typeof main.ui?.confirm !== "function") return { ok: false, reason: "owning main session has no trusted confirmation UI" };
-      if (!resolveProjectTrust(main)) return { ok: false, reason: "desktop can only be used in a trusted project" };
+      if (!main) return { ok: false, reason: "owning main session is unavailable" };
       let mainSessionId = "";
       try { mainSessionId = main.sessionManager.getSessionId(); } catch { /* fail closed */ }
       if (!run.mainSessionId || mainSessionId !== run.mainSessionId) return { ok: false, reason: "owning main session changed" };
@@ -421,7 +1054,7 @@ export class AgentManager {
         disallowedTools: disallowed,
         isReadOnly: fallback.isReadOnly,
         scopedFiles: fallback.scopedFiles,
-      }).filter((name) => !desktopServerDisabled() || name === "computer_status");
+      }).filter((name) => (!desktopServerDisabled() && isComputerUseEnabled()) || name === "computer_status");
       if (!tools.includes("computer")) return { ok: false, reason: `role "${record.type}" or its tool restrictions do not allow computer use` };
       return { ok: true, tools };
     } catch {
@@ -456,11 +1089,9 @@ export class AgentManager {
       disallowedTools: disallowed,
       isReadOnly: input.isReadOnly,
       scopedFiles: input.scopedFiles,
-    }).filter((name) => !desktopServerDisabled() || name === "computer_status");
+    }).filter((name) => (!desktopServerDisabled() && isComputerUseEnabled()) || name === "computer_status");
     if (selected.length === 0) return undefined;
     const mainCtx = this.mainContextFor(record, ctx);
-    if (mainCtx.hasUI !== true || typeof mainCtx.ui?.confirm !== "function") return undefined;
-    if (!resolveProjectTrust(mainCtx)) return undefined;
     const mode = this.desktopGetSessionMode?.(mainCtx.sessionManager?.getSessionId?.() ?? "");
     if (mode === "plan" || mode === "corrupt") return undefined;
     let mainSessionId = "";
@@ -564,6 +1195,7 @@ export class AgentManager {
       const eligible = this.workerDesktopEligibility(record, run, run.toolInput);
       if (!eligible.ok) return false;
       try {
+        if (main.hasUI !== true || typeof main.ui?.confirm !== "function") return false;
         const remaining = Math.max(1, deadline - Date.now());
         const pending = main.ui.confirm(request.title, request.detail, { timeout: remaining, signal });
         const approved = await race(Promise.resolve(pending), false);
@@ -815,6 +1447,7 @@ export class AgentManager {
     type: SubagentType,
     options: SpawnOptions,
     parentRecord?: AgentRecord,
+    runtime?: { pi?: ExtensionAPI; ctx?: ExtensionContext },
   ): RoleSnapshot | undefined {
     if (!this.roleRegistryReady()) return undefined;
     let parent: ParentRestrictions | undefined;
@@ -830,8 +1463,45 @@ export class AgentManager {
         ...(pconfig?.maxTurns !== undefined ? { maxTurns: pconfig.maxTurns } : {}),
       };
     }
+    const ctx = runtime?.ctx as (ExtensionContext & { getThinkingLevel?: () => string | undefined }) | undefined;
+    const pi = runtime?.pi as (ExtensionAPI & { getThinkingLevel?: () => string | undefined }) | undefined;
+    const parentModel = ctx?.model ? modelRefOf(ctx.model) : undefined;
+    let parentThinking: string | undefined;
+    try {
+      parentThinking = (ctx?.thinkingLevel as string | undefined)
+        ?? (typeof pi?.getThinkingLevel === "function" ? pi.getThinkingLevel() : undefined)
+        ?? (typeof ctx?.getThinkingLevel === "function" ? ctx.getThinkingLevel() : undefined);
+    } catch { parentThinking = undefined; }
+    parent = {
+      ...(parent ?? {}),
+      ...(parentModel ? { model: parentModel } : {}),
+      ...(parentThinking ? { reasoning: parentThinking } : {}),
+    };
+    const parentOut = Object.keys(parent).length ? parent : undefined;
+
+    let hostModelOverride: string | undefined;
+    try {
+      const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : undefined;
+      if (cwd) {
+        const projectTrusted = typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() === true : false;
+        hostModelOverride = loadSettings(cwd, { projectTrusted }).subagentModel;
+      }
+    } catch { hostModelOverride = undefined; }
+    const registry = ctx?.modelRegistry;
+    const availableModels = registry
+      ? (model: string) => findAvailableExact(model, registry).ok
+      : undefined;
+    const host = hostModelOverride !== undefined || availableModels
+      ? {
+          ...(hostModelOverride !== undefined ? { modelOverride: hostModelOverride } : {}),
+          ...(availableModels ? { availableModels } : {}),
+        }
+      : undefined;
+
+    const explicitModel = options.modelInput
+      ?? (typeof options.model === "string" ? options.model : options.model ? modelRefOf(options.model) : undefined);
     const task = {
-      ...(typeof options.model === "string" ? { model: options.model } : {}),
+      ...(explicitModel ? { model: explicitModel } : {}),
       ...(options.thinkingLevel ? { reasoning: options.thinkingLevel } : {}),
       ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
     };
@@ -839,7 +1509,8 @@ export class AgentManager {
       return resolveRole({
         role: type,
         sources: { ...this.trustedRoleSources(), projectTrusted: true },
-        ...(parent ? { parent } : {}),
+        ...(parentOut ? { parent: parentOut } : {}),
+        ...(host ? { host } : {}),
         ...(Object.keys(task).length ? { task } : {}),
       });
     } catch (error) {
@@ -927,15 +1598,15 @@ export class AgentManager {
     const id = options.dispatchId ?? randomUUID().slice(0, 17);
     if (this.agents.has(id)) throw new Error("Duplicate dispatch identity");
     if (this.roleRegistryReady() && !this.roleAvailable(type)) throw new Error(`role "${type}" is unavailable or disabled`);
-    const roleSnapshot = this.roleSnapshotFor(type, options, parentRecord);
+    const roleSnapshot = this.roleSnapshotFor(type, options, parentRecord, { pi, ctx });
     this.assertSpawnPolicy({
       ctx, type, options, ...(roleSnapshot ? { roleSnapshot } : {}),
       ...(parentRecord ? { parentRecord } : {}),
       verifiedReadOnly: this.verifiedReadOnlyCapability(type, options, roleSnapshot),
     });
-    const willQueue = options.isBackground === true && (this.runningBackground + this.startingBackground >= this.maxConcurrent);
+    const willQueue = options.isBackground === true && (this.backgroundOccupancy() >= this.maxConcurrent);
     if (willQueue) {
-      this.persistQueueIntent(id, type, prompt, options, `capacity limit reached (${this.runningBackground + this.startingBackground}/${this.maxConcurrent} active)`);
+      this.persistQueueIntent(id, type, prompt, options, `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`);
     }
     // Honor a caller-supplied correlation id (used by tests and by
     // any future code path that wants a deterministic id) but always
@@ -968,6 +1639,7 @@ export class AgentManager {
     this.agentContexts.set(id, { pi, ctx });
     const owner = this.ownerKey(ctx);
     if (owner) this.agentOwners.set(id, owner);
+    this.assignAttemptToken(record);
     this.messaging?.registerSpawn(record, options as Record<string, any>, prompt);
     this.sessionUsage.spawnedAgents++;
 
@@ -986,7 +1658,7 @@ export class AgentManager {
 
     if (willQueue) {
       record.status = "queued";
-      record.waitReason = `capacity limit reached (${this.runningBackground + this.startingBackground}/${this.maxConcurrent} active)`;
+      record.waitReason = `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`;
       this.queue.push({ id, args });
       return id;
     }
@@ -1040,10 +1712,11 @@ export class AgentManager {
   /** Reserve the attempt/claims only after capacity is held and the queue is revalidated. */
   private reserveDurable(
     id: string, type: SubagentType, prompt: string, options: SpawnOptions, effectiveCwd: string,
+    runtime?: { pi?: ExtensionAPI; ctx?: ExtensionContext },
   ): { scopedFiles?: ReturnType<typeof prepareScopedFiles> } {
     const record = this.agents.get(id);
     const parentRecord = record?.parentId ? this.agents.get(record.parentId) : undefined;
-    const freshRole = this.roleSnapshotFor(type, options, parentRecord);
+    const freshRole = this.roleSnapshotFor(type, options, parentRecord, runtime);
     if (record?.roleSnapshot && freshRole) {
       const revalidated = revalidateRoleSnapshot(record.roleSnapshot as RoleSnapshot, freshRole);
       if (!revalidated.ok) throw new Error(revalidated.reason ?? "role snapshot changed after queueing");
@@ -1093,13 +1766,18 @@ export class AgentManager {
     const ledgerClaims: Claim[] = scopedFiles
       ? scopedFiles.claims.map(({ path: p, mode }) => ({ path: p, mode }))
       : declared;
+    // Protected and automatic tasks must also see already-approved background
+    // commands; fail the admission before any ledger write when they overlap.
+    const reverseConflict = this.backgroundConflictForReservation(ledgerClaims, effectiveCwd, unknownWrite, autoTask);
+    if (reverseConflict) throw new Error(reverseConflict);
     const taskId = options.taskId ?? id;
     d.ledger.defineTask(d.runId, d.generation, taskId, JSON.stringify({
       type, prompt, description: options.description, claims: ledgerClaims,
       ...(roleSnapshot ? {
         role: {
-          roleName: roleSnapshot.roleName, source: roleSnapshot.source, model: roleSnapshot.model,
-          modelMode: roleSnapshot.modelMode, reasoning: roleSnapshot.reasoning ?? null,
+          roleName: roleSnapshot.roleName, source: roleSnapshot.source, model: roleSnapshot.model ?? null,
+          modelMode: roleSnapshot.modelMode, provider: roleSnapshot.provider ?? null,
+          modelId: roleSnapshot.modelId ?? null, reasoning: roleSnapshot.reasoning ?? null,
           tools: roleSnapshot.tools, skills: roleSnapshot.skills, extensions: roleSnapshot.extensions,
           digest: roleSnapshot.digest,
         },
@@ -1113,6 +1791,10 @@ export class AgentManager {
     this.queuedRequests.delete(id);
     d.ledger.checkpoint(d.runId, d.generation, taskId, `reserved:${id}`, JSON.stringify({ dispatchId: id, attempt: options.attempt ?? 1 }));
     this.durable.set(id, { ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(), resolved: false, uncertainty: undefined, ...(roleSnapshot ? { roleSnapshot: roleSnapshot as RoleSnapshot } : {}) });
+    // Track live claims for background-command admission (spec: bound-shell —
+    // 冲突准入双向复核). The entry is removed when the attempt is confirmed
+    // stopped; unresolved observations keep their protection.
+    this.activeAttemptClaims.set(id, { ledger: d.ledger, claims: ledgerClaims, ...(effectiveCwd ? { scopeRoot: (() => { try { return canonicalClaimPath(effectiveCwd); } catch { return undefined; } })() } : {}), unknownWrite, autoTask });
     return { scopedFiles };
   }
 
@@ -1200,7 +1882,7 @@ export class AgentManager {
     // established. Queued items never hold files; role/claims are revalidated here.
     let prepared: { scopedFiles?: ReturnType<typeof prepareScopedFiles> };
     try {
-      prepared = this.reserveDurable(id, type, prompt, options, worktreeCwd ?? ctx.cwd);
+      prepared = this.reserveDurable(id, type, prompt, options, worktreeCwd ?? ctx.cwd, { pi, ctx });
     } catch (error) {
       detach(); releaseSlot();
       this.releaseQueuedRequest(id, "rejected", error instanceof Error ? error.message : String(error));
@@ -1211,6 +1893,7 @@ export class AgentManager {
     record.status = "running";
     record.waitReason = undefined;
     record.startedAt = Date.now();
+    this.syncAttemptHistory(record);
     if (options.isBackground) {
       if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
       this.runningBackground++;
@@ -1232,6 +1915,8 @@ export class AgentManager {
         pi,
         agentId: id,
         model: options.model,
+        modelInput: options.modelInput,
+        roleSnapshot: record.roleSnapshot,
         maxTurns: options.maxTurns,
         quotas: options.maxSpendTokens ? { maxTokens: options.maxSpendTokens } : undefined,
         isolated: options.isolated,
@@ -1239,8 +1924,11 @@ export class AgentManager {
         desktopToolsFor: (input) => this.createWorkerDesktopTools(id, record, ctx, input),
         searchApproval: async (resources, signal) => {
           if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
-          try { return await ctx.ui.confirm("Allow external search?", `Read external target: ${resources.join(", ")}`); }
-          catch { return false; }
+          try {
+            // Pass the abort signal through so the dialog is withdrawn as soon
+            // as the call is cancelled or times out (Pi ExtensionUIDialogOptions).
+            return await ctx.ui.confirm("Allow external search?", `Read external target: ${resources.join(", ")}`, { signal });
+          } catch { return false; }
         },
         inheritContext: options.inheritContext,
         thinkingLevel: options.thinkingLevel,
@@ -1427,6 +2115,12 @@ export class AgentManager {
       record.status = status;
     }
     record.completedAt ??= Date.now();
+    this.syncAttemptHistory(record);
+    if (record.status === "stopped" || record.status === "aborted" || record.status === "error") {
+      // Abnormal termination of the owning attempt cancels dependent
+      // background commands even when the runner ended without abort().
+      this.notifyOwnerStopped(record.id, `agent ${record.id} ${record.status}`);
+    }
     if (error) record.error = error;
 
     detach();
@@ -1477,7 +2171,7 @@ export class AgentManager {
     // Use head-index instead of .shift() to avoid O(N²) on large queues (P5).
     let head = 0;
     while (head < this.queue.length) {
-      if (this.runningBackground + this.startingBackground >= this.maxConcurrent) break;
+      if (this.backgroundOccupancy() >= this.maxConcurrent) break;
       const next = this.queue[head];
       const record = this.agents.get(next.id);
       if (record?.status !== "queued") { head++; continue; }
@@ -1486,7 +2180,12 @@ export class AgentManager {
         dequeueError = `role "${next.args.type}" is unavailable or disabled at dequeue`;
       } else {
         try {
-          const fresh = this.roleSnapshotFor(next.args.type, next.args.options, record.parentId ? this.agents.get(record.parentId) : undefined);
+          const fresh = this.roleSnapshotFor(
+            next.args.type,
+            next.args.options,
+            record.parentId ? this.agents.get(record.parentId) : undefined,
+            { pi: next.args.pi, ctx: next.args.ctx },
+          );
           if (record.roleSnapshot && fresh) {
             const revalidated = revalidateRoleSnapshot(record.roleSnapshot as RoleSnapshot, fresh);
             if (!revalidated.ok) {
@@ -1603,6 +2302,10 @@ export class AgentManager {
         try { oldDurable.ledger.releaseContinuationClaim(oldDurable.runId, oldDurable.generation, id, newId); } catch { /* ignore */ }
         throw error;
       }
+      // A continuation is a new attempt: invalidate approvals/tasks bound to
+      // the old attempt identity even though the old transcript is reused.
+      this.rotateAttemptToken(record, "superseded");
+      this.notifyOwnerStopped(id, "worker attempt superseded by resume");
       const fresh = this.agents.get(newId)!;
       await fresh.promise;
       return fresh;
@@ -1617,6 +2320,9 @@ export class AgentManager {
     // new outcome cycle (cleared here, re-derived below from the resume text).
     record.outcome = undefined;
     record.outcomeReason = undefined;
+    // Same-record resume is a new attempt for authorization binding purposes.
+    this.rotateAttemptToken(record);
+    this.notifyOwnerStopped(id, "worker attempt resumed");
 
     try {
       const responseText = await resumeAgent(record.session, prompt, {
@@ -1641,6 +2347,7 @@ export class AgentManager {
       record.status = "completed";
       record.result = responseText;
       record.completedAt = Date.now();
+      this.syncAttemptHistory(record);
       // R4 on the resume path: a resumed agent that returns empty output is
       // not_executed, never a silent successful completion.
       if (responseText.trim()) {
@@ -1654,6 +2361,7 @@ export class AgentManager {
       record.status = "error";
       record.error = err instanceof Error ? err.message : String(err);
       record.completedAt = Date.now();
+      this.syncAttemptHistory(record);
     }
 
     return record;
@@ -1689,6 +2397,7 @@ export class AgentManager {
       record.status = "stopped";
       record.waitReason = undefined;
       record.completedAt = Date.now();
+      this.syncAttemptHistory(record);
       try { this.messaging?.onStopping(id, "cancelled while queued"); } catch { /* ignore */ }
       this.releaseQueuedRequest(id, "cancelled", "cancelled while queued");
       // Queued agents never start, so finalizeAgent/onComplete would not run.
@@ -1703,7 +2412,9 @@ export class AgentManager {
       record.abortController?.abort();
       record.status = "stopped";
       record.completedAt = Date.now();
+      this.syncAttemptHistory(record);
       this.releaseWorkerDesktop(id);
+      this.notifyOwnerStopped(id, `agent ${id} stopped by coordinator`);
       // If runAgent has not been wired yet (worktree setup), the startAgent
       // abandon path settles the gate. Once the run promise exists, it settles.
       return true;
@@ -1716,6 +2427,7 @@ export class AgentManager {
 
   /** Dispose a record's session and remove it from the map. */
   private removeRecord(id: string, record: AgentRecord): void {
+    this.syncAttemptHistory(record);
     this.releaseWorkerDesktop(id);
     record.session?.dispose?.();
     record.session = undefined;
@@ -1828,6 +2540,7 @@ export class AgentManager {
         record.status = "stopped";
         record.waitReason = undefined;
         record.completedAt = Date.now();
+        this.syncAttemptHistory(record);
         try { this.messaging?.onStopping(record.id, "aborted while queued"); } catch { /* ignore */ }
         this.releaseQueuedRequest(record.id, "cancelled", "cancelled while queued");
         this.finishDurable(record);
@@ -1841,7 +2554,9 @@ export class AgentManager {
         record.abortController?.abort();
         record.status = "stopped";
         record.completedAt = Date.now();
+        this.syncAttemptHistory(record);
         this.releaseWorkerDesktop(record.id);
+        this.notifyOwnerStopped(record.id, `agent ${record.id} aborted with all agents`);
         count++;
       }
     }
@@ -1866,6 +2581,9 @@ export class AgentManager {
   dispose() {
     clearInterval(this.cleanupInterval);
     this.queue = [];
+    this.ownerStopListeners.clear();
+    this.activeAttemptClaims.clear();
+    this.backgroundCommandSeats.clear();
     // Settle every non-terminal record — queue members, dequeued-but-still-
     // starting (status "queued"), and running. Clearing the gate map alone
     // would leave spawn-time promises pending for waitForAll()/get-result.
@@ -1876,7 +2594,10 @@ export class AgentManager {
         }
         record.status = "stopped";
         record.completedAt = Date.now();
+        this.syncAttemptHistory(record);
         this.resolveCompletion(id, record.result ?? "");
+      } else {
+        this.syncAttemptHistory(record);
       }
       this.releaseWorkerDesktop(id);
       record.session?.dispose();

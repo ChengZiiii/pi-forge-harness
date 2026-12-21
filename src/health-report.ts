@@ -13,6 +13,7 @@
  */
 
 import type { AgentManager } from "./agent-manager.js";
+import { t } from "./i18n.js";
 import {
   getAnimationStyle,
   getDashboardRefreshInterval,
@@ -266,10 +267,10 @@ export function formatHealthReport(r: HealthReport): string {
   const lines: string[] = [];
   const push = (s: string) => lines.push(s);
 
-  push(`# /agents health — ${r.timestamp}`);
+  push(t(`# /agents health — ${r.timestamp}`, `# /agents 健康报告 — ${r.timestamp}`));
   push("");
 
-  push("## Process");
+  push(t("## Process", "## 进程"));
   push(`  node      : ${r.process.nodeVersion}`);
   push(`  platform  : ${r.process.platform}`);
   push(`  uptime    : ${formatDuration(r.process.uptimeMs)}`);
@@ -277,67 +278,67 @@ export function formatHealthReport(r: HealthReport): string {
   push(`  heapUsed  : ${r.process.memoryHeapUsedMB} MB`);
   push("");
 
-  push("## Circuit Breaker");
-  push(`  state          : ${r.circuitBreaker.state.toUpperCase()}`);
-  push(`  failures       : ${r.circuitBreaker.failures}`);
-  push(`  lastFailureAt  : ${r.circuitBreaker.lastFailureAt === 0 ? "never" : new Date(r.circuitBreaker.lastFailureAt).toISOString()}`);
+  push(t("## Circuit Breaker", "## 模型熔断器"));
+  push(`  ${t("state", "状态")}          : ${r.circuitBreaker.state.toUpperCase()}`);
+  push(`  ${t("failures", "失败次数")}       : ${r.circuitBreaker.failures}`);
+  push(`  ${t("lastFailureAt", "最近失败时间")}  : ${r.circuitBreaker.lastFailureAt === 0 ? t("never", "从未") : new Date(r.circuitBreaker.lastFailureAt).toISOString()}`);
   push("");
 
-  push("## Schedule");
-  push(`  feature  : ${r.schedule.enabled ? "enabled" : "disabled"}`);
-  push(`  runtime  : ${r.schedule.active ? "running" : "stopped"}`);
-  push(`  jobs     : ${r.schedule.jobCount}`);
+  push(t("## Schedule", "## 调度"));
+  push(`  ${t("feature", "功能")}  : ${r.schedule.enabled ? t("enabled", "已启用") : t("disabled", "已关闭")}`);
+  push(`  ${t("runtime", "运行时")}  : ${r.schedule.active ? t("running", "运行中") : t("stopped", "已停止")}`);
+  push(`  ${t("jobs", "任务")}     : ${r.schedule.jobCount}`);
   push("");
 
-  push("## Swarm");
+  push(t("## Swarm", "## 蜂群"));
   if (r.swarm.available) {
-    push(`  coordinator   : present`);
-    push(`  swarms        : ${r.swarm.swarmCount}`);
-    push(`  agents        : ${r.swarm.totalAgents}`);
-    push(`  deliveries    : ${r.swarm.totalDeliveries}`);
+    push(`  ${t("coordinator", "协调器")}   : ${t("present", "可用")}`);
+    push(`  ${t("swarms", "蜂群数")}        : ${r.swarm.swarmCount}`);
+    push(`  ${t("agents", "代理数")}        : ${r.swarm.totalAgents}`);
+    push(`  ${t("deliveries", "投递数")}    : ${r.swarm.totalDeliveries}`);
   } else {
-    push(`  coordinator   : not configured`);
+    push(`  ${t("coordinator", "协调器")}   : ${t("not configured", "未配置")}`);
   }
   push("");
 
-  push("## Agents");
-  push(`  total         : ${r.agents.total}`);
-  push(`  running       : ${r.agents.running}`);
-  push(`  queued        : ${r.agents.queued}`);
-  push(`  by status     :`);
+  push(t("## Agents", "## 代理"));
+  push(`  ${t("total", "总数")}         : ${r.agents.total}`);
+  push(`  ${t("running", "运行中")}       : ${r.agents.running}`);
+  push(`  ${t("queued", "排队")}        : ${r.agents.queued}`);
+  push(`  ${t("by status", "按状态")}     :`);
   for (const status of Object.keys(r.agents.byStatus) as AgentStatus[]) {
     const n = r.agents.byStatus[status];
     if (n > 0) push(`    ${status.padEnd(10)} : ${n}`);
   }
-  push(`  session       : ${r.agents.sessionUsage.spawnedAgents} agents, ${r.agents.sessionUsage.totalTurns} turns`);
+  push(`  ${t("session", "会话用量")}       : ${r.agents.sessionUsage.spawnedAgents} ${t("agents", "代理")}, ${r.agents.sessionUsage.totalTurns} ${t("turns", "轮次")}`);
   const limitParts: string[] = [];
   if (r.agents.sessionLimits.maxAgentsPerSession !== undefined) {
-    limitParts.push(`agents≤${r.agents.sessionLimits.maxAgentsPerSession}`);
+    limitParts.push(`${t("agents", "代理")}≤${r.agents.sessionLimits.maxAgentsPerSession}`);
   }
   if (r.agents.sessionLimits.maxTotalTurnsPerSession !== undefined) {
-    limitParts.push(`turns≤${r.agents.sessionLimits.maxTotalTurnsPerSession}`);
+    limitParts.push(`${t("turns", "轮次")}≤${r.agents.sessionLimits.maxTotalTurnsPerSession}`);
   }
-  push(`  session limits: ${limitParts.length === 0 ? "unlimited" : limitParts.join(", ")}`);
+  push(`  ${t("session limits", "会话限额")}: ${limitParts.length === 0 ? t("unlimited", "不限") : limitParts.join(", ")}`);
   push("");
 
-  push("## Settings");
+  push(t("## Settings", "## 设置"));
   push(`  maxConcurrent              : ${r.settings.maxConcurrent}`);
-  push(`  defaultMaxTurns            : ${r.settings.defaultMaxTurns ?? "unlimited"}`);
+  push(`  defaultMaxTurns            : ${r.settings.defaultMaxTurns ?? t("unlimited", "不限")}`);
   push(`  graceTurns                 : ${r.settings.graceTurns}`);
   push(`  maxEndHookRevisions        : ${r.settings.maxEndHookRevisions}`);
   push(`  defaultJoinMode            : ${r.settings.defaultJoinMode}`);
   push(`  schedulingEnabled          : ${r.settings.schedulingEnabled}`);
   push(`  animationStyle             : ${r.settings.animationStyle}`);
   push(`  uiStyle                    : ${r.settings.uiStyle}`);
-  push(`  orchestrationMode          : ${r.settings.orchestrationMode} (legacy setting; ordinary Agent dispatch is fixed single)`);
+  push(`  orchestrationMode          : ${r.settings.orchestrationMode} (${t("legacy setting; ordinary Agent dispatch is fixed single", "兼容旧设置；普通 Agent 派发固定为 single")})`);
   push(`  dashboardRefreshInterval   : ${r.settings.dashboardRefreshInterval}ms`);
   push(`  promptCompressionLevel     : ${r.settings.promptCompressionLevel}`);
-  push(`  freeModelsOnly             : ${r.settings.freeModelsOnly ? "yes (session-only)" : "no"}`);
+  push(`  freeModelsOnly             : ${r.settings.freeModelsOnly ? t("yes (session-only)", "是（仅本次会话）") : t("no", "否")}`);
   push("");
 
-  push("## Recent Errors");
+  push(t("## Recent Errors", "## 最近错误"));
   if (r.recentErrors.length === 0) {
-    push("  (none)");
+    push(`  ${t("(none)", "（无）")}`);
   } else {
     for (const e of r.recentErrors) {
       const corr = e.correlationId ? ` [corr=${e.correlationId}]` : "";
@@ -347,26 +348,26 @@ export function formatHealthReport(r: HealthReport): string {
   }
   push("");
 
-  push("## Dispatch Decisions (recent)");
+  push(t("## Dispatch Decisions (recent)", "## 调度决策（最近）"));
   const h = r.dispatchHistogram;
   if (h.total === 0) {
-    push(`  (none — empty ring buffer, capacity ${h.bufferCapacity})`);
+    push(`  ${t(`(none — empty ring buffer, capacity ${h.bufferCapacity})`, `（无 — 环形缓冲区为空，容量 ${h.bufferCapacity}）`)}`);
   } else {
-    push(`  total       : ${h.total} (last ${Math.min(h.total, h.bufferCapacity)} of ${h.bufferCapacity}-slot ring)`);
-    push(`  by kind     :`);
+    push(`  ${t("total", "总数")}       : ${h.total} (${t(`last ${Math.min(h.total, h.bufferCapacity)} of ${h.bufferCapacity}-slot ring`, `最近 ${Math.min(h.total, h.bufferCapacity)} 条，共 ${h.bufferCapacity} 个槽位`)})`);
+    push(`  ${t("by kind", "按类型")}     :`);
     push(`    single    : ${h.byKind.single}`);
     push(`    swarm     : ${h.byKind.swarm}`);
     push(`    crew      : ${h.byKind.crew}`);
-    push(`  by source   :`);
-    push(`    explicit  : ${h.bySource.explicit} (user pinned single/swarm/crew)`);
-    push(`    auto      : ${h.bySource.autoHeuristic} (heuristic picked under auto mode)`);
+    push(`  ${t("by source", "按来源")}   :`);
+    push(`    explicit  : ${h.bySource.explicit} (${t("user pinned single/swarm/crew", "用户显式指定 single/swarm/crew")})`);
+    push(`    auto      : ${h.bySource.autoHeuristic} (${t("heuristic picked under auto mode", "自动模式下由启发式选择")})`);
     if (h.bySource.autoHeuristic > 0) {
-      push(`  auto picks  :`);
+      push(`  ${t("auto picks", "自动选择")}  :`);
       push(`    →single   : ${h.autoPicks.single}`);
       push(`    →swarm    : ${h.autoPicks.swarm}`);
       push(`    →crew     : ${h.autoPicks.crew}`);
     }
-    push(`  last decision: ${h.lastDecisionAt === null ? "n/a" : new Date(h.lastDecisionAt).toISOString()}`);
+    push(`  ${t("last decision", "最近决策")}: ${h.lastDecisionAt === null ? t("n/a", "无") : new Date(h.lastDecisionAt).toISOString()}`);
   }
 
   return lines.join("\n");

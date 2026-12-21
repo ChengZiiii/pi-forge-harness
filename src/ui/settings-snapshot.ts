@@ -2,18 +2,21 @@ import type { AgentManager } from "../agent-manager.js";
 import {
   getAnimationStyle,
   getDashboardRefreshInterval,
-  getOrchestrationMode,
   getPromptCompressionLevel,
   getUiStyle,
   isShowActivityStream,
   isShowAgentTopWidget,
   isShowTokenUsage,
   isShowTurnProgress,
+  isComputerUseEnabled,
 } from "../agent-registry.js";
+import { getLanguage } from "../i18n.js";
 import type { SettingsGetters, SubagentsSettings } from "../settings.js";
 
 /**
- * Build a settings snapshot for persistence.
+ * Build a settings snapshot for persistence. This is the runtime effective
+ * view; callers decide which scope receives a given edit by stable entry id.
+ * Legacy orchestrationMode is intentionally not written back (read-only compat).
  */
 export function buildSettingsSnapshot(manager: AgentManager, getters: SettingsGetters): SubagentsSettings {
   return {
@@ -29,12 +32,13 @@ export function buildSettingsSnapshot(manager: AgentManager, getters: SettingsGe
     schedulingEnabled: getters.isSchedulingEnabled(),
     animationStyle: getAnimationStyle(),
     uiStyle: getUiStyle(),
-    orchestrationMode: getOrchestrationMode(),
     dashboardRefreshInterval: getDashboardRefreshInterval(),
     promptCompressionLevel: getPromptCompressionLevel(),
     showActivityStream: isShowActivityStream(),
     showTokenUsage: isShowTokenUsage(),
     showTurnProgress: isShowTurnProgress(),
     showAgentTopWidget: isShowAgentTopWidget(),
+    computerUse: isComputerUseEnabled(),
+    language: getLanguage(),
   };
 }

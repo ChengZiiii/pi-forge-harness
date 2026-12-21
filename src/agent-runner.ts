@@ -16,7 +16,9 @@ import { join, resolve } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
-import { runForgeSearch } from "./forge/tools/index.js";
+import { forgeSearchEnabled, runForgeSearch } from "./forge/tools/index.js";
+import { boundedBash } from "./forge/shell/tool.js";
+import { startProgress } from "./forge/shell/progress.js";
 import {
   type AgentSession,
   type AgentSessionEvent,
@@ -40,6 +42,8 @@ import { DEFAULT_AGENTS } from "./default-agents.js";
 import { buildEnvFromContext } from "./env-context.js";
 import { prepareScopedFiles, scopedFileTools } from "./forge/scoped-files.js";
 import { type AgentHandoff, parseHandoff, renderHandoffForParent } from "./handoff.js";
+import { resolveEffectiveModelSelection } from "./invocation-config.js";
+import { modelRefOf } from "./model-resolver.js";
 import { type HookRegistry, normalizeHookResponse } from "./hooks.js";
 import { logger } from "./logger.js";
 import { buildMemoryBlock, buildReadOnlyMemoryBlock } from "./memory.js";
@@ -425,6 +429,16 @@ export interface RunOptions {
   pi: ExtensionAPI;
   agentId?: string;
   model?: Model<Api>;
+  /** Explicit task model reference (provider/model or non-qualified query). */
+  modelInput?: string;
+  /** Expected effective role snapshot captured by the manager. */
+  roleSnapshot?: {
+    model?: string;
+    modelMode?: string;
+    provider?: string;
+    modelId?: string;
+    reasoning?: string;
+  };
   maxTurns?: number;
   signal?: AbortSignal;
   isolated?: boolean;
@@ -623,6 +637,52 @@ export function buildEffectivePrompt(
 // Main Agent Runner
 // ============================================================================
 
+// Session-local indirection is important: Pi retains custom tool closures
+// across resume, but a resumed attempt has its own owner and deadline.
+interface WorkerLease {
+  durationMs: number;
+  deadline: number;
+  signal?: AbortSignal;
+  ctx: ExtensionContext;
+  id?: string;
+}
+const leases = new WeakMap<AgentSession, WorkerLease>();
+
+function scheduleExpiry(deadline: number, expire: () => void) {
+  let timer: NodeJS.Timeout | undefined;
+  const arm = () => {
+    if (!Number.isFinite(deadline)) return;
+    // Queue the first tick even when already due: a synchronous owner
+    // cancellation must not be reclassified during abort re-entry.
+    const delay = Math.max(0, Math.min(Math.ceil(deadline - performance.now()), 2_147_483_647));
+    timer = setTimeout(() => performance.now() < deadline ? arm() : expire(), delay);
+  };
+  arm();
+  return () => clearTimeout(timer);
+}
+
+// Bound hook/setup waits even when third-party promises never settle. This
+// helper is not used to abandon running tools: those have their own owner.
+async function waitForWorker<T>(work: Promise<T>, lease: WorkerLease, late?: (value: T) => void): Promise<T> {
+  const signal = lease.signal;
+  let cancel!: () => void;
+  let clearExpiry!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    cancel = () => reject(new AgentRunnerError("Worker cancelled", "aborted"));
+    clearExpiry = scheduleExpiry(lease.deadline, () => reject(new AgentRunnerError("Worker duration quota exceeded", "timeout")));
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+  });
+  try { return await Promise.race([work, stopped]); }
+  catch (error) {
+    if (late) void work.then(late).catch(() => {});
+    throw error;
+  } finally {
+    clearExpiry();
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
 export async function runAgent(
   ctx: ExtensionContext,
   type: SubagentType,
@@ -636,23 +696,11 @@ export async function runAgent(
     maxToolCalls: options.quotas?.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
   };
 
-  // Check duration quota early. Returns true once the quota is exceeded so the
-  // subscriber can abort the session gracefully. We intentionally do NOT throw
-  // here: this runs inside a sync session event subscriber invoked by the host
-  // emitter, and a throw escapes the run loop and surfaces as an uncaught
-  // exception that kills the whole host process. Quota exhaustion is a normal
-  // runtime outcome and must be handled like the token/tool-call quotas below
-  // (abort + flag + return).
-  let durationQuotaTripped = false;
-  const checkDurationQuota = (): boolean => {
-    if (durationQuotaTripped) return true;
-    const elapsedMs = performance.now() - startTime;
-    if (elapsedMs > quotas.maxDurationMs) {
-      durationQuotaTripped = true;
-      return true;
-    }
-    return false;
+  const lease: WorkerLease = {
+    durationMs: quotas.maxDurationMs, deadline: startTime + quotas.maxDurationMs,
+    signal: options.signal, id: options.agentId, ctx,
   };
+  const remainingMs = () => lease.deadline - performance.now();
 
   const config = getConfig(type, options.parentConfig, options.partitions);
   const agentConfig = getAgentConfig(type);
@@ -730,7 +778,7 @@ export async function runAgent(
   const toolsSpecified = agentConfig?.toolsSpecified === true
     || (agentConfig?.toolsSpecified === undefined && agentConfig?.builtinToolNames !== undefined);
   let replyPort: { name: string; tool: any } | undefined;
-  if (options.messaging && options.agentId && !isReadOnly && !options.scopedFiles && !toolsSpecified) {
+  if (options.messaging && options.agentId && !isReadOnly && !options.scopedFiles && !toolsSpecified && !deniedTools.has("*") && !deniedTools.has(REPLY_TOOL_NAME)) {
     replyPort = options.messaging.createReplyTool({
       agentId: options.agentId,
       type,
@@ -805,35 +853,75 @@ export async function runAgent(
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
   });
-  await loader.reload();
+  await waitForWorker(loader.reload(), lease);
 
-  // Role-pinned models take precedence; an unavailable choice blocks dispatch.
-  const configuredModel = resolveConfiguredModel(
-    loadSettings(effectiveCwd).subagentModel,
-    agentConfig?.model,
-  );
-  if (agentConfig.model && options.model && modelKey(options.model) !== agentConfig.model) {
-    throw new AgentRunnerError(`Role ${type} requires model ${agentConfig.model}`, "model_unavailable");
+  // Effective model/reasoning selection is shared by previews, snapshots,
+  // queue checks and execution. Fixed references are verified against the
+  // host's fresh available set; conflicts and unsupported levels block dispatch.
+  const selectModel = () => {
+    const currentSettings = loadSettings(effectiveCwd);
+    const parentThinking =
+      (ctx as { thinkingLevel?: ThinkingLevel }).thinkingLevel ??
+      options.pi.getThinkingLevel?.();
+    return resolveEffectiveModelSelection({
+      roleName: type,
+      agentModel: agentConfig?.model,
+      agentThinking: agentConfig?.thinking,
+      explicitModel: options.modelInput ?? (options.model ? modelRefOf(options.model) : undefined),
+      explicitThinking: options.thinkingLevel,
+      hostModelOverride: currentSettings.subagentModel,
+      parentModel: ctx.model,
+      parentThinking,
+      registry: ctx.modelRegistry,
+    });
+  };
+  const selection = selectModel();
+  if (!selection.ok) {
+    throw new AgentRunnerError(selection.reason, "model_unavailable");
   }
-  if (agentConfig.thinking && options.thinkingLevel && agentConfig.thinking !== options.thinkingLevel) {
-    throw new AgentRunnerError(`Role ${type} requires thinking level ${agentConfig.thinking}`, "model_unavailable");
-  }
-  const model = options.model ?? resolveDefaultModel(
-    ctx.model, ctx.modelRegistry, configuredModel,
-  );
+  const assertSelectionMatchesSnapshot = (current: typeof selection): void => {
+    const snapshot = options.roleSnapshot;
+    if (!snapshot) return;
+    const snapshotReasoning = snapshot.reasoning === "inherit" ? undefined : snapshot.reasoning;
+    if (snapshot.model && snapshot.model !== current.modelRef) {
+      throw new AgentRunnerError(
+        `Role ${type} model snapshot changed: expected ${snapshot.model}, actual ${current.modelRef}`,
+        "model_unavailable",
+      );
+    }
+    if (snapshot.modelMode && snapshot.modelMode !== current.modelMode) {
+      throw new AgentRunnerError(
+        `Role ${type} model source changed: expected ${snapshot.modelMode}, actual ${current.modelMode}`,
+        "model_unavailable",
+      );
+    }
+    if (snapshot.provider && snapshot.provider !== current.provider) {
+      throw new AgentRunnerError(
+        `Role ${type} model provider changed: expected ${snapshot.provider}, actual ${current.provider}`,
+        "model_unavailable",
+      );
+    }
+    if (snapshot.modelId && snapshot.modelId !== current.modelId) {
+      throw new AgentRunnerError(
+        `Role ${type} model id changed: expected ${snapshot.modelId}, actual ${current.modelId}`,
+        "model_unavailable",
+      );
+    }
+    if ((snapshotReasoning ?? undefined) !== (current.reasoning ?? undefined)) {
+      throw new AgentRunnerError(
+        `Role ${type} reasoning snapshot changed: expected ${snapshotReasoning ?? "inherit"}, actual ${current.reasoning ?? "inherit"}`,
+        "model_unavailable",
+      );
+    }
+  };
+  assertSelectionMatchesSnapshot(selection);
 
-  if (!model) {
-    throw new AgentRunnerError(
-      "No model available for agent execution",
-      "model_unavailable",
-    );
-  }
-
+  const model = selection.model as Model<Api>;
   if (isFreeModelsOnly() && !isFreeModel(model)) {
     throw new AgentRunnerError(`Selected model ${modelKey(model)} is blocked by free-only mode`, "model_unavailable");
   }
 
-  const thinkingLevel = options.thinkingLevel ?? agentConfig.thinking ?? options.pi.getThinkingLevel?.();
+  const thinkingLevel = selection.reasoning as ThinkingLevel | undefined;
   // A shell can write too; only roles without any potentially mutating tool are ephemeral.
   const root = process.env.PI_FORGE_DATA_DIR || join(homedir(), ".pi", "forge", "v1");
   const projectKey = createHash("sha256").update(resolve(effectiveCwd)).digest("hex");
@@ -852,41 +940,55 @@ export async function runAgent(
     context: Type.Optional(Type.Integer({ minimum: 0, maximum: 50 })),
   });
   const searchTools: Array<ReturnType<typeof buildChildSearchTool>> = [];
-  const effectiveSearchNames = toolNames.filter(name => !deniedTools.has(name));
-  const explorationSearchNames = isReadOnly ? effectiveSearchNames.filter(name => name === "grep" || name === "find") : [];
+  const permitted = toolNames.filter(name => !deniedTools.has(name) && !deniedTools.has("*"));
+  const explorationSearchNames = forgeSearchEnabled() ? permitted.filter(name => name === "grep" || name === "find") : [];
   const explorationSurface = explorationSearchNames.length > 0;
   function buildChildSearchTool(name: "grep" | "find") {
     return {
       name,
       label: name === "grep" ? "Search contents" : "Find files",
-      description: "Search within a directory, following links by default. External targets require explicit parent approval; unauthorized, replaced or external-without-approval targets are denied.",
+      description: (name === "grep"
+        ? 'Search file contents by regex or literal. Narrow by path and file type, e.g. path="src", glob="*.ts".'
+        : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts".') +
+        " Links followed by default. External targets require explicit parent approval. 30s maximum; partial results may not exhaust the tree.",
       parameters: searchSchema,
       async execute(id: string, params: any, signal?: AbortSignal) {
-        const assert = async (raw: unknown) => {
+        const assert = async (raw: unknown, searchSignal?: AbortSignal) => {
           const request = raw as { action: string; resources: string[] };
           if (request.action !== "external_directory") return;
-          const approved = options.searchApproval ? await options.searchApproval([...request.resources], signal) : false;
+          const approved = options.searchApproval ? await options.searchApproval([...request.resources], searchSignal ?? signal) : false;
           if (!approved) throw new Error(`External search denied: ${request.resources.join(", ")}`);
         };
-        const result = await runForgeSearch(
-          name === "grep" ? "grep" : "glob",
-          {
-            pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal,
-            caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit,
-            ...(name === "grep" && params.context !== undefined ? { context: params.context } : {}),
-          },
-          effectiveCwd, id, assert, signal,
-        ) as { content: string; output: unknown; metadata: Record<string, unknown> };
-        return { content: [{ type: "text" as const, text: result.content }], details: { ...result.metadata, output: result.output } };
+        const timeoutMs = Math.min(30_000, remainingMs());
+        if (!(timeoutMs > 0)) throw new Error("Worker search budget exhausted");
+        const progress = startProgress(lease.ctx, { id, kind: "search", seconds: timeoutMs / 1000, worker: lease.id, scope: params.path ?? "." });
+        const format = (result: { content: string; output: unknown; metadata: Record<string, unknown> }) => ({
+          content: [{ type: "text" as const, text: result.content }], details: { ...result.metadata, output: result.output },
+        });
+        try {
+          return format(await runForgeSearch(
+            name === "grep" ? "grep" : "glob",
+            {
+              pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal,
+              caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit,
+              ...(name === "grep" && params.context !== undefined ? { context: params.context } : {}),
+            },
+            effectiveCwd, id, assert, signal, { timeoutMs },
+          ));
+        } catch (error) {
+          const result = (error as { result?: Parameters<typeof format>[0] }).result;
+          if (!result) throw error;
+          return { ...format(result), isError: true };
+        } finally { progress.stop(); }
       },
     };
   }
   if (explorationSurface) {
     for (const name of explorationSearchNames) searchTools.push(buildChildSearchTool(name as "grep" | "find"));
   }
-  const fileTools = options.scopedFiles ? scopedFileTools(effectiveCwd, options.scopedFiles, toolNames) : [];
+  const fileTools = options.scopedFiles ? scopedFileTools(effectiveCwd, options.scopedFiles, permitted) : [];
   let desktopTools: Array<{ name: string; tool: any }> = [];
-  if (options.desktopToolsFor) {
+  if (options.desktopToolsFor && !deniedTools.has("*")) {
     try {
       desktopTools = options.desktopToolsFor({
         agentId: options.agentId,
@@ -904,10 +1006,16 @@ export async function runAgent(
       desktopTools = [];
     }
   }
-  const customTools = [...fileTools, ...searchTools, ...(replyPort ? [replyPort.tool] : []), ...desktopTools.map((entry) => entry.tool)];
+  const settingsManager = SettingsManager.create(effectiveCwd, agentDir);
+  const bashTools = permitted.includes("bash") ? [boundedBash(effectiveCwd, {
+    get parent() { return lease.ctx; }, get worker() { return lease.id; },
+    get ownerSignal() { return lease.signal; }, remainingMs,
+    shellPath: settingsManager.getShellPath(), commandPrefix: settingsManager.getShellCommandPrefix(),
+  })] : [];
+  const customTools = [...fileTools, ...searchTools, ...bashTools, ...(replyPort ? [replyPort.tool] : []), ...desktopTools.map((entry) => entry.tool)];
   const sessionToolNames = [
     ...new Set([
-      ...toolNames,
+      ...permitted,
       ...(replyPort ? [replyPort.name] : []),
       ...desktopTools.map((entry) => entry.name),
     ]),
@@ -916,7 +1024,7 @@ export async function runAgent(
     cwd: effectiveCwd,
     agentDir,
     sessionManager,
-    settingsManager: SettingsManager.create(effectiveCwd, agentDir),
+    settingsManager,
     // Pi 0.80.8 replaced CreateAgentSessionOptions.modelRegistry with the async
     // modelRuntime. Extensions only receive the synchronous ModelRegistry
     // facade (ctx.modelRegistry), not the underlying ModelRuntime, so we let
@@ -939,11 +1047,11 @@ export async function runAgent(
 
   // Hook: subagent:start
   if (options.hooks) {
-    const hookResult = await options.hooks.dispatch("subagent:start", options.agentId ?? "unknown", {
+    const hookResult = await waitForWorker(options.hooks.dispatch("subagent:start", options.agentId ?? "unknown", {
       type,
       model: `${model.provider}/${model.id}`,
       quotas,
-    });
+    }), lease);
     const startDecision = normalizeHookResponse(hookResult);
     if (startDecision.action === "block") {
       throw new AgentRunnerError(startDecision.reason ?? "Blocked by hook", "aborted", {
@@ -958,18 +1066,14 @@ export async function runAgent(
   // Session creation is NOT under the model circuit breaker: bad cwd / invalid
   // config must not trip a global spawn freeze. Model failures are counted on
   // prompt() (incl. soft 401 assistant errors) — see promptWithCircuitBreaker (CHE-17).
-  const { session } = await createAgentSession(sessionOpts);
+  const { session } = await waitForWorker(createAgentSession(sessionOpts), lease, created => created.session.dispose());
+  leases.set(session, lease);
   if (desktopTools.length && (
     desktopTools.some((entry) => typeof session.getToolDefinition === "function" && session.getToolDefinition(entry.name)?.execute !== entry.tool.execute) ||
     desktopTools.some((entry) => !session.getAllTools().some((tool) => tool.name === entry.name))
   )) {
     session.dispose();
     throw new AgentRunnerError("Worker desktop tool surface could not be established", "unknown");
-  }
-  if (customTools.length && (customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
-      session.getAllTools().some(tool => !sessionToolNames.includes(tool.name)))) {
-    session.dispose();
-    throw new AgentRunnerError("Scoped tool isolation could not be established", "unknown");
   }
   if (replyPort && typeof session.getToolDefinition === "function" && session.getToolDefinition(replyPort.name)?.execute !== replyPort.tool.execute) {
     session.dispose();
@@ -978,6 +1082,11 @@ export async function runAgent(
   if (!replyPort && typeof session.getAllTools === "function" && session.getAllTools().some(tool => tool.name === REPLY_TOOL_NAME)) {
     session.dispose();
     throw new AgentRunnerError("Subagent reply tool must not be present without a valid port", "unknown");
+  }
+  if (customTools.length && (customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
+      session.getAllTools().some(tool => !sessionToolNames.includes(tool.name)))) {
+    session.dispose();
+    throw new AgentRunnerError("Scoped tool isolation could not be established", "unknown");
   }
   if (explorationSurface) {
     const active = session.getActiveToolNames?.() ?? session.getAllTools().map(tool => tool.name);
@@ -993,6 +1102,14 @@ export async function runAgent(
       session.dispose();
       throw new AgentRunnerError("Strict reader tool isolation could not be established", "unknown");
     }
+  }
+  const actualModel = (session as unknown as { model?: { provider?: string; id?: string } }).model;
+  if (actualModel?.provider && actualModel?.id && `${actualModel.provider}/${actualModel.id}` !== selection.modelRef) {
+    session.dispose();
+    throw new AgentRunnerError(
+      `Model ${selection.modelRef} was silently switched to ${actualModel.provider}/${actualModel.id} before dispatch`,
+      "model_unavailable",
+    );
   }
   if (thinkingLevel !== undefined && session.thinkingLevel !== thinkingLevel) {
     session.dispose();
@@ -1033,14 +1150,16 @@ export async function runAgent(
     }
   }
 
-  await session.bindExtensions({
-    onError: (err) => {
-      options.onToolActivity?.({
-        type: "end",
-        toolName: `extension-error:${err.extensionPath}`,
-      });
-    },
-  });
+  if (!lease.signal?.aborted) {
+    try {
+      await waitForWorker(session.bindExtensions({
+        onError: err => options.onToolActivity?.({ type: "end", toolName: `extension-error:${err.extensionPath}` }),
+      }), lease);
+    } catch (error) {
+      session.dispose();
+      throw error;
+    }
+  }
 
   options.onSessionCreated?.(session);
 
@@ -1060,6 +1179,13 @@ export async function runAgent(
   // matching error strings. External stops leave it undefined.
   let abortReason: AgentAbortReason | undefined;
 
+  const expire = () => {
+    if (timedOut || aborted || options.signal?.aborted) return;
+    timedOut = aborted = true;
+    abortReason = { kind: "duration_quota", message: `Duration quota exceeded (${quotas.maxDurationMs}ms)` };
+    logger.warn("Duration quota exceeded", { agentId: options.agentId, elapsedMs: performance.now() - startTime, maxDurationMs: quotas.maxDurationMs });
+    void Promise.resolve(session.abort()).catch(() => logger.warn("Worker abort failed"));
+  };
   let currentMessageText = "";
   const unsubTurns = session.subscribe((event: AgentSessionEvent) => {
     // Quota checks — guard re-entry: once timed out *or* externally aborted,
@@ -1067,19 +1193,7 @@ export async function runAgent(
     // synchronously). Also prevents an external cancel from being mis-labeled
     // as timedOut when duration has already elapsed (CHE-19 / CodeRabbit).
     if (timedOut || aborted) return;
-    if (checkDurationQuota()) {
-      const elapsedMs = performance.now() - startTime;
-      logger.warn(`Duration quota exceeded`, {
-        agentId: options.agentId,
-        elapsedMs,
-        maxDurationMs: quotas.maxDurationMs,
-      });
-      timedOut = true;
-      abortReason = { kind: "duration_quota", message: `Duration quota exceeded (${quotas.maxDurationMs}ms)` };
-      session.abort();
-      aborted = true;
-      return;
-    }
+    if (remainingMs() <= 0) return expire();
     const totalTokens = tokensIn + tokensOut;
     if (totalTokens > quotas.maxTokens) {
       logger.warn(`Token quota exceeded`, { agentId: options.agentId, totalTokens, maxTokens: quotas.maxTokens });
@@ -1229,15 +1343,58 @@ export async function runAgent(
   const cleanupAbort = forwardAbortSignal(session, options.signal, () => {
     aborted = true;
   });
+  // Event subscriptions alone cannot stop a silent model or tool. Account
+  // for setup time and avoid overflowing the platform timer on long quotas.
+  const clearExpiry = scheduleExpiry(lease.deadline, expire);
   let gatedResponseText = "";
   let exhaustedModelError: string | undefined;
 
   try {
     let soft: string | undefined;
     try {
-      if (options.signal?.aborted) throw Object.assign(new Error("Cancelled before dispatch"), { name: "AbortError" });
-      await options.onBeforePrompt?.(session);
-      if (options.signal?.aborted) throw Object.assign(new Error("Cancelled before dispatch"), { name: "AbortError" });
+      if (aborted || options.signal?.aborted) throw Object.assign(new Error("Cancelled before dispatch"), { name: "AbortError" });
+      if (options.onBeforePrompt) await waitForWorker(Promise.resolve(options.onBeforePrompt(session)), lease);
+      if (aborted || options.signal?.aborted) throw Object.assign(new Error("Cancelled before dispatch"), { name: "AbortError" });
+      // Re-check fresh availability, snapshot and the session's actual model
+      // and reasoning immediately before the first model request. A silent
+      // host switch or downgrade disposes the session with zero requests.
+      const freshSelection = selectModel();
+      if (!freshSelection.ok) {
+        session.dispose();
+        throw new AgentRunnerError(freshSelection.reason, "model_unavailable");
+      }
+      try {
+        assertSelectionMatchesSnapshot(freshSelection);
+        if (
+          freshSelection.modelRef !== selection.modelRef ||
+          freshSelection.modelMode !== selection.modelMode ||
+          freshSelection.reasoning !== selection.reasoning
+        ) {
+          throw new AgentRunnerError(
+            `Effective model selection changed before dispatch: expected ${selection.modelRef}/${selection.reasoning ?? "inherit"}, actual ${freshSelection.modelRef}/${freshSelection.reasoning ?? "inherit"}`,
+            "model_unavailable",
+          );
+        }
+        if (isFreeModelsOnly() && !isFreeModel(freshSelection.model as Model<Api>)) {
+          throw new AgentRunnerError(`Selected model ${freshSelection.modelRef} is blocked by free-only mode`, "model_unavailable");
+        }
+        const liveModel = (session as unknown as { model?: { provider?: string; id?: string } }).model;
+        if (liveModel?.provider && liveModel?.id && `${liveModel.provider}/${liveModel.id}` !== freshSelection.modelRef) {
+          throw new AgentRunnerError(
+            `Model ${freshSelection.modelRef} was silently switched to ${liveModel.provider}/${liveModel.id} before dispatch`,
+            "model_unavailable",
+          );
+        }
+        if (thinkingLevel !== undefined && session.thinkingLevel !== thinkingLevel) {
+          throw new AgentRunnerError(
+            `Thinking level ${thinkingLevel} is unavailable for ${freshSelection.modelRef} (actual: ${session.thinkingLevel})`,
+            "model_unavailable",
+          );
+        }
+      } catch (error) {
+        session.dispose();
+        throw error;
+      }
       await promptWithCircuitBreaker(session, effectivePrompt);
       gatedResponseText = collector.getText().trim() || getLastAssistantText(session);
       soft = !aborted && !options.signal?.aborted ? getLastAssistantError(session) : undefined;
@@ -1275,7 +1432,7 @@ export async function runAgent(
           : (!gatedResponseText && endModelError) ? "error"
           : "completed";
         const endDecision = normalizeHookResponse(
-          await options.hooks.dispatch("subagent:end", options.agentId ?? "unknown", {
+          await waitForWorker(options.hooks.dispatch("subagent:end", options.agentId ?? "unknown", {
             status: endStatus,
             ...(endStatus === "error" && endModelError ? { error: endModelError } : {}),
             tokensIn,
@@ -1284,10 +1441,10 @@ export async function runAgent(
             responseText: gatedResponseText,
             attempt,
             maxAttempts,
-          }),
+          }), lease),
         );
 
-        if (endDecision.action !== "block") break;
+        if (aborted || endDecision.action !== "block") break;
 
         if (attempt > revisionBudget) {
           throw new AgentRunnerError(
@@ -1317,7 +1474,9 @@ export async function runAgent(
     // *expected* outcome of a graceful stop — swallow it so runAgent resolves
     // with { aborted, timedOut } instead of throwing and masking the stop as an
     // error (CHE-19 for external signals; quota path already set aborted=true).
-    if ((timedOut || aborted || options.signal?.aborted) && isAbortError(err)) {
+    if (err instanceof AgentRunnerError && err.code === "timeout") expire();
+    if ((timedOut || aborted || options.signal?.aborted) && (isAbortError(err) ||
+        (err instanceof AgentRunnerError && (err.code === "timeout" || err.code === "aborted")))) {
       aborted = true;
       // fall through to the graceful return path below
     } else {
@@ -1331,6 +1490,7 @@ export async function runAgent(
     throw err;
     }
   } finally {
+    clearExpiry();
     unsubTurns();
     collector.unsubscribe();
     cleanupAbort();
@@ -1479,6 +1639,14 @@ export async function resumeAgent(
     ctx?: ExtensionContext;
   } = {},
 ): Promise<string> {
+  const lease = leases.get(session);
+  const budget = lease?.durationMs ?? DEFAULT_MAX_DURATION_MS;
+  if (lease) {
+    lease.deadline = performance.now() + budget;
+    lease.signal = options.signal;
+    lease.ctx = options.ctx ?? lease.ctx;
+    lease.id = options.agentId ?? lease.id;
+  }
   const collector = collectResponseText(session);
   const cleanupAbort = forwardAbortSignal(session, options.signal);
   const agentId = options.agentId ?? "unknown";
@@ -1543,9 +1711,18 @@ export async function resumeAgent(
     }
   }
 
+  let expired = false;
+  const clearExpiry = scheduleExpiry(lease?.deadline ?? performance.now() + budget, () => {
+    if (options.signal?.aborted) return;
+    expired = true;
+    void Promise.resolve(session.abort()).catch(() => logger.warn("Resumed Worker abort failed"));
+  });
   try {
+    options.signal?.throwIfAborted();
     await promptWithCircuitBreaker(session, effectivePrompt);
+    if (expired) throw new AgentRunnerError("Resumed Worker duration quota exceeded", "timeout");
   } finally {
+    clearExpiry();
     collector.unsubscribe();
     unsubEvents();
     cleanupAbort();

@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { checkVersions } from './version-check.mjs';
+import { createIsolatedEnv, readJsonl } from './hardened-env.mjs';
+import {
+  defaultPi,
+  offlineDir,
+  spawnPiRpc,
+  assertOverviewPayload,
+} from './rpc-harness.mjs';
+
+// Real Pi 1.10.0 offline RPC acceptance for settings migration + localization:
+// - both legacy global/project subagents.json files exist before startup;
+// - first global load byte-copies to forgeharness.json, project startup does not copy;
+// - language and Computer use edits rewrite only their global keys;
+// - a real trusted project JOIN edit is the first project canonical write and is filtered;
+// - legacy files stay byte-identical, no false turn-limit notice is emitted;
+// - restart keeps Chinese, then switching back to English persists only the global key.
+
+const pi = defaultPi;
+const extension = path.resolve(offlineDir, '../../dist/index.js');
+const providerExtension = path.join(offlineDir, 'todo-provider.js');
+const root = mkdtempSync(path.join(offlineDir, '.settings-migration-rpc-'));
+const work = path.join(root, 'work');
+mkdirSync(work, { recursive: true });
+mkdirSync(path.join(work, '.pi'), { recursive: true });
+const scriptFile = path.join(root, 'script.json');
+const providerLog = path.join(root, 'provider.jsonl');
+writeFileSync(scriptFile, JSON.stringify([{ text: 'unused fixture turn' }]));
+
+const globalLegacyBytes = Buffer.from(JSON.stringify({
+  maxConcurrent: 8,
+  language: 'en',
+  defaultJoinMode: 'smart',
+  computerUse: false,
+}, null, 2), 'utf8');
+const projectLegacyBytes = Buffer.from(JSON.stringify({
+  maxConcurrent: 4,
+  language: 'en',
+  computerUse: false,
+  defaultJoinMode: 'smart',
+  debugCapturePaths: { personal: 'C:/outside-project/private' },
+}, null, 2), 'utf8');
+
+const fsState = createIsolatedEnv(root, {
+  extra: {
+    OFFLINE_SCRIPT_FILE: scriptFile,
+    OFFLINE_PROVIDER_LOG: providerLog,
+    OPENCODE_CUA_DRIVER_CMD: path.join(root, 'missing-driver.exe'),
+  },
+});
+const env = fsState.env;
+const agentDir = fsState.agent;
+writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ defaultProjectTrust: 'always' }));
+const globalCanonical = path.join(agentDir, 'forgeharness.json');
+const globalLegacy = path.join(agentDir, 'subagents.json');
+const projectCanonical = path.join(work, '.pi', 'forgeharness.json');
+const projectLegacy = path.join(work, '.pi', 'subagents.json');
+writeFileSync(globalLegacy, globalLegacyBytes);
+writeFileSync(projectLegacy, projectLegacyBytes);
+
+const versions = checkVersions(pi, env, path.join(root, 'coverage'));
+const rpcArgs = [
+  '--mode', 'rpc', '--offline', '--approve', '--no-session',
+  '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes',
+  '--no-context-files', '--no-builtin-tools',
+  '--provider', 'offline-script', '--model', 'script',
+  '--extension', providerExtension, '--extension', extension,
+];
+
+function sha256(file) {
+  return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : null;
+}
+function digestState() {
+  return {
+    globalCanonical: sha256(globalCanonical),
+    globalLegacy: sha256(globalLegacy),
+    projectCanonical: sha256(projectCanonical),
+    projectLegacy: sha256(projectLegacy),
+  };
+}
+function readJson(file) {
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+function assertNoLimitNotice(proc, label) {
+  const raw = JSON.stringify(proc.records);
+  assert(!raw.includes('Default max turns changed'), `${label}: unexpected turn-limit notice`);
+  assert(!raw.includes('默认最大轮次已从'), `${label}: unexpected Chinese turn-limit notice`);
+  const notices = proc.uiRequests('notify').filter(e => /max turns|最大轮次/i.test(e.message ?? ''));
+  assert.equal(notices.length, 0, `${label}: unexpected limit notify ${JSON.stringify(notices)}`);
+}
+
+function makeSelectHelper(proc, log) {
+  return async function nextSelect(description, predicate) {
+    const event = await proc.waitUi('select');
+    const item = {
+      id: event.id,
+      type: event.type,
+      method: event.method,
+      title: event.title,
+      options: [...(event.options ?? [])],
+    };
+    log.push(item);
+    assert(event.id && typeof event.title === 'string' && Array.isArray(event.options), `${description}: malformed select ${JSON.stringify(event)}`);
+    if (predicate) predicate(item);
+    return item;
+  };
+}
+function answer(proc, event, value) {
+  assert(event.options.includes(value), `option ${JSON.stringify(value)} not in ${JSON.stringify(event.options)} for ${JSON.stringify(event.title)}`);
+  proc.respond(event, { value });
+}
+function cancel(proc, event) {
+  proc.respond(event, { cancelled: true });
+}
+async function finishCommand(proc, id) {
+  const response = await proc.waitResponse(id);
+  assert.equal(response.success, true, `${id} failed: ${JSON.stringify(response)}`);
+  assert.equal(response.data?.disposition, 'handled', `${id} not handled as extension command: ${JSON.stringify(response)}`);
+  return response;
+}
+
+const summary = {
+  versions,
+  entry: extension,
+  trust: {
+    source: 'isolated agent/settings.json defaultProjectTrust=always + --approve',
+    isolatedAgentDir: agentDir,
+  },
+  before: digestState(),
+  processes: [],
+};
+
+let proc;
+try {
+  // ---- Process 1: legacy migration, language switch, Computer use, project JOIN ----
+  proc = spawnPiRpc({ pi, args: rpcArgs, cwd: work, env, label: 'settings-rpc-1' });
+  const selects = [];
+  const nextSelect = makeSelectHelper(proc, selects);
+
+  proc.send({ id: 'commands', type: 'get_commands' });
+  const commandsResp = await proc.waitResponse('commands');
+  assert.equal(commandsResp.success, true, JSON.stringify(commandsResp));
+  const extensionCommands = commandsResp.data.commands.filter(command => command.source === 'extension');
+  const commandNames = extensionCommands.map(command => command.name).sort();
+  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
+  assert.deepEqual(commandNames, [...expectedCommands].sort(), `extension commands mismatch: ${JSON.stringify(commandNames)}`);
+  for (const command of extensionCommands) {
+    assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} source ${command.sourceInfo?.path}`);
+  }
+  summary.commands = commandNames;
+
+  // First overview: default English; global legacy has been copied byte-for-byte,
+  // while the trusted project legacy is a read-only fallback (no project canonical).
+  proc.send({ id: 'p1-open', type: 'prompt', message: '/agents' });
+  let overview = await nextSelect('p1 english overview', item => assertOverviewPayload(item));
+  assert.deepEqual(overview.options, ['Runs', 'Roles', 'Workflows', 'Settings & schedules', 'Health & diagnostics', 'Top widget']);
+  assert(existsSync(globalCanonical), 'global canonical was not created on first load');
+  assert(readFileSync(globalCanonical).equals(globalLegacyBytes), 'global migration copy is not byte-identical');
+  assert.equal(existsSync(projectCanonical), false, 'project startup must not copy legacy file');
+  assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'project legacy changed on startup');
+  assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'global legacy changed on startup');
+  summary.afterStartup = digestState();
+
+  // English overview -> Settings & schedules -> Settings -> Language -> 中文.
+  answer(proc, overview, 'Settings & schedules');
+  let category = await nextSelect('p1 settings category', item => {
+    assert.equal(item.title, 'Settings & schedules');
+    assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
+  });
+  answer(proc, category, 'Settings');
+  let settings = await nextSelect('p1 settings menu', item => {
+    assert.equal(item.title, 'Settings');
+    assert(item.options.includes('Language (current: English)'), JSON.stringify(item.options));
+    assert(item.options.includes('Computer use (current: disabled)'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, 'Language (current: English)');
+  const language = await nextSelect('p1 language menu', item => {
+    assert.equal(item.title, 'Language');
+    assert.deepEqual(item.options, ['English', '中文']);
+  });
+  answer(proc, language, '中文');
+  category = await nextSelect('p1 category after language', item => {
+    assert.equal(item.title, '设置与定时任务');
+    assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
+  });
+  const globalAfterLanguage = readJson(globalCanonical);
+  assert.deepEqual(globalAfterLanguage, {
+    maxConcurrent: 8,
+    language: 'zh',
+    defaultJoinMode: 'smart',
+    computerUse: false,
+  });
+  assert.equal(existsSync(projectCanonical), false, 'language switch must not write project settings');
+  assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'language switch changed project legacy');
+  assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'language switch changed global legacy');
+  assertNoLimitNotice(proc, 'after language switch');
+  const languageNotices = proc.uiRequests('notify').filter(e => e.message === '语言已设为 中文');
+  assert(languageNotices.length >= 1, `missing Chinese language toast: ${JSON.stringify(proc.uiRequests('notify'))}`);
+  summary.afterLanguage = { global: globalAfterLanguage, files: digestState() };
+
+  // Chinese category -> Settings -> Computer use toggle (global only).
+  answer(proc, category, '设置');
+  settings = await nextSelect('p1 chinese settings menu', item => {
+    assert.equal(item.title, '设置');
+    assert(item.options.includes('Computer use（当前：关闭）'), JSON.stringify(item.options));
+    assert(item.options.includes('语言（当前：中文）'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, 'Computer use（当前：关闭）');
+  category = await nextSelect('p1 category after computer use', item => {
+    assert.equal(item.title, '设置与定时任务');
+    assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
+  });
+  const globalAfterComputerUse = readJson(globalCanonical);
+  assert.deepEqual(globalAfterComputerUse, {
+    maxConcurrent: 8,
+    language: 'zh',
+    defaultJoinMode: 'smart',
+    computerUse: true,
+  });
+  assert.equal(existsSync(projectCanonical), false, 'Computer use toggle must not write project settings');
+  assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'Computer use toggle changed project legacy');
+  assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'Computer use toggle changed global legacy');
+  assertNoLimitNotice(proc, 'after computer use toggle');
+  const computerUseNotices = proc.uiRequests('notify').filter(e => /Computer use 已开启/.test(e.message ?? ''));
+  assert(computerUseNotices.length >= 1, `missing Computer use toast: ${JSON.stringify(proc.uiRequests('notify'))}`);
+  summary.afterComputerUse = { global: globalAfterComputerUse, files: digestState() };
+
+  // Chinese category -> Settings -> Coordination; four JOIN options only; save project scope.
+  answer(proc, category, '设置');
+  settings = await nextSelect('p1 settings menu for coordination', item => {
+    assert.equal(item.title, '设置');
+    assert(item.options.includes('协作（汇合：smart）'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, '协作（汇合：smart）');
+  let coordination = await nextSelect('p1 coordination menu', item => {
+    assert.equal(item.title, '协作（汇合模式）');
+    assert.equal(item.options.length, 4, `expected four JOIN options: ${JSON.stringify(item.options)}`);
+    assert.deepEqual(
+      item.options.map(option => option.split(' — ')[0]),
+      ['汇合：smart', '汇合：async', '汇合：group', '汇合：swarm'],
+    );
+    assert(item.options[0].endsWith(' ◀ 当前'), JSON.stringify(item.options));
+    assert(!item.options.some(option => /orch/i.test(option)), `ORCH leaked into JOIN menu: ${JSON.stringify(item.options)}`);
+  });
+  answer(proc, coordination, '汇合：group — 始终汇总后台代理');
+  coordination = await nextSelect('p1 coordination menu after group', item => {
+    assert.equal(item.title, '协作（汇合模式）');
+    assert(item.options[2].endsWith(' ◀ 当前'), JSON.stringify(item.options));
+  });
+  assert(existsSync(projectCanonical), 'project canonical was not created by trusted JOIN edit');
+  const projectAfterJoin = readJson(projectCanonical);
+  assert.equal(projectAfterJoin.defaultJoinMode, 'group');
+  assert.equal(projectAfterJoin.maxConcurrent, 4, 'project override maxConcurrent was not preserved');
+  for (const forbidden of ['language', 'computerUse', 'debugCapturePaths', 'orchestrationMode']) {
+    assert(!(forbidden in projectAfterJoin), `project canonical contains forbidden key ${forbidden}: ${JSON.stringify(projectAfterJoin)}`);
+  }
+  const globalAfterJoin = readJson(globalCanonical);
+  assert.deepEqual(globalAfterJoin, globalAfterComputerUse, 'project JOIN edit must not change global canonical');
+  assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'project JOIN edit changed project legacy');
+  assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'project JOIN edit changed global legacy');
+  assertNoLimitNotice(proc, 'after project JOIN');
+  summary.afterJoin = { project: projectAfterJoin, global: globalAfterJoin, files: digestState() };
+
+  // Leave coordination submenu, leave category, cancel Chinese overview.
+  cancel(proc, coordination);
+  category = await nextSelect('p1 category after coordination', item => {
+    assert.equal(item.title, '设置与定时任务');
+    assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
+  });
+  answer(proc, category, '返回');
+  overview = await nextSelect('p1 chinese overview after back', item => {
+    assertOverviewPayload(item);
+    assert.deepEqual(item.options, ['运行管理', '角色', '工作流', '设置与定时任务', '健康检查与诊断', '顶部统计栏']);
+  });
+  cancel(proc, overview);
+  await finishCommand(proc, 'p1-open');
+  summary.processes.push({ run: 1, commands: commandNames, selectCount: selects.length });
+
+  assertNoLimitNotice(proc, 'process 1');
+  assert.equal(readJsonl(providerLog).length, 0, 'menu phase called the provider');
+  assert.equal(proc.extensionErrors().length, 0, JSON.stringify(proc.extensionErrors()));
+  assert.equal(proc.records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').length, 0);
+  const exit1 = await proc.stop();
+  assert.equal(exit1, 0, `process 1 exit ${exit1}: ${proc.stderr()}`);
+  summary.processes[0].exitCode = exit1;
+  summary.afterProcess1 = digestState();
+
+  // ---- Process 2: restart stays Chinese, switch back to English, only global key changes ----
+  const projectBytesBeforeRestart = readFileSync(projectCanonical);
+  proc = spawnPiRpc({ pi, args: rpcArgs, cwd: work, env, label: 'settings-rpc-2' });
+  const selects2 = [];
+  const nextSelect2 = makeSelectHelper(proc, selects2);
+  proc.send({ id: 'p2-open', type: 'prompt', message: '/agents' });
+  overview = await nextSelect2('p2 chinese overview', item => {
+    assertOverviewPayload(item);
+    assert.deepEqual(item.options, ['运行管理', '角色', '工作流', '设置与定时任务', '健康检查与诊断', '顶部统计栏']);
+  });
+  summary.restartOverview = { title: overview.title, options: overview.options };
+  answer(proc, overview, '设置与定时任务');
+  category = await nextSelect2('p2 category', item => {
+    assert.equal(item.title, '设置与定时任务');
+    assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
+  });
+  answer(proc, category, '设置');
+  settings = await nextSelect2('p2 settings', item => {
+    assert.equal(item.title, '设置');
+    assert(item.options.includes('语言（当前：中文）'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, '语言（当前：中文）');
+  const language2 = await nextSelect2('p2 language menu', item => {
+    assert.equal(item.title, '语言');
+    assert.deepEqual(item.options, ['English', '中文']);
+  });
+  answer(proc, language2, 'English');
+  category = await nextSelect2('p2 category after english', item => {
+    assert.equal(item.title, 'Settings & schedules');
+    assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
+  });
+  const globalAfterEnglish = readJson(globalCanonical);
+  assert.deepEqual(globalAfterEnglish, {
+    maxConcurrent: 8,
+    language: 'en',
+    defaultJoinMode: 'smart',
+    computerUse: true,
+  });
+  assert(readFileSync(projectCanonical).equals(projectBytesBeforeRestart), 'switching language changed project canonical');
+  assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'process 2 changed project legacy');
+  assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'process 2 changed global legacy');
+  assertNoLimitNotice(proc, 'process 2');
+  answer(proc, category, 'Back');
+  overview = await nextSelect2('p2 english overview after back', item => {
+    assertOverviewPayload(item);
+    assert.deepEqual(item.options, ['Runs', 'Roles', 'Workflows', 'Settings & schedules', 'Health & diagnostics', 'Top widget']);
+  });
+  cancel(proc, overview);
+  await finishCommand(proc, 'p2-open');
+  assertNoLimitNotice(proc, 'process 2 final');
+  assert.equal(readJsonl(providerLog).length, 0, 'process 2 called the provider');
+  assert.equal(proc.extensionErrors().length, 0, JSON.stringify(proc.extensionErrors()));
+  const exit2 = await proc.stop();
+  assert.equal(exit2, 0, `process 2 exit ${exit2}: ${proc.stderr()}`);
+  summary.processes.push({ run: 2, selectCount: selects2.length, exitCode: exit2 });
+  summary.afterEnglish = { global: globalAfterEnglish, files: digestState() };
+
+  assert.equal(readJsonl(fsState.networkLog).length, 0, `unexpected network attempts: ${JSON.stringify(readJsonl(fsState.networkLog))}`);
+  summary.networkEvents = readJsonl(fsState.networkLog).length;
+  summary.providerTurns = readJsonl(providerLog).length;
+  summary.limitNoticeEvents = 0;
+  console.log(JSON.stringify(summary, null, 2));
+} catch (error) {
+  if (proc && !proc.isClosed()) {
+    console.error(JSON.stringify({
+      records: proc.records.slice(-30),
+      stderr: proc.stderr(),
+      network: readJsonl(fsState.networkLog),
+      provider: readJsonl(providerLog),
+      globalCanonical: existsSync(globalCanonical) ? readFileSync(globalCanonical, 'utf8') : null,
+      projectCanonical: existsSync(projectCanonical) ? readFileSync(projectCanonical, 'utf8') : null,
+    }, null, 2));
+    await proc.kill();
+  }
+  throw error;
+} finally {
+  try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
+}

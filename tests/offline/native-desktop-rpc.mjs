@@ -7,9 +7,9 @@ import { defaultPi, offlineDir, spawnPiRpc } from './rpc-harness.mjs';
 
 // Real Pi 1.10.0 RPC offline fixture for the native desktop tools:
 // - default tool declarations + Skill discovery/expansion through `/skill:computer-use`
-// - inert status and dangerous-key rejection before preparation/dialog/lock
-// - driver path confirmation + per-request-id read permission dialogs, each denial
-//   prevents MCP dispatch; disabled / explicitly excluded tools stay unavailable
+// - inert status, default-disabled refusal before probe/lock/dialog, and
+//   dangerous-key rejection
+// - env-disabled / explicitly excluded tools stay unavailable
 // Zero real model traffic; all provider turns come from the scripted extension.
 
 const pi = defaultPi;
@@ -73,7 +73,7 @@ try {
   const versions = checkVersions(pi, createIsolatedEnv(path.join(root, 'versions')).env, path.join(root, 'coverage'));
   summary.versions = versions;
 
-  // ---- Run 1: default tools + Skill + inert status + dangerous block + denied reads ----
+  // ---- Run 1: default tools + Skill + inert status + disabled refusal + dangerous block ----
   const main = makeRunEnv('main');
   writeFileSync(main.scriptFile, JSON.stringify([
     { text: 'skill accepted' },
@@ -95,9 +95,7 @@ try {
     onEvent(event) {
       if (event.type !== 'extension_ui_request' || event.method !== 'confirm') return;
       mainConfirms.push({ id: event.id, title: event.title, message: event.message });
-      if (String(event.title).includes('Use desktop driver from a non-standard location?')) mainProc.respond(event, { confirmed: true });
-      else if (String(event.title).startsWith('Desktop permission:')) mainProc.respond(event, { confirmed: false });
-      else mainProc.respond(event, { confirmed: false });
+      mainProc.respond(event, { confirmed: false });
     },
   });
   try {
@@ -123,9 +121,13 @@ try {
     const statusEvents = mainProc.records.filter(e => e.type === 'tool_execution_end' && e.toolName === 'computer_status');
     assert.equal(statusEvents.length, 1);
     const statusText = textOf(statusEvents[0]);
+    const statusJson = JSON.parse(statusText);
     assert.match(statusText, /"state":\s*"idle"/);
     assert.match(statusText, /"probed":\s*false/);
-    assert.match(statusText, /prepared on the first qualified computer request/i);
+    assert.equal(statusJson.settingEnabled, false);
+    assert.equal(statusJson.enabled, false);
+    assert.match(statusText, /disabled in settings/i);
+    assert.match(statusText, /Enable Computer use in \/agents -> Settings/i);
     assert.equal(mainConfirms.length, 0, 'status must not ask for confirmation');
     assert.equal(existsSync(lockPath), false, 'status must not create the desktop lock');
 
@@ -137,22 +139,17 @@ try {
     assert.equal(mainConfirms.length, 0, 'dangerous key must be blocked before any dialog');
     assert.equal(existsSync(lockPath), false, 'dangerous key must be blocked before lock creation');
 
-    await prompt(mainProc, 'deny', 'Run the denied read fixture.');
+    await prompt(mainProc, 'deny', 'Run the disabled refusal fixture.');
     const computerEvents = mainProc.records.filter(e => e.type === 'tool_execution_end' && e.toolName === 'computer');
     assert.equal(computerEvents.length, 3);
     assert.match(textOf(computerEvents[1]), /"action":"list_windows"/);
-    assert.match(textOf(computerEvents[1]), /denied/i);
+    assert.match(textOf(computerEvents[1]), /"ok":\s*false/);
+    assert.match(textOf(computerEvents[1]), /disabled in settings/i);
     assert.match(textOf(computerEvents[2]), /"action":"capture"/);
-    assert.match(textOf(computerEvents[2]), /denied/i);
-    assert.equal(mainConfirms.length, 3, `expected path + two permission dialogs: ${JSON.stringify(mainConfirms.map(c => c.title))}`);
-    assert.equal(new Set(mainConfirms.map(c => c.id)).size, 3, 'every confirmation must carry a unique request id');
-    for (const confirm of mainConfirms) assert(typeof confirm.id === 'string' && confirm.id.length > 0);
-    assert.equal(mainConfirms.filter(c => c.title === 'Use desktop driver from a non-standard location?').length, 1);
-    const permissionConfirms = mainConfirms.filter(c => String(c.title).startsWith('Desktop permission:'));
-    assert.deepEqual(permissionConfirms.map(c => c.title), ['Desktop permission: computer:read', 'Desktop permission: computer:read']);
-    assert.equal(permissionConfirms.filter(c => /list_windows/.test(c.message) && /Scope: this single action only/.test(c.message)).length, 1);
-    assert.equal(permissionConfirms.filter(c => /capture/.test(c.message) && /Target:.*pid=1/.test(c.message)).length, 1);
-    assert(mainConfirms.every(c => typeof c.message === 'string' && !/forge desktop smoke/i.test(c.message)));
+    assert.match(textOf(computerEvents[2]), /"ok":\s*false/);
+    assert.match(textOf(computerEvents[2]), /disabled in settings/i);
+    assert.equal(mainConfirms.length, 0, `default-disabled actions must not show dialogs: ${JSON.stringify(mainConfirms.map(c => c.title))}`);
+    assert.equal(existsSync(lockPath), false, 'default-disabled actions must not create the desktop lock');
 
     const providerRows = readJsonl(main.providerLog);
     const firstTools = providerRows[0].tools;
@@ -170,9 +167,10 @@ try {
       skillExpanded: true,
       statusState: 'idle',
       statusProbed: false,
+      settingEnabled: statusJson.settingEnabled,
       dangerousBlocked: true,
       confirms: mainConfirms.map(c => ({ idLength: c.id.length, title: c.title })),
-      deniedReads: 2,
+      disabledActionsRefused: 2,
       providerTurns: countProviderRequests(main.providerLog),
       lockBeforeQualified: false,
     };

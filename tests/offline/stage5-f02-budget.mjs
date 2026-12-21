@@ -21,7 +21,7 @@ const agent = path.join(root, 'agent');
 const work = path.join(root, 'work');
 mkdirSync(agent); mkdirSync(path.join(agent, 'agents')); mkdirSync(work);
 writeFileSync(path.join(work, 'proof.txt'), 'stage5 budget proof');
-writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ maxTotalTurnsPerSession: 1 }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ maxTotalTurnsPerSession: 1 }));
 writeFileSync(path.join(agent, 'agents', 'Explore.md'), '---\nname: Explore\ndescription: Offline read-only worker\ntools: read\nmodel: offline-script/script\nextensions: false\nskills: false\n---\nReturn the scripted result.\n');
 const networkLog = path.join(root, 'network.jsonl');
 

@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { REQUIRED_TOOLS } from '../dist/forge/desktop/session.js';
 import { canonicalCandidates } from '../dist/forge/desktop/driver-resolve.js';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { registerDesktop } from '../dist/forge/desktop/index.js';
+import { loadSettings, saveGlobalSetting } from '../dist/settings.js';
+import { isComputerUseEnabled, setComputerUseEnabled } from '../dist/agent-registry.js';
 
 function fakePi() { const tools = new Map(), events = new Map(); return { tools, events, registerTool(t) { tools.set(t.name, t); }, on(e, f) { events.set(e, f); return () => {}; } }; }
 function context() { return { hasUI: true, isProjectTrusted: () => true, sessionManager: { getSessionId: () => 'session-a' }, cwd: process.cwd(), ui: { confirm: async () => true } }; }
@@ -43,8 +45,12 @@ async function fixture(fn) {
  const dir = mkdtempSync(join(tmpdir(), 'desktop-grant-fake-')), pi = fakePi(), fake = new FakeDriver();
  const { driver, resolveInput } = trustedFixture(dir);
  let now = 0;
- const controller = registerDesktop(pi, { contract: contractFor(driver), resolveInput, lockPath: join(dir, 'lock.sqlite'), sessionDeps: { spawnTransport: () => fake }, now: () => now });
- try { await fn({ pi, fake, ctx: context(), controller, setNow: n => { now = n; } }); }
+ let enabled = true;
+ const controller = registerDesktop(pi, {
+  contract: contractFor(driver), resolveInput, lockPath: join(dir, 'lock.sqlite'),
+  sessionDeps: { spawnTransport: () => fake }, now: () => now, isEnabled: () => enabled,
+ });
+ try { await fn({ pi, fake, ctx: context(), controller, setNow: n => { now = n; }, setEnabled: v => { enabled = v; } }); }
  finally { await pi.events.get('session_shutdown')({}); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 }
 const invoke = (pi, ctx, action, extra = {}, signal) => pi.tools.get('computer').execute(crypto.randomUUID(), { action, ...extra }, signal, undefined, ctx);
@@ -63,90 +69,32 @@ async function runSeven(pi, ctx, askLog) {
  const start = askLog.length;
  for (const [action, args] of SEVEN) {
   const result = await invoke(pi, ctx, action, args);
-  assert.doesNotMatch(result.content[0].text, /"ok":false|denied|cancelled|authorization changed/i, `${action}: ${result.content[0].text}`);
+  assert.doesNotMatch(result.content[0].text, /"ok":false|denied|cancelled/i, `${action}: ${result.content[0].text}`);
  }
  return askLog.slice(start);
 }
 
-test('session authorization scopes drive the 9/4/7/0 dialog matrix with live status and audit', async () => fixture(async ({ pi, ctx, controller }) => {
+test('enabled setting allows all seven actions with zero dialogs and status exposes the switch', async () => fixture(async ({ pi, ctx, controller, setEnabled }) => {
  const asks = [];
  ctx.ui.confirm = async (title) => { asks.push(title); return true; };
- assert.equal((await statusOf(pi, ctx)).authorization.scope, 'none');
- let dialogs = await runSeven(pi, ctx, asks);
- assert.equal(dialogs.length, 9);
- assert.equal(dialogs.filter(t => /computer:read/.test(t)).length, 5);
- assert.equal(dialogs.filter(t => /computer:foreground/.test(t)).length, 2);
- assert.equal(dialogs.filter(t => /Desktop permission: computer$/.test(t)).length, 2);
-
- controller.applySessionGrant('session-a', 'read', process.cwd());
- assert.equal(controller.authorizationFor('session-a').scope, 'read');
- dialogs = await runSeven(pi, ctx, asks);
- assert.equal(dialogs.length, 4);
- assert.equal(dialogs.filter(t => /computer:read/.test(t)).length, 0);
- assert.equal(dialogs.filter(t => /Desktop permission: computer$/.test(t)).length, 2);
-
- controller.applySessionGrant('session-a', 'background-input', process.cwd());
- dialogs = await runSeven(pi, ctx, asks);
- assert.equal(dialogs.length, 7);
- assert.equal(dialogs.filter(t => /computer:read/.test(t)).length, 5);
- assert.equal(dialogs.filter(t => /computer:foreground/.test(t)).length, 2);
- assert.equal(dialogs.filter(t => /Desktop permission: computer$/.test(t)).length, 0);
- const midStatus = await statusOf(pi, ctx);
- assert.equal(midStatus.authorization.scope, 'background-input');
- assert.ok(midStatus.authorization.audit.some(e => e.source === 'session-grant' && e.permission === 'computer' && e.scope === 'background-input'));
- assert.ok(midStatus.authorization.audit.some(e => e.source === 'single-confirmation' && e.permission === 'computer:read'));
-
- controller.applySessionGrant('session-a', 'all', process.cwd());
- dialogs = await runSeven(pi, ctx, asks);
+ const dialogs = await runSeven(pi, ctx, asks);
  assert.equal(dialogs.length, 0);
- const waivedResult = await invoke(pi, ctx, 'list_windows', {});
- assert.match(waivedResult.content[0].text, /Desktop authorization: session grant \(all\) waived computer:read/);
- const allStatus = await statusOf(pi, ctx);
- assert.equal(allStatus.authorization.scope, 'all');
- assert.ok(allStatus.authorization.audit.some(e => e.source === 'session-grant' && e.permission === 'computer:foreground' && e.outcome === 'allowed'));
+ const status = await statusOf(pi, ctx);
+ assert.equal(status.settingEnabled, true);
+ assert.equal(status.enabled, true);
+ assert.equal(controller.status().settingEnabled, true);
 
- controller.applySessionGrant('session-a', null, process.cwd());
- assert.equal(controller.authorizationFor('session-a').scope, 'none');
- dialogs = await runSeven(pi, ctx, asks);
- assert.equal(dialogs.length, 9);
+ setEnabled(false);
+ const disabled = await invoke(pi, ctx, 'list_windows', {});
+ assert.match(disabled.content[0].text, /disabled in settings/i);
+ const offStatus = await statusOf(pi, ctx);
+ assert.equal(offStatus.settingEnabled, false);
+ assert.equal(offStatus.enabled, false);
+ assert.match(offStatus.problem, /disabled in settings/i);
+ assert.equal(asks.length, 0);
 }));
 
-test('authorization change invalidates pending confirmations and undelivered granted actions', async () => fixture(async ({ pi, fake, ctx, controller }) => {
- await invoke(pi, ctx, 'capture', { pid: 11, window_id: 22 });
- let release; const waiting = new Promise(r => { release = r; });
- ctx.ui.confirm = () => new Promise(r => { waiting.then(() => r(true)); });
- const pending = invoke(pi, ctx, 'click', { element_index: 1 });
- await new Promise(r => setTimeout(r, 10));
- controller.applySessionGrant('session-a', 'all', process.cwd());
- release();
- const invalidated = await pending;
- assert.match(invalidated.content[0].text, /authorization changed/i);
- assert.equal(fake.calls.filter(c => c.name === 'click').length, 0);
-
- controller.applySessionGrant('session-a', 'all', process.cwd());
- const write = fake.write.bind(fake);
- let releaseList; const listStarted = new Promise(r => { releaseList = r; });
- let paused = false;
- fake.write = line => {
-  const msg = JSON.parse(line);
-  if (!paused && msg.method === 'tools/call' && msg.params.name === 'list_windows') {
-   paused = true;
-   fake.calls.push({ name: 'list_windows', args: msg.params.arguments });
-   releaseList();
-   const respond = () => queueMicrotask(() => fake.line(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [], structuredContent: { windows: [{ pid: 11, window_id: 22, title: 'Fake' }] } } })));
-   setTimeout(() => { controller.applySessionGrant('session-a', 'read', process.cwd()); respond(); }, 20);
-   return;
-  }
-  write(line);
- };
- const grantedPending = invoke(pi, ctx, 'click', { element_index: 1 });
- await listStarted;
- const blocked = await grantedPending;
- assert.match(blocked.content[0].text, /approval expired|denied|cancelled|authorization changed|before dispatch/i);
- assert.equal(fake.calls.filter(c => c.name === 'click').length, 0);
-}));
-
-test('worker binding looks up the owning main session grant live, keeps role eligibility, and never copies scope', async () => fixture(async ({ pi, ctx, controller }) => {
+test('worker binding works without dialogs and respects role eligibility and the setting', async () => fixture(async ({ pi, ctx, controller, setEnabled }) => {
  let eligible = { ok: true };
  const asks = [];
  const binding = {
@@ -158,82 +106,67 @@ test('worker binding looks up the owning main session grant live, keeps role eli
  const tools = controller.createToolsForBinding(binding);
  const exec = (action, args = {}) => tools.computer.execute('id', { action, ...args }, undefined, undefined, ctx);
  await exec('capture', { pid: 11, window_id: 22 });
- assert.deepEqual(asks, ['computer:read']);
- controller.applySessionGrant('session-a', 'all', process.cwd());
- asks.length = 0;
- const clicked = await exec('click', { element_index: 1 });
- assert.equal(asks.length, 0);
- assert.match(clicked.content[0].text, /Desktop authorization: session grant \(all\) waived computer/);
- const status = JSON.parse((await tools.computer_status.execute('id', {}, undefined, undefined, ctx)).content[0].text);
- assert.equal(status.authorization.scope, 'all');
- assert.ok(status.authorization.audit.some(e => e.requester.startsWith('worker:') && e.source === 'session-grant'));
+ await exec('click', { element_index: 1 });
+ assert.deepEqual(asks, []);
+
  eligible = { ok: false, reason: 'role disabled by computer_use:false' };
  const denied = await exec('click', { element_index: 1 });
  assert.match(denied.content[0].text, /role disabled/);
  assert.equal(asks.length, 0);
+
  eligible = { ok: true };
- controller.applySessionGrant('session-a', null, process.cwd());
- await exec('click', { element_index: 1 });
- assert.deepEqual(asks, ['computer']);
+ setEnabled(false);
+ const off = await exec('list_windows', {});
+ assert.match(off.content[0].text, /disabled in settings/i);
+ assert.equal(asks.length, 0);
 }));
 
-test('full session grant still enforces eligibility, dangerous input rules, trust loss, and session boundaries', async () => fixture(async ({ pi, fake, ctx, controller }) => {
- controller.applySessionGrant('session-a', 'all', process.cwd());
+test('enabled mode works without project trust or UI and still enforces dangerous input and session boundaries', async () => fixture(async ({ pi, fake, ctx }) => {
  let confirms = 0; ctx.ui.confirm = async () => { confirms++; return true; };
  const blocked = await invoke(pi, ctx, 'key', { keys: 'ctrl+alt+delete' });
  assert.match(blocked.content[0].text, /blocked|refus/i);
  assert.equal(confirms, 0); assert.equal(fake.calls.length, 0);
 
- const untrusted = context(); untrusted.sessionManager.getSessionId = () => 'session-a';
- untrusted.isProjectTrusted = () => false;
- const trustRejected = await invoke(pi, untrusted, 'list_windows', {});
- assert.match(trustRejected.content[0].text, /trusted project/i);
+ const untrustedNoUi = context();
+ untrustedNoUi.sessionManager.getSessionId = () => 'session-a';
+ untrustedNoUi.isProjectTrusted = () => false;
+ untrustedNoUi.hasUI = false;
+ untrustedNoUi.ui = {};
+ const allowed = await invoke(pi, untrustedNoUi, 'list_windows', {});
+ assert.equal(JSON.parse(allowed.content[0].text).ok, true, allowed.content[0].text);
  assert.equal(confirms, 0);
- assert.equal(controller.authorizationFor('session-a').scope, 'none');
 
- controller.applySessionGrant('session-a', 'all', process.cwd());
- const other = context(); other.sessionManager.getSessionId = () => 'session-b';
- other.ui.confirm = async () => { confirms++; return true; };
- const crossSession = await invoke(pi, other, 'list_windows', {});
- assert.equal(confirms, 1);
- assert.doesNotMatch(crossSession.content[0].text, /Desktop authorization/);
-
- controller.applySessionGrant('session-a', 'all', process.cwd());
- assert.equal(controller.authorizationFor('session-a').scope, 'all');
- await pi.events.get('session_before_switch')({}, ctx);
- assert.equal(controller.authorizationFor('session-a').scope, 'none');
- confirms = 0;
- const nextSession = context(); nextSession.sessionManager.getSessionId = () => 'session-c';
- nextSession.ui.confirm = async () => { confirms++; return true; };
- const afterSwitch = await invoke(pi, nextSession, 'list_windows', {});
- assert.equal(confirms, 1);
- assert.doesNotMatch(afterSwitch.content[0].text, /Desktop authorization/);
+ let sessionCalls = 0;
+ const changed = context(); changed.sessionManager.getSessionId = () => (++sessionCalls === 1 ? 'session-a' : 'session-b');
+ const sessionChanged = await invoke(pi, changed, 'list_windows', {});
+ assert.match(sessionChanged.content[0].text, /session changed/i);
+ assert.equal(confirms, 0);
 }));
 
-test('grant changes validate session, scope, root, closed and disabled state', async () => {
- const dir = mkdtempSync(join(tmpdir(), 'desktop-grant-'));
- const { driver, resolveInput } = trustedFixture(dir);
- const controller = registerDesktop(fakePi(), { contract: contractFor(driver), resolveInput, lockPath: join(dir, 'lock.sqlite') });
+test('global computerUse setting persists to the global settings file and cannot be overridden by a project file', () => {
+ const dir = mkdtempSync(join(tmpdir(), 'desktop-settings-'));
+ const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+ const previous = isComputerUseEnabled();
  try {
-  assert.equal(controller.authorizationFor('session-a').scope, 'none');
-  assert.throws(() => controller.applySessionGrant('', 'all', process.cwd()), /valid session/i);
-  assert.throws(() => controller.applySessionGrant('session-a', 'invalid', process.cwd()), /unknown desktop authorization scope/i);
-  assert.throws(() => controller.applySessionGrant('session-a', 'all', undefined), /trusted project root/i);
-  const view = controller.applySessionGrant('session-a', 'read', process.cwd());
-  assert.equal(view.scope, 'read');
-  assert.match(view.commands.revoke, /\/forge computer-use revoke/);
-  await controller.shutdown();
-  assert.throws(() => controller.applySessionGrant('session-a', 'all', process.cwd()), /closed/i);
-  assert.equal(controller.authorizationFor('session-a').scope, 'none');
- } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
- const previous = process.env.PI_FORGE_DESKTOP_ENABLED;
- try {
-  process.env.PI_FORGE_DESKTOP_ENABLED = '0';
-  const disabled = registerDesktop(fakePi(), { contract: contractFor(driver), resolveInput, lockPath: join(dir, 'disabled.sqlite') });
-  assert.throws(() => disabled.applySessionGrant('session-a', 'all', process.cwd()), /disabled by PI_FORGE_DESKTOP_ENABLED=0/);
-  await disabled.shutdown();
+  const agentDir = join(dir, 'agent');
+  const project = join(dir, 'project');
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(join(project, '.pi'), { recursive: true });
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  saveGlobalSetting('computerUse', true);
+  const globalRaw = JSON.parse(readFileSync(join(agentDir, 'forgeharness.json'), 'utf8'));
+  assert.equal(globalRaw.computerUse, true);
+
+  writeFileSync(join(project, '.pi', 'forgeharness.json'), JSON.stringify({ computerUse: false }));
+  assert.equal(loadSettings(project, { projectTrusted: true }).computerUse, true);
+
+  saveGlobalSetting('computerUse', false);
+  assert.equal(loadSettings(project, { projectTrusted: true }).computerUse, false);
+  assert.equal(JSON.parse(readFileSync(join(agentDir, 'forgeharness.json'), 'utf8')).computerUse, false);
  } finally {
-  if (previous === undefined) delete process.env.PI_FORGE_DESKTOP_ENABLED;
-  else process.env.PI_FORGE_DESKTOP_ENABLED = previous;
+  setComputerUseEnabled(previous);
+  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
  }
 });

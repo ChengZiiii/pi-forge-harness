@@ -23,37 +23,55 @@ import {
   resolveRoleEnvironment,
 } from "../forge/pool/role-target.js";
 import { runNewRoleFlow } from "./role-config-ui.js";
+import { t } from "../i18n.js";
 
-const ARCHITECTURE_OPTIONS: Record<string, AgentArchitectureMode> = {
-  "Claude decides — smallest correct architecture": "auto",
-  "Single specialist agent": "single",
-  "Agent + reusable skills": "skill",
-  "Autonomous handoff chain": "chain",
-  "Self-validating agentic loop": "loop",
-  "Timed / scheduled agent": "scheduled",
-  "Full autonomous system": "full",
-};
+interface ChoiceOption<T extends string> {
+  en: string;
+  zh: string;
+  value: T;
+}
 
-const AUTONOMY_OPTIONS: Record<string, AgentAutonomyProfile> = {
-  "Safe least-privilege defaults": "safe",
-  "Strictly read-only": "read-only",
-  "Implementation in isolated worktrees": "implementation",
-  "Full autonomy with budgets and validation": "full",
-};
+function choiceLabels<T extends string>(options: ChoiceOption<T>[]): string[] {
+  return options.map((option) => t(option.en, option.zh));
+}
 
-const SKILL_OPTIONS: Record<string, SkillGenerationPolicy> = {
-  "Claude decides when a reusable skill is justified": "auto",
-  "Always create reusable skills": "always",
-  "Do not create skills": "never",
-};
+function pickChoice<T extends string>(choice: string | undefined, options: ChoiceOption<T>[]): T | undefined {
+  if (!choice) return undefined;
+  return options.find((option) => t(option.en, option.zh) === choice)?.value;
+}
 
-const ACTIVATION_OPTIONS = [
-  "On demand only",
-  "Run once — ISO date/time or +duration",
-  "Repeat on interval — e.g. 30m, 2h",
-  "Cron schedule — e.g. 0 9 * * 1-5",
-  "Let Claude propose timing when the goal requires it",
-] as const;
+const ARCHITECTURE_OPTIONS: ChoiceOption<AgentArchitectureMode>[] = [
+  { en: "Claude decides — smallest correct architecture", zh: "由 Claude 决定 — 最小可行架构", value: "auto" },
+  { en: "Single specialist agent", zh: "单个专用代理", value: "single" },
+  { en: "Agent + reusable skills", zh: "代理 + 可复用技能", value: "skill" },
+  { en: "Autonomous handoff chain", zh: "自主交接链", value: "chain" },
+  { en: "Self-validating agentic loop", zh: "自校验代理循环", value: "loop" },
+  { en: "Timed / scheduled agent", zh: "定时 / 计划代理", value: "scheduled" },
+  { en: "Full autonomous system", zh: "完整自主系统", value: "full" },
+];
+
+const AUTONOMY_OPTIONS: ChoiceOption<AgentAutonomyProfile>[] = [
+  { en: "Safe least-privilege defaults", zh: "安全的最小权限默认值", value: "safe" },
+  { en: "Strictly read-only", zh: "严格只读", value: "read-only" },
+  { en: "Implementation in isolated worktrees", zh: "在隔离工作树中实现", value: "implementation" },
+  { en: "Full autonomy with budgets and validation", zh: "带预算与校验的完全自主", value: "full" },
+];
+
+const SKILL_OPTIONS: ChoiceOption<SkillGenerationPolicy>[] = [
+  { en: "Claude decides when a reusable skill is justified", zh: "由 Claude 决定何时需要可复用技能", value: "auto" },
+  { en: "Always create reusable skills", zh: "总是创建可复用技能", value: "always" },
+  { en: "Do not create skills", zh: "不创建技能", value: "never" },
+];
+
+type ActivationKind = "none" | "oneshot" | "recurring" | "cron" | "auto";
+
+const ACTIVATION_OPTIONS: ChoiceOption<ActivationKind>[] = [
+  { en: "On demand only", zh: "仅按需运行", value: "none" },
+  { en: "Run once — ISO date/time or +duration", zh: "运行一次 — ISO 日期/时间或 +时长", value: "oneshot" },
+  { en: "Repeat on interval — e.g. 30m, 2h", zh: "按间隔重复 — 例如 30m、2h", value: "recurring" },
+  { en: "Cron schedule — e.g. 0 9 * * 1-5", zh: "Cron 计划 — 例如 0 9 * * 1-5", value: "cron" },
+  { en: "Let Claude propose timing when the goal requires it", zh: "目标需要时由 Claude 提议时间", value: "auto" },
+];
 
 function mapChoice<T>(choice: string | undefined, options: Record<string, T>): T | undefined {
   return choice ? options[choice] : undefined;
@@ -73,15 +91,15 @@ function formatBlueprintSummary(blueprint: AgentSystemBlueprint): string {
     .join(", ");
   const skills = blueprint.skills.length > 0
     ? blueprint.skills.map((skill) => skill.name).join(", ")
-    : "none";
+    : t("none", "无");
   const lines = [
     blueprint.summary,
     "",
-    `Agents: ${agents}`,
-    `Skills: ${skills}`,
-    `Schedule: ${blueprint.schedule?.schedule ?? "none"}`,
+    t(`Agents: ${agents}`, `代理：${agents}`),
+    t(`Skills: ${skills}`, `技能：${skills}`),
+    t(`Schedule: ${blueprint.schedule?.schedule ?? "none"}`, `计划：${blueprint.schedule?.schedule ?? "无"}`),
   ];
-  if (blueprint.warnings.length > 0) lines.push("", `Warnings: ${blueprint.warnings.join(" | ")}`);
+  if (blueprint.warnings.length > 0) lines.push("", t(`Warnings: ${blueprint.warnings.join(" | ")}`, `警告：${blueprint.warnings.join(" | ")}`));
   return lines.join("\n");
 }
 
@@ -89,10 +107,13 @@ async function collectScheduleRequest(
   ctx: ExtensionCommandContext,
   architecture: AgentArchitectureMode,
 ): Promise<ScheduleRequest | null> {
-  const activation = await ctx.ui.select("Activation", [...ACTIVATION_OPTIONS]);
+  const activation = pickChoice(
+    await ctx.ui.select(t("Activation", "触发方式"), choiceLabels(ACTIVATION_OPTIONS)),
+    ACTIVATION_OPTIONS,
+  );
   if (!activation) return null;
 
-  if (activation === "On demand only") {
+  if (activation === "none") {
     if (architecture === "scheduled") {
       return {
         mode: "required",
@@ -102,7 +123,7 @@ async function collectScheduleRequest(
     return { mode: "none", hint: "On demand only. Return schedule: null." };
   }
 
-  if (activation === "Let Claude propose timing when the goal requires it") {
+  if (activation === "auto") {
     return architecture === "scheduled"
       ? {
         mode: "required",
@@ -115,16 +136,16 @@ async function collectScheduleRequest(
   }
 
   const defaults: Record<string, string> = {
-    "Run once — ISO date/time or +duration": "+10m",
-    "Repeat on interval — e.g. 30m, 2h": "1h",
-    "Cron schedule — e.g. 0 9 * * 1-5": "0 9 * * 1-5",
+    oneshot: "+10m",
+    recurring: "1h",
+    cron: "0 9 * * 1-5",
   };
-  const expression = (await ctx.ui.input("Schedule expression", defaults[activation]))?.trim();
+  const expression = (await ctx.ui.input(t("Schedule expression", "计划表达式"), defaults[activation]))?.trim();
   if (!expression) return null;
 
-  const kind = activation.startsWith("Run once")
+  const kind = activation === "oneshot"
     ? "one-shot"
-    : activation.startsWith("Repeat")
+    : activation === "recurring"
       ? "recurring interval"
       : "cron";
   return {
@@ -147,9 +168,12 @@ function preflightOverwrite(
 
   const preview = existing.length <= 8
     ? existing.join("\n")
-    : `${existing.slice(0, 8).join("\n")}\n…and ${existing.length - 8} more`;
+    : t(`${existing.slice(0, 8).join("\n")}\n…and ${existing.length - 8} more`, `${existing.slice(0, 8).join("\n")}\n…另有 ${existing.length - 8} 项`);
   return ctx.ui.confirm(
-    `Overwrite ${existing.length} existing resource${existing.length === 1 ? "" : "s"}?`,
+    t(
+      `Overwrite ${existing.length} existing resource${existing.length === 1 ? "" : "s"}?`,
+      `覆盖 ${existing.length} 个现有资源？`,
+    ),
     preview,
   );
 }
@@ -163,7 +187,7 @@ async function persistBlueprint(targetDir: string, blueprint: AgentSystemBluepri
       return !config || config.enabled === false;
     });
     if (unavailable.length > 0) {
-      throw new Error(`Generated agent(s) failed runtime loading: ${unavailable.map((agent) => agent.name).join(", ")}`);
+      throw new Error(t(`Generated agent(s) failed runtime loading: ${unavailable.map((agent) => agent.name).join(", ")}`, `生成的代理运行时加载失败：${unavailable.map((agent) => agent.name).join(", ")}`));
     }
     transaction.finalize();
   } catch (error) {
@@ -185,7 +209,7 @@ async function generateValidatedBlueprint(
   generatePrompt: string,
   selection: BlueprintSelectionContext,
 ): Promise<AgentSystemBlueprint | undefined> {
-  ctx.ui.notify("Architecting agent system...", "info");
+  ctx.ui.notify(t("Architecting agent system...", "正在设计代理系统…"), "info");
   let record = await manager.spawnAndWait(pi, ctx, "Explore", generatePrompt, {
     description: `Architect ${name} agent system`,
     maxTurns: 10,
@@ -195,14 +219,14 @@ async function generateValidatedBlueprint(
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     if (record.status === "error") {
-      ctx.ui.notify(`Generation failed: ${record.error ?? "unknown error"}`, "warning");
+      ctx.ui.notify(t(`Generation failed: ${record.error ?? "unknown error"}`, `生成失败：${record.error ?? "未知错误"}`), "warning");
       return undefined;
     }
 
     const output = record.result?.trim() ?? "";
     let rejection = "";
     if (!output) {
-      rejection = "The response was empty.";
+      rejection = t("The response was empty.", "响应为空。");
     } else {
       try {
         const blueprint = parseAgentSystemBlueprint(output, name);
@@ -214,12 +238,12 @@ async function generateValidatedBlueprint(
     }
 
     if (attempt === 3) {
-      ctx.ui.notify(`Claude could not produce a valid blueprint: ${rejection}`, "warning");
-      if (output) await ctx.ui.editor("Rejected architect output", output);
+      ctx.ui.notify(t(`Claude could not produce a valid blueprint: ${rejection}`, `Claude 无法生成有效蓝图：${rejection}`), "warning");
+      if (output) await ctx.ui.editor(t("Rejected architect output", "被拒绝的架构输出"), output);
       return undefined;
     }
 
-    ctx.ui.notify(`Blueprint rejected (${attempt}/3): ${rejection} Asking Claude to repair it...`, "warning");
+    ctx.ui.notify(t(`Blueprint rejected (${attempt}/3): ${rejection} Asking Claude to repair it...`, `蓝图被拒绝（${attempt}/3）：${rejection} 正在请 Claude 修复…`), "warning");
     let repaired;
     try {
       repaired = await manager.resume(
@@ -232,11 +256,11 @@ ${rejection}
 Return a COMPLETE replacement blueprint as strict JSON only. Preserve primary name "${name}". Obey the selected architecture, autonomy, skill policy, and activation requirement literally. Do not use a markdown fence and do not call tools.`,
       );
     } catch (error) {
-      ctx.ui.notify(`Claude session could not be safely resumed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+      ctx.ui.notify(t(`Claude session could not be safely resumed: ${error instanceof Error ? error.message : String(error)}`, `无法安全恢复 Claude 会话：${error instanceof Error ? error.message : String(error)}`), "warning");
       return undefined;
     }
     if (!repaired) {
-      ctx.ui.notify("Claude session could not be resumed for blueprint repair.", "warning");
+      ctx.ui.notify(t("Claude session could not be resumed for blueprint repair.", "无法恢复 Claude 会话以修复蓝图。"), "warning");
       return undefined;
     }
     record = repaired;
@@ -255,15 +279,15 @@ async function activateSchedule(
 
   if (!scheduler?.isActive()) {
     ctx.ui.notify(
-      `Schedule "${schedule.schedule}" was generated but the scheduler is not active in this session.`,
+      t(`Schedule "${schedule.schedule}" was generated but the scheduler is not active in this session.`, `已生成计划「${schedule.schedule}」，但此会话中的调度器未启用。`),
       "warning",
     );
     return false;
   }
 
   const activate = await ctx.ui.confirm(
-    "Activate generated schedule?",
-    `${schedule.name}\n${schedule.schedule}\nAgent: ${primary}\n\n${schedule.description}`,
+    t("Activate generated schedule?", "激活生成的计划？"),
+    t(`${schedule.name}\n${schedule.schedule}\nAgent: ${primary}\n\n${schedule.description}`, `${schedule.name}\n${schedule.schedule}\n代理：${primary}\n\n${schedule.description}`),
   );
   if (!activate) return false;
 
@@ -280,11 +304,11 @@ async function activateSchedule(
       isolated: schedule.isolated,
       isolation: schedule.isolation,
     });
-    ctx.ui.notify(`Activated schedule "${schedule.name}".`, "info");
+    ctx.ui.notify(t(`Activated schedule "${schedule.name}".`, `已激活计划「${schedule.name}」。`), "info");
     return true;
   } catch (error) {
     ctx.ui.notify(
-      `Agent files were created, but schedule activation failed: ${error instanceof Error ? error.message : String(error)}`,
+      t(`Agent files were created, but schedule activation failed: ${error instanceof Error ? error.message : String(error)}`, `代理文件已创建，但计划激活失败：${error instanceof Error ? error.message : String(error)}`),
       "warning",
     );
     return false;
@@ -301,19 +325,19 @@ async function runPrimaryNow(
   const primary = blueprint.agents.find((agent) => agent.primary)?.name;
   if (!primary) return;
   const initialPrompt = await ctx.ui.editor(
-    `Initial task for ${primary}`,
+    t(`Initial task for ${primary}`, `${primary} 的初始任务`),
     blueprint.schedule?.prompt ?? fallbackPrompt,
   );
   if (!initialPrompt?.trim()) return;
 
-  ctx.ui.notify(`Starting ${primary}...`, "info");
+  ctx.ui.notify(t(`Starting ${primary}...`, `正在启动 ${primary}…`), "info");
   const record = await manager.spawnAndWait(pi, ctx, primary, initialPrompt.trim(), {
-    description: `Run generated agent ${primary}`,
+    description: t(`Run generated agent ${primary}`, `运行生成的代理 ${primary}`),
   });
   ctx.ui.notify(
     record.status === "error"
-      ? `Agent failed: ${record.error ?? "unknown error"}`
-      : `${primary} finished with status ${record.status}.`,
+      ? t(`Agent failed: ${record.error ?? "unknown error"}`, `代理失败：${record.error ?? "未知错误"}`)
+      : t(`${primary} finished with status ${record.status}.`, `${primary} 已完成，状态：${record.status}。`),
     record.status === "error" ? "warning" : "info",
   );
 }
@@ -325,7 +349,7 @@ async function runCompleteChainNow(
   blueprint: AgentSystemBlueprint,
   fallbackPrompt: string,
 ): Promise<void> {
-  const initialPrompt = await ctx.ui.editor("Initial task for the generated chain", fallbackPrompt);
+  const initialPrompt = await ctx.ui.editor(t("Initial task for the generated chain", "生成的代理链的初始任务"), fallbackPrompt);
   if (!initialPrompt?.trim()) return;
 
   let previousOutput = "";
@@ -342,19 +366,19 @@ ${previousOutput
 
 Complete your role, verify its exit criteria, and emit a concrete handoff for the next stage.`;
 
-    ctx.ui.notify(`Running chain stage ${index + 1}/${blueprint.agents.length}: ${agent.name}`, "info");
+    ctx.ui.notify(t(`Running chain stage ${index + 1}/${blueprint.agents.length}: ${agent.name}`, `正在运行链阶段 ${index + 1}/${blueprint.agents.length}：${agent.name}`), "info");
     const record = await manager.spawnAndWait(pi, ctx, agent.name, stagePrompt, {
-      description: `Chain stage ${index + 1}: ${agent.name}`,
+      description: t(`Chain stage ${index + 1}: ${agent.name}`, `链阶段 ${index + 1}：${agent.name}`),
     });
     if (record.status === "error" || !record.result?.trim()) {
-      ctx.ui.notify(`Chain stopped at ${agent.name}: ${record.error ?? "agent returned no output"}`, "warning");
+      ctx.ui.notify(t(`Chain stopped at ${agent.name}: ${record.error ?? "agent returned no output"}`, `代理链在 ${agent.name} 停止：${record.error ?? "代理未返回输出"}`), "warning");
       return;
     }
     previousOutput = record.result;
   }
 
-  await ctx.ui.editor("Chain result", previousOutput);
-  ctx.ui.notify(`Completed ${blueprint.agents.length}-stage agent chain.`, "info");
+  await ctx.ui.editor(t("Chain result", "代理链结果"), previousOutput);
+  ctx.ui.notify(t(`Completed ${blueprint.agents.length}-stage agent chain.`, `已完成 ${blueprint.agents.length} 阶段代理链。`), "info");
 }
 
 export async function showCreateWizard(
@@ -364,27 +388,24 @@ export async function showCreateWizard(
   scheduler?: SubagentScheduler,
 ): Promise<void> {
   const env = resolveRoleEnvironment(ctx);
-  const location = await ctx.ui.select("Choose location", [
-    ...(env.projectTrusted ? ["Project (.pi/agents/)"] : []),
-    `Personal (${env.globalAgentsDir})`,
-  ]);
-  if (!location) return;
-  const targetDir = location.startsWith("Project") ? env.projectAgentsDir : env.globalAgentsDir;
-
-  const method = await ctx.ui.select("Creation method", [
-    "Generate complete agent system with Claude (recommended)",
-    "Manual single-agent configuration",
-  ]);
-  if (!method) return;
-  if (method.startsWith("Generate")) {
-    await showGenerateWizard(ctx, targetDir, pi, manager, scheduler);
-    return;
+  const locationActions = new Map<string, string>();
+  const locationOptions: string[] = [];
+  if (env.projectTrusted) {
+    const projectOption = t("Project (.pi/agents/)", "项目（.pi/agents/）");
+    locationActions.set(projectOption, env.projectAgentsDir);
+    locationOptions.push(projectOption);
   }
-  // Manual creation shares the unified draft controller (no direct writes).
-  await runNewRoleFlow(ctx, ctx.modelRegistry, {
-    initialScope: location.startsWith("Project") ? "project" : "global",
-    resolveEnv: () => resolveRoleEnvironment(ctx),
-  });
+  const personalOption = t(`Personal (${env.globalAgentsDir})`, `个人（${env.globalAgentsDir}）`);
+  locationActions.set(personalOption, env.globalAgentsDir);
+  locationOptions.push(personalOption);
+  const location = await ctx.ui.select(t("Choose location", "选择位置"), locationOptions);
+  if (!location) return;
+  const targetDir = locationActions.get(location);
+  if (!targetDir) return;
+  // Choosing a trusted location goes straight to the generation description.
+  // Manual single-role configuration lives in the Role Pool (New role), so no
+  // duplicate method branch is offered here.
+  await showGenerateWizard(ctx, targetDir, pi, manager, scheduler);
 }
 
 export async function showGenerateWizard(
@@ -395,12 +416,12 @@ export async function showGenerateWizard(
   scheduler?: SubagentScheduler,
 ): Promise<void> {
   const description = await ctx.ui.editor(
-    "Describe the outcome, inputs, tools, success criteria, constraints, and failure behavior",
+    t("Describe the outcome, inputs, tools, success criteria, constraints, and failure behavior", "描述预期结果、输入、工具、成功标准、约束和失败时的行为"),
     "",
   );
   if (!description?.trim()) return;
 
-  const rawName = await ctx.ui.input("Primary agent name (filename, no spaces)");
+  const rawName = await ctx.ui.input(t("Primary agent name (filename, no spaces)", "主代理名称（作为文件名，不能有空格）"));
   if (!rawName) return;
   let name: string;
   try {
@@ -410,18 +431,18 @@ export async function showGenerateWizard(
     return;
   }
 
-  const architecture = mapChoice(
-    await ctx.ui.select("Architecture", Object.keys(ARCHITECTURE_OPTIONS)),
+  const architecture = pickChoice(
+    await ctx.ui.select(t("Architecture", "架构"), choiceLabels(ARCHITECTURE_OPTIONS)),
     ARCHITECTURE_OPTIONS,
   );
   if (!architecture) return;
-  const autonomy = mapChoice(
-    await ctx.ui.select("Autonomy and permissions", Object.keys(AUTONOMY_OPTIONS)),
+  const autonomy = pickChoice(
+    await ctx.ui.select(t("Autonomy and permissions", "自治与权限"), choiceLabels(AUTONOMY_OPTIONS)),
     AUTONOMY_OPTIONS,
   );
   if (!autonomy) return;
-  const skillPolicy = mapChoice(
-    await ctx.ui.select("Reusable skills", Object.keys(SKILL_OPTIONS)),
+  const skillPolicy = pickChoice(
+    await ctx.ui.select(t("Reusable skills", "可复用技能"), choiceLabels(SKILL_OPTIONS)),
     SKILL_OPTIONS,
   );
   if (!skillPolicy) return;
@@ -447,14 +468,14 @@ export async function showGenerateWizard(
   const blueprint = await generateValidatedBlueprint(ctx, pi, manager, name, generatePrompt, selection);
   if (!blueprint) return;
 
-  if (!(await ctx.ui.confirm("Create this agent system?", formatBlueprintSummary(blueprint)))) return;
+  if (!(await ctx.ui.confirm(t("Create this agent system?", "创建此代理系统？"), formatBlueprintSummary(blueprint)))) return;
   if (!(await preflightOverwrite(ctx, targetDir, blueprint))) return;
 
   try {
     await persistBlueprint(targetDir, blueprint);
   } catch (error) {
     ctx.ui.notify(
-      `Failed to create agent system; all file changes were rolled back: ${error instanceof Error ? error.message : String(error)}`,
+      t(`Failed to create agent system; all file changes were rolled back: ${error instanceof Error ? error.message : String(error)}`, `创建代理系统失败；所有文件更改已回滚：${error instanceof Error ? error.message : String(error)}`),
       "warning",
     );
     return;
@@ -462,24 +483,39 @@ export async function showGenerateWizard(
 
   const scheduled = await activateSchedule(ctx, scheduler, blueprint);
   const warningText = blueprint.warnings.length > 0
-    ? `\nWarnings: ${blueprint.warnings.join(" | ")}`
+    ? t(`\nWarnings: ${blueprint.warnings.join(" | ")}`, `\n警告：${blueprint.warnings.join(" | ")}`)
     : "";
   ctx.ui.notify(
-    `Created ${blueprint.agents.length} agent(s) and ${blueprint.skills.length} skill(s)${scheduled ? " with an active schedule" : ""}.${warningText}`,
+    t(
+      `Created ${blueprint.agents.length} agent(s) and ${blueprint.skills.length} skill(s)${scheduled ? " with an active schedule" : ""}.${warningText}`,
+      `已创建 ${blueprint.agents.length} 个代理和 ${blueprint.skills.length} 个技能${scheduled ? "，并启用计划" : ""}。${warningText}`,
+    ),
     blueprint.warnings.length > 0 ? "warning" : "info",
   );
 
-  const nextAction = await ctx.ui.select("Next action", [
-    "Finish",
-    "Run primary agent now",
-    ...(blueprint.agents.length > 1 ? ["Run complete chain now"] : []),
-    ...(blueprint.schedule && scheduler?.isActive() && !scheduled ? ["Activate generated schedule"] : []),
-  ]);
-  if (nextAction === "Run primary agent now") {
+  const nextActions = new Map<string, "finish" | "primary" | "chain" | "schedule">();
+  const finishLabel = t("Finish", "完成");
+  const primaryLabel = t("Run primary agent now", "立即运行主代理");
+  const chainLabel = t("Run complete chain now", "立即运行完整代理链");
+  const scheduleLabel = t("Activate generated schedule", "激活生成的计划");
+  nextActions.set(finishLabel, "finish");
+  nextActions.set(primaryLabel, "primary");
+  const nextOptions = [finishLabel, primaryLabel];
+  if (blueprint.agents.length > 1) {
+    nextActions.set(chainLabel, "chain");
+    nextOptions.push(chainLabel);
+  }
+  if (blueprint.schedule && scheduler?.isActive() && !scheduled) {
+    nextActions.set(scheduleLabel, "schedule");
+    nextOptions.push(scheduleLabel);
+  }
+  const nextChoice = await ctx.ui.select(t("Next action", "下一步"), nextOptions);
+  const nextAction = nextChoice ? nextActions.get(nextChoice) : undefined;
+  if (nextAction === "primary") {
     await runPrimaryNow(ctx, pi, manager, blueprint, description.trim());
-  } else if (nextAction === "Run complete chain now") {
+  } else if (nextAction === "chain") {
     await runCompleteChainNow(ctx, pi, manager, blueprint, description.trim());
-  } else if (nextAction === "Activate generated schedule") {
+  } else if (nextAction === "schedule") {
     await activateSchedule(ctx, scheduler, blueprint);
   }
 }
@@ -491,7 +527,7 @@ export async function showManualWizard(ctx: ExtensionCommandContext, targetDir: 
   if (wanted === normalizePathForCompare(env.projectAgentsDir)) scope = "project";
   else if (wanted === normalizePathForCompare(env.globalAgentsDir)) scope = "global";
   if (scope === "project" && !env.projectTrusted) {
-    ctx.ui.notify("Project is not trusted; cannot create a project role.", "warning");
+    ctx.ui.notify(t("Project is not trusted; cannot create a project role.", "项目未受信任；无法创建项目角色。"), "warning");
     return;
   }
   if (scope) {

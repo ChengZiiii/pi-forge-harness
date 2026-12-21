@@ -5,6 +5,7 @@ import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
 import type { AgentManager } from "../agent-manager.js";
 import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
+import { resolveDispatchRole } from "../effective-roles.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { getAgentConfig, getAvailableTypes, isValidType, resolveType } from "../agent-types.js";
 import type { BatchOrchestrator } from "../batch-orchestrator.js";
@@ -34,6 +35,7 @@ type AgentResultLike = Pick<AgentToolResult<unknown>, "content"> & { details?: u
 type CommonSpawnOptions = {
   description: string;
   model: Model<any> | undefined;
+  modelInput?: string;
   maxTurns: number | undefined;
   maxSpendTokens?: number;
   isolated: boolean;
@@ -165,6 +167,7 @@ export function renderAgentResult(
 export function buildSpawnOptions(input: CommonSpawnOptions): {
   description: string;
   model?: Model<any>;
+  modelInput?: string;
   maxTurns?: number;
   maxSpendTokens?: number;
   isolated: boolean;
@@ -176,6 +179,7 @@ export function buildSpawnOptions(input: CommonSpawnOptions): {
   return {
     description: input.description,
     model: input.model,
+    ...(input.modelInput ? { modelInput: input.modelInput } : {}),
     maxTurns: input.maxTurns,
     ...(input.maxSpendTokens ? { maxSpendTokens: input.maxSpendTokens } : {}),
     isolated: input.isolated,
@@ -221,6 +225,7 @@ interface OrchestratedDispatchArgs {
   effectiveMaxTurns: number | undefined;
   maxSpendTokens?: number;
   model: Model<any> | undefined;
+  modelInput?: string;
   isolated: boolean;
   inheritContext: boolean;
   thinking: ThinkingLevel | undefined;
@@ -232,6 +237,7 @@ interface OrchestratedDispatchArgs {
   liveWidgets: { ensureTimer: () => void; debouncedUpdate: () => void };
   pi: ExtensionAPI;
   piCtx: ExtensionContext;
+  preStartCheck?: () => string | void;
   toolCallId: string;
   /** Parent tool AbortSignal — Esc cancels the whole foreground fan-out. */
   signal?: AbortSignal;
@@ -286,9 +292,11 @@ async function runOrchestratedDispatch(
   for (const member of members) {
     const { state: bgState, callbacks: bgCallbacks } = createActivityTracker(args.effectiveMaxTurns);
     const spawnOptions = {
+      ...(args.preStartCheck ? { preStartCheck: args.preStartCheck } : {}),
       ...buildSpawnOptions({
         description: member.description,
         model: args.model,
+        ...(args.modelInput ? { modelInput: args.modelInput } : {}),
         maxTurns: args.effectiveMaxTurns,
         maxSpendTokens: args.maxSpendTokens,
         isolated: args.isolated,
@@ -513,25 +521,15 @@ export function createAgentTool(ctx: ToolContext) {
 
   const typeListText = buildTypeListText();
 
-  return defineTool({
-    name: "Agent",
-    label: "Agent",
-    // Foreground Agent calls must not race each other when the model emits
-    // multiple Agent tool calls in one assistant message.
-    executionMode: "sequential",
-    description: `Launch a new agent to handle complex, multi-step tasks autonomously.
+  const description = (directory: string, suggestions = "") => `Launch a new agent to handle complex, multi-step tasks autonomously.
 
 The Agent tool launches specialized agents that autonomously handle complex tasks. Each agent type has specific capabilities and tools available to it.
 
-Available agent types:
-${typeListText}
+${directory}
 
 Guidelines:
 - By default, one Agent tool call creates exactly one agent. Multi-agent fan-out is opt-in via /agents → Settings → Coordination.
-- For parallel work, use run_in_background: true on each agent. Foreground calls run sequentially — only one executes at a time.
-- Use Explore for codebase searches and code understanding.
-- Use Plan for architecture and implementation planning.
-- Use general-purpose for complex tasks that need file editing.
+- For parallel work, use run_in_background: true on each agent. Foreground calls run sequentially — only one executes at a time.${suggestions}
 - Provide clear, detailed prompts so the agent can work autonomously.
 - Agent results are returned as text — summarize them for the user.
 - Use run_in_background for work you don't need immediately. You will be notified when it completes.
@@ -541,7 +539,18 @@ Guidelines:
 - Use model to specify a different model (as "provider/modelId", or fuzzy e.g. "haiku", "sonnet").
 - Use thinking to control extended thinking level.
 - Use inherit_context if the agent needs the parent conversation history.
-- Use isolation: "worktree" to run the agent in an isolated git worktree (safe parallel file modifications).${scheduleGuideline}`,
+- Use isolation: "worktree" to run the agent in an isolated git worktree (safe parallel file modifications).${scheduleGuideline}`;
+
+  const tool = defineTool({
+    name: "Agent",
+    label: "Agent",
+    // Foreground Agent calls must not race each other when the model emits
+    // multiple Agent tool calls in one assistant message.
+    executionMode: "sequential",
+    description: description(`Available agent types:\n${typeListText}`, `
+- Use Explore for codebase searches and code understanding.
+- Use Plan for architecture and implementation planning.
+- Use general-purpose for complex tasks that need file editing.`),
     parameters: Type.Object({
       prompt: Type.String({
         description: "The task for the agent to perform.",
@@ -643,18 +652,27 @@ Guidelines:
         liveWidgets.setUICtx(uiCtx);
       }
 
-      // Reload custom agents so new .pi/agents/*.md files are picked up without restart
-      const projectTrusted = piCtx && typeof piCtx === "object" && typeof (piCtx as any).isProjectTrusted === "function"
-        ? Boolean((piCtx as any).isProjectTrusted())
-        : false;
-      await reloadCustomAgents(piCtx.cwd, { projectTrusted });
-
       const rawType = params.subagent_type as SubagentType;
-      if (typeof rawType !== "string" || !rawType.trim() || !isValidType(rawType)) {
-        return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${getAvailableTypes().join(", ")}`);
+      let subagentType: string;
+      let preStartCheck: (() => string | void) | undefined;
+      let canResume: ((record: AgentRecord) => boolean) | undefined;
+      if (piCtx.mode === "tui" && piCtx.hasUI) {
+        const current = resolveDispatchRole(pi, piCtx, rawType);
+        if (!current.name) {
+          return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${current.roles.map(r => r.name).join(", ")}`);
+        }
+        piCtx = current.context;
+        subagentType = current.name;
+        preStartCheck = current.preStartCheck;
+        canResume = current.canResume;
+      } else {
+        // Preserve the existing RPC, print and worker dispatch path.
+        await reloadCustomAgents(piCtx.cwd, { projectTrusted: piCtx.isProjectTrusted?.() === true });
+        if (typeof rawType !== "string" || !rawType.trim() || !isValidType(rawType)) {
+          return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${getAvailableTypes().join(", ")}`);
+        }
+        subagentType = resolveType(rawType)!;
       }
-      const resolved = resolveType(rawType);
-      const subagentType = resolved!;
       const fellBack = false;
 
       const displayName = getDisplayName(subagentType);
@@ -662,17 +680,21 @@ Guidelines:
       // Get agent config (if any)
       const customConfig = getAgentConfig(subagentType);
 
-      const resolvedConfig = resolveAgentInvocationConfig(customConfig, params);
+      let resolvedConfig: ReturnType<typeof resolveAgentInvocationConfig>;
+      try {
+        resolvedConfig = resolveAgentInvocationConfig(customConfig, params);
+      } catch (error) {
+        return textResult(error instanceof Error ? error.message : String(error));
+      }
 
-      // Explicit tool-call model/thinking values override agent-profile defaults.
-      let model = piCtx.model;
+      // Only explicit or role-pinned model input is resolved here. Inheriting
+      // roles must not prefill the parent model as a fixed task parameter;
+      // the manager/runner resolves host settings and parent inheritance.
+      let model: Model<any> | undefined;
       if (resolvedConfig.modelInput) {
         const resolvedModel = resolveModel(resolvedConfig.modelInput, piCtx.modelRegistry);
-        if (typeof resolvedModel === "string") {
-          if (resolvedConfig.modelFromParams) return textResult(resolvedModel);
-        } else {
-          model = resolvedModel as any;
-        }
+        if (typeof resolvedModel === "string") return textResult(resolvedModel);
+        model = resolvedModel as Model<any>;
       }
 
       const thinking = resolvedConfig.thinking;
@@ -683,7 +705,7 @@ Guidelines:
 
       const parentModelId = piCtx.model?.id;
       const effectiveModelId = model?.id;
-      const modelName = effectiveModelId && effectiveModelId !== parentModelId
+      const modelName = resolvedConfig.modelInput && effectiveModelId && effectiveModelId !== parentModelId
         ? (model?.name ?? effectiveModelId).replace(/^Claude\s+/i, "").toLowerCase()
         : undefined;
       const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns());
@@ -775,6 +797,7 @@ Guidelines:
         }
         let record;
         try {
+          if (canResume && !canResume(existing)) return textResult("Cannot safely resume: agent role or source changed.");
           record = await manager.resume(params.resume, params.prompt, signal);
         } catch (error) {
           return textResult(`Cannot safely resume agent "${params.resume}": ${error instanceof Error ? error.message : String(error)}`);
@@ -814,6 +837,7 @@ Guidelines:
       });
       if (dispatch.kind !== "single") {
         return await runOrchestratedDispatch(dispatch, {
+          ...(preStartCheck ? { preStartCheck } : {}),
           detailBase,
           subagentType,
           displayName,
@@ -823,6 +847,7 @@ Guidelines:
           effectiveMaxTurns,
           maxSpendTokens: params.max_spend_tokens as number | undefined,
           model,
+          ...(resolvedConfig.modelInput ? { modelInput: resolvedConfig.modelInput } : {}),
           isolated,
           inheritContext,
           thinking,
@@ -846,9 +871,11 @@ Guidelines:
         // Build spawn options upfront so we can mutate the same object after
         // spawn returns — the manager stores this reference internally.
         const spawnOptions = {
+          ...(preStartCheck ? { preStartCheck } : {}),
           ...buildSpawnOptions({
             description: params.description as string,
             model,
+            ...(resolvedConfig.modelInput ? { modelInput: resolvedConfig.modelInput } : {}),
             maxTurns: effectiveMaxTurns,
             maxSpendTokens: params.max_spend_tokens as number | undefined,
             isolated,
@@ -973,9 +1000,11 @@ Guidelines:
       let record: AgentRecord;
       try {
         record = await manager.spawnAndWait(pi, piCtx, subagentType, params.prompt, {
+          ...(preStartCheck ? { preStartCheck } : {}),
           ...buildSpawnOptions({
             description: params.description as string,
             model,
+            ...(resolvedConfig.modelInput ? { modelInput: resolvedConfig.modelInput } : {}),
             maxTurns: effectiveMaxTurns,
             maxSpendTokens: params.max_spend_tokens as number | undefined,
             isolated,
@@ -1025,4 +1054,14 @@ Guidelines:
       );
     },
   });
+  agentDescriptions.set(tool, description);
+  return tool;
+}
+
+/** Keep the registration-time guidelines (notably schedule) off the tool protocol. */
+const agentDescriptions = new WeakMap<object, (directory: string) => string>();
+export function describeAgent(tool: object, directory: string): string {
+  const describe = agentDescriptions.get(tool);
+  if (!describe) throw new Error("Unknown Forge Agent definition");
+  return describe(directory);
 }

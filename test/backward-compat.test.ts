@@ -357,9 +357,9 @@ describe("Backward compat: existing agent types", () => {
       expect(config.builtinToolNames).not.toContain("write");
     });
 
-    it("uses haiku model", () => {
+    it("does not pin a legacy model (inherits by default)", () => {
       const agentCfg = getAgentConfig("Explore");
-      expect(agentCfg?.model).toBe("anthropic/claude-haiku-4-5");
+      expect(agentCfg?.model).toBeUndefined();
     });
 
     it("uses replace prompt mode", () => {
@@ -408,9 +408,9 @@ describe("Backward compat: existing agent types", () => {
       expect(agentCfg?.inheritContext).toBe(true);
     });
 
-    it("uses sonnet model", () => {
+    it("does not pin a legacy model (inherits by default)", () => {
       const agentCfg = getAgentConfig("Analysis");
-      expect(agentCfg?.model).toBe("anthropic/claude-sonnet-4-5-20250901");
+      expect(agentCfg?.model).toBeUndefined();
     });
   });
 

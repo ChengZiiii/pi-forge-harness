@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetLanguage, setLanguage } from "../src/i18n.js";
 import { createScriptedCtx, makeRoleTestEnv } from "./role-test-helpers.js";
 import { runChecklist, runPermissionPicker, runToolsPicker } from "../src/ui/role-multiselect.js";
 import { createPreviewModel, showRolePreview } from "../src/ui/role-preview.js";
@@ -60,6 +61,10 @@ function previewModel() {
 }
 
 describe("RPC role surfaces never call custom components and preserve drafts", () => {
+  beforeEach(() => {
+    resetLanguage();
+  });
+
   it("shows a standard Role Pool select in RPC and maps rows by key regardless of custom behavior", async () => {
     const t = makeRoleTestEnv();
     try {
@@ -143,8 +148,8 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       expect(ctx._calls.notify.length).toBe(4);
       for (const note of ctx._calls.notify) {
         expect(note.level).toBe("warning");
-        expect(note.message).toMatch(/原生 TUI|RPC\/非终端/);
-        expect(note.message).toContain("未修改");
+        expect(note.message).toMatch(/native TUI|non-terminal/);
+        expect(note.message).toContain("Returned without changes.");
       }
 
       const draft = createNewRoleDraft(t.env, "project", "demo-rpc");
@@ -159,8 +164,8 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       expect(calls.custom).toBe(0);
       expect(existsSync(rolePath(t.env, "project", "demo-rpc"))).toBe(false);
       const draftNote = ctx._calls.notify[4];
-      expect(draftNote?.message).toContain("角色保存预览与确认");
-      expect(draftNote?.message).toContain("未修改");
+      expect(draftNote?.message).toContain("Role save preview and confirmation");
+      expect(draftNote?.message).toContain("Returned without changes.");
 
       const fileResult = await bounded(
         previewAndSubmitFilePlan({
@@ -172,7 +177,7 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       );
       expect(fileResult).toBeUndefined();
       expect(currentEnv).not.toHaveBeenCalled();
-      expect(ctx._calls.notify[5]?.message).toContain("角色文件操作预览与确认");
+      expect(ctx._calls.notify[5]?.message).toContain("Role file operation preview and confirmation");
 
       const conflict = await bounded(
         showConflictRecovery({ ctx: ctx as any, draft, error: new Error("changed on disk") }),
@@ -222,10 +227,34 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       expect(dirtyPrompts).toBe(1);
       expect(calls.custom).toBe(0);
       expect(ctx._calls.input.some(entry => entry.title.startsWith("Description"))).toBe(true);
-      expect(ctx._calls.notify.some(note => /RPC\/非终端宿主/.test(note.message))).toBe(true);
-      expect(ctx._calls.notify.some(note => /角色保存预览与确认/.test(note.message))).toBe(true);
+      expect(ctx._calls.notify.some(note => /RPC\/non-terminal host/.test(note.message))).toBe(true);
+      expect(ctx._calls.notify.some(note => /Role save preview and confirmation/.test(note.message))).toBe(true);
       expect(existsSync(rolePath(t.env, "project", "rpc-demo"))).toBe(false);
     } finally {
+      t.cleanup();
+    }
+  });
+
+  it("localizes RPC fallback warnings in Chinese", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      setLanguage("zh");
+      const { ctx, calls } = makeRpcCtx(t.env, "hang");
+      expect(await bounded(showRolePreview(ctx as any, previewModel()), "showRolePreview")).toBeUndefined();
+      expect(calls.custom).toBe(0);
+      expect(ctx._calls.notify[0]?.message).toContain("需要原生 TUI");
+      expect(ctx._calls.notify[0]?.message).toContain("已返回且未修改");
+      const draft = createNewRoleDraft(t.env, "project", "zh-rpc");
+      const result = await bounded(
+        previewAndSubmitDraft({ ctx: ctx as any, draft, currentEnv: () => t.env }),
+        "previewAndSubmitDraft",
+      );
+      expect(result).toEqual({ draft });
+      expect(ctx._calls.notify[1]?.message).toContain("角色保存预览与确认");
+      expect(ctx._calls.notify[1]?.message).toContain("已返回且未修改");
+      expect(existsSync(rolePath(t.env, "project", "zh-rpc"))).toBe(false);
+    } finally {
+      resetLanguage();
       t.cleanup();
     }
   });

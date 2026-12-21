@@ -1,4 +1,5 @@
 import type { AgentRecord } from "../../types.js";
+import { t } from "../../i18n.js";
 import { getDisplayName } from "../agent-format.js";
 import { getAgentSpinnerFrame } from "../animation.js";
 import type { BoxChars, DashboardTheme } from "../theme.js";
@@ -32,8 +33,8 @@ export function renderSwarmSection(
   const lines = [
     "",
     renderSectionTitle(
-      `${sectionGlyph || "⌬"} SWARMS`,
-      `${grouped.size} swarms · ${total} agents`,
+      `${sectionGlyph || "⌬"} ${t("SWARMS", "蜂群")}`,
+      t(`${grouped.size} swarms · ${total} agents`, `${grouped.size} 个蜂群 · ${total} 个代理`),
       innerWidth,
       theme,
       box,
@@ -49,7 +50,8 @@ export function renderSwarmSection(
       if (member.status === "running") running++;
     }
     const swarmGlyph = getAgentSpinnerFrame(swarmId, state.frame, "swarm");
-    const header = ` ${swarmGlyph || "⌬"} ${swarmId} · ${mode} · ${running}/${members.length} live `;
+    const liveLabel = t(`${running}/${members.length} live`, `${running}/${members.length} 活跃`);
+    const header = ` ${swarmGlyph || "⌬"} ${swarmId} · ${mode} · ${liveLabel} `;
     const dash = box.h.repeat(Math.max(2, cardWidth - visibleWidth(header) - 2));
     lines.push(` ${theme.border}${box.tl}${box.h}${theme.reset}${theme.highlight}${header}${theme.reset}${theme.border}${dash}${box.tr}${theme.reset}`);
 

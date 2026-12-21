@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import type { AgentSourceCopies, AgentSourceCopy } from "./custom-agents.js";
 import { resolveRole, RoleResolutionError, type RoleResolutionErrorCode, type RolePermission, type RoleSourceName } from "./forge/role-resolution.js";
+import { findAvailableExact, modelRefOf, type ModelEntry, type ModelRegistry } from "./model-resolver.js";
 
 export type RoleTargetStatus = "effective" | "disabled" | "invalid" | "shadowed";
 
@@ -31,6 +32,9 @@ export interface RoleTarget {
   revision: string;
   digest?: string;
   model?: string;
+  modelMode?: string;
+  provider?: string;
+  modelId?: string;
   reasoning?: string;
   tools: string[];
   deniedTools: string[];
@@ -94,7 +98,24 @@ function scopedIdFor(source: RoleSourceName, name: string): string {
  * `nonce` binds completion values to a session snapshot; stale session values
  * do not match a fresh snapshot built with a different nonce.
  */
-export function buildRoleTargetSnapshot(copies: AgentSourceCopies, nonce = ""): RoleTargetSnapshot {
+export interface RoleTargetContext {
+  parentModel?: ModelEntry;
+  parentThinking?: string;
+  hostModelOverride?: string;
+  hostReasoning?: string;
+  registry?: ModelRegistry;
+}
+
+function contextAvailableChecker(context: RoleTargetContext): ((model: string) => boolean) | undefined {
+  if (!context.registry) return undefined;
+  return (model: string) => findAvailableExact(model, context.registry).ok;
+}
+
+export function buildRoleTargetSnapshot(
+  copies: AgentSourceCopies,
+  nonce = "",
+  context: RoleTargetContext = {},
+): RoleTargetSnapshot {
   const grouped = new Map<string, AgentSourceCopy[]>();
   for (const copy of [...copies.project, ...copies.global, ...copies.builtin]) {
     const key = copy.name.toLowerCase();
@@ -131,6 +152,9 @@ export function buildRoleTargetSnapshot(copies: AgentSourceCopies, nonce = ""): 
       let reason: string | undefined;
       let digest: string | undefined;
       let model: string | undefined;
+      let modelMode: string | undefined;
+      let provider: string | undefined;
+      let modelId: string | undefined;
       let reasoning: string | undefined;
       let tools: string[];
       let deniedTools: string[];
@@ -155,14 +179,33 @@ export function buildRoleTargetSnapshot(copies: AgentSourceCopies, nonce = ""): 
         reason = "disabled by role configuration";
       } else {
         try {
+          const availableModels = contextAvailableChecker(context);
+          const parent = context.parentModel || context.parentThinking
+            ? {
+                ...(context.parentModel ? { model: modelRefOf(context.parentModel) } : {}),
+                ...(context.parentThinking ? { reasoning: context.parentThinking } : {}),
+              }
+            : undefined;
+          const host = context.hostModelOverride || context.hostReasoning || availableModels
+            ? {
+                ...(context.hostModelOverride ? { modelOverride: context.hostModelOverride } : {}),
+                ...(context.hostReasoning ? { reasoning: context.hostReasoning } : {}),
+                ...(availableModels ? { availableModels } : {}),
+              }
+            : undefined;
           const snapshot = resolveRole({
             role: copy.name,
             sources: resolutionSources,
             projectTrusted: true,
+            ...(parent ? { parent } : {}),
+            ...(host ? { host } : {}),
           });
           status = "effective";
           digest = snapshot.digest;
           model = snapshot.model;
+          modelMode = snapshot.modelMode;
+          provider = snapshot.provider;
+          modelId = snapshot.modelId;
           reasoning = snapshot.reasoning;
           tools = snapshot.tools;
           deniedTools = snapshot.deniedTools;
@@ -183,8 +226,11 @@ export function buildRoleTargetSnapshot(copies: AgentSourceCopies, nonce = ""): 
       if (extensions! === undefined) extensions = basicPermission(copy.config.extensions);
       if (maxTurns === undefined) maxTurns = copy.config.maxTurns && copy.config.maxTurns > 0 ? copy.config.maxTurns : undefined;
       if (isolation === undefined) isolation = copy.config.isolation;
-      if (model === undefined) model = copy.config.model && copy.config.model !== "inherit" ? copy.config.model : undefined;
-      if (reasoning === undefined) reasoning = copy.config.thinking;
+      if (model === undefined) model = copy.config.model && copy.config.model !== "inherit" ? copy.config.model : context.hostModelOverride && context.hostModelOverride !== "inherit" ? context.hostModelOverride : context.parentModel ? modelRefOf(context.parentModel) : undefined;
+      if (modelMode === undefined) modelMode = copy.config.model && copy.config.model !== "inherit" ? "pinned" : context.hostModelOverride && context.hostModelOverride !== "inherit" ? "host" : "inherit";
+      if (provider === undefined && model) provider = model.slice(0, model.indexOf("/"));
+      if (modelId === undefined && model) modelId = model.slice(model.indexOf("/") + 1);
+      if (reasoning === undefined) reasoning = copy.config.thinking ?? context.parentThinking;
 
       const revision = revisionFor(copy.source, copy.name, copy.contentHash, nonce);
       const scopedId = scopedIdFor(copy.source, copy.name);
@@ -202,6 +248,9 @@ export function buildRoleTargetSnapshot(copies: AgentSourceCopies, nonce = ""): 
         revision,
         ...(digest ? { digest } : {}),
         ...(model ? { model } : {}),
+        ...(modelMode ? { modelMode } : {}),
+        ...(provider ? { provider } : {}),
+        ...(modelId ? { modelId } : {}),
         ...(reasoning ? { reasoning } : {}),
         tools: tools!,
         deniedTools: deniedTools!,
@@ -292,7 +341,7 @@ export function formatRoleTargetPreview(target: RoleTarget, context: RolePreview
     `Role: ${target.name}${target.displayName && target.displayName !== target.name ? ` (${target.displayName})` : ""}`,
     `Source: ${SOURCE_LABEL[target.source]}`,
     `Status: ${target.status}`,
-    `Model: ${target.model ?? `inherit host (${context.hostModel ?? "unset"})`}`,
+    `Model: ${target.model ?? "unset"}${target.modelMode ? ` (${target.modelMode})` : ""}${target.model ? "" : ` — host ${context.hostModel ?? "unset"}`}`,
     `Reasoning: ${target.reasoning ?? "inherit"}`,
     `Tools: ${target.tools.length > 0 ? target.tools.join(", ") : "none"}`,
     `Denied tools: ${target.deniedTools.length > 0 ? target.deniedTools.join(", ") : "none"}`,

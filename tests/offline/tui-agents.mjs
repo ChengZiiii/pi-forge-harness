@@ -65,11 +65,11 @@ async function pickOption(substring, label, max = 40) {
 }
 async function openPoolViaOverview() {
   await send('/agents\r');
-  let screen = await waitFor(t => t.includes('运行管理') && t.includes('角色与模板') && t.includes('工作流') && t.includes('设置与定时任务') && t.includes('健康检查与诊断') && t.includes('顶部统计栏'), 'overview select');
+  let screen = await waitFor(t => t.includes('Runs') && t.includes('Roles') && t.includes('Workflows') && t.includes('Settings & schedules') && t.includes('Health & diagnostics') && t.includes('Top widget'), 'overview select');
   assert.match(flat(screen), /Pi Forge/, `overview title missing Pi Forge:\n${screen}`);
-  await pickOption('角色与模板', 'open roles category');
-  await waitFor(t => t.includes('Role Pool（查看、编辑、新建）') && t.includes('新建角色（手动或生成）') && t.includes('角色模板'), 'roles category');
-  await pickOption('Role Pool（', 'open Role Pool');
+  await pickOption('Roles', 'open roles category');
+  await waitFor(t => t.includes('Role Pool (view, edit, create)') && t.includes('Generate agent system…') && t.includes('Back'), 'roles category');
+  await pickOption('Role Pool (', 'open Role Pool');
   return waitFor(/Role Pool \(\d+\) — all sources · no search/, 'role pool');
 }
 async function pickPoolRow(name, label) {
@@ -128,11 +128,11 @@ try {
   // overview; Esc on the overview ends the command. Re-entering through
   // /agents reaches the same Role Pool (the old /forge-pool command is gone).
   await send('q');
-  await waitFor(t => t.includes('角色与模板') && t.includes('Role Pool（查看、编辑、新建）') && !/Role Pool \(\d+\) —/.test(t), 'back to roles category');
+  await waitFor(t => t.includes('Roles') && t.includes('Role Pool (view, edit, create)') && !/Role Pool \(\d+\) —/.test(t), 'back to roles category');
   await send('\u001b');
-  await waitFor(t => t.includes('运行管理') && t.includes('顶部统计栏') && !t.includes('Role Pool（'), 'back to overview');
+  await waitFor(t => t.includes('Runs') && t.includes('Top widget') && !t.includes('Role Pool ('), 'back to overview');
   await send('\u001b');
-  await waitFor(t => !t.includes('运行管理') && !t.includes('顶部统计栏') && !t.includes('Role Pool（'), 'prompt after closing /agents overview');
+  await waitFor(t => !t.includes('Runs') && !t.includes('Top widget') && !t.includes('Role Pool ('), 'prompt after closing /agents overview');
   screen = await openPoolViaOverview();
   normalized = flat(screen);
   assert.match(normalized, /general-purpose/);
@@ -183,7 +183,8 @@ try {
   screen = await waitFor(/Thinking level — model offline-script\/script \(available\)/, 'thinking select');
   normalized = flat(screen);
   assert.match(normalized, /off \(disable reasoning\) — supported/, `off must be supported for non-reasoning model:\n${screen}`);
-  assert.match(normalized, /high — unsupported — model supports: off/, `high must show unsupported reason:\n${screen}`);
+  assert.match(normalized, /Supported by host: off/, 'host-supported thinking note missing');
+  assert.doesNotMatch(normalized, /high — unsupported|→ high|\(high\)/, 'unsupported thinking level must not be offered');
   await pickOption('off (disable reasoning) — supported', 'choose off thinking');
   screen = await waitFor(t => {
     const n = flat(t);
@@ -353,7 +354,7 @@ try {
   stages.push('zero-model-zero-network');
   console.log(JSON.stringify({
     versions, stages,
-    evidence: 'Unified Role Pool reached only through the /agents overview -> 角色与模板; manual create via config page with read-only preset, fixed offline model/thinking off, prompt; preview Summary/Diff/Full and receipt; structured edit preserving model/permissions; external conflict protected; search/scope/refresh; zero provider calls, zero network.',
+    evidence: 'Unified Role Pool reached only through the /agents overview -> Roles; manual create via config page with read-only preset, fixed offline model/thinking off, prompt; preview Summary/Diff/Full and receipt; structured edit preserving model/permissions; external conflict protected; search/scope/refresh; zero provider calls, zero network.',
     providerCalls: 0,
     blockedOutboundAttempts: 0,
   }));

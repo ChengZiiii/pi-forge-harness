@@ -191,7 +191,7 @@ writeFileSync(path.join(work, 'local.txt'), 'local-content\n');
 // eligible for the controlled reply port (unlike a fixed whitelist or reader).
 writeFileSync(path.join(agent, 'agents', 'msg-worker.md'), '---\nname: msg-worker\ndescription: Messaging worker role\nextensions: false\nskills: false\n---\nYou are an offline messaging worker. Do the assigned task.\n');
 writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
-writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
 const probeExtension = path.join(root, 'msg-probe.mjs');
 writeFileSync(probeExtension, `import { appendFileSync } from 'node:fs';
 export default function(pi) {

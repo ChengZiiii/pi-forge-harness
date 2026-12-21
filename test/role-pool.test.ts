@@ -14,6 +14,7 @@ import {
 } from "../src/ui/role-pool.js";
 import { visibleWidth } from "../src/ui/tui-shim.js";
 import { resolveRoleTarget } from "../src/forge/pool/role-target.js";
+import { resetLanguage, setLanguage } from "../src/i18n.js";
 import {
   createScriptedCtx,
   makeRoleTestEnv,
@@ -331,7 +332,14 @@ describe("role pool rendering and component input", () => {
       if (action?.action === "open") {
         expect(rows.find((row) => row.key === action.key)?.name).toBe("pickme");
       }
-      expect(ctx._calls.select[0].options.length).toBe(rows.length);
+      expect(ctx._calls.select[0].options.length).toBe(rows.length + 5);
+      expect(ctx._calls.select[0].options.slice(rows.length)).toEqual([
+        "New role",
+        "Search",
+        "Change source",
+        "Refresh",
+        "Back",
+      ]);
       expect(ctx._calls.select[0].options.some((option: string) => option.includes("legend"))).toBe(false);
 
       // RPC/minimal contexts expose ui.custom but resolve it to undefined; the
@@ -346,7 +354,7 @@ describe("role pool rendering and component input", () => {
       });
       expect(fallbackAction?.action).toBe("open");
       expect(undefinedCustomCtx._calls.select[0].title).toContain("Role Pool (");
-      expect(undefinedCustomCtx._calls.select[0].options.length).toBe(rows.length);
+      expect(undefinedCustomCtx._calls.select[0].options.length).toBe(rows.length + 5);
 
       const emptyCtx = createScriptedCtx({ env: t.env });
       emptyCtx.answer("select", "New role");
@@ -367,6 +375,20 @@ describe("role pool rendering and component input", () => {
         state: createRolePoolState(),
         snapshot,
       }))?.action).toBe("back");
+
+      setLanguage("zh");
+      try {
+        const zhCtx = createScriptedCtx({ env: t.env });
+        zhCtx.answer("select", "新建角色");
+        expect((await showRolePoolComponent(zhCtx as any, {
+          rows: [],
+          state: createRolePoolState(),
+          snapshot,
+        }))?.action).toBe("new");
+        expect(zhCtx._calls.select[0].options).toEqual(["新建角色", "搜索", "切换来源", "刷新", "返回"]);
+      } finally {
+        resetLanguage();
+      }
     } finally {
       t.cleanup();
     }

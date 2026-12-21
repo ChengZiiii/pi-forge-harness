@@ -15,6 +15,7 @@ import {
   previewAndSubmitFilePlan,
 } from "./role-operations.js";
 import { runRoleConfigurator, openRoleTarget, showReceiptMenu } from "./role-config-ui.js";
+import { t } from "../i18n.js";
 
 function existingFileTargets(env: RoleEnvironment, name: string): RoleTarget[] {
   return listRoleTargets(env).filter(
@@ -35,17 +36,25 @@ export async function ejectAgent(
   const env = resolveRoleEnvironment(ctx);
   const builtin = findBuiltinRole(name);
   if (!builtin) {
-    ctx.ui.notify(`Built-in role "${name}" was not found.`, "warning");
+    ctx.ui.notify(t(`Built-in role "${name}" was not found.`, `未找到内置角色「${name}」。`), "warning");
     return;
   }
-  const wanted = await ctx.ui.select("Choose location", [
-    ...(env.projectTrusted ? ["Project (.pi/agents/)"] : []),
-    `Global (${env.globalAgentsDir})`,
-  ]);
+  const scopeActions = new Map<string, "project" | "global">();
+  const options: string[] = [];
+  if (env.projectTrusted) {
+    const projectLabel = t("Project (.pi/agents/)", "项目（.pi/agents/）");
+    scopeActions.set(projectLabel, "project");
+    options.push(projectLabel);
+  }
+  const globalLabel = t(`Global (${env.globalAgentsDir})`, `全局（${env.globalAgentsDir}）`);
+  scopeActions.set(globalLabel, "global");
+  options.push(globalLabel);
+  const wanted = await ctx.ui.select(t("Choose location", "选择位置"), options);
   if (!wanted) return;
-  const scope = wanted.startsWith("Project") ? "project" : "global";
+  const scope = scopeActions.get(wanted);
+  if (!scope) return;
   if (scope === "project" && !env.projectTrusted) {
-    ctx.ui.notify("Project is not trusted; cannot eject into project scope.", "warning");
+    ctx.ui.notify(t("Project is not trusted; cannot eject into project scope.", "项目未受信任；无法另存为项目覆盖。"), "warning");
     return;
   }
   const builtinTarget = resolveRoleTarget(env, builtin.name, "builtin");
@@ -64,22 +73,24 @@ async function quickToggle(ctx: ExtensionCommandContext, name: string, enabled: 
     const target = files.find((t) => t.scope === "project") ?? files[0]!;
     prepared = await prepareEnableDisablePlan({ env, target, enabled, modelRegistry: ctx.modelRegistry });
   } else if (enabled) {
-    ctx.ui.notify(`${name} has no role file; nothing to enable.`, "info");
+    ctx.ui.notify(t(`${name} has no role file; nothing to enable.`, `${name} 没有角色文件；无需启用。`), "info");
     return;
   } else {
     const builtin = findBuiltinRole(name);
     if (!builtin) {
-      ctx.ui.notify(`Role "${name}" was not found.`, "warning");
+      ctx.ui.notify(t(`Role "${name}" was not found.`, `未找到角色「${name}」。`), "warning");
       return;
     }
     let scope: "project" | "global" = env.projectTrusted ? "project" : "global";
     if (env.projectTrusted) {
-      const location = await ctx.ui.select("Choose location", [
-        "Project (.pi/agents/)",
-        `Global (${env.globalAgentsDir})`,
-      ]);
+      const locationActions = new Map<string, "project" | "global">();
+      const projectLabel = t("Project (.pi/agents/)", "项目（.pi/agents/）");
+      const globalLabel = t(`Global (${env.globalAgentsDir})`, `全局（${env.globalAgentsDir}）`);
+      locationActions.set(projectLabel, "project");
+      locationActions.set(globalLabel, "global");
+      const location = await ctx.ui.select(t("Choose location", "选择位置"), [projectLabel, globalLabel]);
       if (!location) return;
-      scope = location.startsWith("Project") ? "project" : "global";
+      scope = locationActions.get(location) ?? scope;
     }
     const stub = await prepareBuiltinDisablePlan({
       env,
@@ -88,10 +99,10 @@ async function quickToggle(ctx: ExtensionCommandContext, name: string, enabled: 
       modelRegistry: ctx.modelRegistry,
     });
     if (stub.error || !stub.plan) {
-      ctx.ui.notify(stub.error ?? "Cannot prepare disable stub.", "warning");
+      ctx.ui.notify(stub.error ?? t("Cannot prepare disable stub.", "无法准备停用存根。"), "warning");
       return;
     }
-    await finishFilePlan(ctx, stub.plan, enabled ? "Enable" : "Disable");
+    await finishFilePlan(ctx, stub.plan, enabled ? t("Enable", "启用") : t("Disable", "停用"));
     return;
   }
   if (prepared.error) {
@@ -99,10 +110,10 @@ async function quickToggle(ctx: ExtensionCommandContext, name: string, enabled: 
     return;
   }
   if (prepared.noop || !prepared.plan) {
-    ctx.ui.notify(`${name} is already ${enabled ? "enabled" : "disabled"} (no write).`, "info");
+    ctx.ui.notify(t(`${name} is already ${enabled ? "enabled" : "disabled"} (no write).`, `${name} 已处于${enabled ? "启用" : "停用"}状态（无需写入）。`), "info");
     return;
   }
-  await finishFilePlan(ctx, prepared.plan, enabled ? "Enable" : "Disable");
+  await finishFilePlan(ctx, prepared.plan, enabled ? t("Enable", "启用") : t("Disable", "停用"));
 }
 
 async function finishFilePlan(
@@ -118,7 +129,7 @@ async function finishFilePlan(
   });
   if (!outcome) return;
   if (!outcome.ok) {
-    ctx.ui.notify(`${label} rejected — no file written: ${outcome.error.message}`, "warning");
+    ctx.ui.notify(t(`${label} rejected — no file written: ${outcome.error.message}`, `${label}被拒绝 — 未写文件：${outcome.error.message}`), "warning");
     return;
   }
   const menu = await showReceiptMenu(ctx, outcome.receipt, () => resolveRoleEnvironment(ctx), ctx.modelRegistry);

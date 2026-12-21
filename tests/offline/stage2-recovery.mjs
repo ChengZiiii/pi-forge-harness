@@ -18,7 +18,7 @@ const fsState = createIsolatedEnv(root);
 const agent = fsState.agent;
 const work = path.join(root, 'work'); mkdirSync(work);
 writeFileSync(path.join(work, 'input.txt'), 'stage2 input\n');
-writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script' }));
+writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script' }));
 mkdirSync(path.join(agent, 'agents'));
 writeFileSync(path.join(agent, 'agents', 'fixture-reader.md'), '---\nname: fixture-reader\ndescription: Stage2 fixture reader\ntools: read\nextensions: false\nskills: false\n---\nRead input.txt and return the scripted result.\n');
 

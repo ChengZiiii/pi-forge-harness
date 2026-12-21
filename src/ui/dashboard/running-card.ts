@@ -1,4 +1,5 @@
 import type { AgentRecord } from "../../types.js";
+import { t } from "../../i18n.js";
 import { getDisplayName } from "../agent-format.js";
 import type { BoxChars, DashboardTheme } from "../theme.js";
 import { fastTruncate, padAndTruncate } from "../theme.js";
@@ -28,7 +29,7 @@ export function renderRunningCard(
   const stats = `${th.dim}${agentStats(rec, activity)}${th.reset}`;
   const left = `${checked}${icon} ${name} ${badge}`;
   const gap = Math.max(1, contentW - visibleWidth(left) - visibleWidth(stats));
-  const description = rec.description || "No task description provided";
+  const description = rec.description || t("No task description provided", "未提供任务描述");
   const currentActivity = activityText(rec, activity);
   const activityGlyph = rec.status === "running" ? `${th.accent}┊${th.reset}` : `${th.dim}┊${th.reset}`;
   const background = selected ? (th.bgSelected || th.bgCard || "") : (th.bgCard || "");
@@ -41,7 +42,7 @@ export function renderRunningCard(
     ` ${th.border}${box.l}${th.reset} ${padAndTruncate(content, contentW)} ${th.border}${box.r}${th.reset}`,
   );
 
-  const topLabel = selected ? `${th.highlight} focus ${th.reset}` : "";
+  const topLabel = selected ? `${th.highlight}${t(" focus ", " 焦点 ")}${th.reset}` : "";
   const topFill = Math.max(0, cardW - 2 - visibleWidth(topLabel));
   const top = wrapBackground(` ${th.border}${box.tl}${box.h.repeat(topFill)}${th.reset}${topLabel}${th.border}${box.tr}${th.reset}`);
   const lines = [
@@ -52,7 +53,7 @@ export function renderRunningCard(
   ];
 
   if (rec.status === "running" && activity?.maxTurns) {
-    lines.push(cardLine(`${th.dim}turn budget${th.reset}  ${renderTurnProgress(activity.turnCount, activity.maxTurns, 14, th)}`));
+    lines.push(cardLine(`${th.dim}${t("turn budget", "轮次预算")}${th.reset}  ${renderTurnProgress(activity.turnCount, activity.maxTurns, 14, th)}`));
   }
 
   lines.push(wrapBackground(` ${th.border}${box.bl}${box.h.repeat(Math.max(0, cardW - 2))}${box.br}${th.reset}`));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIsolatedEnv, assertLoopbackOnly } from './hardened-env.mjs';
@@ -9,7 +9,55 @@ import { checkVersions } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(path.join(here, '../../src/index.ts'));
+const project = path.resolve(here, '../..');
+// Default entry stays the TS source; --candidate <dir> opts into the packaged
+// candidate loaded through the official install path (pi install -> settings).
+const candidateArgIndex = process.argv.indexOf('--candidate');
+const candidateValue = candidateArgIndex >= 0 ? process.argv[candidateArgIndex + 1] : undefined;
+const candidateDir = candidateValue ? path.resolve(candidateValue) : null;
+if (candidateArgIndex >= 0 && (!candidateValue || !existsSync(path.join(candidateDir, 'package.json')))) {
+  console.error('--candidate requires a path to a package dir containing package.json');
+  process.exit(2);
+}
+
+// ---- optional candidate install leg (official load path) ----
+// Stage the candidate into a fresh install dir and make it self-contained
+// like a real npm install: the workspace node_modules is the offline
+// stand-in for the registry dependency closure, copied next to dist/ so
+// every bare specifier resolves from the install location itself (never
+// the repo ancestors). Then `pi install` it under an isolated HOME. Each
+// engine cell registers the installed package in its own isolated
+// settings.json and launches WITHOUT --extension/--no-extensions, so the
+// package loads from settings.json exactly like a user machine.
+let installedPkgDir = null, installRecord = null, installRoot = null;
+if (candidateDir) {
+  installRoot = mkdtempSync(path.join(here, '.stage4-search-install-'));
+  installedPkgDir = path.join(installRoot, 'candidate');
+  cpSync(candidateDir, installedPkgDir, { recursive: true });
+  // Offline stand-in for `npm install`: place the full workspace
+  // node_modules next to dist/ so every bare specifier resolves from the
+  // install location itself (never the repo ancestors).
+  cpSync(path.join(project, 'node_modules'), path.join(installedPkgDir, 'node_modules'), { recursive: true });
+  const installEnv = createIsolatedEnv(installRoot);
+  writeFileSync(path.join(installEnv.agent, 'settings.json'), JSON.stringify({ defaultProjectTrust: 'always' }));
+  const installQuote = v => `"${String(v).replaceAll('"', '""')}"`;
+  const installLine = [pi, 'install', installedPkgDir].map(installQuote).join(' ');
+  const installed = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${installLine}"`], {
+    cwd: installRoot, env: installEnv.env, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 120000,
+  });
+  assert.equal(installed.status, 0, `pi install failed: ${installed.stdout}\n${installed.stderr}\n${installed.error || ''}`);
+  const installSettings = JSON.parse(readFileSync(path.join(installEnv.agent, 'settings.json'), 'utf8'));
+  const registeredPackages = installSettings.packages ?? [];
+  assert(registeredPackages.some(entry => path.resolve(installEnv.agent, entry).toLowerCase() === installedPkgDir.toLowerCase()),
+    `install must register the package path: ${JSON.stringify(registeredPackages)}`);
+  // The installed manifest must declare the packaged entry.
+  const manifest = JSON.parse(readFileSync(path.join(installedPkgDir, 'package.json'), 'utf8'));
+  assert.deepEqual(manifest.pi?.extensions, ['./dist/index.js'], `candidate manifest pi.extensions drift: ${manifest.pi}`);
+  installRecord = { stagedFrom: candidateDir, stagedTo: installedPkgDir, piInstallExit: installed.status, registeredPackages };
+}
+const extension = installedPkgDir
+  ? path.join(installedPkgDir, 'dist', 'index.js')
+  : path.resolve(path.join(here, '../../src/index.ts'));
 const root = mkdtempSync(path.join(here, '.stage4-search-'));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const logs = p => { try { return readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
@@ -122,7 +170,7 @@ try {
       OFFLINE_LOCAL_PORT: String(port),
     };
     writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
-    writeFileSync(path.join(agent, 'subagents.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
+    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
     mkdirSync(path.join(agent, 'agents'));
     writeFileSync(path.join(agent, 'agents', 'p04-strict.md'), '---\nname: p04-strict\ndescription: P04 strict reader\ntools: read\nextensions: false\nskills: false\n---\nRead local.txt and return the scripted result.\n');
     writeFileSync(path.join(agent, 'agents', 'p04-explore.md'), '---\nname: p04-explore\ndescription: P04 exploration role\ntools: read,grep,find\nextensions: false\nskills: false\n---\nUse grep/find on the requested path and return the scripted result.\n');
@@ -138,7 +186,16 @@ try {
     symlinkSync(outsideDeny, path.join(work, 'external-deny'), 'junction');
     const versions = checkVersions(pi, env, path.join(cellRoot, 'coverage'));
     const tag = `${engine}-p04run`;
-    const args = ['--mode', 'rpc', '--session-id', `p04-${engine}`, '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', extension];
+    // Candidate mode uses the official load path: this cell's isolated
+    // settings.json registers the installed package (absolute entry, the same
+    // path `pi install` verified against installEnv), and the session launches
+    // WITHOUT --extension/--no-extensions.
+    if (candidateDir) {
+      writeFileSync(path.join(agent, 'settings.json'), JSON.stringify({ packages: [installedPkgDir], defaultProjectTrust: 'always' }));
+    }
+    const args = candidateDir
+      ? ['--mode', 'rpc', '--session-id', `p04-${engine}`, '--offline', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script']
+      : ['--mode', 'rpc', '--session-id', `p04-${engine}`, '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', extension];
     const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
     const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
     const state = { child, records: [], stderr: '', exit: undefined }; launched.push(state);
@@ -163,6 +220,9 @@ try {
     child.on('error', e => { state.stderr += String(e); });
     child.on('exit', (code, signal) => { state.exit = { code, signal }; });
     state.send = command => child.stdin.write(JSON.stringify(command) + '\n');
+    // Probe the real entry before prompting: in candidate mode the extension
+    // must be loaded from the installed package path via settings.json.
+    state.send({ id: 'commands', type: 'get_commands' });
     state.send({ id: 'prompt', type: 'prompt', message: `Execute real child tool fixture TAG:${tag}.` });
     await until(() => state.records.some(r => r.type === 'agent_settled') || state.exit, `P04 ${engine} agent settlement`, 60000);
     await close(state);
@@ -202,9 +262,25 @@ try {
     for (const m of messages) { assert.equal(m.provider, 'offline-script'); assert.equal(m.usage.totalTokens, 0); }
     const network = logs(fsState.networkLog);
     assertLoopbackOnly(fsState.networkLog, port);
+    // Real entry evidence: what actually loaded (declared source path), not
+    // what we passed on the command line. Only real-file sources count;
+    // builtin markers (e.g. builtin:llama.cpp) are host-provided.
+    const commandsResponse = state.records.find(e => e.type === 'response' && e.id === 'commands');
+    assert(commandsResponse?.success && Array.isArray(commandsResponse.data?.commands), `get_commands failed: ${JSON.stringify(state.records.filter(e => e.type === 'response' && e.id === 'commands'))}`);
+    const extensionCommands = commandsResponse.data.commands.filter(c => c.source === 'extension');
+    assert(extensionCommands.length >= 1, `no extension commands loaded: ${JSON.stringify(commandsResponse.data.commands.slice(0, 10))}`);
+    const entryPaths = [...new Set(extensionCommands.filter(c => c.sourceInfo?.path && !c.sourceInfo.path.includes('builtin:')).map(c => path.resolve(c.sourceInfo.path).toLowerCase()))];
+    assert.equal(entryPaths.length, 1, `extension commands from multiple entries: ${JSON.stringify(entryPaths)}`);
+    assert.equal(entryPaths[0], path.resolve(extension).toLowerCase(),
+      `loaded entry mismatch: expected ${path.resolve(extension)} got ${entryPaths[0]}`);
     results.push({
-      engine, versions, strictTools: strict.strictTools[0], exploreTools,
+      engine, versions,
+      mode: candidateDir ? 'candidate-install' : 'src',
+      realEntry: entryPaths[0],
+      extensionCommands: extensionCommands.map(c => c.name).sort(),
+      strictTools: strict.strictTools[0], exploreTools,
       confirms: confirms.length,
+      confirmTitles: confirms.map(c => String(c.title || c.message || '').slice(0, 120)),
       allow: allowToolText.match(/forge search: [a-z-]+/)?.[0],
       deny: /external search denied/i.test(denyToolText),
       dedupOnce: (dedupText.match(/once\.txt/g) || []).length,
@@ -214,9 +290,10 @@ try {
       tokens: 0,
     });
   }
-  console.log(JSON.stringify(results));
+  console.log(JSON.stringify({ install: installRecord, results }));
 } finally {
   for (const s of launched) if (s.child.exitCode === null) spawnSync('taskkill', ['/pid', String(s.child.pid), '/T', '/F'], { windowsHide: true });
   server.close();
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  if (installRoot) rmSync(installRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }

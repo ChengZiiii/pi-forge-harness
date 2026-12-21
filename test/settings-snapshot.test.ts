@@ -26,6 +26,7 @@ vi.mock("../src/agent-registry.js", () => ({
   isShowActivityStream: vi.fn(() => true),
   isShowTokenUsage: vi.fn(() => true),
   isShowTurnProgress: vi.fn(() => true),
+  isComputerUseEnabled: vi.fn(() => false),
   getFooterStatusConfig: () => DEFAULT_FOOTER_STATUS_CONFIG,
   getDashboardKeybindings: () => DEFAULT_DASHBOARD_KEYBINDINGS,
 }));
@@ -59,6 +60,7 @@ function makeGetters(overrides: Partial<SettingsGetters> = {}): SettingsGetters 
     getMaxEndHookRevisions: () => 0,
     getDefaultJoinMode: () => "smart",
     isSchedulingEnabled: () => true,
+    isComputerUseEnabled: () => false,
     ...overrides,
   };
 }
@@ -197,7 +199,7 @@ describe("buildSettingsSnapshot — getter-owned fields", () => {
 // ── agent-registry fields (direct imports) ──────────────────────────────
 
 describe("buildSettingsSnapshot — agent-registry fields", () => {
-  it("pulls animationStyle, uiStyle, orchestrationMode from agent-registry", () => {
+  it("pulls animationStyle and uiStyle from agent-registry and omits legacy orchestrationMode", () => {
     mockedGetAnimationStyle.mockReturnValue("lines");
     mockedGetUiStyle.mockReturnValue("cinematic");
     mockedGetOrchestrationMode.mockReturnValue("crew");
@@ -205,7 +207,7 @@ describe("buildSettingsSnapshot — agent-registry fields", () => {
     const snapshot = buildSettingsSnapshot(asManager(makeManager()), makeGetters());
     expect(snapshot.animationStyle).toBe("lines");
     expect(snapshot.uiStyle).toBe("cinematic");
-    expect(snapshot.orchestrationMode).toBe("crew");
+    expect(snapshot).not.toHaveProperty("orchestrationMode");
   });
 
   it("pulls dashboardRefreshInterval and promptCompressionLevel from agent-registry", () => {
@@ -215,6 +217,7 @@ describe("buildSettingsSnapshot — agent-registry fields", () => {
     const snapshot = buildSettingsSnapshot(asManager(makeManager()), makeGetters());
     expect(snapshot.dashboardRefreshInterval).toBe(2000);
     expect(snapshot.promptCompressionLevel).toBe("minimal");
+    expect(snapshot.computerUse).toBe(false);
   });
 });
 
@@ -244,6 +247,7 @@ describe("buildSettingsSnapshot — call-count invariants", () => {
       getMaxEndHookRevisions: vi.fn(() => 0),
       getDefaultJoinMode: vi.fn(() => "smart"),
       isSchedulingEnabled: vi.fn(() => true),
+      isComputerUseEnabled: vi.fn(() => false),
     };
     buildSettingsSnapshot(asManager(makeManager()), spy);
     expect(spy.getDefaultMaxTurns).toHaveBeenCalledTimes(1);
@@ -271,13 +275,14 @@ describe("buildSettingsSnapshot — snapshot shape", () => {
       "schedulingEnabled",
       "animationStyle",
       "uiStyle",
-      "orchestrationMode",
       "dashboardRefreshInterval",
       "promptCompressionLevel",
       "showAgentTopWidget",
       "showActivityStream",
       "showTokenUsage",
       "showTurnProgress",
+      "computerUse",
+      "language",
     ];
     for (const key of expectedKeys) {
       expect(snapshot).toHaveProperty(key);

@@ -4,6 +4,7 @@ import {
   isShowTokenUsage,
   isShowTurnProgress,
 } from "../agent-registry.js";
+import { t } from "../i18n.js";
 import type { AgentRecord } from "../types.js";
 import { getLifetimeTotal, getSessionContextPercent } from "../usage.js";
 import {
@@ -50,7 +51,7 @@ function formatBurnRate(tokens: number, elapsedMs: number, theme: Theme): string
 function formatLastSeen(lastSeenMs: number | undefined, theme: Theme): string {
   if (lastSeenMs === undefined) return "";
   const seconds = Math.floor((Date.now() - lastSeenMs) / 1000);
-  if (seconds < 5) return theme.fg("success", "now");
+  if (seconds < 5) return theme.fg("success", t("now", "刚刚"));
   if (seconds < 60) return theme.fg("muted", `${seconds}s`);
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return theme.fg("muted", `${minutes}m`);
@@ -94,7 +95,7 @@ function renderActivityHeatmap(
 
   const liveGlyph = getAgentSpinnerFrame("widget-heat", Math.floor(now / 120), "header");
   return fastTruncate(
-    `${theme.fg("dim", "heat:")} ${heatBar}  ${theme.fg("accent", `${liveGlyph} ${activeCount} active`)}`,
+    `${theme.fg("dim", t("heat:", "热度："))} ${heatBar}  ${theme.fg("accent", `${liveGlyph} ${activeCount} ${t("active", "活跃")}`)}`,
     availableWidth,
   );
 }
@@ -112,21 +113,27 @@ function renderFinishedLine(agent: AgentRecord, activity: AgentActivity | undefi
     statusText = "";
   } else if (agent.status === "steered") {
     icon = theme.fg("warning", "✓");
-    statusText = theme.fg("warning", " (turn limit)");
+    statusText = theme.fg("warning", t(" (turn limit)", "（轮次上限）"));
   } else if (agent.status === "stopped") {
     icon = theme.fg("dim", "■");
-    statusText = theme.fg("dim", " stopped");
+    statusText = theme.fg("dim", t(" stopped", " 已停止"));
   } else if (agent.status === "error") {
     icon = theme.fg("error", "✗");
-    statusText = theme.fg("error", ` error${agent.error ? `: ${agent.error.slice(0, 60)}` : ""}`);
+    statusText = theme.fg(
+      "error",
+      t(
+        ` error${agent.error ? `: ${agent.error.slice(0, 60)}` : ""}`,
+        ` 错误${agent.error ? `：${agent.error.slice(0, 60)}` : ""}`,
+      ),
+    );
   } else {
     icon = theme.fg("error", "✗");
-    statusText = theme.fg("warning", " aborted");
+    statusText = theme.fg("warning", t(" aborted", " 已中止"));
   }
 
   const stats: string[] = [];
   if (activity && isShowTurnProgress()) stats.push(formatTurns(activity.turnCount, activity.maxTurns));
-  if (agent.toolUses > 0) stats.push(`${agent.toolUses} tool use${agent.toolUses === 1 ? "" : "s"}`);
+  if (agent.toolUses > 0) stats.push(t(`${agent.toolUses} tool use${agent.toolUses === 1 ? "" : "s"}`, `${agent.toolUses} 次工具调用`));
   stats.push(duration);
 
   const modeTag = modeLabel ? ` ${theme.fg("dim", `(${modeLabel})`)}` : "";
@@ -185,7 +192,7 @@ export function renderAgentWidget(options: RenderAgentWidgetOptions): string[] {
     if (group.count < BATCH_COMPACT_THRESHOLD) continue;
     const glyph = getAgentSpinnerFrame(`queue:${type}`, options.frame, "queue");
     queuedLines.push(truncate(
-      `${theme.fg("dim", tree)} ${theme.fg("muted", glyph || "·")} ${theme.fg("accent", `${group.count}× ${group.name}`)} ${theme.fg("dim", "queued")}`,
+      `${theme.fg("dim", tree)} ${theme.fg("muted", glyph || "·")} ${theme.fg("accent", `${group.count}× ${group.name}`)} ${theme.fg("dim", t("queued", "排队中"))}`,
     ));
   }
   for (const agent of queued) {
@@ -213,7 +220,7 @@ export function renderAgentWidget(options: RenderAgentWidgetOptions): string[] {
 
     const stats: string[] = [];
     if (activity && isShowTurnProgress()) stats.push(formatTurns(activity.turnCount, activity.maxTurns));
-    if (toolUses > 0) stats.push(`${toolUses} tool`);
+    if (toolUses > 0) stats.push(t(`${toolUses} tool`, `${toolUses} 次工具`));
     if (isShowTokenUsage() && tokens > 0) {
       stats.push(formatSessionTokens(tokens, contextPercent, theme, agent.compactionCount));
       const burnRate = formatBurnRate(tokens, elapsedMs, theme);
@@ -228,7 +235,7 @@ export function renderAgentWidget(options: RenderAgentWidgetOptions): string[] {
       : "";
     const agentGlyph = getAgentSpinnerFrame(agent.id, options.frame, "agent", agent.type);
     const toolGlyph = getAgentSpinnerFrame(agent.id, options.frame, "tool");
-    const activityText = activity ? describeActivity(activity.activeTools, activity.responseText) : "thinking…";
+    const activityText = activity ? describeActivity(activity.activeTools, activity.responseText) : t("thinking…", "思考中…");
 
     const pair = [
       truncate(`${theme.fg("dim", tree)} ${theme.fg("accent", agentGlyph)} ${theme.bold(name)}${modeTag}${thinkingLabel}  ${theme.fg("muted", agent.description)} ${theme.fg("dim", "·")} ${theme.fg("dim", stats.join(" · "))}`),
@@ -267,7 +274,7 @@ export function renderAgentWidget(options: RenderAgentWidgetOptions): string[] {
   const lines: string[] = [];
   if (heatLine) lines.push(heatLine);
   else lines.push(truncate(
-    `${theme.fg(headingColor, headingGlyph)} ${theme.fg(headingColor, "Agents")}${pageCount > 1 ? `  ${theme.fg("dim", `[${pageIndex + 1}/${pageCount}]`)}` : ""}`,
+    `${theme.fg(headingColor, headingGlyph)} ${theme.fg(headingColor, t("Agents", "代理"))}${pageCount > 1 ? `  ${theme.fg("dim", `[${pageIndex + 1}/${pageCount}]`)}` : ""}`,
   ));
 
   const maxBody = MAX_WIDGET_LINES - 1;
@@ -280,7 +287,7 @@ export function renderAgentWidget(options: RenderAgentWidgetOptions): string[] {
     lines.push(...body);
   } else {
     lines.push(...body.slice(0, Math.max(0, maxBody - 1)));
-    lines.push(truncate(`${theme.fg("dim", angle)} ${theme.fg("dim", `+${body.length - (maxBody - 1)} more`)}`));
+    lines.push(truncate(`${theme.fg("dim", angle)} ${theme.fg("dim", t(`+${body.length - (maxBody - 1)} more`, `还有 ${body.length - (maxBody - 1)} 项`))}`));
   }
 
   if (lines.length > 1) {
@@ -291,10 +298,10 @@ export function renderAgentWidget(options: RenderAgentWidgetOptions): string[] {
 
   if (pageCount > 1 && lines.length < MAX_WIDGET_LINES) {
     const hint = pageIndex > 0 && pageIndex < pageCount - 1
-      ? "↑↓ scroll for more"
+      ? t("↑↓ scroll for more", "↑↓ 滚动查看更多")
       : pageIndex > 0
-        ? "↑ scroll up"
-        : "↓ scroll down";
+        ? t("↑ scroll up", "↑ 向上滚动")
+        : t("↓ scroll down", "↓ 向下滚动");
     lines.push(truncate(`${theme.fg("dim", angle)} ${theme.fg("dim", hint)}`));
   }
 

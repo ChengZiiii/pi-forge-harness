@@ -3,6 +3,7 @@
  * target state and model status. Reload failure never rolls back a saved
  * file; retrying reload never rewrites the file and re-verifies disk version.
  */
+import { t } from "../../i18n.js";
 import { reloadCustomAgents } from "../../agent-registry.js";
 import { getAgentConfig } from "../../agent-types.js";
 import type { ModelRegistry } from "../../model-resolver.js";
@@ -192,7 +193,7 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
   const limitations: string[] = [];
   const reload = input.reloadOverride ?? await reloadRoleRegistry(env);
   if (reload.status === "failed") {
-    limitations.push("File operation is separate from registry reload; the runtime has not verified this change.");
+    limitations.push(t("File operation is separate from registry reload; the runtime has not verified this change.", "文件操作与注册表重新加载是分开的；运行时尚未验证此更改。"));
   }
 
   let views: RoleEffectiveView[] = [];
@@ -200,7 +201,7 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
     try {
       views = await buildRoleEffectiveViews(env, modelRegistry);
     } catch (error) {
-      diagnostics.push(`Effective role verification failed: ${normalizeReloadError(error)}`);
+      diagnostics.push(t(`Effective role verification failed: ${normalizeReloadError(error)}`, `生效角色验证失败：${normalizeReloadError(error)}`));
     }
   }
 
@@ -214,9 +215,9 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
   if (reload.status === "succeeded" && effective && !deleted) {
     const runtime = getAgentConfig(target.roleName);
     if (!runtime) {
-      diagnostics.push("Role registry does not expose the expected role after reload; it was not proven loaded.");
+      diagnostics.push(t("Role registry does not expose the expected role after reload; it was not proven loaded.", "重新加载后角色注册表未暴露预期角色；无法证明已加载。"));
     } else if (runtime.enabled === false && effective.enabled) {
-      diagnostics.push("Role registry marks the effective copy disabled although its file is enabled.");
+      diagnostics.push(t("Role registry marks the effective copy disabled although its file is enabled.", "角色注册表将生效副本标记为已停用，尽管其文件已启用。"));
     }
   }
 
@@ -227,12 +228,12 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
     targetStatus = "failed";
   } else if (reload.status === "failed") {
     targetStatus = "not_loaded";
-    if (effective) limitations.push(`On-disk effective source appears to be ${effectiveSourceLabel(effective)}, but reload failed so it is not verified as active.`);
+    if (effective) limitations.push(t(`On-disk effective source appears to be ${effectiveSourceLabel(effective)}, but reload failed so it is not verified as active.`, `磁盘上的生效来源似乎是 ${effectiveSourceLabel(effective)}，但重新加载失败，因此无法验证其已生效。`));
   } else if (deleted) {
     // Report actual post-delete source (may be global override or built-in).
     targetStatus = "deleted";
     if (effective && effective.target.key === target.key) {
-      diagnostics.push("Deleted target still appears active; runtime state could not be reconciled.");
+      diagnostics.push(t("Deleted target still appears active; runtime state could not be reconciled.", "已删除的目标仍显示为生效；无法协调运行时状态。"));
     }
   } else {
     targetStatus = deriveTargetStatus(view, false);
@@ -248,21 +249,21 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
 
   if (reload.status === "succeeded" && effective && !deleted && effective.target.key !== target.key) {
     limitations.push(
-      `Saved ${target.scope} copy is not the active source: ${effectiveSourceLabel(effective)} takes precedence.`,
+      t(`Saved ${target.scope} copy is not the active source: ${effectiveSourceLabel(effective)} takes precedence.`, `保存的 ${target.scope} 副本不是生效来源：${effectiveSourceLabel(effective)} 优先。`),
     );
   }
   if (reload.status === "succeeded" && deleted && effective) {
-    diagnostics.push(`Effective source after ${operation}: ${effectiveSourceLabel(effective)}.`);
+    diagnostics.push(t(`Effective source after ${operation}: ${effectiveSourceLabel(effective)}.`, `${operation} 后的生效来源：${effectiveSourceLabel(effective)}。`));
   }
   if (reload.status === "succeeded" && deleted && !effective) {
-    diagnostics.push(`No effective role source remains for "${target.roleName}" after ${operation}.`);
+    diagnostics.push(t(`No effective role source remains for "${target.roleName}" after ${operation}.`, `${operation} 后「${target.roleName}」不再有生效角色来源。`));
   }
 
   if (view && view.parseErrors.length > 0) {
-    diagnostics.push(...view.parseErrors.map((error) => `Parse/validation: ${error}`));
+    diagnostics.push(...view.parseErrors.map((error) => t(`Parse/validation: ${error}`, `解析/校验：${error}`)));
   }
   if (reload.status === "succeeded" && !deleted && targetAfter.issue) {
-    diagnostics.push(`Disk verification: ${targetAfter.issue}`);
+    diagnostics.push(t(`Disk verification: ${targetAfter.issue}`, `磁盘验证：${targetAfter.issue}`));
   }
 
   const effectiveSource = effective?.effectiveSource
@@ -279,18 +280,18 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
     ? "unverified"
     : modelStatusFromView(effective ?? view);
 
-  if (modelStatus === "unavailable") limitations.push("Effective role model is unavailable or invalid; it is not dispatchable.");
-  if (modelStatus === "unverified") limitations.push("Effective role model could not be verified; saving does not prove dispatchability.");
-  if (view?.modelCapability.status === "inherit") limitations.push("Role inherits the parent model at dispatch.");
+  if (modelStatus === "unavailable") limitations.push(t("Effective role model is unavailable or invalid; it is not dispatchable.", "生效角色模型不可用或无效；无法派发。"));
+  if (modelStatus === "unverified") limitations.push(t("Effective role model could not be verified; saving does not prove dispatchability.", "无法验证生效角色模型；保存不能证明可派发。"));
+  if (view?.modelCapability.status === "inherit") limitations.push(t("Role inherits the parent model at dispatch.", "角色在派发时继承父会话模型。"));
 
   const nextActions: string[] = [];
-  if (reload.status === "failed") nextActions.push("Retry reload only (does not rewrite the file)");
-  if (effective && effective.target.key !== target.key && !deleted) nextActions.push("View effective copy");
-  if (targetStatus === "parse_error") nextActions.push("Continue fixing role");
-  if (targetStatus === "disabled") nextActions.push("Enable role");
-  if (effective && !effective.effectiveBlocked && reload.status === "succeeded") nextActions.push("Return to role pool");
-  else nextActions.push("Return to role pool");
-  if (reload.status === "succeeded" && targetStatus !== "active") nextActions.push("View effective copy");
+  if (reload.status === "failed") nextActions.push(t("Retry reload only (does not rewrite the file)", "仅重试重新加载（不重写文件）"));
+  if (effective && effective.target.key !== target.key && !deleted) nextActions.push(t("View effective copy", "查看生效副本"));
+  if (targetStatus === "parse_error") nextActions.push(t("Continue fixing role", "继续修复角色"));
+  if (targetStatus === "disabled") nextActions.push(t("Enable role", "启用角色"));
+  if (effective && !effective.effectiveBlocked && reload.status === "succeeded") nextActions.push(t("Return to role pool", "返回角色池"));
+  else nextActions.push(t("Return to role pool", "返回角色池"));
+  if (reload.status === "succeeded" && targetStatus !== "active") nextActions.push(t("View effective copy", "查看生效副本"));
   const uniqueNext = [...new Set(nextActions)];
 
   const receipt: RoleSaveReceipt = {
@@ -432,17 +433,17 @@ export async function retryRoleReload(
 
 export function formatRoleReceipt(receipt: RoleSaveReceipt): string {
   const lines: string[] = [];
-  lines.push(`Operation: ${receipt.operation}`);
-  lines.push(`Role: ${receipt.roleName}`);
-  lines.push(`Target: ${receipt.scope}${receipt.path ? ` — ${receipt.path}` : ""}`);
-  lines.push(`File: ${receipt.file.status}${receipt.file.message ? ` (${receipt.file.message})` : ""}${receipt.file.version ? ` [version ${receipt.file.version.slice(0, 12)}]` : ""}`);
-  lines.push(`Reload: ${receipt.reload.status}${receipt.reload.error ? ` — ${receipt.reload.error}` : ""}`);
-  lines.push(`Effective source: ${receipt.effective.label}`);
-  lines.push(`Target status: ${receipt.targetStatus}`);
-  lines.push(`Model status: ${receipt.modelStatus}`);
-  for (const limitation of receipt.limitations) lines.push(`Limitation: ${limitation}`);
-  for (const diagnostic of receipt.diagnostics) lines.push(`Diagnostic: ${diagnostic}`);
-  lines.push(`Next: ${receipt.nextActions.join(" | ")}`);
+  lines.push(t(`Operation: ${receipt.operation}`, `操作：${receipt.operation}`));
+  lines.push(t(`Role: ${receipt.roleName}`, `角色：${receipt.roleName}`));
+  lines.push(t(`Target: ${receipt.scope}${receipt.path ? ` — ${receipt.path}` : ""}`, `目标：${receipt.scope}${receipt.path ? ` — ${receipt.path}` : ""}`));
+  lines.push(t(`File: ${receipt.file.status}${receipt.file.message ? ` (${receipt.file.message})` : ""}${receipt.file.version ? ` [version ${receipt.file.version.slice(0, 12)}]` : ""}`, `文件：${receipt.file.status}${receipt.file.message ? `（${receipt.file.message}）` : ""}${receipt.file.version ? ` [版本 ${receipt.file.version.slice(0, 12)}]` : ""}`));
+  lines.push(t(`Reload: ${receipt.reload.status}${receipt.reload.error ? ` — ${receipt.reload.error}` : ""}`, `重新加载：${receipt.reload.status}${receipt.reload.error ? ` — ${receipt.reload.error}` : ""}`));
+  lines.push(t(`Effective source: ${receipt.effective.label}`, `生效来源：${receipt.effective.label}`));
+  lines.push(t(`Target status: ${receipt.targetStatus}`, `目标状态：${receipt.targetStatus}`));
+  lines.push(t(`Model status: ${receipt.modelStatus}`, `模型状态：${receipt.modelStatus}`));
+  for (const limitation of receipt.limitations) lines.push(t(`Limitation: ${limitation}`, `限制：${limitation}`));
+  for (const diagnostic of receipt.diagnostics) lines.push(t(`Diagnostic: ${diagnostic}`, `诊断：${diagnostic}`));
+  lines.push(t(`Next: ${receipt.nextActions.join(" | ")}`, `下一步：${receipt.nextActions.join(" | ")}`));
   return lines.join("\n");
 }
 

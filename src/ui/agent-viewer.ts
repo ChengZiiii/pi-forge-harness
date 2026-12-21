@@ -1,6 +1,7 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AgentRecord } from "../types.js";
 import type { AgentActivity } from "./agent-ui-types.js";
+import { t } from "../i18n.js";
 
 export async function viewAgentConversation(
   ctx: ExtensionCommandContext,
@@ -8,7 +9,7 @@ export async function viewAgentConversation(
   agentActivity: Map<string, AgentActivity>,
 ): Promise<void> {
   if (!record.session) {
-    ctx.ui.notify(`Agent is ${record.status === "queued" ? "queued" : "expired"} — no session available.`, "info");
+    ctx.ui.notify(t(`Agent is ${record.status === "queued" ? "queued" : "expired"} — no session available.`, `代理${record.status === "queued" ? "仍在排队" : "已过期"} — 没有可用会话。`), "info");
     return;
   }
 

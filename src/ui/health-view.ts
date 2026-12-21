@@ -9,6 +9,7 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { t } from "../i18n.js";
 import type { AgentManager } from "../agent-manager.js";
 import { buildHealthReport, formatHealthReport, type HealthReport } from "../health-report.js";
 import type { SubagentScheduler } from "../schedule.js";
@@ -31,6 +32,6 @@ export async function showHealth(
 ): Promise<HealthReport> {
   const report = buildHealthReport(deps);
   const text = formatHealthReport(report);
-  await ctx.ui.editor("Health check", text);
+  await ctx.ui.editor(t("Health check", "健康检查"), text);
   return report;
 }

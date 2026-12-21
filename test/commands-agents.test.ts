@@ -10,8 +10,10 @@ vi.mock("../src/agent-manager.js", () => ({}));
 vi.mock("../src/agent-registry.js", () => ({
   getDefaultJoinMode: vi.fn().mockReturnValue("smart"),
   isSchedulingEnabled: vi.fn().mockReturnValue(true),
+  isComputerUseEnabled: vi.fn().mockReturnValue(false),
   setDefaultJoinMode: vi.fn(),
   setSchedulingEnabled: vi.fn(),
+  setComputerUseEnabled: vi.fn(),
   getFooterStatusConfig: () => DEFAULT_FOOTER_STATUS_CONFIG,
   getDashboardKeybindings: () => DEFAULT_DASHBOARD_KEYBINDINGS,
 }));
