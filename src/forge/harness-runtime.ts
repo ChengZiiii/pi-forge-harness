@@ -17,6 +17,7 @@ import diagnostics from "node:diagnostics_channel";
 import type {
   ExtensionAPI,
   InlineExtension,
+  ExtensionContext,
   SessionBeforeCompactEvent,
   SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
@@ -117,6 +118,11 @@ export interface HarnessEffectiveView {
   remainingBudget(): number | undefined;
   /** Whether the caller's cancellation signal has fired. */
   canceled(): boolean;
+}
+
+interface CompactionHooks {
+  onCompaction?: (event: SessionBeforeCompactEvent, ctx: unknown, attempt: HarnessAttempt) => void;
+  summarize?: (event: SessionBeforeCompactEvent, ctx: ExtensionContext, attempt: HarnessAttempt) => Promise<SessionBeforeCompactResult | undefined>;
 }
 
 export interface HarnessAttemptInit {
@@ -499,7 +505,7 @@ export class HarnessRuntime {
   registerHooks(
     pi: ExtensionAPI,
     key: string,
-    options: { onCompaction?: (event: SessionBeforeCompactEvent, ctx: unknown, attempt: HarnessAttempt) => void } = {},
+    options: CompactionHooks = {},
   ): () => void {
     if (this._state !== "active") return () => {};
     const normalizedKey = typeof key === "string" ? key.trim() : "";
@@ -518,7 +524,7 @@ export class HarnessRuntime {
     const listener = options.onCompaction;
     const rawUnsub = pi.on(
       "session_before_compact",
-      (event: SessionBeforeCompactEvent, _ctx): SessionBeforeCompactResult | undefined => {
+      (event: SessionBeforeCompactEvent, _ctx) => {
         if (this._state !== "active" || this.hookOwners.get(normalizedKey) !== piKey) return undefined;
         // Capture the attempt AT EVENT TIME by object identity: only the
         // current generation under this key acts; stale captures cannot
@@ -530,6 +536,11 @@ export class HarnessRuntime {
         this.compactionHooks++;
         publishHarnessDiagnostic({ surface: this.surface, hook: HARNESS_COMPACTION_HOOK });
         try { listener?.(event, _ctx, attempt); } catch { /* observers must not break compaction */ }
+        if (options.summarize) {
+          return Promise.resolve().then(() => attempt.isCurrent() ? options.summarize!(event, _ctx, attempt) : { cancel: true })
+            .then(result => attempt.isCurrent() && !event.signal.aborted ? result : { cancel: true })
+            .catch(() => ({ cancel: true }));
+        }
         return undefined;
       },
     );
@@ -578,7 +589,7 @@ function publishHarnessDiagnostic(event: HarnessRuntimeDiagnostic): void {
 export function createHarnessExtension(
   runtime: HarnessRuntime,
   key: string,
-  options: { onCompaction?: (event: SessionBeforeCompactEvent, ctx: unknown, attempt: HarnessAttempt) => void } = {},
+  options: CompactionHooks = {},
 ): InlineExtension {
   return {
     name: HARNESS_CORE_EXTENSION_NAME,

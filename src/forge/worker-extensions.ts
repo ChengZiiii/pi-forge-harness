@@ -216,6 +216,7 @@ const FORGE_ALIAS_EXACT = new Set([
 ]);
 
 const RESERVED_TOOL_NAMES = new Set([
+  "session_search",
   // Pi built-ins / Forge search aliases.
   "read", "bash", "edit", "write", "grep", "find", "ls",
   // Forge orchestration and communication tools.
