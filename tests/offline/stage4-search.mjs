@@ -649,15 +649,29 @@ async function runScopeMatrix() {
         childRequests: 0,
       };
       cells.set(tag, cellState);
+      const installed = process.argv.includes('--scope-install');
+      const packageDir = path.dirname(path.dirname(scopeExtension));
+      const manage = action => {
+        assert.equal(path.resolve(env.PI_CODING_AGENT_DIR), path.resolve(agent));
+        assert(path.resolve(agent).startsWith(path.resolve(cellRoot) + path.sep));
+        const command = [scopePi, action, packageDir].map(value => '"' + value + '"').join(' ');
+        const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '"' + command + '"'], {
+          env, cwd: work, windowsHide: true, windowsVerbatimArguments: true, timeout: 30000, encoding: 'utf8',
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const packages = JSON.parse(readFileSync(path.join(agent, 'settings.json'), 'utf8')).packages ?? [];
+        assert.deepEqual(packages.map(source => path.resolve(agent, source)), action === 'install' ? [packageDir] : []);
+      };
+      if (installed) manage('install');
       const args = [
         '--mode', 'rpc', '--session-id', `scope-${mode.id}`, '--offline',
-        '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files',
+        ...(installed ? [] : ['--no-extensions']), '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files',
         // Preserve the original stage4-search main-session protection for
         // Forge takeover modes; takeover-off deliberately leaves host builtins
         // enabled so Pi's native grep/find are the ones under test.
         ...(mode.forge ? ['--no-builtin-tools'] : []),
         '--tools', 'read,grep,find,Agent',
-        '--provider', 'offline-script', '--model', 'script', '--extension', scopeExtension,
+        '--provider', 'offline-script', '--model', 'script', ...(installed ? [] : ['--extension', scopeExtension]),
       ];
       const quoted = [scopePi, ...args].map(value => `"${value.replaceAll('"', '""')}"`).join(' ');
       const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], {
@@ -960,6 +974,7 @@ async function runScopeMatrix() {
         assert(probeSummary.hostRg >= 8, `scope-matrix ${mode.id}: host rg implementation not observed (${JSON.stringify(probeSummary)})`);
         assert.equal(probeSummary.forgeStdin, 0, `scope-matrix ${mode.id}: Forge stdin rg invocation observed while takeover off ${JSON.stringify(probeSummary.sampleRg)}`);
       }
+      if (installed) { manage('remove'); cellReport.installedAndRemoved = true; }
     }
     evidence.ok = true;
     console.log(JSON.stringify({ ok: true, extension: scopeExtension, cells: Object.fromEntries(Object.entries(evidence.cells).map(([id, cell]) => [id, {

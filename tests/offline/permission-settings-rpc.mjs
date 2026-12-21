@@ -12,7 +12,7 @@ import {
 } from './rpc-harness.mjs';
 
 const pi = defaultPi;
-const extension = path.resolve(offlineDir, '../../dist/index.js');
+const extension = process.env.PI_FORGE_DIST ? path.resolve(process.env.PI_FORGE_DIST) : path.resolve(offlineDir, '../../dist/index.js');
 const providerExtension = path.join(offlineDir, 'todo-provider.js');
 const root = mkdtempSync(path.join(tmpdir(), 'permission-rpc-'));
 const work = path.join(root, 'work');
