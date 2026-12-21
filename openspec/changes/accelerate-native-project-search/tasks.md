@@ -1,6 +1,6 @@
 ## 1. 真实基准与选择
 
-- [ ] 1.1 核实前两项与已发布 0.5.0 基线，冻结 179 TS、427/8643 替代样本、500/万/十万树，记录生成器、已知答案、机器及工具版本。
+- [x] 1.1 核实前两项与已发布 0.5.0 基线，冻结 179 TS、427/8643 替代样本、500/万/十万树，记录生成器、已知答案、机器及工具版本。
   - 2026-12-22：openspec instructions apply 核实 pi-forge-release、ready。第一项 7d78b34、第二项到 638b4bd；cafab03 记录用户批准仅终端实机后移至发布前。sha256sum ../pi-forge/archive/2026-12-21-shell/release/pi-forge-harness-0.5.0.tgz = 507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef。第二项 dist 快照只用于回归定位，不作正式性能基线。
 - [x] 1.2 先比较直接递归、受控批量、授权流和 find 原生候选；验证实际开文件行为、取消成本和同语义差分，记录采用和拒绝理由。
 - [x] 1.3 固定无 glob、全匹配、窄 glob、显式链接根和返回文案首败，对照权限请求与真实文件访问。
@@ -29,3 +29,6 @@
 
 - 1.2：archive/2026-12-22-search/backends/evidence/results.json：拒绝外部目录时，直接递归探针仍读 42 字节，授权批量和句柄流均为 0。fd/rg 列举硬链接多报一项，故保留受控 find；grep 采用先授权再有限批量读句柄、仅 stdin 送 rg。密集取 5 批量开 24 文件，取消须等待在途 I/O；独占锁对照不能证明未尝试打开。
 - 2.6：同归档 bash/probe-concurrency.mjs 和四份 concurrency JSON，正式 0.5.0、默认、startup、host 各含 Pi 原生与 Forge 并发 1/2/4 各 20 组。排除热身复核 1120 个唯一标记、退出均 0、未观察到 stderr。原机 add_item errno 1 未复现，注入验证不重放；vitest run test/shell-windows-serial.test.ts --retry=0 15/15，tsc --noEmit 复核通过。
+
+- 1.1：archive/2026-12-22-search/bench/{environment.json,results/baseline.json,samples/*.manifest.json}；正式 0.5.0 校验通过，Pi 1.10.0、Node 24.14.0，Get-Partition C → Disk 1，Get-PhysicalDisk 1 = WD Blue SN580 1TB SSD。种子 20261222，179 TS 快照及合成 427/8643（739/258 命中）、500/10000/100000 × 1024 字节，清单含已知答案摘要。
+- 首次隔离预演：4087236 干净检出 npm ci --offline --ignore-scripts、build、tests/offline/package.mjs 安装/重启/移除通过；尚不含加速实现，不作为最终包。线程异步读预览 10000 文件 8562ms vs 回退 8794ms，未达标；同步线程 6545ms，定位路径重复打开。单独探测 CRT fd 转换进程退出 127，弃用；3311728 使用 CreateFileW 同句柄前后校验，test/search-win-read.test.ts 通过，原生独立探针 500 暖 172ms、万 2674ms、十万 23859ms，均扫描完整，非正式 Pi 基准。
