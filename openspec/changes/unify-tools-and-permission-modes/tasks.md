@@ -36,6 +36,7 @@
 ## 4. 实机与交付
 
 - [ ] 4.1 用真实 Windows Terminal 和隔离 Pi 验证七项勾选、保存、重启、派遣和权限模式切换，保留中英文截图及工具记录。
+  - 2026-12-22 用户明确批准“先开发，发布前补测”。仅受阻的 Windows Terminal 中英文实机验收后移至 0.6.0 正式发布前；保留 0.5.1 可安装可回退候选，不取消任何验收。新窗口 ForgeSevenEN638b（frame-92c17863）启动后仍拒绝输入，未通过。
   - 中文窗口 ForgeToolsZH 已确认前台，Computer Use 明确拒绝物理输入（independent_surface_requires_association，action_sent=false）。未改用其他自动化方式；恢复关联后需重跑中英文实机验收。
   - 英文隔离窗口 ForgePermissionsEN 启动成功，但 Computer Use 无法原子确认前台焦点，Return 未发送，终端验收仍未完成。
 - [x] 4.2 用真实 RPC 客户端核对主子确认次数、拒绝和断线；对可访问的 Pi Web 另验实际弹窗归属，缺失按 D6 记录，不用脚本冒充 Web 体验。
@@ -45,5 +46,5 @@
 - [x] 4.3 更新 README 与 0.5.1 说明，列出模式边界、默认扩展及回退；运行 typecheck、build、全量测试、相关离线链路和 openspec validate --all --strict，附首败和复跑证据。
   - eb76ed1：main/final-{type,build,strict}.log、full3.log，179 文件 2850 通过、6 跳过，严格规格 9/9。另跑独立 forge-tools 配置，旧替身缺会话身份而失败，补真实形状后 extra-search2.log 21/21。README 已说明本地里程碑及回退。
   - 恢复后 main/full2.log：179 文件，2850 通过、6 跳过。随后调整模式切换前文案和 RPC，定向 33 项通过；交付前需再跑全量。
-- [ ] 4.4 验证权限入口已接入第一项核心，禁用扩展 Worker 的读权限与主会话同规则但许可不串用；复核授权范围后本地提交本项，进入搜索。0.5.1 集成包由第三项验证，本项不单独发布、不等待用户确认。
+- [x] 4.4 验证权限入口已接入第一项核心，禁用扩展 Worker 的读权限与主会话同规则但许可不串用；复核授权范围后本地提交本项，进入搜索。0.5.1 集成包由第三项验证，本项不单独发布、不等待用户确认。
   - 复核：src/forge/tools/index.ts:151 主会话与 src/agent-runner.ts:1115 Worker 共用 searchPermission，主体区分 main 与角色、运行时 ID 和尝试代次；src/extension-main.ts:1029 关闭清理。recheck/stage4-search-*.json（按 realEntry 核实 dist，非安装副本）四模式 × 双引擎，标准/会话各 2 次询问，两个自动模式 0 次，严格 reader 仅 read，四工具按 ls/find/grep/read 实际调用。recheck/vitest-permission-policy.out 14/14，含同目标不同主体与尝试隔离。5dc54c3 补齐选择前敏感文件提示，双语设置专项 16/16。recheck/*-after-en-compression.{out,exit}：typecheck、build、permission-settings-rpc 均 exit 0，Pi 1.10.0 重启四次切换加一次清除，零模型请求、零外联。
