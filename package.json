@@ -1,6 +1,6 @@
 {
   "name": "pi-forge-harness",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Pi Forge extension for Pi agents",
   "license": "MIT",
   "files": [
