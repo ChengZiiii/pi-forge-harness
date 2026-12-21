@@ -67,32 +67,57 @@ export class SearchSession {
   }
 
   async scan(files: Buffer[], emit: (index: number, row: SearchMatch) => void, complete: () => void) {
-    // A single bounded write, one position-checked receipt per file. The
-    // extra LF terminates only unterminated records; it is never displayed.
+    if (!files.length) return
+    // A single bounded write with ONE terminal receipt per batch. The exact
+    // byte boundary and line count of every file are known from the bytes we
+    // write (plus the synthetic LF that terminates only unterminated
+    // records), so every match is mapped and checked against both ranges.
     const parts: Buffer[] = []
+    const frames: { start: number; end: number; lineStart: number; lines: number; length: number; append: boolean }[] = []
+    let contentBytes = 0, contentLines = 0
     for (const bytes of files) {
       if (bytes.includes(this.marker)) throw new Error("Search framing collision")
       if (bytes.subarray(0, 8192).includes(0)) throw new Error("Binary content passed to text engine")
-      parts.push(bytes)
-      if (bytes.length && bytes.at(-1) !== 10) parts.push(Buffer.from("\n"))
-      parts.push(Buffer.from(this.marker + "\n"))
-    }
-    this.child.stdin.write(Buffer.concat(parts))
-    for (const [i, bytes] of files.entries()) {
       const append = bytes.length > 0 && bytes.at(-1) !== 10
-      const boundary = this.offset + bytes.length + Number(append)
-      while (true) {
-        const { value: row, done } = await this.events.next()
-        if (done) { await this.closed; throw new Error(this.stderr || this.failure?.message || "Missing ripgrep receipt") }
-        if (row.offset === boundary && row.text === this.marker + "\n") {
-          this.lines = row.line; this.offset = boundary + this.marker.length + 1
-          complete(); break
-        }
-        if (!(row.offset >= this.offset && row.offset < boundary && row.line > this.lines)) throw new Error("Invalid ripgrep offset")
-        row.offset -= this.offset; row.line -= this.lines
-        if (append && row.offset + Buffer.byteLength(row.text) === bytes.length + 1 && row.text.endsWith("\n")) row.text = row.text.slice(0, -1)
-        emit(i, row)
+      let lines = 0
+      for (let i = 0; i < bytes.length; i++) if (bytes[i] === 10) lines++
+      if (append) lines++
+      frames.push({ start: contentBytes, end: contentBytes + bytes.length + Number(append), lineStart: contentLines, lines, length: bytes.length, append })
+      parts.push(bytes)
+      if (append) parts.push(Buffer.from("\n"))
+      contentBytes += bytes.length + Number(append)
+      contentLines += lines
+    }
+    const markerText = this.marker + "\n"
+    parts.push(Buffer.from(markerText))
+    this.child.stdin.write(Buffer.concat(parts))
+    const baseOffset = this.offset, baseLines = this.lines
+    const markerOffset = baseOffset + contentBytes
+    const markerLine = baseLines + contentLines + 1
+    let completed = 0
+    while (true) {
+      const { value: row, done } = await this.events.next()
+      if (done) { await this.closed; throw new Error(this.stderr || this.failure?.message || "Missing ripgrep receipt") }
+      if (row.offset === markerOffset && row.line === markerLine && row.text === markerText) {
+        while (completed < files.length) { complete(); completed++ }
+        this.lines = row.line; this.offset = markerOffset + this.marker.length + 1
+        return
       }
+      if (!(row.offset >= baseOffset && row.offset < markerOffset && row.line > baseLines && row.line <= baseLines + contentLines)) throw new Error("Invalid ripgrep offset")
+      const relative = row.offset - baseOffset
+      let index = -1
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i]!
+        if (relative >= frame.start && relative < frame.end) { index = i; break }
+      }
+      if (index === -1) throw new Error("Invalid ripgrep offset")
+      const frame = frames[index]!
+      const line = row.line - baseLines - frame.lineStart
+      if (!(line >= 1 && line <= frame.lines)) throw new Error("Invalid ripgrep offset")
+      while (completed < index) { complete(); completed++ }
+      row.offset = relative - frame.start; row.line = line
+      if (frame.append && row.offset + Buffer.byteLength(row.text) === frame.length + 1 && row.text.endsWith("\n")) row.text = row.text.slice(0, -1)
+      emit(index, row)
     }
   }
 
