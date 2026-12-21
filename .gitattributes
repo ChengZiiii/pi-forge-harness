@@ -1,0 +1,24 @@
+# Keep 0.5.0 release builds byte-reproducible across autocrlf settings.
+# TypeScript emits the original newlines of embedded multi-line string
+# literals into dist/*.js, so pin the source files that affect those bytes.
+# All other TypeScript is canonically LF; non-TypeScript files are untouched.
+
+*.ts text eol=lf
+
+# Sources whose 0.5.0 embedded literals were CRLF on disk.
+src/default-agents.ts text eol=crlf
+src/forge/ledger.ts text eol=crlf
+src/tools/agent.ts text eol=crlf
+src/ui/settings-menu.ts text eol=crlf
+
+# Sources whose 0.5.0 embedded literals were LF on disk.
+src/context-mode-bridge.ts text eol=lf
+src/context.ts text eol=lf
+src/forge/shell/process.ts text eol=lf
+src/handoff.ts text eol=lf
+src/memory.ts text eol=lf
+src/prompts.ts text eol=lf
+src/ui/agent-blueprint.ts text eol=lf
+src/ui/agent-wizards.ts text eol=lf
+src/ui/slash-candidates.ts text eol=lf
+src/validators.ts text eol=lf
