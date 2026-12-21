@@ -1,8 +1,10 @@
 ## 1. 真实基准与选择
 
 - [ ] 1.1 核实前两项与已发布 0.5.0 基线，冻结 179 TS、427/8643 替代样本、500/万/十万树，记录生成器、已知答案、机器及工具版本。
+  - 2026-12-22：openspec instructions apply 核实 pi-forge-release、ready。第一项 7d78b34、第二项到 638b4bd；cafab03 记录用户批准仅终端实机后移至发布前。sha256sum ../pi-forge/archive/2026-12-21-shell/release/pi-forge-harness-0.5.0.tgz = 507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef。第二项 dist 快照只用于回归定位，不作正式性能基线。
 - [ ] 1.2 先比较直接递归、受控批量、授权流和 find 原生候选；验证实际开文件行为、取消成本和同语义差分，记录采用和拒绝理由。
-- [ ] 1.3 固定无 glob、全匹配、窄 glob、显式链接根和返回文案首败，对照权限请求与真实文件访问。
+- [x] 1.3 固定无 glob、全匹配、窄 glob、显式链接根和返回文案首败，对照权限请求与真实文件访问。
+  - archive/2026-12-22-search/semantics/{evidence.json,first-failure-candidate-638b4bd.log}：冻结候选 dist 运行 vitest run test/native-project-semantics.test.ts --retry=0，7 败 2 过。全匹配与窄 glob 均打开本应忽略的文件且漏元数据询问；grep/find 显式根及父段 junction 未拒绝；二进制无命中文案不清。无 glob 与部分结果对照通过。提交的测试已恢复默认源码入口。
 
 ## 2. 搜索与执行
 
