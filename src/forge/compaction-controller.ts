@@ -59,13 +59,18 @@ export function createCompactionController(main: boolean) {
     let abort: () => void = () => {}
     try {
       signal.throwIfAborted()
-      const leaf = ctx.sessionManager.getLeafId()
+      const branch = ctx.sessionManager.getBranch()
+      const sessionId = ctx.sessionManager.getSessionId()
       const cancelled = new Promise<never>((_, reject) => {
         abort = () => reject(signal.reason)
         signal.addEventListener('abort', abort, { once: true })
       })
       const result = await Promise.race([cancelled, requestSummary(event, ctx, settings, signal, sent, api.getActiveTools(), warn)])
-      if (signal.aborted || ctx.sessionManager.getLeafId() !== leaf || !attempt.isCurrent()) return { cancel: true }
+      // Worker receipts append metadata while Pi is compacting. They do not invalidate the cut.
+      const now = ctx.sessionManager.getBranch()
+      if (signal.aborted || !attempt.isCurrent() || sessionId !== ctx.sessionManager.getSessionId() ||
+          branch.some((entry, i) => now[i]?.id !== entry.id) ||
+          now.slice(branch.length).some(e => e.type === 'context_edit' || e.type === 'compaction')) return { cancel: true }
       return result
     } catch {
       if (!event.signal.aborted) warn('Context summary failed or expired; history unchanged. No automatic retry.')

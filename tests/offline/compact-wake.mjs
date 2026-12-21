@@ -9,10 +9,12 @@ import { checkVersions, checkExecutedSdk } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(here, '../../src/index.ts');
+const enhanced = process.argv.includes('--enhanced');
+const extension = process.env.PI_FORGE_DIST ? path.resolve(process.env.PI_FORGE_DIST) : path.resolve(here, '../../src/index.ts');
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const root = mkdtempSync(path.join(here, '.compact-wake-'));
 const agent = path.join(root, 'agent'); mkdirSync(path.join(agent, 'agents'), { recursive: true });
+if (enhanced) writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ compaction: { reuseCache: false } }));
 writeFileSync(path.join(agent, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 1, reserveTokens: 1 } }));
 writeFileSync(path.join(agent, 'agents', 'fixture-reader.md'), '---\nname: fixture-reader\ndescription: Restricted reader\ntools: read\nextensions: false\nskills: false\n---\nReturn the scripted result.\n');
 const log = path.join(root, 'network.jsonl'), dbPath = path.join(root, 'forge', 'ledger.sqlite');
@@ -43,7 +45,8 @@ const server = createServer(async (req, res) => {
     } else if (tools.includes('read')) {
       assert.deepEqual(tools, ['read']); mark('worker-request'); await gate('worker').promise; mark('worker-response'); response = { text: 'worker-result-one' };
     } else {
-      mark('compact-request', { tools }); await gate('compact').promise; mark('compact-response'); response = { text: 'summary of fixture work' };
+      mark('compact-request', { tools }); await gate('compact').promise; mark('compact-response'); if (enhanced) assert(JSON.stringify(messages).includes('Return ONLY a JSON object'));
+      response = { text: enhanced ? JSON.stringify(Object.fromEntries('goal constraints decisions completed inProgress blockers evidence files next unanswered'.split(' ').map(k => [k, 'summary of fixture work']))) : 'summary of fixture work' };
     }
     const delta = response.tool ? { tool_calls: [{ index: 0, id: `call-${requests.length}`, type: 'function', function: { name: response.tool, arguments: JSON.stringify(response.args) } }] } : { content: response.text };
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -84,6 +87,11 @@ try {
   assert(!events.some(e => e.type === 'extension_error'), 'extension error');
   assert(timeline.some(e => e.type === 'parent-followup' && e.hasWorker), 'worker result absent from parent followup');
   assert.equal(timeline.filter(e => e.type === 'message_end' && e.message === 'forge-wake').length, 2, 'forge-wake count');
+  if (enhanced) {
+    assert.equal(timeline.filter(e => e.type === 'compact-request').length, 1);
+    assert.equal(events.find(e => e.type === 'response' && e.id === 'compact')?.success, true);
+    assert.equal(events.filter(e => e.type === 'compaction_end' && !e.aborted).length, 1);
+  }
   const snap = snapshot(); assert.equal(snap.receipts[0].consumed, 1);
   assert.equal(snap.wakes.find(w => w.wake_id.startsWith('goal:goal-compact:activate:')).state, 'settled');
   assert.equal(snap.wakes.find(w => w.wake_id === snap.receipts[0].receipt_id).state, 'settled');
@@ -92,7 +100,8 @@ try {
   assert(net.every(e => e.kind === 'allowed-loopback' && e.port === port));
   child.stdin.end(); await wait(() => child.exitCode !== null, 'Pi exit', 30000);
   assert.equal(child.exitCode, 0, `Pi exit: ${stderr}`);
-  outcome = { scenario:'compact-interleave', passed:true, timeline, ledger:snap, versions, executedSdk:checkExecutedSdk(coverage), localConnections:net.length, realInference:0 };
+  assert.equal(snap.receipts.length, 1);
+  outcome = { scenario:'compact-interleave', passed:true, timeline, ledger:snap, versions, executedSdk:checkExecutedSdk(coverage, 1 + snap.receipts.length), localConnections:net.length, realInference:0 };
 } catch (e) { outcome = { scenario:'compact-interleave', passed:false, error:String(e), timeline, ledger:snapshot(), stderr, serverError:String(serverError || ''), summaries, compactResponse: events.find(x => x.type === 'response' && x.id === 'compact') }; }
 finally { for (const g of gates.values()) g.resolve(); if (child && child.exitCode === null) { child.stdin.end(); await delay(300); if (child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide:true }); } server.closeAllConnections(); await new Promise(r => server.close(r)); rmSync(root, { recursive:true, force:true }); }
 console.log(JSON.stringify(outcome)); if (!outcome.passed) process.exitCode = 1;

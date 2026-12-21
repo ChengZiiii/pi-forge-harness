@@ -1,7 +1,7 @@
 ## 1. 先证明宿主可行性
 
-- [ ] 1.1 核对前三项集成包和运行时接点；隔离捕获原生手动、自动、溢出请求、事件、保存记录、取消、排队和后续请求，以脱敏样本作对照。
-- [ ] 1.2 探测主子公开 SDK 设置、事件时序、虚拟模型、切点和会话 API，实证早于与晚于默认阈值两条路径，不以仅能提前的钩子替代。
+- [x] 1.1 核对前三项集成包和运行时接点；隔离捕获原生手动、自动、溢出请求、事件、保存记录、取消、排队和后续请求，以脱敏样本作对照。
+- [x] 1.2 探测主子公开 SDK 设置、事件时序、虚拟模型、切点和会话 API，实证早于与晚于默认阈值两条路径，不以仅能提前的钩子替代。
 - [x] 1.3 对照真实请求前缀、工具约束、模型目录、usage 和多摘要提供者冲突，记录每种回退的原因与实际模型请求计数。
 
 ## 2. 策略与摘要
@@ -41,3 +41,6 @@
 - 1.3：provider/probe-provider.mjs，provider/evidence/provider-probe.json 与 provider-requests.jsonl：15 场景、51 次回环请求、41 检查字段、无 serverErrors。Pi 多提供者均执行、末个胜出；扩展抛异常会再次调用默认摘要，错误后未记前次 usage。默认无共享前缀，回环自定义兼容路径支持共享 4 条与工具、缓存键；费用仅合成数据。产品失败明确 cancel，主会话任意第三方处理器检测仍待解。
 - 2.2/2.6：node tests/offline/harness-resume.mjs --enhanced，resume1.log，禁外部扩展 32Ki Worker 首次、原会话恢复、持久 fork 各一次 threshold，6 次聊天、3 次摘要，旧代取消不污染恢复。2.4：compaction-rounds.mjs --fallback 的未同意、地址改变、档位不支持、不可用、窗口不足各 0 次外部目标请求，分割原生各 2 次（fallback1.log）。
 - 4.3：npm test -- --maxWorkers=4（full2.log）190 文件 2981 passed / 6 skipped，未调整性能门槛。
+
+- 1.1–1.2：native/native-compaction-probe.mjs 与 native/evidence/summary.json，原生手动、阈值、恢复、取消、消息队列、虚拟模型及公开入口共 18 组。早晚两条实际产品路径见 threshold1.log。
+- 2.6：PI_FORGE_DIST=dist/index.js node tests/offline/compact-wake.mjs --enhanced。wake1.log 首败 Worker 回执追加改变 leaf 导致错误取消；改为验证会话和原分支完整前缀，禁止期间编辑与再次压缩。wake2.log 产品续跑正常但驱动假定至少三会话，改为主会话 + 已断言的一条 Worker 回执；wake3.log 真实 RPC 通过，1 次摘要、1 次消费、1 次跟进。e16ab7f 干净包 clean1.log 通过，但不含此修复，不可发布。
