@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { resetLanguage, setLanguage } from "../src/i18n.js";
 import { createScriptedCtx, makeRoleTestEnv } from "./role-test-helpers.js";
 import { runChecklist, runPermissionPicker, runToolsPicker } from "../src/ui/role-multiselect.js";
 import { createPreviewModel, showRolePreview } from "../src/ui/role-preview.js";
 import { buildRoleRows, createRolePoolState, loadRolePoolSnapshot, showRolePoolComponent } from "../src/ui/role-pool.js";
-import { createNewRoleDraft } from "../src/forge/pool/role-draft.js";
+import { createNewRoleDraft, setDraftField } from "../src/forge/pool/role-draft.js";
 import {
   previewAndSubmitDraft,
   previewAndSubmitFilePlan,
@@ -58,6 +59,10 @@ function previewModel() {
     warnings: [],
     fingerprint: "fp",
   });
+}
+
+function readRoleFile2(env: any, name: string): string {
+  return readFileSync(rolePath(env, "project", name), "utf8");
 }
 
 describe("RPC role surfaces never call custom components and preserve drafts", () => {
@@ -129,6 +134,8 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
     const t = makeRoleTestEnv();
     try {
       const { ctx, calls } = makeRpcCtx(t.env, "hang");
+      // The three still-restricted custom components keep returning undefined
+      // through the native-TUI-only guard, with warning notifications intact.
       expect(await bounded(runChecklist(ctx as any, {
         title: "Pick tools",
         items: [{ key: "read", label: "read", checked: false }, { key: "bash", label: "bash", checked: true }],
@@ -141,32 +148,38 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
         discovered: ["s1", "s2"],
       }), "runPermissionPicker")).toBeUndefined();
       expect(initialPermission).toEqual({ mode: "selected", names: ["s1"] });
-
-      expect(await bounded(showRolePreview(ctx as any, previewModel()), "showRolePreview")).toBeUndefined();
-      expect(calls.custom).toBe(0);
-      expect(ctx._calls.select).toEqual([]);
-      expect(ctx._calls.notify.length).toBe(4);
+      expect(ctx._calls.notify).toHaveLength(3);
       for (const note of ctx._calls.notify) {
         expect(note.level).toBe("warning");
         expect(note.message).toMatch(/native TUI|non-terminal/);
         expect(note.message).toContain("Returned without changes.");
       }
 
-      const draft = createNewRoleDraft(t.env, "project", "demo-rpc");
+      // Full preview/save confirmation now uses the standard select fallback in
+      // RPC (explicit confirmation preserved, custom components never invoked).
+      ctx.answer("select", undefined); // Esc on preview: cancel, zero writes
+      const previewResult = await bounded(showRolePreview(ctx as any, previewModel()), "showRolePreview");
+      expect(previewResult).toBeUndefined();
+      expect(calls.custom).toBe(0);
+      expect(ctx._calls.select[0]?.title).toContain("Preview — confirm before save");
+      expect(ctx._calls.select[0]?.options).toContain("Back to editor");
+
+      const draft = setDraftField(createNewRoleDraft(t.env, "project", "demo-rpc"), "description", "RPC draft preview").draft;
       const currentEnv = vi.fn(() => t.env);
+      ctx.answer("select", undefined); // Esc on preview: cancel, no writes
       const draftResult = await bounded(
         previewAndSubmitDraft({ ctx: ctx as any, draft, currentEnv }),
         "previewAndSubmitDraft",
       );
       expect(draftResult).toEqual({ draft });
       expect(draftResult.draft).toBe(draft);
-      expect(currentEnv).not.toHaveBeenCalled();
+      expect(currentEnv).toHaveBeenCalled();
       expect(calls.custom).toBe(0);
+      expect(ctx._calls.select.at(-1)?.title).toContain("Preview — confirm before save");
+      expect(ctx._calls.select.at(-1)?.options).toContain("Confirm save");
       expect(existsSync(rolePath(t.env, "project", "demo-rpc"))).toBe(false);
-      const draftNote = ctx._calls.notify[4];
-      expect(draftNote?.message).toContain("Role save preview and confirmation");
-      expect(draftNote?.message).toContain("Returned without changes.");
 
+      currentEnv.mockClear();
       const fileResult = await bounded(
         previewAndSubmitFilePlan({
           ctx: ctx as any,
@@ -177,7 +190,13 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       );
       expect(fileResult).toBeUndefined();
       expect(currentEnv).not.toHaveBeenCalled();
-      expect(ctx._calls.notify[5]?.message).toContain("Role file operation preview and confirmation");
+      // Fourth notification: still-restricted file-plan preview guard.
+      expect(ctx._calls.notify).toHaveLength(4);
+      const fileNote = ctx._calls.notify[3];
+      expect(fileNote?.level).toBe("warning");
+      expect(fileNote?.message).toMatch(/native TUI|non-terminal/);
+      expect(fileNote?.message).toContain("Role file operation preview and confirmation");
+      expect(fileNote?.message).toContain("Returned without changes.");
 
       const conflict = await bounded(
         showConflictRecovery({ ctx: ctx as any, draft, error: new Error("changed on disk") }),
@@ -185,14 +204,21 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       );
       expect(conflict).toEqual({ action: "back", draft });
       expect(conflict.draft).toBe(draft);
-      expect(ctx._calls.select).toEqual([]);
+      expect(ctx._calls.select.slice(2)).toEqual([]);
       expect(calls.custom).toBe(0);
+      // Fifth notification: still-restricted conflict diff/recovery guard.
+      expect(ctx._calls.notify).toHaveLength(5);
+      const conflictNote = ctx._calls.notify[4];
+      expect(conflictNote?.level).toBe("warning");
+      expect(conflictNote?.message).toMatch(/native TUI|non-terminal/);
+      expect(conflictNote?.message).toContain("Conflict diff review and recovery");
+      expect(conflictNote?.message).toContain("Returned without changes.");
     } finally {
       t.cleanup();
     }
   });
 
-  it("allows standard RPC configuration fields and blocks the custom save preview without writing", async () => {
+  it("allows standard RPC configuration fields and preserves the draft when preview is cancelled", async () => {
     const t = makeRoleTestEnv();
     try {
       const { ctx, calls } = makeRpcCtx(t.env, "hang");
@@ -211,6 +237,10 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
           previewAttempts++;
           return "Preview & save";
         }
+        if (options.includes("Back to editor")) {
+          // RPC preview dialog: choose Back to editor (cancel without writing).
+          return "Back to editor";
+        }
         if (options.includes("Discard changes (zero writes, reload later)")) {
           dirtyPrompts++;
           return "Discard changes (zero writes, reload later)";
@@ -227,32 +257,71 @@ describe("RPC role surfaces never call custom components and preserve drafts", (
       expect(dirtyPrompts).toBe(1);
       expect(calls.custom).toBe(0);
       expect(ctx._calls.input.some(entry => entry.title.startsWith("Description"))).toBe(true);
+      expect(ctx._calls.select.some(entry => entry.title.includes("Preview — confirm before save"))).toBe(true);
       expect(ctx._calls.notify.some(note => /RPC\/non-terminal host/.test(note.message))).toBe(true);
-      expect(ctx._calls.notify.some(note => /Role save preview and confirmation/.test(note.message))).toBe(true);
       expect(existsSync(rolePath(t.env, "project", "rpc-demo"))).toBe(false);
     } finally {
       t.cleanup();
     }
   });
 
-  it("localizes RPC fallback warnings in Chinese", async () => {
+  it("saves through the RPC preview confirm with an explicit selection and reloads the role", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const { ctx, calls } = makeRpcCtx(t.env, "hang");
+      const draft = createNewRoleDraft(t.env, "project", "rpc-save");
+      let confirmed = false;
+      let step = 0;
+      let selectCalls = 0;
+      ctx.ui.select = vi.fn(async (title: string, options: string[]) => {
+        ctx._calls.select.push({ title, options: [...options] });
+        selectCalls++;
+        if (selectCalls > 20) throw new Error("select loop did not terminate");
+        if (step === 0 && options.some(option => option.startsWith("Identity · Description"))) {
+          step = 1;
+          return options.find(option => option.startsWith("Identity · Description"))!;
+        }
+        if (step === 1 && options.includes("Preview & save")) {
+          step = 2;
+          return "Preview & save";
+        }
+        if (step === 2 && title.includes("Preview — confirm before save") && options.includes("Confirm save")) {
+          step = 3;
+          confirmed = true;
+          return "Confirm save";
+        }
+        if (step === 3 && options.includes("Back to Role Pool")) {
+          step = 4;
+          return "Back to Role Pool";
+        }
+        return undefined;
+      });
+      ctx.answer("input", "RPC saved description");
+      const exit = await bounded(
+        runRoleConfigurator(ctx as any, draft, undefined, { resolveEnv: () => t.env }),
+        "runRoleConfigurator RPC save",
+      );
+      expect(exit).toEqual({ action: "back" });
+      expect(confirmed).toBe(true);
+      expect(calls.custom).toBe(0);
+      const saved = readRoleFile2(t.env, "rpc-save");
+      expect(saved).toContain("RPC saved description");
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("localizes the RPC preview fallback in Chinese", async () => {
     const t = makeRoleTestEnv();
     try {
       setLanguage("zh");
       const { ctx, calls } = makeRpcCtx(t.env, "hang");
-      expect(await bounded(showRolePreview(ctx as any, previewModel()), "showRolePreview")).toBeUndefined();
+      ctx.answer("select", undefined);
+      const result = await bounded(showRolePreview(ctx as any, previewModel()), "showRolePreview");
+      expect(result).toBeUndefined();
       expect(calls.custom).toBe(0);
-      expect(ctx._calls.notify[0]?.message).toContain("需要原生 TUI");
-      expect(ctx._calls.notify[0]?.message).toContain("已返回且未修改");
-      const draft = createNewRoleDraft(t.env, "project", "zh-rpc");
-      const result = await bounded(
-        previewAndSubmitDraft({ ctx: ctx as any, draft, currentEnv: () => t.env }),
-        "previewAndSubmitDraft",
-      );
-      expect(result).toEqual({ draft });
-      expect(ctx._calls.notify[1]?.message).toContain("角色保存预览与确认");
-      expect(ctx._calls.notify[1]?.message).toContain("已返回且未修改");
-      expect(existsSync(rolePath(t.env, "project", "zh-rpc"))).toBe(false);
+      expect(ctx._calls.select[0]?.title).toContain("预览 — 保存前确认");
+      expect(ctx._calls.select[0]?.options).toContain("返回编辑器");
     } finally {
       resetLanguage();
       t.cleanup();

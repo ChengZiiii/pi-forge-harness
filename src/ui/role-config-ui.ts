@@ -33,8 +33,14 @@ import {
 import {
   buildRoleEffectiveViews,
   effectiveSourceLabel,
+  evaluateExternalExtensions,
+  externalExtensionsEffectiveLabel,
+  externalExtensionsSavedLabel,
+  externalExtensionsSummary,
+  isReadOnlyRoleName,
   roleStatusLabel,
   type RoleEffectiveView,
+  type RoleExternalExtensionView,
 } from "../forge/pool/role-effective.js";
 import {
   formatRoleReceipt,
@@ -63,6 +69,7 @@ import {
 import { RoleStoreError, readRoleFile } from "../forge/pool/role-store.js";
 import { parseRoleDocument } from "../forge/pool/role-document.js";
 import { runPermissionPicker, runToolsPicker } from "./role-multiselect.js";
+import { runExternalExtensionsPicker } from "./role-external-extensions.js";
 import { PreviewComponent, createPreviewModel, previewOverlayOptions, showRolePreview } from "./role-preview.js";
 import { truncateToWidth, visibleWidth } from "./tui-shim.js";
 import { isExplicitNonTui, notifyNativeTuiOnly } from "./host-capability.js";
@@ -92,6 +99,41 @@ export function permissionLabel(permission: DraftPermission): string {
   if (permission.mode === "inherit") return t("inherit", "继承");
   if (permission.mode === "disabled") return t("disabled (false)", "禁用（false）");
   return permission.names.length ? permission.names.join(", ") : t("disabled (false)", "禁用（false）");
+}
+
+function permissionToSaved(permission: DraftPermission): true | string[] | false {
+  if (permission.mode === "inherit") return true;
+  if (permission.mode === "disabled") return false;
+  return permission.names.length > 0 ? [...permission.names] : false;
+}
+
+function externalExtensionOptionLabel(
+  evaluation: ReturnType<typeof evaluateDraft>,
+  draft: RoleDraft,
+  current?: RoleExternalExtensionView,
+): string {
+  const after = evaluation.permissions?.externalExtensions;
+  if (!after) return permissionLabel(draft.fields.extensions);
+  const shortSaved = (view: RoleExternalExtensionView): string => {
+    if (view.savedMode === "inherit") return t("inherit", "继承");
+    if (view.savedMode === "disabled") return t("none", "无");
+    return Array.isArray(view.saved) && view.saved.length > 0 ? view.saved.join(", ") : t("none", "无");
+  };
+  const shortEffective = (view: RoleExternalExtensionView): string =>
+    view.effective.length > 0 ? view.effective.join(", ") : t("none", "无");
+  const afterText = t(
+    `preflight effective ${shortEffective(after)}`,
+    `预检生效 ${shortEffective(after)}`,
+  );
+  if (!current) return `${t("after save", "保存后")} ${shortSaved(after)} [${afterText}]`;
+  const currentText = t(
+    `preflight effective ${shortEffective(current)}`,
+    `预检生效 ${shortEffective(current)}`,
+  );
+  return t(
+    `current ${shortSaved(current)} [${currentText}] → after save ${shortSaved(after)} [${afterText}]`,
+    `当前 ${shortSaved(current)}［${currentText}］→ 保存后 ${shortSaved(after)}［${afterText}］`,
+  );
 }
 
 function promptPreview(text: string, max = 44): string {
@@ -204,12 +246,14 @@ export function configHeaderLines(
       lines.push(t(`Thinking: ${draft.fields.thinking ?? "inherit"} — ${modelEval.thinking.status}`, `推理：${draft.fields.thinking ?? "继承"} — ${modelEval.thinking.status}`));
     }
     if (p) {
-      const ext = p.extensions === false ? t("disabled", "已禁用") : p.extensions === true ? t("inherit", "继承") : p.extensions.join(", ");
+      const ext = externalExtensionsSummary(p.externalExtensions);
       const skills = p.skills === false ? t("disabled", "已禁用") : p.skills === true ? t("inherit", "继承") : p.skills.join(", ");
-      lines.push(t(
-        `Perms: tools ${p.declaredToolsLabel} → ${p.effectiveTools.join(", ") || "none"} · Ext ${ext} · Skills ${skills}`,
-        `权限：工具 ${p.declaredToolsLabel} → ${p.effectiveTools.join(", ") || "无"} · 扩展 ${ext} · 技能 ${skills}`,
-      ));
+      const permLine = t(
+        `Perms: tools ${p.declaredToolsLabel} → ${p.effectiveTools.join(", ") || "none"} · After-save external extensions ${ext} · Skills ${skills}`,
+        `权限：工具 ${p.declaredToolsLabel} → ${p.effectiveTools.join(", ") || "无"} · 保存后外部扩展 ${ext} · 技能 ${skills}`,
+      );
+      const compactWidth = dimensions?.columns ? Math.max(16, dimensions.columns - 4) : undefined;
+      lines.push(compactWidth ? fitPlainLine(permLine, compactWidth) : permLine);
     }
     lines.push(
       draft.rawEdit
@@ -262,11 +306,22 @@ export function configHeaderLines(
     );
   }
   if (p) {
-    lines.push(
-      t(`Permissions: declared tools ${p.declaredToolsLabel} · effective ${p.effectiveTools.join(", ") || "none"} · Extensions ${p.extensions === false ? "disabled" : p.extensions === true ? "inherit all" : p.extensions.join(", ")} · Skills ${p.skills === false ? "disabled" : p.skills === true ? "inherit all" : p.skills.join(", ")} (${p.skillsStatus})`, `权限：声明工具 ${p.declaredToolsLabel} · 生效 ${p.effectiveTools.join(", ") || "无"} · 扩展 ${p.extensions === false ? "已禁用" : p.extensions === true ? "继承全部" : p.extensions.join(", ")} · 技能 ${p.skills === false ? "已禁用" : p.skills === true ? "继承全部" : p.skills.join(", ")}（${p.skillsStatus}）`),
+    const width = dimensions?.columns ? Math.max(16, dimensions.columns - 4) : undefined;
+    const push = (line: string) => lines.push(width ? fitPlainLine(line, width) : line);
+    push(
+      t(`Permissions: declared tools ${p.declaredToolsLabel} · effective ${p.effectiveTools.join(", ") || "none"} · After-save external extensions ${externalExtensionsSummary(p.externalExtensions)} · Skills ${p.skills === false ? "disabled" : p.skills === true ? "inherit all" : p.skills.join(", ")} (${p.skillsStatus})`, `权限：声明工具 ${p.declaredToolsLabel} · 生效 ${p.effectiveTools.join(", ") || "无"} · 保存后外部扩展 ${externalExtensionsSummary(p.externalExtensions)} · 技能：${p.skills === false ? "已禁用" : p.skills === true ? "继承全部" : p.skills.join(", ")}（${p.skillsStatus}）`),
     );
-    for (const note of p.notes) lines.push(`  · ${note}`);
-    if (p.skillsNote) lines.push(t(`  · Skills note: ${p.skillsNote}`, `  · 技能说明：${p.skillsNote}`));
+    for (const reason of p.externalExtensions.restrictionReasons) {
+      push(t(`  · After-save external extension restriction: ${reason}`, `  · 保存后外部扩展限制：${reason}`));
+    }
+    for (const blocked of p.externalExtensions.blocked) {
+      push(t(`  · After-save external extension blocked: ${blocked.name} — ${blocked.reason}`, `  · 保存后外部扩展受限：${blocked.name} — ${blocked.reason}`));
+    }
+    for (const note of p.notes) {
+      if (/^(External extension|外部扩展)/.test(note)) continue;
+      push(`  · ${note}`);
+    }
+    if (p.skillsNote) push(t(`  · Skills note: ${p.skillsNote}`, `  · 技能说明：${p.skillsNote}`));
   }
   if (draft.rawEdit) {
     lines.push(
@@ -302,7 +357,7 @@ export const CONFIG_OPTION = {
   model: "Model and reasoning · Model",
   thinking: "Model and reasoning · Thinking",
   tools: "Permissions · Tools",
-  extensions: "Permissions · Extensions",
+  extensions: "Permissions · External Extensions",
   skills: "Permissions · Skills",
   readOnlyPreset: "Permissions · Apply Read-only preset (read, grep; extensions off)",
   promptMode: "Instructions · Prompt mode",
@@ -323,6 +378,7 @@ export interface ConfigOptionEntry {
 export interface ConfigOptionLayout {
   compact?: boolean;
   maxWidth?: number;
+  currentExtensions?: RoleExternalExtensionView;
 }
 
 export function buildConfigOptionEntries(
@@ -345,7 +401,7 @@ export function buildConfigOptionEntries(
     model: t("Model and reasoning · Model", "模型与推理 · 模型"),
     thinking: t("Model and reasoning · Thinking", "模型与推理 · 推理"),
     tools: t("Permissions · Tools", "权限 · 工具"),
-    extensions: t("Permissions · Extensions", "权限 · 扩展"),
+    extensions: t("Permissions · External Extensions", "权限 · 外部扩展"),
     skills: t("Permissions · Skills", "权限 · 技能"),
     readOnlyPreset: t("Permissions · Apply Read-only preset (read, grep; extensions off)", "权限 · 应用只读预设（read、grep；关闭扩展）"),
     promptMode: t("Instructions · Prompt mode", "指令 · 提示词模式"),
@@ -375,7 +431,7 @@ export function buildConfigOptionEntries(
       { key: CONFIG_OPTION.model, label: `${t("Model: Model", "模型：模型")} — ${draft.fields.model ?? inheritParent}` },
       { key: CONFIG_OPTION.thinking, label: `${t("Model: Thinking", "模型：推理")} — ${draft.fields.thinking ?? inherit}` },
       { key: CONFIG_OPTION.tools, label: `${t("Permissions: Tools", "权限：工具")} — ${toolsLabel(draft.fields.tools)}` },
-      { key: CONFIG_OPTION.extensions, label: `${t("Permissions: Extensions", "权限：扩展")} — ${permissionLabel(draft.fields.extensions)}` },
+      { key: CONFIG_OPTION.extensions, label: `${t("Permissions: External Extensions", "权限：外部扩展")} — ${externalExtensionOptionLabel(evaluation, draft, layout.currentExtensions)}` },
       { key: CONFIG_OPTION.skills, label: `${t("Permissions: Skills", "权限：技能")} — ${permissionLabel(draft.fields.skills)}` },
       { key: CONFIG_OPTION.readOnlyPreset, label: t("Permissions: Read-only preset (read, grep; ext off)", "权限：只读预设（read、grep；关闭扩展）") },
       { key: CONFIG_OPTION.promptMode, label: `${t("Instructions: Prompt mode", "指令：提示词模式")} — ${draft.fields.promptMode}` },
@@ -398,7 +454,7 @@ export function buildConfigOptionEntries(
     { key: CONFIG_OPTION.model, label: `${label.model}: ${draft.fields.model ?? inheritParent}` },
     { key: CONFIG_OPTION.thinking, label: `${label.thinking}: ${draft.fields.thinking ?? inherit}` },
     { key: CONFIG_OPTION.tools, label: `${label.tools}: ${toolsLabel(draft.fields.tools)}` },
-    { key: CONFIG_OPTION.extensions, label: `${label.extensions}: ${permissionLabel(draft.fields.extensions)}` },
+    { key: CONFIG_OPTION.extensions, label: `${label.extensions}: ${externalExtensionOptionLabel(evaluation, draft, layout.currentExtensions)}` },
     { key: CONFIG_OPTION.skills, label: `${label.skills}: ${permissionLabel(draft.fields.skills)}` },
     { key: CONFIG_OPTION.readOnlyPreset, label: label.readOnlyPreset },
     { key: CONFIG_OPTION.promptMode, label: `${label.promptMode}: ${draft.fields.promptMode}` },
@@ -412,7 +468,8 @@ export function buildConfigOptionEntries(
     entries.push({ key: CONFIG_OPTION.deleteReset, label: label.deleteReset });
   }
   entries.push({ key: CONFIG_OPTION.back, label: label.back });
-  return entries;
+  const maxWidth = layout.maxWidth ? Math.max(16, layout.maxWidth) : undefined;
+  return maxWidth ? entries.map((entry) => ({ ...entry, label: fitPlainLine(entry.label, maxWidth) })) : entries;
 }
 
 export function buildConfigOptions(
@@ -708,25 +765,36 @@ async function editPermissionField(
   registry?: ModelRegistry,
   evaluationEnv?: RoleEnvironment,
 ): Promise<RoleDraft | undefined> {
-  const evaluation = evaluateDraft(draft, registry, evaluationEnv);
+  const env = evaluationEnv ?? draft.env;
+  const evaluation = evaluateDraft(draft, registry, env);
   const permissions = evaluation.permissions;
   for (;;) {
-    const permission = await runPermissionPicker(ctx, {
-      field,
-      initial: draft.fields[field],
-      discovered: field === "skills" ? permissions?.discoveredSkills ?? [] : [],
-      notFound: field === "skills" ? permissions?.configuredSkillsNotFound ?? [] : [],
-      ...(field === "skills" && permissions?.skillsStatus === "unverified" && permissions.skillsNote
-        ? { unavailableNote: permissions.skillsNote }
-        : {}),
-      title: field === "skills"
-        ? t("Permissions · Skills — inherit, disabled (false), or explicit names", "权限 · 技能 — 继承、禁用（false）或明确名称")
-        : t("Permissions · Extensions — inherit, disabled (false), or explicit names", "权限 · 扩展 — 继承、禁用（false）或明确名称"),
-    });
+    const permission = field === "extensions"
+      ? await runExternalExtensionsPicker(ctx, {
+          initial: draft.fields.extensions,
+          evaluate: (candidate) => evaluateExternalExtensions({
+            roleName: draft.fields.name,
+            saved: permissionToSaved(candidate),
+            legacy: Boolean(draft.base && /\binherit_extensions\s*:/.test(draft.base.raw) && !/^extensions\s*:/m.test(draft.base.raw)),
+            readOnlyPreset: isReadOnlyRoleName(draft.fields.name),
+            env,
+            authorizedTools: permissions?.effectiveTools ?? [],
+          }),
+        })
+      : await runPermissionPicker(ctx, {
+          field: "skills",
+          initial: draft.fields.skills,
+          discovered: permissions?.discoveredSkills ?? [],
+          notFound: permissions?.configuredSkillsNotFound ?? [],
+          ...(permissions?.skillsStatus === "unverified" && permissions.skillsNote
+            ? { unavailableNote: permissions.skillsNote }
+            : {}),
+          title: t("Permissions · Skills — inherit, disabled (false), or explicit names", "权限 · 技能 — 继承、禁用（false）或明确名称"),
+        });
     if (permission === undefined) return undefined;
     const result = setDraftField(draft, field, permission, { registry });
     if (!result.accepted) {
-      notifyDiagnostics(ctx, result.diagnostics, t(`Invalid ${field} selection; draft unchanged.`, `${field === "skills" ? "技能" : "扩展"}选择无效；草稿未更改。`));
+      notifyDiagnostics(ctx, result.diagnostics, t(`Invalid ${field} selection; draft unchanged.`, `${field === "skills" ? "技能" : "外部扩展"}选择无效；草稿未更改。`));
       continue;
     }
     return result.draft;
@@ -912,8 +980,8 @@ export async function runRoleConfigurator(
     try {
       ctx.ui.notify(
         t(
-          "The current RPC/non-terminal host can use standard select, input and editor dialogs; Tools/Skills/Extensions multi-select, full preview/diff view and save confirmation need the native TUI. The draft stays in memory and will not be written.",
-          "当前 RPC/非终端宿主可使用标准选择、输入和编辑；工具/Skills/Extensions 多选、完整预览/差异查看与保存确认需要原生 TUI。草稿会保留在内存中且不会写入。",
+          "The current RPC/non-terminal host can use standard select, input, editor, external-extension, preview and save-confirmation dialogs. Tools/Skills custom multi-select and conflict diff recovery still need the native TUI. The draft stays in memory until you explicitly confirm save.",
+          "当前 RPC/非终端宿主可使用标准选择、输入、编辑、外部扩展、预览与保存确认对话框；工具/Skills 自定义多选和冲突差异恢复仍需原生 TUI。草稿在明确确认保存前保留在内存中。",
         ),
         "warning",
       );
@@ -1087,6 +1155,7 @@ export async function runRoleConfigurator(
     const optionEntries = buildConfigOptionEntries(draft, evaluation, isEnabled, {
       compact: compactLayout,
       ...(typeof dimensions.columns === "number" ? { maxWidth: Math.max(16, dimensions.columns - 6) } : {}),
+      ...(selectedView ? { currentExtensions: selectedView.permissions.externalExtensions } : {}),
     });
     const configOptions = optionEntries.map((entry) => entry.label);
     const selectedLabel = await ctx.ui.select(header.join("\n"), configOptions);
@@ -1488,10 +1557,12 @@ async function showBuiltinRoleMenu(
         t(`Thinking: ${builtinConfig?.thinking ?? "inherit"} — ${view.thinkingCapability.status}`, `推理：${builtinConfig?.thinking ?? "继承"} — ${view.thinkingCapability.status}`),
         t(`Declared tools: ${view.permissions.declaredToolsLabel}; effective: ${view.permissions.effectiveTools.join(", ") || "none"}`, `声明工具：${view.permissions.declaredToolsLabel}；生效：${view.permissions.effectiveTools.join(", ") || "无"}`),
         t(
-          `Extensions: ${view.permissions.extensions === false ? "disabled" : view.permissions.extensions === true ? "inherit all" : view.permissions.extensions.join(", ")}; Skills: ${view.permissions.skills === false ? "disabled" : view.permissions.skills === true ? "inherit all" : view.permissions.skills.join(", ")} (${view.permissions.skillsStatus})`,
-          `扩展：${view.permissions.extensions === false ? "已禁用" : view.permissions.extensions === true ? "继承全部" : view.permissions.extensions.join(", ")}；技能：${view.permissions.skills === false ? "已禁用" : view.permissions.skills === true ? "继承全部" : view.permissions.skills.join(", ")}（${view.permissions.skillsStatus}）`,
+          `Current external extensions: ${externalExtensionsSummary(view.permissions.externalExtensions)}; Skills: ${view.permissions.skills === false ? "disabled" : view.permissions.skills === true ? "inherit all" : view.permissions.skills.join(", ")} (${view.permissions.skillsStatus})`,
+          `当前外部扩展：${externalExtensionsSummary(view.permissions.externalExtensions)}；技能：${view.permissions.skills === false ? "已禁用" : view.permissions.skills === true ? "继承全部" : view.permissions.skills.join(", ")}（${view.permissions.skillsStatus}）`,
         ),
-        ...view.permissions.notes.map((note) => `· ${note}`),
+        ...view.permissions.notes
+          .filter((note) => !/^(External extension|外部扩展)/.test(note))
+          .map((note) => `· ${note}`),
       ] : []),
       builtinConfig?.description ? t(`Description: ${builtinConfig.description}`, `描述：${builtinConfig.description}`) : "",
     ].filter(Boolean);

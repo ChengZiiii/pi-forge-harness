@@ -23,6 +23,7 @@ import {
 import {
   dataForBuiltin,
   evaluatePermissions,
+  extensionToolNamesForRole,
   type RolePermissionView,
 } from "./role-effective.js";
 import type { ModelRegistry } from "../../model-resolver.js";
@@ -180,8 +181,12 @@ function parsePermissionDraft(
   return { mode: "inherit", names: [] };
 }
 
-function parseToolsDraft(value: unknown, config?: AgentConfig): DraftTools {
-  const parsed = validateToolsValue(value);
+function parseToolsDraft(
+  value: unknown,
+  config?: AgentConfig,
+  extensionTools: readonly string[] = [],
+): DraftTools {
+  const parsed = validateToolsValue(value, { extensionTools });
   if (parsed.state === "invalid") {
     // Keep the raw declaration visible in the form so the user can repair it.
     return {
@@ -208,6 +213,7 @@ export function fieldsFromDocument(
   roleName: string,
   doc: RoleDocument,
   config?: AgentConfig,
+  extensionTools: readonly string[] = [],
 ): DraftFields {
   const data = doc.valid ? doc.data : {};
   const description = asDataString(data.description)
@@ -216,7 +222,7 @@ export function fieldsFromDocument(
   const displayName = asDataString(data.display_name) ?? config?.displayName;
   const model = asDataString(data.model) ?? config?.model;
   const thinking = asDataString(data.thinking) ?? config?.thinking;
-  const tools = parseToolsDraft(data.tools, config);
+  const tools = parseToolsDraft(data.tools, config, extensionTools);
   const extensionValue = data.extensions !== undefined ? data.extensions : data.inherit_extensions;
   const skillValue = data.skills !== undefined ? data.skills : data.inherit_skills;
   const extensions = parsePermissionDraft(extensionValue, config?.extensions);
@@ -345,7 +351,8 @@ export function createEditRoleDraft(
   options: { config?: AgentConfig; operation?: DraftOperation } = {},
 ): RoleDraft {
   const operation = options.operation ?? "edit";
-  const fields = fieldsFromDocument(target.roleName, document, options.config);
+  const extensionTools = extensionToolNamesForRole(target.roleName, env);
+  const fields = fieldsFromDocument(target.roleName, document, options.config, extensionTools);
   const base: DraftBase = {
     raw: document.raw,
     version: target.version ?? "",
@@ -353,7 +360,7 @@ export function createEditRoleDraft(
     fields,
     operation,
   };
-  const diagnostics = validateRoleDocument(document, { policy: "legacy" });
+  const diagnostics = validateRoleDocument(document, { policy: "legacy", extensionTools });
   return {
     id: nextDraftId(operation),
     operation,
@@ -569,7 +576,9 @@ export function renderDraftCandidate(draft: RoleDraft): { content: string; chang
     updates[key] = allUpdates[key];
   }
   if (draft.dirtyFields.includes("extensions")) {
-    if (draft.fields.extensions.mode !== "inherit") updates.inherit_extensions = undefined;
+    // An explicit external-extensions change replaces the legacy alias too;
+    // untouched documents keep their old bytes (including inherit_extensions).
+    updates.inherit_extensions = undefined;
   }
   if (draft.dirtyFields.includes("skills")) {
     if (draft.fields.skills.mode !== "inherit") updates.inherit_skills = undefined;
@@ -646,7 +655,8 @@ function validateFieldValue(
       if (!value || typeof value !== "object") return [diag("invalid-tools", "Invalid tools selection.")];
       const tools = value as DraftTools;
       if (tools.mode === "default" || tools.mode === "none") return [];
-      const check = validateToolsValue(tools.names.join(", "));
+      const extensionTools = extensionToolNamesForRole(draft.fields.name, draft.env);
+      const check = validateToolsValue(tools.names.join(", "), { extensionTools });
       if (check.state === "invalid") return [diag("invalid-tools", check.error ?? "Invalid tools selection.")];
       return [];
     }
@@ -807,7 +817,7 @@ export function setDraftField(
       } else if (field !== "name") {
         const updates = yamlUpdateForField(field, value);
         if (updates) {
-          if (field === "extensions" && fields.extensions.mode !== "inherit") updates.inherit_extensions = undefined;
+          if (field === "extensions") updates.inherit_extensions = undefined;
           if (field === "skills" && fields.skills.mode !== "inherit") updates.inherit_skills = undefined;
           text = updateRoleDocument(text, updates).content;
         }
@@ -840,7 +850,11 @@ export function setDraftField(
     next.rawEdit?.valid ? next.rawEdit.text : next.operation === "create" || next.operation === "eject"
       ? createContentFromFields(next.fields, "\n", false, next.seedConfig)
       : renderDraftCandidate({ ...next, dirtyFields: next.dirtyFields }).content,
-    { policy: next.operation === "create" || next.operation === "eject" ? "create" : "legacy", roleName: fields.name },
+    {
+      policy: next.operation === "create" || next.operation === "eject" ? "create" : "legacy",
+      roleName: fields.name,
+      extensionTools: extensionToolNamesForRole(fields.name, next.env),
+    },
   );
   next.capability = evaluateModelAndThinking(next.fields.model, next.fields.thinking, options.registry);
   next.diagnostics = [
@@ -877,9 +891,11 @@ export function setDraftRawEdit(
   options: { registry?: ModelRegistry } = {},
 ): SetDraftFieldResult {
   const doc = parseRoleDocument(raw);
+  const extensionTools = extensionToolNamesForRole(draft.fields.name, draft.env);
   const validation = validateRoleDocument(doc, {
     policy: draft.operation === "create" || draft.operation === "eject" ? "create" : "legacy",
     roleName: draft.fields.name,
+    extensionTools,
   });
   const errors = validation.filter((diag) => diag.severity === "error");
   const dirty = draft.base
@@ -902,7 +918,7 @@ export function setDraftRawEdit(
       diagnostics: errors,
     };
   }
-  const fields = fieldsFromDocument(draft.fields.name, doc);
+  const fields = fieldsFromDocument(draft.fields.name, doc, undefined, extensionTools);
   fields.name = draft.fields.name;
   const nextBaseFields = draft.base?.fields;
   let next: RoleDraft = {
@@ -949,6 +965,8 @@ export function evaluateDraft(
 ): DraftEvaluation {
   const errors: RoleFieldDiagnostic[] = [];
   const warnings: RoleFieldDiagnostic[] = [];
+  const evalEnv = envOverride ?? draft.env;
+  const extensionTools = extensionToolNamesForRole(draft.fields.name, evalEnv);
 
   let content: string | undefined;
   let changed = false;
@@ -985,14 +1003,19 @@ export function evaluateDraft(
     const documentDiagnostics = validateRoleDocument(docForValidation, {
       policy,
       roleName: draft.fields.name,
+      extensionTools,
     });
     errors.push(...documentDiagnostics.filter((diag) => diag.severity === "error"));
     warnings.push(...documentDiagnostics.filter((diag) => diag.severity === "warning"));
   }
 
   const capability = evaluateModelAndThinking(
-    draft.rawEdit?.valid ? fieldsFromDocument(draft.fields.name, parseRoleDocument(draft.rawEdit.text)).model : draft.fields.model,
-    draft.rawEdit?.valid ? fieldsFromDocument(draft.fields.name, parseRoleDocument(draft.rawEdit.text)).thinking : draft.fields.thinking,
+    draft.rawEdit?.valid
+      ? fieldsFromDocument(draft.fields.name, parseRoleDocument(draft.rawEdit.text), undefined, extensionTools).model
+      : draft.fields.model,
+    draft.rawEdit?.valid
+      ? fieldsFromDocument(draft.fields.name, parseRoleDocument(draft.rawEdit.text), undefined, extensionTools).thinking
+      : draft.fields.thinking,
     modelRegistry,
   );
   for (const diag of capability.diagnostics) {
@@ -1098,12 +1121,14 @@ export function rebaseDraftForManualMerge(
   registry?: ModelRegistry,
 ): SetDraftFieldResult {
   const baseDoc = parseRoleDocument(mergedRaw);
+  const extensionTools = extensionToolNamesForRole(draft.fields.name, draft.env);
   const parsed = validateRoleDocument(baseDoc, {
     policy: draft.operation === "create" || draft.operation === "eject" ? "create" : "legacy",
     roleName: draft.fields.name,
+    extensionTools,
   });
   const errors = parsed.filter((diag) => diag.severity === "error");
-  const baseFields = fieldsFromDocument(draft.fields.name, latest.document);
+  const baseFields = fieldsFromDocument(draft.fields.name, latest.document, undefined, extensionTools);
   const base: DraftBase = {
     raw: latest.raw,
     version: latest.version,
@@ -1111,7 +1136,7 @@ export function rebaseDraftForManualMerge(
     fields: baseFields,
     operation: draft.operation,
   };
-  const fields = fieldsFromDocument(draft.fields.name, baseDoc);
+  const fields = fieldsFromDocument(draft.fields.name, baseDoc, undefined, extensionTools);
   fields.name = draft.fields.name;
   let next: RoleDraft = {
     ...draft,
@@ -1143,7 +1168,8 @@ export function rebaseDraftOntoLatest(
   latest: { raw: string; version: string; document: RoleDocument },
   registry?: ModelRegistry,
 ): RoleDraft {
-  const latestFields = fieldsFromDocument(draft.fields.name, latest.document);
+  const extensionTools = extensionToolNamesForRole(draft.fields.name, draft.env);
+  const latestFields = fieldsFromDocument(draft.fields.name, latest.document, undefined, extensionTools);
   const mergedFields: DraftFields = { ...latestFields };
   const base: DraftBase = {
     raw: latest.raw,

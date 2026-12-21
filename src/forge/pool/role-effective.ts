@@ -35,6 +35,49 @@ import {
   type RoleTarget,
 } from "./role-target.js";
 import { validateRoleFields, validateToolsValue } from "./validation.js";
+import {
+  listWorkerExtensionToolCatalog,
+  previewWorkerExtensions,
+} from "../worker-extensions.js";
+
+/**
+ * Statically audited extension tool names for this role (global registry +
+ * role listing + source audit only; never imports or executes a module).
+ * Failures fail closed: no extension tool names are accepted.
+ */
+export function extensionToolNamesForRole(roleName: string, env: RoleEnvironment): string[] {
+  try {
+    return listWorkerExtensionToolCatalog({ roleName, agentDir: env.agentDir }).toolNames;
+  } catch {
+    return [];
+  }
+}
+
+export interface RoleExternalExtensionEntry {
+  name: string;
+  trusted: boolean;
+  allowed: boolean;
+  effective: boolean;
+  reason?: string;
+}
+
+/**
+ * Saved external-extension selection versus effective execution scope.
+ * Saved `true` means "inherit allowed external extensions" (no explicit
+ * false); it never authorizes untrusted code by itself.
+ */
+export interface RoleExternalExtensionView {
+  saved: true | string[] | false;
+  savedMode: "inherit" | "disabled" | "selected";
+  effective: string[];
+  /** Trusted and role-compatible external extension names. */
+  trusted: string[];
+  entries: RoleExternalExtensionEntry[];
+  blocked: { name: string; reason: string }[];
+  restrictionReasons: string[];
+  /** Legacy explicit true/name declarations are evaluated but never trusted implicitly. */
+  legacy: boolean;
+}
 
 export interface RolePermissionView {
   declaredTools: "default" | "none" | "list" | "wildcard" | "invalid";
@@ -42,6 +85,7 @@ export interface RolePermissionView {
   effectiveTools: string[];
   deniedTools: { name: string; reason: string }[];
   extensions: true | string[] | false;
+  externalExtensions: RoleExternalExtensionView;
   skills: true | string[] | false;
   computerUse: boolean;
   computerUseLabel: string;
@@ -172,6 +216,207 @@ function discoverSkills(
   };
 }
 
+function uniqueSortedNames(values: readonly string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+function savedExtensionMode(saved: true | string[] | false): RoleExternalExtensionView["savedMode"] {
+  if (saved === true) return "inherit";
+  if (saved === false) return "disabled";
+  return "selected";
+}
+
+export function externalExtensionsSavedLabel(
+  view: Pick<RoleExternalExtensionView, "saved" | "savedMode">,
+): string {
+  if (view.savedMode === "inherit") {
+    return t("inherit allowed external extensions", "继承已允许的外部扩展");
+  }
+  if (view.savedMode === "disabled") {
+    return t("none (disabled)", "无（禁用外部扩展）");
+  }
+  return Array.isArray(view.saved) && view.saved.length > 0
+    ? view.saved.join(", ")
+    : t("none (disabled)", "无（禁用外部扩展）");
+}
+
+export function externalExtensionsEffectiveLabel(
+  view: Pick<RoleExternalExtensionView, "effective">,
+): string {
+  return view.effective.length > 0 ? view.effective.join(", ") : t("none", "无");
+}
+
+/**
+ * The static preflight effective list is never presented as "already active":
+ * the loader re-verifies hash/audit/tool authorization at dispatch time.
+ */
+export function externalExtensionsEffectiveLine(
+  view: Pick<RoleExternalExtensionView, "effective">,
+): string {
+  return t(
+    `Preflight effective (re-verified at dispatch): ${externalExtensionsEffectiveLabel(view)} · Forge core management remains active`,
+    `预检生效（派遣时再次核验）：${externalExtensionsEffectiveLabel(view)} · Forge 核心管理仍生效`,
+  );
+}
+
+export function externalExtensionsSummary(
+  view: Pick<RoleExternalExtensionView, "saved" | "savedMode" | "effective">,
+): string {
+  return t(
+    `saved ${externalExtensionsSavedLabel(view)}; preflight effective ${externalExtensionsEffectiveLabel(view)} (re-verified at dispatch) · Forge core management remains active`,
+    `保存 ${externalExtensionsSavedLabel(view)}；预检生效 ${externalExtensionsEffectiveLabel(view)}（派遣时再次核验）· Forge 核心管理仍生效`,
+  );
+}
+
+/**
+ * Resolve the saved external-extension selection into its effective scope.
+ * The trust module is the single authority for trusted sources; this function
+ * only normalizes saved/effective state and never trusts names on its own.
+ */
+export function evaluateExternalExtensions(input: {
+  roleName: string;
+  saved: true | string[] | false;
+  legacy?: boolean;
+  readOnlyPreset?: boolean;
+  env: RoleEnvironment;
+  authorizedTools?: readonly string[];
+}): RoleExternalExtensionView {
+  const saved = input.saved;
+  const savedMode = savedExtensionMode(saved);
+  const legacy = input.legacy ?? false;
+  const readOnly = input.readOnlyPreset ?? false;
+  const selection = Array.isArray(saved) ? uniqueSortedNames(saved) : [];
+  const restrictionReasons = new Set<string>();
+  const baseInput = {
+    roleName: input.roleName,
+    authorizedTools: [...(input.authorizedTools ?? [])],
+    readOnly,
+    agentDir: input.env.agentDir,
+  };
+  let preview: ReturnType<typeof previewWorkerExtensions> | undefined;
+  let inheritPreview: ReturnType<typeof previewWorkerExtensions> | undefined;
+  try {
+    preview = previewWorkerExtensions({ ...baseInput, extensions: saved });
+    inheritPreview = savedMode === "inherit"
+      ? preview
+      : previewWorkerExtensions({ ...baseInput, extensions: true });
+  } catch (error) {
+    restrictionReasons.add(t(
+      `Worker extension trust preview unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      `Worker 外部扩展信任预览不可用：${error instanceof Error ? error.message : String(error)}`,
+    ));
+  }
+  if (savedMode !== "disabled") {
+    for (const reason of [...(preview?.restrictions ?? []), ...(inheritPreview?.restrictions ?? [])]) {
+      if (reason.trim()) restrictionReasons.add(reason);
+    }
+    for (const registryError of [preview?.registryError, inheritPreview?.registryError]) {
+      if (registryError) {
+        restrictionReasons.add(t(
+          `External extension trust registry unavailable: ${registryError}`,
+          `外部扩展信任登记不可用：${registryError}`,
+        ));
+      }
+    }
+  }
+
+  // Inherit preview is the authoritative list of trusted, role-compatible names.
+  const trustedEntries = (inheritPreview?.entries ?? [])
+    .filter((entry) => entry.status === "effective");
+  const trusted = uniqueSortedNames(trustedEntries.map((entry) => entry.name));
+  const previewEntryByName = new Map<string, (typeof trustedEntries)[number]>();
+  for (const entry of [
+    ...trustedEntries,
+    ...(inheritPreview?.entries ?? []).filter((entry) => entry.status !== "not-selected"),
+    ...(preview?.entries ?? []),
+  ]) {
+    const name = entry.name.trim();
+    if (name && !previewEntryByName.has(name)) previewEntryByName.set(name, entry);
+  }
+
+  let effective: string[];
+  let preflightBlocked = false;
+  if (readOnly) {
+    effective = [];
+    if (!restrictionReasons.size) {
+      restrictionReasons.add(t(
+        `Read-only role "${input.roleName}" does not execute third-party external extensions.`,
+        `只读角色「${input.roleName}」不执行第三方外部扩展。`,
+      ));
+    }
+  } else if (savedMode === "disabled") {
+    effective = [];
+    restrictionReasons.add(t(
+      "External extensions are disabled for this role.",
+      "此角色已禁用外部扩展。",
+    ));
+  } else {
+    // The preview result is the authority, including a blocked batch: when the
+    // whole batch is blocked, `preview.effective` is empty and nothing here is
+    // presented as active. The loader re-verifies everything at dispatch time.
+    if (preview?.blocked) {
+      preflightBlocked = true;
+      restrictionReasons.add(t(
+        "Preflight blocked this batch of external extensions; none will run until the cause is resolved.",
+        "预检拒绝了这批外部扩展；在原因解决前一个都不会运行。",
+      ));
+    }
+    const previewEffective = new Set(uniqueSortedNames(preview?.effective ?? []));
+    effective = savedMode === "inherit"
+      ? uniqueSortedNames(preview?.effective ?? [])
+      : selection.filter((name) => previewEffective.has(name));
+    if (preflightBlocked) effective = [];
+  }
+  if (readOnly) effective = [];
+
+  const blockedByName = new Map<string, string>();
+  if (savedMode === "selected") {
+    for (const name of selection) {
+      if (effective.includes(name)) continue;
+      const previewEntry = (preview?.entries ?? []).find((entry) => entry.name.trim() === name);
+      const reason = previewEntry?.reason
+        ?? (readOnly
+          ? t("read-only role cannot execute third-party external extensions", "只读角色不能执行第三方外部扩展")
+          : !trusted.includes(name)
+            ? t("not in the trusted external extension registry for this role", "不在该角色已信任的外部扩展登记中")
+            : t("restricted by current trust or worker restrictions", "受当前信任或 Worker 限制约束"));
+      blockedByName.set(name, reason);
+    }
+  }
+  const entryNames = new Set<string>([
+    ...trusted,
+    ...selection,
+  ]);
+  const entries: RoleExternalExtensionEntry[] = [...entryNames]
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => {
+      const isTrusted = trusted.includes(name);
+      const previewEntry = previewEntryByName.get(name);
+      const allowed = isTrusted;
+      const reason = blockedByName.get(name)
+        ?? (!isTrusted && savedMode === "selected" ? previewEntry?.reason : undefined);
+      return {
+        name,
+        trusted: isTrusted,
+        allowed,
+        effective: effective.includes(name),
+        ...(reason ? { reason } : {}),
+      };
+    });
+  return {
+    saved,
+    savedMode,
+    effective,
+    trusted,
+    entries,
+    blocked: [...blockedByName.entries()]
+      .map(([name, reason]) => ({ name, reason }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    restrictionReasons: [...restrictionReasons],
+    legacy,
+  };
+}
+
 export function evaluatePermissions(input: {
   data: Record<string, unknown>;
   config?: AgentConfig;
@@ -179,7 +424,8 @@ export function evaluatePermissions(input: {
   env: RoleEnvironment;
 }): RolePermissionView {
   const { data, config, roleName, env } = input;
-  const declared = validateToolsValue(data.tools);
+  const extensionTools = extensionToolNamesForRole(roleName, env);
+  const declared = validateToolsValue(data.tools, { extensionTools });
   const readOnlyPreset = isReadOnlyRoleName(roleName);
 
   let declaredTools: RolePermissionView["declaredTools"] = declared.state;
@@ -216,7 +462,16 @@ export function evaluatePermissions(input: {
     tools = [];
   } else {
     const rawTools = declared.tools ?? (config?.builtinToolNames ? [...config.builtinToolNames] : []);
-    tools = rawTools.includes("*") ? [...BUILTIN_TOOL_NAMES] : rawTools;
+    if (rawTools.includes("*")) {
+      // Wildcard expands only built-ins; explicitly listed extension tools are
+      // preserved, and no other registered extension tool is auto-added.
+      const explicitExtensionTools = rawTools.filter(
+        (tool) => tool !== "*" && extensionTools.includes(tool),
+      );
+      tools = [...new Set([...BUILTIN_TOOL_NAMES, ...explicitExtensionTools])];
+    } else {
+      tools = rawTools;
+    }
   }
   // Disallowed tools are always subtracted before read-only bounding, matching
   // delegation/runner tool resolution.
@@ -246,6 +501,13 @@ export function evaluatePermissions(input: {
   }
 
   const rawExtensions = data.extensions !== undefined ? data.extensions : data.inherit_extensions;
+  const legacyExtensions =
+    rawExtensions === true ||
+    (rawExtensions !== undefined &&
+      rawExtensions !== "inherit" &&
+      rawExtensions !== false &&
+      rawExtensions !== "none" &&
+      !(typeof rawExtensions === "string" && rawExtensions.trim() === ""));
   let extensions: true | string[] | false;
   if (rawExtensions === false || rawExtensions === "none" || (rawExtensions === undefined && config?.extensions === false)) {
     extensions = false;
@@ -261,6 +523,14 @@ export function evaluatePermissions(input: {
     extensions = true;
   }
   if (readOnlyPreset) extensions = false;
+  const externalExtensions = evaluateExternalExtensions({
+    roleName,
+    saved: extensions,
+    legacy: legacyExtensions,
+    readOnlyPreset,
+    env,
+    authorizedTools: effectiveTools,
+  });
 
   const rawSkills = data.skills !== undefined ? data.skills : data.inherit_skills;
   let skills: true | string[] | false;
@@ -302,8 +572,16 @@ export function evaluatePermissions(input: {
   if (declaredTools === "wildcard") {
     notes.push(t("tools: '*' expands to all built-in tools at runtime.", "tools: '*' 在运行时展开为所有内置工具。"));
   }
-  if (extensions === false) notes.push(t("Extensions are explicitly disabled for this role.", "此角色的扩展已被显式禁用。"));
-  else notes.push(t("Extensions declared by frontmatter are still subject to runner/session isolation restrictions.", "frontmatter 声明的扩展仍受运行器/会话隔离限制。"));
+  notes.push(t(
+    `External extensions: ${externalExtensionsSummary(externalExtensions)}.`,
+    `外部扩展：${externalExtensionsSummary(externalExtensions)}。`,
+  ));
+  for (const reason of externalExtensions.restrictionReasons) {
+    notes.push(t(`External extensions restricted: ${reason}`, `外部扩展受限：${reason}`));
+  }
+  for (const blocked of externalExtensions.blocked) {
+    notes.push(t(`External extension "${blocked.name}" not effective: ${blocked.reason}`, `外部扩展「${blocked.name}」未生效：${blocked.reason}`));
+  }
   if (readOnlyPreset) {
     notes.push(t(`Built-in read-only role is bounded to ${READ_ONLY_TOOLS.join(", ")} and extensions: false.`, `内置只读角色限于 ${READ_ONLY_TOOLS.join(", ")} 且 extensions: false。`));
   }
@@ -342,6 +620,7 @@ export function evaluatePermissions(input: {
     effectiveTools,
     deniedTools,
     extensions,
+    externalExtensions,
     skills,
     computerUse,
     computerUseLabel,
@@ -430,7 +709,11 @@ export async function buildRoleEffectiveViews(
       modelRegistry,
     );
     if (parseErrors.length === 0 && loaded.document) {
-      for (const diag of validateRoleFields(data, { policy: "legacy" })) {
+      for (const diag of validateRoleFields(data, {
+        policy: "legacy",
+        roleName,
+        extensionTools: extensionToolNamesForRole(roleName, env),
+      })) {
         if (diag.severity === "error") parseErrors.push(diag.message);
       }
     }
@@ -528,9 +811,17 @@ export function summarizeEffectiveForView(view: RoleEffectiveView): string[] {
   lines.push(`Tools declared: ${view.permissions.declaredToolsLabel}`);
   lines.push(`Effective tools: ${view.permissions.effectiveTools.join(", ") || "none"}`);
   lines.push(`Desktop tools: ${view.permissions.computerUseLabel}`);
-  lines.push(`Extensions: ${view.permissions.extensions === false ? "disabled" : view.permissions.extensions === true ? "inherit all" : view.permissions.extensions.join(", ")}`);
+  lines.push(`External extensions: ${externalExtensionsSummary(view.permissions.externalExtensions)}`);
+  for (const blocked of view.permissions.externalExtensions.blocked) {
+    lines.push(`External extension blocked: ${blocked.name} — ${blocked.reason}`);
+  }
+  for (const reason of view.permissions.externalExtensions.restrictionReasons) {
+    lines.push(`External extension restriction: ${reason}`);
+  }
   lines.push(`Skills: ${view.permissions.skills === false ? "disabled" : view.permissions.skills === true ? "inherit all" : view.permissions.skills.join(", ")} (${view.permissions.skillsStatus})`);
-  for (const note of view.permissions.notes) lines.push(`Note: ${note}`);
+  for (const note of view.permissions.notes) {
+    if (!/^(External extension|外部扩展)/.test(note)) lines.push(`Note: ${note}`);
+  }
   for (const diag of view.capabilityDiagnostics) lines.push(`${diag.severity.toUpperCase()} [${diag.field ?? "role"}]: ${diag.message}`);
   for (const error of view.parseErrors) lines.push(`ERROR: ${error}`);
   for (const diagnostic of view.sourceDiagnostics) lines.push(`SOURCE: ${diagnostic}`);

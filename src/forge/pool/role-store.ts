@@ -272,6 +272,7 @@ export async function createRoleFile(input: CreateRoleFileInput): Promise<RoleSt
   const validationOptions: RoleValidationOptions = {
     policy,
     roleName: input.validation?.roleName ?? target.roleName,
+    ...(input.validation?.extensionTools ? { extensionTools: input.validation.extensionTools } : {}),
   };
   checkPolicyValidation(content, validationOptions);
 
@@ -366,6 +367,7 @@ export async function updateRoleFile(input: UpdateRoleFileInput): Promise<RoleSt
   const validationOptions: RoleValidationOptions = {
     policy: input.validation?.policy ?? "legacy",
     ...(input.validation?.roleName ? { roleName: input.validation.roleName } : {}),
+    ...(input.validation?.extensionTools ? { extensionTools: input.validation.extensionTools } : {}),
   };
   checkPolicyValidation(content, validationOptions);
 

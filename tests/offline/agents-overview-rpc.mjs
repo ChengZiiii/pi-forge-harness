@@ -249,7 +249,7 @@ try {
     let runs = await proc.waitUi('select');
     trackSelects();
     assert.equal(runs.title, 'Runs\nView agents, execution tree, permissions, and steer or stop');
-    assert.deepEqual(runs.options, ['Running & queued list', 'Dashboard', 'Execution tree', 'Permissions & scope', 'Swarm actions', 'Steer running agents', 'Stop agents', 'Back']);
+    assert.deepEqual(runs.options, ['Running & queued list', 'Dashboard', 'Execution tree', 'Permissions & scope', 'Swarm actions', 'Steer running agents', 'Stop agents', 'Background commands', 'Back']);
 
     // list -> empty-state notify, menu returns
     answerSelect(runs, 'Running & queued list');

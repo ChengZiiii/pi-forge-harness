@@ -402,17 +402,17 @@ export async function showRolePreview(
   ctx: ExtensionCommandContext,
   model: PreviewModel,
 ): Promise<PreviewResult | undefined> {
-  if (isExplicitNonTui(ctx)) {
-    notifyNativeTuiOnly(ctx, t("Full preview and save confirmation", "完整预览与保存确认"));
-    return undefined;
-  }
-  if (typeof ctx.ui.custom === "function") {
+  if (!isExplicitNonTui(ctx) && typeof ctx.ui.custom === "function") {
     return await ctx.ui.custom<PreviewResult | undefined>(
       (tui, _theme, _kb, done) => new PreviewComponent(tui as TUI, model, done),
       { overlay: true, overlayOptions: previewOverlayOptions() },
     );
   }
-  // Fallback for minimal contexts: explicit select preserves confirmation intent.
+  if (typeof ctx.ui.select !== "function") {
+    notifyNativeTuiOnly(ctx, t("Full preview and save confirmation", "完整预览与保存确认"));
+    return undefined;
+  }
+  // Standard select fallback for RPC/minimal contexts: preserves explicit confirmation.
   const title = t(`Preview — confirm before save\n\n${previewSummaryText(model).join("\n")}\n\n${model.newContent ?? ""}`, `预览 — 保存前确认\n\n${previewSummaryText(model).join("\n")}\n\n${model.newContent ?? ""}`);
   const confirmSave = t("Confirm save", "确认保存");
   const confirmUnverified = t("Confirm unverified save", "确认未验证保存");

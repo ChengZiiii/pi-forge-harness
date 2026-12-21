@@ -14,11 +14,23 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { forgeSearchEnabled, runForgeSearch } from "./forge/tools/index.js";
 import { boundedBash } from "./forge/shell/tool.js";
 import { startProgress } from "./forge/shell/progress.js";
+import {
+  type HarnessAttempt,
+  type HarnessProtectionCheck,
+  HARNESS_COMPACTION_HOOK,
+  HarnessRuntime,
+  HarnessRuntimeError,
+  assertHarnessProtections,
+  createHarnessExtension,
+  verifyHarnessExtensionLoaded,
+  verifyHarnessProtections,
+} from "./forge/harness-runtime.js";
+import { loadWorkerExtensions } from "./forge/worker-extensions.js";
 import {
   type AgentSession,
   type AgentSessionEvent,
@@ -648,6 +660,50 @@ interface WorkerLease {
 }
 const leases = new WeakMap<AgentSession, WorkerLease>();
 
+/**
+ * Harness lifecycle per returned child session: which core runtime and
+ * attempt generation produced it. `resumeAgent` uses this to begin a new
+ * attempt generation (superseding the old one) without cross-wiring old
+ * callbacks. Sessions created by a disposed runtime keep no entry.
+ */
+interface SessionHarnessRef {
+  runtime: HarnessRuntime;
+  attempt: HarnessAttempt;
+  verify: () => void;
+  refresh?: (attempt: HarnessAttempt) => Promise<void>;
+}
+const sessionHarness = new WeakMap<AgentSession, SessionHarnessRef>();
+
+function disposeSessionQuietly(session: unknown): void {
+  try { (session as { dispose?: () => unknown }).dispose?.(); } catch { /* idempotent best-effort */ }
+}
+
+/**
+ * Final permitted tool names for trusted extension authorization. Builtins
+ * minus explicit denials; extension tool names authorized here must come from
+ * this set so a registration cannot grant a tool the role never had.
+ */
+function permittedToolNamesForExtensions(toolNames: readonly string[], deniedTools: ReadonlySet<string>): string[] {
+  return toolNames.filter((name) => !deniedTools.has(name) && !deniedTools.has("*"));
+}
+
+/** Map harness failures to the runner's structured error taxonomy. */
+function harnessErrorToRunnerError(error: unknown): AgentRunnerError {
+  if (error instanceof HarnessRuntimeError) {
+    if (error.code === "disabled") {
+      return new AgentRunnerError(
+        "Forge is disabled (PI_FORGE_ENABLED=0); no protected Worker was started",
+        "unknown",
+      );
+    }
+    if (error.code === "released" || error.code === "stale") {
+      return new AgentRunnerError(error.message, "aborted");
+    }
+    return new AgentRunnerError(error.message, "unknown");
+  }
+  return error instanceof AgentRunnerError ? error : new AgentRunnerError(String(error), "unknown");
+}
+
 function scheduleExpiry(deadline: number, expire: () => void) {
   let timer: NodeJS.Timeout | undefined;
   const arm = () => {
@@ -698,10 +754,33 @@ export async function runAgent(
 
   const lease: WorkerLease = {
     durationMs: quotas.maxDurationMs, deadline: startTime + quotas.maxDurationMs,
-    signal: options.signal, id: options.agentId, ctx,
+    signal: options.signal?.aborted ? undefined : options.signal, id: options.agentId, ctx,
   };
   const remainingMs = () => lease.deadline - performance.now();
 
+  // Master switch is fail-closed for Workers: with Forge off there is no
+  // harness core instance, no compaction hook, and no dispatch. This throws
+  // instead of silently starting an unprotected (bare) Worker session.
+  const workerRuntime = new HarnessRuntime({ surface: "worker" });
+  const harnessKey = options.agentId ?? type;
+  const harnessAttempt = workerRuntime.beginAttempt({
+    key: harnessKey,
+    signal: options.signal,
+    deadline: lease.deadline,
+    disposeSession: disposeSessionQuietly,
+    effective: {
+      role: type,
+      permissions: [],
+      settings: {},
+      remainingBudget: remainingMs,
+      canceled: () => options.signal?.aborted === true,
+    },
+  });
+  // Hoisted so the lifecycle catch below can dispose the session even when the
+  // failure happened before/while it was being created.
+  let boundSession: AgentSession | undefined;
+
+  try {
   const config = getConfig(type, options.parentConfig, options.partitions);
   const agentConfig = getAgentConfig(type);
   if (!agentConfig || agentConfig.enabled === false) {
@@ -842,6 +921,76 @@ export async function runAgent(
   const noSkills = skills === false || Array.isArray(skills);
   const agentDir = getAgentDir();
 
+  // Trusted external extensions: explicit global registration ∩ role
+  // permission ∩ final tool authorization. Runs before any factory is wired
+  // so a rejected candidate refuses dispatch instead of half-loading. The
+  // harness attempt's signal/isCurrent bound the registration and every
+  // async result to this attempt's lifetime. An undeclared permission
+  // (undefined) is NOT authorization: only an explicit selection (true
+  // inherit-all-by-registration or a name list) consults the global registry.
+  let workerExtensionFactories: InlineExtension[] = [];
+  let workerExtensionToolNames: string[] = [];
+  let workerExtensionCheck: HarnessProtectionCheck = { name: "worker-extensions", ok: true };
+  const extensionSelection = config.extensions;
+  const authorization = () => {
+    const role = getAgentConfig(type);
+    const current = getConfig(type, options.parentConfig, options.partitions);
+    return JSON.stringify([role?.enabled !== false && !!role, current.builtinToolNames, current.extensions,
+      role?.disallowedTools, role?.computerUse, current.skills, forgeSearchEnabled()]);
+  };
+  const initialAuthorization = authorization();
+  let refresh: SessionHarnessRef["refresh"];
+  const extensionOwners = new Map<string, unknown>();
+  if (!options.signal?.aborted && (extensionSelection === true || Array.isArray(extensionSelection))) {
+    try {
+      const load = (attempt: HarnessAttempt) => waitForWorker(loadWorkerExtensions({
+        roleName: type,
+        extensions: extensionSelection,
+        authorizedTools: permittedToolNamesForExtensions(toolNames, deniedTools),
+        readOnly: isReadOnly,
+        scopedFiles: Boolean(options.scopedFiles),
+        isolated: Boolean(options.isolated),
+        restricted: isReadOnly || Boolean(options.scopedFiles) || Boolean(options.isolated),
+        agentDir,
+        isCurrent: () => attempt.isCurrent(),
+        signal: attempt.signal,
+      }), lease);
+      const loaded = await load(harnessAttempt);
+      let definitions = loaded.definitions;
+      // Pi retains registered functions on in-memory resume. Route each new
+      // call to the freshly audited factory; in-flight calls keep their guard.
+      workerExtensionFactories = loaded.loaded.map(entry => ({
+        name: entry.name,
+        factory: pi => {
+          harnessAttempt.signal.throwIfAborted();
+          for (const name of entry.toolNames) {
+            const definition = definitions.get(name)!;
+            const execute: typeof definition.execute = (...args) => definitions.get(name)!.execute(...args);
+            extensionOwners.set(name, execute);
+            pi.registerTool({ ...definition, execute });
+          }
+        },
+      }));
+      if (loaded.loaded.length) refresh = async attempt => {
+        const fresh = await load(attempt);
+        if (!attempt.isCurrent() || JSON.stringify(fresh.loaded) !== JSON.stringify(loaded.loaded)) {
+          throw new AgentRunnerError("Worker extension trust changed before resume", "unknown");
+        }
+        definitions = fresh.definitions;
+      };
+      workerExtensionToolNames = loaded.toolNames;
+      const skippedSelected = loaded.skipped.filter((skip) => skip.reasonCode === "registry_unavailable");
+      workerExtensionCheck = skippedSelected.length > 0
+        ? { name: "worker-extensions", ok: false, reason: skippedSelected.map((skip) => `${skip.name}: ${skip.reason}`).join("; ") }
+        : { name: "worker-extensions", ok: true, ...(loaded.loaded.length ? { reason: `loaded ${loaded.loaded.map((item) => item.name).join(", ")}` } : {}) };
+    } catch (error) {
+      throw new AgentRunnerError(
+        `Worker extension trust check failed: ${error instanceof Error ? error.message : String(error)}`,
+        "unknown",
+      );
+    }
+  }
+
   const loader = new DefaultResourceLoader({
     cwd: effectiveCwd,
     agentDir,
@@ -850,10 +999,17 @@ export async function runAgent(
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
+    // Inline factories still load under noExtensions (probe-verified): the
+    // shared core hook plus admitted trusted extension tools, nothing else.
+    extensionFactories: [createHarnessExtension(workerRuntime, harnessKey), ...workerExtensionFactories],
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
   });
   await waitForWorker(loader.reload(), lease);
+
+  const coreCheck = verifyHarnessExtensionLoaded(loader.getExtensions(), 1,
+    workerExtensionFactories.map(factory => `<inline:${typeof factory === "function" ? "" : factory.name}>`));
+  assertHarnessProtections(verifyHarnessProtections([coreCheck]), `Worker ${harnessKey}`);
 
   // Effective model/reasoning selection is shared by previews, snapshots,
   // queue checks and execution. Fixed references are verified against the
@@ -1013,9 +1169,14 @@ export async function runAgent(
     shellPath: settingsManager.getShellPath(), commandPrefix: settingsManager.getShellCommandPrefix(),
   })] : [];
   const customTools = [...fileTools, ...searchTools, ...bashTools, ...(replyPort ? [replyPort.tool] : []), ...desktopTools.map((entry) => entry.tool)];
+  // Trusted extension tools are registered by inline factories, not
+  // customTools; they only become callable when their names are in the
+  // session's tool list. Names are already the intersection with the final
+  // permitted set (loadWorkerExtensions rejects unauthorized tools).
   const sessionToolNames = [
     ...new Set([
       ...permitted,
+      ...workerExtensionToolNames,
       ...(replyPort ? [replyPort.name] : []),
       ...desktopTools.map((entry) => entry.name),
     ]),
@@ -1068,6 +1229,30 @@ export async function runAgent(
   // prompt() (incl. soft 401 assistant errors) — see promptWithCircuitBreaker (CHE-17).
   const { session } = await waitForWorker(createAgentSession(sessionOpts), lease, created => created.session.dispose());
   leases.set(session, lease);
+  boundSession = session;
+
+  // Bind the live session to the current attempt BEFORE any dispatch. A
+  // cancelled/released/superseded attempt disposes the late session here and
+  // the run refuses to continue (no orphan bare Worker). The WeakMap late
+  // callback above already disposes if cancellation won the race.
+  const binding = workerRuntime.bindSession(harnessAttempt, session, {
+    sessionId: (session as unknown as { sessionId?: string }).sessionId,
+  });
+  if (!binding.ok) {
+    if (!binding.disposed) disposeSessionQuietly(session);
+    throw new AgentRunnerError(
+      `Worker session could not be bound to the harness attempt (${binding.reason ?? "unknown"})`,
+      "aborted",
+    );
+  }
+  const verify = () => {
+    if (authorization() !== initialAuthorization ||
+        customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
+        [...extensionOwners].some(([name, execute]) => session.getToolDefinition(name)?.execute !== execute)) {
+      throw new AgentRunnerError("Worker permissions or tool ownership changed", "unknown");
+    }
+  };
+  sessionHarness.set(session, { runtime: workerRuntime, attempt: harnessAttempt, verify, refresh });
   if (desktopTools.length && (
     desktopTools.some((entry) => typeof session.getToolDefinition === "function" && session.getToolDefinition(entry.name)?.execute !== entry.tool.execute) ||
     desktopTools.some((entry) => !session.getAllTools().some((tool) => tool.name === entry.name))
@@ -1118,6 +1303,7 @@ export async function runAgent(
       "model_unavailable",
     );
   }
+
   const baseSessionName = agentConfig?.name ?? type;
   session.setSessionName(
     options.agentId ? `${baseSessionName}#${options.agentId.slice(0, 8)}` : baseSessionName,
@@ -1160,6 +1346,78 @@ export async function runAgent(
       throw error;
     }
   }
+
+  // ---- Protection report before dispatch (fail closed, never bare) ----
+  const activeNames = session.getActiveToolNames?.() ?? session.getAllTools().map((tool) => tool.name);
+  const protections = verifyHarnessProtections([
+    coreCheck,
+    workerExtensionCheck,
+    { name: "active-tools", ok: activeNames.every(name => activeTools.includes(name)), reason: "unauthorized tool became active" },
+    {
+      name: "bash-limit",
+      // Bounded Bash is installed with the finite remainingMs budget whenever
+      // the role permits bash; otherwise the role has no shell surface.
+      ok: !permitted.includes("bash") || bashTools.length === 1,
+      ...(permitted.includes("bash") && bashTools.length !== 1
+        ? { reason: "bash is permitted but the bounded Bash tool is not installed" }
+        : {}),
+    },
+    {
+      name: "authorized-search",
+      ok: explorationSearchNames.length === 0 || searchTools.length === explorationSearchNames.length,
+      ...(explorationSearchNames.length > 0 && searchTools.length !== explorationSearchNames.length
+        ? { reason: "exploration search tools were not installed with the approval seam" }
+        : {}),
+    },
+    {
+      name: "read-only-boundary",
+      // A strict reader must never hold mutating tools; extension tool names
+      // are part of the audited permission intersection, never an escape.
+      ok: !isReadOnly || activeNames.every((name) =>
+        ["read", "grep", "find", "ls", ...workerExtensionToolNames].includes(name)),
+      ...(isReadOnly && activeNames.some((name) =>
+        !["read", "grep", "find", "ls", ...workerExtensionToolNames].includes(name))
+        ? { reason: "read-only role holds mutating tools" }
+        : {}),
+    },
+  ]);
+  // Cancellation is enforced by the dispatch gate itself (the pre-prompt
+  // "Cancelled before dispatch" stop), not by the protection report: an
+  // already-cancelled run is a graceful stop, not a protection failure.
+  try {
+    assertHarnessProtections(protections, `Worker ${harnessKey}`);
+  } catch (error) {
+    disposeSessionQuietly(session);
+    sessionHarness.delete(session);
+    workerRuntime.dispose(`protection_missing: ${error instanceof Error ? error.message : String(error)}`);
+    throw error instanceof AgentRunnerError ? error : harnessErrorToRunnerError(error);
+  }
+  // Keep the read-only effective view current for downstream consumers.
+  harnessAttempt.update({
+    sessionId: (session as unknown as { sessionId?: string }).sessionId ?? harnessAttempt.sessionId,
+    effective: {
+      role: type,
+      permissions: activeNames,
+      settings: { isolated: !!options.isolated, scopedFiles: !!options.scopedFiles, readOnly: isReadOnly, search: forgeSearchEnabled() },
+      sessionBranchSummary: `entries:${session.sessionManager?.getBranch?.().length ?? 0}`,
+      modelRef: selection.modelRef,
+      sessionId: (session as unknown as { sessionId?: string }).sessionId,
+      remainingBudget: remainingMs,
+      canceled: () => options.signal?.aborted === true || harnessAttempt.signal.aborted,
+    },
+  });
+
+  verify();
+  const dispose = session.dispose?.bind(session);
+  let disposed = false;
+  if (dispose) session.dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    sessionHarness.delete(session);
+    leases.delete(session);
+    workerRuntime.dispose("session_disposed");
+    dispose();
+  };
 
   options.onSessionCreated?.(session);
 
@@ -1619,6 +1877,20 @@ export async function runAgent(
     outcome: derived.outcome,
     outcomeReason: derived.reason,
   };
+  } catch (error) {
+    // Run failed or was cancelled: revoke this attempt, dispose the runtime
+    // (blocks future work and makes stale callbacks permanent no-ops) and
+    // dispose any session that has no owner to return to. The success path
+    // intentionally keeps the session AND its runtime alive for same-session
+    // resume via sessionHarness.
+    workerRuntime.dispose(error instanceof AgentRunnerError && error.code === "aborted"
+      ? "run_cancelled"
+      : "run_failed", { disposeSessions: true });
+    if (boundSession) sessionHarness.delete(boundSession);
+    throw error instanceof AgentRunnerError || error instanceof HarnessRuntimeError
+      ? error
+      : new AgentRunnerError(error instanceof Error ? error.message : String(error), "unknown");
+  }
 }
 
 // ============================================================================
@@ -1639,14 +1911,42 @@ export async function resumeAgent(
     ctx?: ExtensionContext;
   } = {},
 ): Promise<string> {
+  const harnessRef = sessionHarness.get(session);
   const lease = leases.get(session);
-  const budget = lease?.durationMs ?? DEFAULT_MAX_DURATION_MS;
-  if (lease) {
-    lease.deadline = performance.now() + budget;
-    lease.signal = options.signal;
-    lease.ctx = options.ctx ?? lease.ctx;
-    lease.id = options.agentId ?? lease.id;
+  if (!harnessRef?.runtime.isActive() || !lease || (lease.id && options.agentId && lease.id !== options.agentId)) {
+    throw new AgentRunnerError("Cannot resume an unmanaged or mismatched Worker", "unknown");
   }
+  harnessRef.verify();
+  const previous = harnessRef.attempt.effective;
+  const active = session.getActiveToolNames();
+  if (!previous || active.length !== previous.permissions.length || active.some(name => !previous.permissions.includes(name))) {
+    throw new AgentRunnerError("Worker permissions changed before resume", "unknown");
+  }
+  const budget = lease.durationMs;
+  lease.deadline = performance.now() + budget;
+  lease.signal = options.signal;
+  lease.ctx = options.ctx ?? lease.ctx;
+  lease.id = options.agentId ?? lease.id;
+  const resumeAttempt = harnessRef.runtime.beginAttempt({
+    key: harnessRef.attempt.key,
+    signal: options.signal,
+    deadline: lease.deadline,
+    disposeSession: disposeSessionQuietly,
+    effective: {
+      ...previous,
+      modelRef: session.model ? modelKey(session.model) : previous.modelRef,
+      sessionId: session.sessionId,
+      sessionBranchSummary: `entries:${session.sessionManager?.getBranch?.().length ?? 0}`,
+      remainingBudget: () => lease.deadline - performance.now(),
+      canceled: () => options.signal?.aborted === true,
+    },
+  });
+  const rebind = harnessRef.runtime.bindSession(resumeAttempt, session, { sessionId: session.sessionId });
+  if (!rebind.ok) {
+    harnessRef.runtime.dispose("resume_binding_failed");
+    throw new AgentRunnerError(`Resumed session binding failed: ${rebind.reason}`, "aborted");
+  }
+  harnessRef.attempt = resumeAttempt;
   const collector = collectResponseText(session);
   const cleanupAbort = forwardAbortSignal(session, options.signal);
   const agentId = options.agentId ?? "unknown";
@@ -1719,8 +2019,21 @@ export async function resumeAgent(
   });
   try {
     options.signal?.throwIfAborted();
+    await harnessRef.refresh?.(resumeAttempt);
+    harnessRef.verify();
+    options.signal?.throwIfAborted();
     await promptWithCircuitBreaker(session, effectivePrompt);
     if (expired) throw new AgentRunnerError("Resumed Worker duration quota exceeded", "timeout");
+  } catch (error) {
+    // The resumed attempt failed/cancelled: release it (old callbacks were
+    // already superseded at begin) and dispose the runtime so no new work can
+    // start on this session's hooks. The session itself is owned by the
+    // manager, which decides its own disposal.
+    if (harnessRef.attempt === resumeAttempt) {
+      harnessRef.runtime.dispose("resume_failed");
+      sessionHarness.delete(session);
+    }
+    throw error;
   } finally {
     clearExpiry();
     collector.unsubscribe();

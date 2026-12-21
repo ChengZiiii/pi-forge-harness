@@ -21,19 +21,16 @@ const {
   settingsManagerCreate: vi.fn(() => ({ kind: "settings-manager" })),
 }));
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  createAgentSession,
-  DefaultResourceLoader: class {
-    constructor(options: any) {
-      defaultResourceLoaderCtor(options);
-    }
-
-    async reload() {}
-  },
-  getAgentDir,
-  SessionManager: { inMemory: sessionManagerInMemory, create: sessionManagerCreate },
-  SettingsManager: { create: settingsManagerCreate },
-}));
+vi.mock("@earendil-works/pi-coding-agent", async () => {
+  const { createRecordingLoaderDouble } = await import("./helpers/recording-loader.js");
+  return {
+    createAgentSession,
+    DefaultResourceLoader: createRecordingLoaderDouble(defaultResourceLoaderCtor),
+    getAgentDir,
+    SessionManager: { inMemory: sessionManagerInMemory, create: sessionManagerCreate },
+    SettingsManager: { create: settingsManagerCreate },
+  };
+});
 
 vi.mock("../src/settings.js", () => ({
   loadSettings: loadSettingsMock,
@@ -600,8 +597,22 @@ describe("agent-runner final output capture", () => {
     expect(ctorArgs.appendSystemPromptOverride(["would-be-loaded"])).toEqual([]);
   });
 
+  it("rejects unmanaged sessions, tool drift and revoked role permissions before prompting", async () => {
+    const { session } = createSession("managed");
+    await expect(resumeAgent(session, "bare")).rejects.toThrow(/unmanaged/);
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi });
+    vi.mocked(session.getActiveToolNames).mockReturnValueOnce(["read", "write"]);
+    await expect(resumeAgent(session, "drift")).rejects.toThrow(/permissions/);
+    vi.mocked(getAgentConfig).mockReturnValueOnce(undefined);
+    await expect(resumeAgent(session, "revoked")).rejects.toThrow(/permissions/);
+    expect(session.prompt).toHaveBeenCalledTimes(1);
+  });
+
   it("resumeAgent also falls back to the final assistant message text", async () => {
     const { session } = createSession("RESUMED");
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi });
 
     const result = await resumeAgent(session, "Continue");
 
@@ -698,6 +709,8 @@ describe("agent-runner usage callback wiring", () => {
 
   it("resumeAgent forwards usage on message_end the same way", async () => {
     const { session, listeners } = createSession("RESUMED");
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi });
     const seen: any[] = [];
 
     session.prompt = vi.fn(async () => {
@@ -813,6 +826,8 @@ describe("agent-runner usage callback wiring", () => {
 
   it("resumeAgent dispatches compaction hooks the same way as runAgent", async () => {
     const { session, listeners } = createSession("RESUMED");
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi, agentId: "agent-resume" });
     const hooks = new HookRegistry();
     const starts: unknown[] = [];
     const ends: unknown[] = [];

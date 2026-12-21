@@ -19,6 +19,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { ForgeLedger, canonicalClaimPath, runIdFor, type Claim } from "./forge/ledger.js";
 import { ForgeRuntime } from "./forge/runtime.js";
+import {
+  HARNESS_COMPACTION_HOOK,
+  HarnessRuntime,
+  type HarnessEffectiveView,
+} from "./forge/harness-runtime.js";
 import { clearTrustedProjectRoot, resolveProjectTrust, setTrustedProjectRoot } from "./project-trust.js";
 import { WakeCoordinator } from "./forge/reconcile-wake.js";
 import { WorkflowReconciler } from "./forge/reconcile.js";
@@ -87,6 +92,7 @@ import { resolveStorePath, ScheduleStore } from "./schedule-store.js";
 import {
   applyAndEmitLoaded,
   createCapturedLimitNoticeTracker,
+  loadSettings,
   type SettingsAppliers,
 } from "./settings.js";
 import {
@@ -116,8 +122,205 @@ import { clearWidgetMetrics, setWidgetMetrics } from "./ui/global-registry.js";
 import { LiveWidgets } from "./ui/live-widgets.js";
 import { createNotificationRenderer } from "./ui/notification-renderer.js";
 
+// ============================================================================
+// One controller per loader generation. A session switch replaces the attempt;
+// a loader reload creates a fresh API and a new controller.
+interface MainHarnessState {
+  runtime: HarnessRuntime;
+  onSessionStart: (ctx: ExtensionContext | undefined) => void;
+  onSessionShutdown: (reason: string) => void;
+}
+
+const mainHarnessByHost = new WeakMap<object, MainHarnessState>();
+const MAIN_HARNESS_KEY = "main";
+
+export interface MainHarnessClaim {
+  runtime: HarnessRuntime;
+  created: boolean;
+  /** Metrics snapshot for /forge status and tests; read-only. */
+  metrics: () => ReturnType<HarnessRuntime["metrics"]> | undefined;
+  /** Begin a new main attempt generation; called from session_start. */
+  onSessionStart: (ctx: ExtensionContext | undefined) => void;
+  /** Release generation or dispose on quit; called from session_shutdown. */
+  onSessionShutdown: (reason: string) => void;
+}
+
+/** Acquire (or re-acquire) the singleton main-controller core for a host. */
+function acquireMainHarness(pi: ExtensionAPI): MainHarnessClaim {
+  const existing = mainHarnessByHost.get(pi as unknown as object);
+  if (existing) {
+    return {
+      runtime: existing.runtime,
+      created: false,
+      metrics: () => existing.runtime.isActive() ? existing.runtime.metrics() : undefined,
+      onSessionStart: existing.onSessionStart,
+      onSessionShutdown: existing.onSessionShutdown,
+    };
+  }
+  // Master switch is fail-closed: with Forge off there is no main core at all.
+  // HarnessRuntime's constructor itself throws "disabled" when PI_FORGE_ENABLED=0.
+  const runtime = new HarnessRuntime({ surface: "main" });
+  const state: MainHarnessState = { runtime, onSessionStart: () => {}, onSessionShutdown: () => {} };
+  mainHarnessByHost.set(pi as unknown as object, state);
+
+  // Effective view from the CURRENT permission model: real active tool names,
+  // the session's model reference, current branch length, and the Forge
+  // settings whitelist (global + trusted project, the same values every other
+  // Forge surface reads via loadSettings).
+  const buildEffectiveView = (ctx: ExtensionContext | undefined): HarnessEffectiveView => {
+    const sessionId = (() => {
+      try { return ctx?.sessionManager?.getSessionId?.(); } catch { return undefined; }
+    })();
+    const branch = (() => {
+      try { return ctx?.sessionManager?.getBranch?.() ?? []; } catch { return []; }
+    })();
+    const tools = (() => {
+      try { return pi.getActiveTools(); } catch { return [] as string[]; }
+    })();
+    const settings = (() => {
+      try {
+        const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+        const raw = loadSettings(cwd, { projectTrusted: ctx?.isProjectTrusted?.() === true });
+        // Whitelist: the same persisted governance values other Forge
+        // surfaces consume — copied into a plain read-only snapshot.
+        const snapshot: Record<string, string | number | boolean> = {};
+        const whitelist: Array<[string, string | number | boolean | undefined]> = [
+          ["maxConcurrent", raw.maxConcurrent],
+          ["perAgentTokenLimit", raw.perAgentTokenLimit],
+          ["maxAgentsPerSession", raw.maxAgentsPerSession],
+          ["maxTotalTurnsPerSession", raw.maxTotalTurnsPerSession],
+          ["defaultMaxTurns", raw.defaultMaxTurns],
+          ["graceTurns", raw.graceTurns],
+          ["maxEndHookRevisions", raw.maxEndHookRevisions],
+          ["defaultJoinMode", raw.defaultJoinMode],
+          ["schedulingEnabled", raw.schedulingEnabled],
+          ["subagentModel", raw.subagentModel],
+          ["animationStyle", raw.animationStyle],
+          ["uiStyle", raw.uiStyle],
+          ["showActivityStream", raw.showActivityStream],
+          ["showTokenUsage", raw.showTokenUsage],
+          ["showTurnProgress", raw.showTurnProgress],
+          ["language", raw.language],
+        ];
+        for (const [key, value] of whitelist) {
+          if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+            snapshot[key] = value;
+          }
+        }
+        return snapshot;
+      } catch { return {}; }
+    })();
+    const modelRef = (() => {
+      const model = ctx?.model as { provider?: string; id?: string } | undefined;
+      return model?.provider && model?.id ? `${model.provider}/${model.id}` : undefined;
+    })();
+    return {
+      role: "main",
+      permissions: [...tools],
+      settings,
+      ...(modelRef !== undefined ? { modelRef } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      sessionBranchSummary: `${branch.length} entries`,
+      remainingBudget: () => undefined,
+      canceled: () => {
+        try { return ctx?.signal?.aborted === true; } catch { return false; }
+      },
+    };
+  };
+
+  // Session lifecycle is invoked from extension-main's EXISTING session_start
+  // and session_shutdown handlers, so the host sees no additional handler
+  // registrations. Each session_start begins a new generation under the
+  // stable "main" key; beginAttempt supersedes the previous one, so an old
+  // callback can never act on the new session.
+  const onSessionStart = (ctx: ExtensionContext | undefined): void => {
+    if (!runtime.isActive()) return;
+    runtime.beginAttempt({
+      key: MAIN_HARNESS_KEY,
+      signal: ctx?.signal,
+      effective: buildEffectiveView(ctx),
+    });
+  };
+  const onSessionShutdown = (reason: string): void => {
+    // Only a real host quit ends the main core. Replacement reasons
+    // (new/resume/reload/fork) are followed by session_start, which begins a
+    // fresh generation; the runtime stays alive across them.
+    if (reason === "quit") {
+      runtime.dispose("main_released");
+    } else {
+      // Session replaced: release the current generation now so its callbacks
+      // cannot act between shutdown and the next session_start.
+      runtime.releaseAttemptByKey(MAIN_HARNESS_KEY, `session_${reason}`);
+    }
+  };
+  state.onSessionStart = onSessionStart;
+  state.onSessionShutdown = onSessionShutdown;
+
+  // The shared core entry: counts real compactions once per generation. No
+  // product events are emitted from inside the hook.
+  runtime.registerHooks(pi, MAIN_HARNESS_KEY, {
+    onCompaction: (event) => {
+      const attempt = runtime.currentAttempt(MAIN_HARNESS_KEY);
+      logger.debug("main harness observed real compaction", {
+        hook: HARNESS_COMPACTION_HOOK,
+        reason: event.reason,
+        willRetry: event.willRetry,
+        generation: attempt?.generation,
+        compactionCount: attempt?.compactionCount,
+      });
+    },
+  });
+
+  return {
+    runtime,
+    created: true,
+    metrics: () => runtime.isActive() ? runtime.metrics() : undefined,
+    onSessionStart,
+    onSessionShutdown,
+  };
+}
+
+/** Test/diagnostics hook: inspect the main harness singleton for a host. */
+export function peekMainHarness(pi: ExtensionAPI): MainHarnessClaim | undefined {
+  const state = mainHarnessByHost.get(pi as unknown as object);
+  if (!state) return undefined;
+  return {
+    runtime: state.runtime,
+    created: false,
+    metrics: () => state.runtime.isActive() ? state.runtime.metrics() : undefined,
+    onSessionStart: state.onSessionStart,
+    onSessionShutdown: state.onSessionShutdown,
+  };
+}
+
+/** Test/diagnostics hook: force-release the main harness singleton for a host. */
+export function releaseMainHarnessForTest(pi: ExtensionAPI): void {
+  const state = mainHarnessByHost.get(pi as unknown as object);
+  if (!state) return;
+  mainHarnessByHost.delete(pi as unknown as object);
+  state.runtime.dispose("main_released");
+}
+
+/** Test/diagnostics hook: acquire-or-join the singleton main harness explicitly. */
+export function acquireMainHarnessForTest(pi: ExtensionAPI): MainHarnessClaim {
+  return acquireMainHarness(pi);
+}
+
 export default async function (pi: ExtensionAPI) {
   if (!ForgeRuntime.enabled()) return;
+  // Pi gives each factory a fresh API, but shares a synchronous bus within
+  // the loader. Pi removes the old subscriptions when invalidating a generation.
+  if (mainHarnessByHost.has(pi)) return;
+  const channel = "pi-forge:controller-probe";
+  const probe = { claimed: false };
+  pi.events.emit(channel, probe);
+  if (probe.claimed) return;
+  const mainHarness = acquireMainHarness(pi);
+  pi.events.on(channel, request => {
+    if (request && typeof request === "object" && "claimed" in request && request.claimed === false) {
+      request.claimed = true;
+    }
+  });
   const runtime = new ForgeRuntime();
   const autoWakeEnabled = () => process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0";
   const workflows = registerWorkflows(pi, {
@@ -617,6 +820,9 @@ export default async function (pi: ExtensionAPI) {
   }
   pi.on("session_start", async (_event, ctx) => {
     currentCtx = ctx;
+    // Main harness lifecycle: each real session start (startup/new/resume/
+    // reload/fork) begins a new attempt generation under the stable key.
+    mainHarness.onSessionStart(ctx);
     const sessionId = ctx.sessionManager?.getSessionId?.();
     if (!sessionId) {
       runtime.degrade("parent session identity unavailable");
@@ -816,6 +1022,9 @@ export default async function (pi: ExtensionAPI) {
   // retain unresolved durable attempts for recovery before stopping children.
   pi.on("session_shutdown", async (event) => {
     runtime.beginStopping();
+    // Main harness lifecycle: quit destroys the core; replacement reasons
+    // only retire the current generation until the next session_start.
+    mainHarness.onSessionShutdown(event.reason);
     stopObservation();
     manager.stopDispatch();
     messaging.detach("session shutdown");

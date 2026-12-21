@@ -192,12 +192,13 @@ describe("Batch B role target projection (/agent)", () => {
     const snapshot = buildRoleTargetSnapshot(copies, "nonce-preview");
     const target = snapshot.targets.find(t => t.source === "global" && t.name === "with-denied")!;
     expect(target.status).toBe("effective");
-    const preview = formatRoleTargetPreview(target, { task: "fix the bug", sessionId: "session-9", cwd: f.project, hostModel: "host/host-model" });
+    const preview = formatRoleTargetPreview(target, { task: "fix the bug", sessionId: "session-9", cwd: f.project, agentDir: f.agentDir, hostModel: "host/host-model" });
     expect(preview).toContain("Role: with-denied");
     expect(preview).toContain("Source: Global");
     expect(preview).toContain("Tools");
     expect(preview).toContain("Denied tools: write");
-    expect(preview).toContain("Extensions: none");
+    expect(preview).toContain("External extensions: saved none (disabled); preflight effective none (re-verified at dispatch) · Forge core management remains active");
+    expect(preview).toContain("External extension restriction: External extensions are disabled for this role.");
     expect(preview).toContain("Max turns: 7");
     expect(preview).toContain("Task: fix the bug");
     expect(preview).toContain("Mode: background single agent (no Crew or Swarm)");

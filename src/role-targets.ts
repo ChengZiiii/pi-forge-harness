@@ -10,8 +10,11 @@
  */
 
 import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AgentSourceCopies, AgentSourceCopy } from "./custom-agents.js";
 import { resolveRole, RoleResolutionError, type RoleResolutionErrorCode, type RolePermission, type RoleSourceName } from "./forge/role-resolution.js";
+import { evaluateExternalExtensions } from "./forge/pool/role-effective.js";
 import { findAvailableExact, modelRefOf, type ModelEntry, type ModelRegistry } from "./model-resolver.js";
 
 export type RoleTargetStatus = "effective" | "disabled" | "invalid" | "shadowed";
@@ -332,10 +335,53 @@ export interface RolePreviewContext {
   sessionId: string;
   cwd: string;
   hostModel?: string;
+  /** Global agent directory used for worker extension trust lookup (defaults to Pi's). */
+  agentDir?: string;
 }
 
 /** Complete preview shown before explicit confirmation. No prompt body included. */
 export function formatRoleTargetPreview(target: RoleTarget, context: RolePreviewContext): string {
+  let agentDir = context.agentDir;
+  if (!agentDir) {
+    try {
+      agentDir = getAgentDir();
+    } catch {
+      // Never fall back to a project-local .pi/agent: only the user's global
+      // agent directory can authorize external extensions.
+      agentDir = undefined;
+    }
+  }
+  const savedFallbackLabel = target.extensions === false
+    ? "none (disabled)"
+    : target.extensions === true || target.extensions === undefined
+      ? "inherit allowed external extensions"
+      : Array.isArray(target.extensions) && target.extensions.length > 0
+        ? target.extensions.join(", ")
+        : "none (disabled)";
+  const external = agentDir
+    ? evaluateExternalExtensions({
+      roleName: target.name,
+      saved: target.extensions,
+      legacy: target.extensions !== false,
+      readOnlyPreset: ["explore", "plan", "analysis"].includes(target.name.toLowerCase()),
+      env: {
+        cwd: context.cwd,
+        agentDir,
+        projectTrusted: false,
+        projectAgentsDir: join(context.cwd, ".pi", "agents"),
+        globalAgentsDir: join(agentDir, "agents"),
+      },
+      authorizedTools: target.tools,
+    })
+    : undefined;
+  const savedLabel = !external
+    ? savedFallbackLabel
+    : external.savedMode === "inherit"
+      ? "inherit allowed external extensions"
+      : external.savedMode === "disabled"
+        ? "none (disabled)"
+        : Array.isArray(external.saved) ? external.saved.join(", ") || "none (disabled)" : "none (disabled)";
+  const effectiveLabel = external ? (external.effective.join(", ") || "none") : "none";
   const lines = [
     "Agent dispatch preview",
     `Role: ${target.name}${target.displayName && target.displayName !== target.name ? ` (${target.displayName})` : ""}`,
@@ -346,7 +392,13 @@ export function formatRoleTargetPreview(target: RoleTarget, context: RolePreview
     `Tools: ${target.tools.length > 0 ? target.tools.join(", ") : "none"}`,
     `Denied tools: ${target.deniedTools.length > 0 ? target.deniedTools.join(", ") : "none"}`,
     `Skills: ${formatPermission(target.skills)}`,
-    `Extensions: ${formatPermission(target.extensions)}`,
+    external
+      ? `External extensions: saved ${savedLabel}; preflight effective ${effectiveLabel} (re-verified at dispatch) · Forge core management remains active`
+      : `External extensions: saved ${savedLabel}; preflight unavailable — global agent directory unavailable, so extension trust cannot be verified; no external extensions will run · Forge core management remains active`,
+    ...(external
+      ? external.restrictionReasons.map((reason) => `External extension restriction: ${reason}`)
+      : ["External extension restriction: global agent directory unavailable; project-local agent directories are never used for trust."]),
+    ...(external ? external.blocked.map((blocked) => `External extension not effective: ${blocked.name} — ${blocked.reason}`) : []),
     `Max turns: ${target.maxTurns ?? "unlimited"}`,
     `Isolation: ${target.isolation ?? "none"}`,
     `Task: ${context.task}`,

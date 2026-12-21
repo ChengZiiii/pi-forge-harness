@@ -21,22 +21,24 @@ const {
   ),
 }));
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  createAgentSession,
-  DefaultResourceLoader: class {
-    constructor(options: any) {
+vi.mock("@earendil-works/pi-coding-agent", async () => {
+  const { createRecordingLoaderDouble } = await import("./helpers/recording-loader.js");
+  return {
+    createAgentSession,
+    DefaultResourceLoader: class extends createRecordingLoaderDouble(options => {
       defaultResourceLoaderCtor(options);
       callLog.push("loader-ctor");
-    }
-
-    async reload() {
-      callLog.push("loader-reload");
-    }
-  },
-  getAgentDir,
-  SessionManager: { inMemory: sessionManagerInMemory },
-  SettingsManager: { create: settingsManagerCreate },
-}));
+    }) {
+      async reload() {
+        callLog.push("loader-reload");
+        await super.reload();
+      }
+    },
+    getAgentDir,
+    SessionManager: { inMemory: sessionManagerInMemory },
+    SettingsManager: { create: settingsManagerCreate },
+  };
+});
 
 vi.mock("../src/agent-types.js", () => ({
   getConfig: vi.fn(() => ({
@@ -238,6 +240,8 @@ describe("deferred context engine", () => {
     buildParentContextFn.mockClear();
 
     const session = createSession("RESUMED_DEFERRED");
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi, inheritContext: false });
 
     // resumeAgent builds context just before prompt when inheritContext is set
     await resumeAgent(session as any, "continue", {
@@ -253,6 +257,8 @@ describe("deferred context engine", () => {
     buildParentContextFn.mockClear();
 
     const session = createSession("RESUMED_NOOP");
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi, inheritContext: false });
     await resumeAgent(session as any, "continue", {
       inheritContext: false,
       ctx,
@@ -265,6 +271,8 @@ describe("deferred context engine", () => {
     buildParentContextFn.mockClear();
 
     const session = createSession("RESUMED_NO_CTX");
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "initial", { pi, inheritContext: false });
     // inheritContext is true but ctx is undefined — should not build
     await resumeAgent(session as any, "continue", {
       inheritContext: true,

@@ -975,7 +975,7 @@ export class AgentManager {
   /** Queued request intents that exist before any attempt/reservation is made. */
   private queuedRequests = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; requestId: string }>();
   /** Host context needed to resume a durable attempt after its original spawn returned. */
-  private agentContexts = new Map<string, { pi: ExtensionAPI; ctx: ExtensionContext }>();
+  private agentContexts = new Map<string, { pi: ExtensionAPI; ctx: ExtensionContext; constraints: SpawnOptions }>();
   private agentOwners = new Map<string, string>();
   private messaging?: CoordinatorMessaging;
   private desktopController?: DesktopController;
@@ -1560,7 +1560,7 @@ export class AgentManager {
     }
 
     // --- Budget / depth enforcement & inheritance ---
-    const parentId = this.getActiveAgentId();
+    const parentId = this.getActiveAgentId() || undefined;
     const parentRecord = parentId ? this.agents.get(parentId) : undefined;
 
     if (parentRecord) {
@@ -1636,7 +1636,12 @@ export class AgentManager {
       ...(roleSnapshot ? { roleSnapshot } : {}),
     };
     this.agents.set(id, record);
-    this.agentContexts.set(id, { pi, ctx });
+    this.agentContexts.set(id, { pi, ctx, constraints: {
+      description: options.description, isolated: options.isolated, isolation: options.isolation,
+      claims: options.claims?.map(claim => ({ ...claim })), invocation: record.invocation,
+      model: options.model, modelInput: options.modelInput, thinkingLevel: options.thinkingLevel,
+      maxTurns: options.maxTurns, maxSpendTokens: options.maxSpendTokens,
+    } });
     const owner = this.ownerKey(ctx);
     if (owner) this.agentOwners.set(id, owner);
     this.assignAttemptToken(record);
@@ -2266,11 +2271,20 @@ export class AgentManager {
     this.assertDispatchAllowed();
     const record = this.agents.get(id);
     if (!record?.session) return undefined;
+    if (record.status === "running" || record.status === "queued") {
+      throw new Error("Cannot safely resume: the previous attempt is still active");
+    }
+    const original = this.agentContexts.get(id);
+    const parent = record.parentId ? this.agents.get(record.parentId) : undefined;
+    if (record.parentId && !parent) throw new Error("Cannot safely resume: original parent is unavailable");
+    if (record.roleSnapshot) {
+      const fresh = original && this.roleSnapshotFor(record.type, original.constraints, parent, original);
+      if (!fresh || !revalidateRoleSnapshot(record.roleSnapshot as RoleSnapshot, fresh).ok) {
+        throw new Error("Cannot safely resume: role permissions changed or are unavailable");
+      }
+    }
     const oldDurable = this.durable.get(id);
     if (oldDurable) {
-      if (record.status === "running" || record.status === "queued") {
-        throw new Error("Cannot safely resume: the previous attempt is still active");
-      }
       const oldRow = oldDurable.ledger.getAttempt(id);
       if (oldRow.stopped !== 1 || !["reported", "not-started", "accepted"].includes(String(oldRow.state))) {
         throw new Error(`Cannot safely resume: previous attempt is ${String(oldRow.state)} and its stop is not confirmed; reconcile or observe it first`);
@@ -2287,7 +2301,8 @@ export class AgentManager {
       const newId = randomUUID().slice(0, 17);
       oldDurable.ledger.claimContinuation(oldDurable.runId, oldDurable.generation, id, newId, "agent-resume");
       try {
-        const spawnedId = this.spawn(host.pi, host.ctx, record.type, prompt, {
+        const spawnedId = activeAgentStorage.run(record.parentId ?? "", () => this.spawn(host.pi, host.ctx, record.type, prompt, {
+          ...host.constraints,
           description,
           isBackground: false,
           signal,
@@ -2296,7 +2311,7 @@ export class AgentManager {
           resumeFromId: id,
           origin: "agent",
           dispatchId: newId,
-        } as SpawnOptions);
+        } as SpawnOptions));
         if (spawnedId !== newId) throw new Error("continuation dispatch identity mismatch");
       } catch (error) {
         try { oldDurable.ledger.releaseContinuationClaim(oldDurable.runId, oldDurable.generation, id, newId); } catch { /* ignore */ }

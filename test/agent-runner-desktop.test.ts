@@ -18,21 +18,22 @@ const {
   settingsManagerCreate: vi.fn(() => ({ kind: "settings-manager" })),
 }));
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  createAgentSession,
-  DefaultResourceLoader: class {
-    constructor(options: any) { defaultResourceLoaderCtor(options); }
-    async reload() {}
-  },
-  getAgentDir,
-  parseFrontmatter: () => ({ frontmatter: {}, body: "" }),
-  SessionManager: {
-    inMemory: sessionManagerInMemory,
-    create: sessionManagerCreate,
-    forkFrom: vi.fn(() => ({ kind: "forked-session-manager" })),
-  },
-  SettingsManager: { create: settingsManagerCreate },
-}));
+vi.mock("@earendil-works/pi-coding-agent", async () => {
+  // vi.mock factories are hoisted above imports: load the shared helper here.
+  const { createRecordingLoaderDouble } = await import("./helpers/recording-loader.js");
+  return {
+    createAgentSession,
+    DefaultResourceLoader: createRecordingLoaderDouble((options) => defaultResourceLoaderCtor(options)),
+    getAgentDir,
+    parseFrontmatter: () => ({ frontmatter: {}, body: "" }),
+    SessionManager: {
+      inMemory: sessionManagerInMemory,
+      create: sessionManagerCreate,
+      forkFrom: vi.fn(() => ({ kind: "forked-session-manager" })),
+    },
+    SettingsManager: { create: settingsManagerCreate },
+  };
+});
 
 vi.mock("../src/settings.js", () => ({ loadSettings: loadSettingsMock }));
 vi.mock("../src/prompts.js", () => ({ buildAgentPrompt: vi.fn(() => "system prompt") }));

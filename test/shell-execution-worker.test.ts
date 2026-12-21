@@ -7,9 +7,10 @@ const { create, role } = vi.hoisted(() => ({
   role: { name: "test-worker", builtinToolNames: ["read", "bash", "grep", "find"], disallowedTools: [] as string[], isolated: true, skills: false },
 }));
 vi.mock("@earendil-works/pi-coding-agent", async original => {
+  const { createRecordingLoaderDouble } = await import("./helpers/recording-loader.js");
   const sdk = await original<typeof import("@earendil-works/pi-coding-agent")>();
   return {
-    ...sdk, createAgentSession: create, DefaultResourceLoader: class { async reload() {} },
+    ...sdk, createAgentSession: create, DefaultResourceLoader: createRecordingLoaderDouble(),
     SessionManager: { inMemory: () => ({}), create: () => ({}) },
     SettingsManager: { create: () => sdk.SettingsManager.inMemory() },
   };

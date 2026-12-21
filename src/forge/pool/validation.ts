@@ -16,6 +16,17 @@ export interface RoleValidationOptions {
   policy?: RoleValidationPolicy;
   /** Required for create policy; existing filenames are not renamed. */
   roleName?: string;
+  /**
+   * Statically audited, globally registered extension tools authorized for
+   * this role. Kept explicit so validation never executes extension modules
+   * and never accepts arbitrary unknown tool names.
+   */
+  extensionTools?: readonly string[];
+}
+
+export interface ToolsValidationOptions {
+  /** Statically audited, role-compatible extension tool names to accept explicitly. */
+  extensionTools?: readonly string[];
 }
 
 export interface RoleFieldDiagnostic {
@@ -160,8 +171,12 @@ export interface ToolsValidationResult {
 }
 
 /** Single source of truth for persisted `tools` semantics (D6/A4). */
-export function validateToolsValue(value: unknown): ToolsValidationResult {
+export function validateToolsValue(
+  value: unknown,
+  options: ToolsValidationOptions = {},
+): ToolsValidationResult {
   if (value === undefined || value === null) return { state: "default" };
+  const extensionTools = new Set((options.extensionTools ?? []).filter((name) => typeof name === "string"));
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed === "") return { state: "none", tools: [] };
@@ -172,7 +187,7 @@ export function validateToolsValue(value: unknown): ToolsValidationResult {
       };
     }
     const parts = trimmed.split(",").map((item) => item.trim()).filter(Boolean);
-    return validateToolParts(parts);
+    return validateToolParts(parts, extensionTools);
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return { state: "none", tools: [] };
@@ -184,12 +199,15 @@ export function validateToolsValue(value: unknown): ToolsValidationResult {
       const trimmed = item.trim();
       if (trimmed) parts.push(trimmed);
     }
-    return validateToolParts(parts);
+    return validateToolParts(parts, extensionTools);
   }
   return { state: "invalid", error: "tools must be a comma-separated string or a list" };
 }
 
-function validateToolParts(parts: string[]): ToolsValidationResult {
+function validateToolParts(
+  parts: string[],
+  extensionTools: ReadonlySet<string> = new Set(),
+): ToolsValidationResult {
   if (parts.length === 0) return { state: "none", tools: [] };
   if (parts.includes("none")) {
     if (parts.length !== 1) {
@@ -197,7 +215,9 @@ function validateToolParts(parts: string[]): ToolsValidationResult {
     }
     return { state: "none", tools: [] };
   }
-  const unknown = parts.filter((part) => part !== "*" && !BUILTIN_TOOL_NAMES.includes(part));
+  const unknown = parts.filter(
+    (part) => part !== "*" && !BUILTIN_TOOL_NAMES.includes(part) && !extensionTools.has(part),
+  );
   if (unknown.length > 0) {
     return {
       state: "invalid",
@@ -340,7 +360,7 @@ export function validateRoleFields(
   }
 
   if (data.tools !== undefined) {
-    const result = validateToolsValue(data.tools);
+    const result = validateToolsValue(data.tools, { extensionTools: options.extensionTools });
     if (result.state === "invalid") {
       error(
         "tools",
@@ -366,7 +386,10 @@ export function validateRoleFields(
       if (list.length > MAX_TOOLS_COUNT) {
         error("disallowed_tools", "too-many-tools", `Too many disallowed tools (max ${MAX_TOOLS_COUNT}).`);
       }
-      const unknown = list.filter((tool) => tool !== "*" && !BUILTIN_TOOL_NAMES.includes(tool));
+      const extensionToolSet = new Set(options.extensionTools ?? []);
+      const unknown = list.filter(
+        (tool) => tool !== "*" && !BUILTIN_TOOL_NAMES.includes(tool) && !extensionToolSet.has(tool),
+      );
       if (unknown.length > 0) {
         error("disallowed_tools", "unknown-disallowed-tool", `Unknown disallowed tool name(s): ${unknown.join(", ")}`);
       }

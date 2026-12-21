@@ -362,4 +362,42 @@ describe("RoleDraft pure transitions", () => {
       t.cleanup();
     }
   });
+
+  it("keeps legacy inherit_extensions and bytes untouched until extensions is explicitly changed", () => {
+    const t = makeRoleTestEnv();
+    try {
+      const raw = "\uFEFF---\r\n# keep comment\r\ndescription: legacy doc\r\ninherit_extensions: false\r\n---\r\n\r\nLegacy body\r\n";
+      const { path, draft } = editDraftFor(t, "global", "legacy-ext", raw);
+      expect(renderDraftCandidate(draft)).toEqual({ content: raw, changed: false });
+      expect(readRole(path)).toBe(raw);
+
+      // Unrelated structured edits preserve the legacy alias verbatim.
+      const described = setDraftField(draft, "description", "legacy updated").draft;
+      const describedOut = renderDraftCandidate(described);
+      expect(describedOut.changed).toBe(true);
+      expect(describedOut.content).toContain("inherit_extensions: false");
+      expect(describedOut.content).toContain("# keep comment");
+      expect(describedOut.content).not.toMatch(/^extensions:/m);
+      expect(readRole(path)).toBe(raw);
+
+      // An explicit extensions edit clears the legacy alias.
+      const selected = setDraftField(described, "extensions", { mode: "selected", names: ["trusted-ext"] }).draft;
+      const selectedOut = renderDraftCandidate(selected);
+      expect(selectedOut.content).not.toContain("inherit_extensions");
+      expect(selectedOut.content).toMatch(/^extensions: trusted-ext$/m);
+      expect(selectedOut.content).toContain("# keep comment");
+      expect(parseRoleDocument(selectedOut.content).body).toBe("\r\nLegacy body\r\n");
+
+      // Returning to inherit is itself an explicit change: the old alias stays cleared.
+      const inherited = setDraftField(selected, "extensions", { mode: "inherit", names: [] }).draft;
+      const inheritedOut = renderDraftCandidate(inherited);
+      expect(inheritedOut.content).not.toContain("inherit_extensions");
+      expect(inheritedOut.content).not.toMatch(/^extensions: trusted-ext$/m);
+      const inheritedDoc = parseRoleDocument(inheritedOut.content);
+      expect(inheritedDoc.valid).toBe(true);
+      expect(inheritedDoc.data.extensions).not.toBe(false);
+    } finally {
+      t.cleanup();
+    }
+  });
 });

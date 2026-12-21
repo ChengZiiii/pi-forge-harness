@@ -568,7 +568,7 @@ describe("existing-role configuration controller", () => {
         configPick(CONFIG_OPTION.tools),
         pick("Permissions · Tools", "read"),
         configPick(CONFIG_OPTION.extensions),
-        pick("Permissions · Extensions", "Disabled"),
+        pick("Permissions · External Extensions", "○ None (disable external extensions)"),
         configPick(CONFIG_OPTION.skills),
         pick("Permissions · Skills", "Inherit"),
         configPick(CONFIG_OPTION.advanced),

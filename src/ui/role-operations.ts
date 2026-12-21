@@ -36,6 +36,8 @@ import {
 } from "../forge/pool/role-receipt.js";
 import {
   effectiveSourceLabel,
+  extensionToolNamesForRole,
+  externalExtensionsSummary,
   roleStatusLabel,
   type RoleEffectiveView,
 } from "../forge/pool/role-effective.js";
@@ -115,6 +117,14 @@ export function draftFingerprint(
           declaredTools: evaluation.permissions.declaredToolsLabel,
           effectiveTools: evaluation.permissions.effectiveTools,
           extensions: evaluation.permissions.extensions,
+          externalExtensions: {
+            saved: evaluation.permissions.externalExtensions.saved,
+            savedMode: evaluation.permissions.externalExtensions.savedMode,
+            effective: evaluation.permissions.externalExtensions.effective,
+            trusted: evaluation.permissions.externalExtensions.trusted,
+            blocked: evaluation.permissions.externalExtensions.blocked,
+            restrictionReasons: evaluation.permissions.externalExtensions.restrictionReasons,
+          },
           skills: evaluation.permissions.skills,
           skillsStatus: evaluation.permissions.skillsStatus,
           skillsNote: evaluation.permissions.skillsNote,
@@ -183,10 +193,19 @@ function viewSummaryLines(
       `声明工具：${selected.permissions.declaredToolsLabel}；生效工具：${selected.permissions.effectiveTools.join(", ") || "无"}`,
     ));
     lines.push(t(
-      `Extensions: ${selected.permissions.extensions === false ? "disabled" : selected.permissions.extensions === true ? "inherit all" : selected.permissions.extensions.join(", ")}; Skills: ${selected.permissions.skills === false ? "disabled" : selected.permissions.skills === true ? "inherit all" : selected.permissions.skills.join(", ")} (${selected.permissions.skillsStatus})`,
-      `扩展：${selected.permissions.extensions === false ? "已禁用" : selected.permissions.extensions === true ? "继承全部" : selected.permissions.extensions.join(", ")}；技能：${selected.permissions.skills === false ? "已禁用" : selected.permissions.skills === true ? "继承全部" : selected.permissions.skills.join(", ")}（${selected.permissions.skillsStatus}）`,
+      `Current external extensions: ${externalExtensionsSummary(selected.permissions.externalExtensions)}; Skills: ${selected.permissions.skills === false ? "disabled" : selected.permissions.skills === true ? "inherit all" : selected.permissions.skills.join(", ")} (${selected.permissions.skillsStatus})`,
+      `当前外部扩展：${externalExtensionsSummary(selected.permissions.externalExtensions)}；技能：${selected.permissions.skills === false ? "已禁用" : selected.permissions.skills === true ? "继承全部" : selected.permissions.skills.join(", ")}（${selected.permissions.skillsStatus}）`,
     ));
-    for (const note of selected.permissions.notes) lines.push(t(`Note: ${note}`, `说明：${note}`));
+    for (const reason of selected.permissions.externalExtensions.restrictionReasons) {
+      lines.push(t(`Current external extension restriction: ${reason}`, `当前外部扩展限制：${reason}`));
+    }
+    for (const blocked of selected.permissions.externalExtensions.blocked) {
+      lines.push(t(`Current external extension blocked: ${blocked.name} — ${blocked.reason}`, `当前外部扩展受限：${blocked.name} — ${blocked.reason}`));
+    }
+    for (const note of selected.permissions.notes) {
+      if (/^(External extension|外部扩展)/.test(note)) continue;
+      lines.push(t(`Note: ${note}`, `说明：${note}`));
+    }
   }
   if (active) {
     lines.push(t(
@@ -250,6 +269,16 @@ export function prepareDraftPreview(
       `Permissions preview: declared ${evaluation.permissions.declaredToolsLabel}; effective ${evaluation.permissions.effectiveTools.join(", ") || "none"}`,
       `权限预览：声明 ${evaluation.permissions.declaredToolsLabel}；生效 ${evaluation.permissions.effectiveTools.join(", ") || "无"}`,
     ));
+    summaryLines.push(t(
+      `After save — external extensions: ${externalExtensionsSummary(evaluation.permissions.externalExtensions)}`,
+      `保存后 — 外部扩展：${externalExtensionsSummary(evaluation.permissions.externalExtensions)}`,
+    ));
+    for (const reason of evaluation.permissions.externalExtensions.restrictionReasons) {
+      summaryLines.push(t(`After save — external extension restriction: ${reason}`, `保存后 — 外部扩展限制：${reason}`));
+    }
+    for (const blocked of evaluation.permissions.externalExtensions.blocked) {
+      summaryLines.push(t(`After save — external extension blocked: ${blocked.name} — ${blocked.reason}`, `保存后 — 外部扩展受限：${blocked.name} — ${blocked.reason}`));
+    }
     if (evaluation.permissions.skillsNote) summaryLines.push(t(`Skills: ${evaluation.permissions.skillsNote}`, `技能：${evaluation.permissions.skillsNote}`));
   }
   // Capability warnings are already folded into evaluation.warnings.
@@ -367,10 +396,11 @@ export function submitDraftPlan(
         throw new Error(t(`Advanced Markdown has errors: ${draft.rawEdit.errors.join("; ")}`, `高级 Markdown 有错误：${draft.rawEdit.errors.join("; ")}`));
       }
       const content = evaluation.content;
+      const extensionTools = extensionToolNamesForRole(draft.fields.name, currentEnv);
       const validation: RoleValidationOptions =
         draft.operation === "create" || draft.operation === "eject"
-          ? { policy: "create", roleName: draft.fields.name }
-          : { policy: "legacy", roleName: draft.fields.name };
+          ? { policy: "create", roleName: draft.fields.name, extensionTools }
+          : { policy: "legacy", roleName: draft.fields.name, extensionTools };
       let result;
       if (draft.operation === "create" || draft.operation === "eject") {
         result = await createRoleFile({
@@ -442,10 +472,6 @@ export async function previewAndSubmitDraft(input: {
   currentEnv: () => RoleEnvironment;
 }): Promise<{ draft: RoleDraft; outcome?: SubmitDraftOutcome }> {
   const draft = input.draft;
-  if (isExplicitNonTui(input.ctx as any)) {
-    notifyNativeTuiOnly(input.ctx as any, t("Role save preview and confirmation", "角色保存预览与确认"));
-    return { draft };
-  }
   const frozenBase = draft.base?.raw;
   const previewEnv = input.currentEnv();
   const { selected, active } = await findViewsForTarget(previewEnv, draft.target, input.modelRegistry);
@@ -602,7 +628,11 @@ export async function prepareEnableDisablePlan(input: {
     oldContent: disk.raw,
     expectedVersion: disk.version,
     expectedRaw: disk.raw,
-    validation: { policy: "legacy", roleName: target.roleName },
+    validation: {
+      policy: "legacy",
+      roleName: target.roleName,
+      extensionTools: extensionToolNamesForRole(target.roleName, env),
+    },
   };
   const fingerprint = filePlanFingerprint(base, {
     modelStatus: capability.model.status,
@@ -800,7 +830,11 @@ export function submitFilePlan(plan: FileOperationPlan, options: {
           expectedVersion: plan.expectedVersion,
           expectedRaw: plan.expectedRaw,
           content: plan.content,
-          validation: plan.validation ?? { policy: "legacy", roleName: plan.target.roleName },
+          validation: plan.validation ?? {
+            policy: "legacy",
+            roleName: plan.target.roleName,
+            extensionTools: extensionToolNamesForRole(plan.target.roleName, plan.env),
+          },
         });
       } else if (plan.action === "create-stub") {
         if (!plan.content) throw new Error(t("Stub create plan is incomplete.", "存根创建方案不完整。"));

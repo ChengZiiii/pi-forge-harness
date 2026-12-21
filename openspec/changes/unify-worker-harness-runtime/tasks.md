@@ -1,20 +1,20 @@
 ## 1. 启动与基线
 
-- [ ] 1.1 核对 Goal 授权、四项依赖、在途变更和 0.5.0 实装，按 design 保存 Git 基线与干净复建结果，证明不覆盖原工作和索引。
-- [ ] 1.2 在隔离 Pi 探测禁用扩展、显式工厂、内置与外部来源、模型目录、reload、恢复与销毁，记录初始化次数、实际工具及事件。
-- [ ] 1.3 用既有只读、普通及受限角色捕获 0.5.0 的运行时、提示与预览差异，写明迁移和兼容依据。
+- [x] 1.1 2026-12-21 用户明确批准四项顺序、测试、提交、最终 0.6.0 发布安装，不含归档推送。工作区 `archive/2026-12-21-worker-harness-git-baseline/` 记录 1003 路径摘要、原 4ef53cc 与索引未改，交付分支 feat/pi-forge-release-060 独立索引 c1550e8 + 9563c4c；不沿用临时分支包含的历史档案。registry latest 0.5.0，正式 tgz SHA256 507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef，原 dist/实装/包 384 文件一致。干净检出 typecheck/build 通过，171 文件 2749 过 6 跳过，严格校验 9/9；autocrlf=false/true 分别 4/10 文件因多行字面量换行存在字节差异，不能将去 CR 对照当原始字节一致。0dcfbff 固定源码换行后 `parity-060-attr.json` 两个全新检出均通过 typecheck/build，384/384 原始字节与正式包、实装、原 dist 完全相同，manifest SHA256 d506213be1916510ff757cac93fbcecc9a8fe874a47efb22f2ddaa73ff28156d。
+- [x] 1.2 原工作树 `node archive/2026-12-21-runtime/sdk/run.mjs`，`sdk/evidence/results.json`：Pi 1.10.0 十一组通过（含同加载器重载与新加载器的模块初始化次数对照），网络记录空。禁发现时仅 read，显式来源和内联工厂仍可载入；工厂错误可能仅有诊断。首轮冲突来源、reload 工具投影、恢复消息结构与请求数预期不符，按实际事件分开核实。startup/new/resume 共三次初始化，旧 ctx 失效；裸 dispose 不发 session_shutdown，不能只靠事件清理。
+- [x] 1.3 原工作树 `archive/2026-12-21-runtime/roles/{capture.mjs,evidence.json}`：实装 0.5.0，Explore 替换提示+只读警告，实际 grep/read；general-purpose 继承提示，五内置另有 computer_status、respond_to_coordinator；fixture-reader 自有提示，仅 read。预览声明不能代替派遣后工具集；保留旧字段与提示模式，不因继承或旧名单自动初始化第三方代码，预览分开说明。真实配置摘要不变。
 
 ## 2. 运行与权限
 
-- [ ] 2.1 分离核心和主控，测试总开关、失败关闭、单例主控、命令与调度注册次数。
-- [ ] 2.2 注入共享核心，验证禁用外部扩展时主子均收到一次真实压缩钩子，保留 Bash 限时、授权搜索、只读工具边界。
-- [ ] 2.3 绑定尝试和取消寿命，覆盖并发、同 ID 恢复、旧回调、迟到会话、队列取消及释放后无新工作。
-- [ ] 2.4 验证外部扩展来源、显式信任和交集；可信正例实际运行，未获授权、旧配置、来源替换与嵌套 Forge 初始化计数为零。
-- [ ] 2.5 覆盖冲突注册、工具回升、主控递归和不可安全加载，断言不派遣失去保护的 Worker，说明原因。
-- [ ] 2.6 更新中英文外部扩展面板、预览与保存；TUI 与 RPC 对照继承、禁用、指定、取消、重启及旧角色无损往返。
+- [x] 2.1 真实 Pi 1.10.0 身份探针（原树 sdk/evidence/identity-results.json，5/5）证明每工厂 API 不同，不能只用 WeakMap。主入口以同步事件总线探测同加载器重复注册，保留同 API 去重。test/main-harness.test.ts 两个主工厂 + 观察工厂，首次绑定、session.reload 各一份 agents 命令、一个压缩 hook、scheduler_ready 累计 1→2，无加载错误。关闭总开关零注册。与 index.test.ts 合跑 29/29，typecheck 通过。
+- [x] 2.2 `tests/offline/runtime-core-e2e.mjs` 真实 Pi RPC，实装基线无核心事件，源码首次主入口未连时 main 0 / worker 1，接线后 `pi-forge-delivery/archive/2026-12-21-runtime/e2e/strict-src-run2.json`：main 1 / worker 1，13 次回环请求（主5/reader2/普通4/摘要2），无真实推理；1s Bash 1.019s 超时、内搜命中、外搜拒绝、reader 仅 read 不落盘、普通持久化 1 文件。两个 Worker 均仅有核心工厂，无主控注册，主命令前后均 9 个。构建产物回归另见 3.3。补充（主入口定向）：`test/main-harness.test.ts` 进程内真实 Pi 1.10.0（createAgentSession + DefaultResourceLoader + SessionManager.inMemory + ModelRuntime.registerProvider 脚本 streamSimple，零网络零真实模型，PI_CODING_AGENT_DIR 隔离 tmp）主会话与 worker 会话各两次真实 `session.compact()`，attempt.compactionCount 1→2、metrics.compactionHooks 同步，钩内不发布任何 dashboard 事件（subagents:compacted 保持 0）；verifyHarnessExtensionLoaded(loader.getExtensions(),1) 实测 ok；有效角色视图 role/permissions 来自真实 getActiveTools、modelRef 来自 ctx.model、sessionBranchSummary 来自 getBranch()（初审修正：getEntries→getBranch；设置快照用 loadSettings 白名单，不用 pi.getSettings）。
+- [x] 2.3 resume/controlled3.json：真实 SDK 同会话恢复及持久分叉，首次、恢复、分叉各 1 次 overflow，6 个工具会话请求、5 个摘要请求、零真实推理。旧信号取消不影响新代，失败和 dispose 后拒绝再恢复、请求不增长。早期巨大提示导致同轮两次压缩，改以最后响应的合成 usage 驱动。shell-execution-worker.test.ts 覆盖恢复预算。角色变化、工具漂移、裸恢复及失效加载器回调专项拒绝。
+- [x] 2.4 真实 Pi RPC 候选构建 trust/strict6.json 9/9（继承与指定均真实调用），旧包 worker-ext-dispatch-old-050.json 六态全零。相同工具许可下无登记、仅项目登记、旧名单、角色不符、禁用均未加载；文件替换和嵌套 Forge 分别因 SHA256、import 拒绝，零 Worker 请求；授权正例一次加载，回环请求含 TRUST_ECHO 结果。专测 16/16，含批次阻断、静态目录、工厂状态隔离、迟到结果拒绝及只读上下文。
+- [x] 2.5 精确核对 inline 来源、重复核心、异常 handler、部分加载错误及最终活跃工具所有权；harness-runtime + agent-runner 81/81，worker-extensions 16/16，trust/strict6.json 来源变化与嵌套入口在 Worker 请求前拒绝。移除缺 getExtensions 自动通过，六份替身实际运行工厂。
+- [x] 2.6 中文终端取消、继承、差分保存及重开（frame-0c60e5a4）；英文候选 dist 真实 Windows Terminal ForgeRoleEN 指定 trusted-echo（frame-b4f6fa9a），预检显示核心仍生效，差分仅 extensions false → trusted-echo，保存 SHA256 61d8293254373131cdeb8ceaac0599cb2a5c3e2a73fdc68e9d57f8e051fa7e3d，Reload succeeded。tui/rpc.json 真实 RPC 取消零写、继承/指定/禁用逐次重启，旧 BOM、注释、CRLF、正文及自定义字段保留；扩展错误、模型、网络均 0。
 
 ## 3. 本项门禁
 
 - [ ] 3.1 在真实 Pi 验证只读内存会话、普通会话、恢复、消息、桌面权限、Plan/Crew/Goal/Swarm 与无重复后台注册，记录请求数及截图。
-- [ ] 3.2 补验 0.5.0 遗留的 Windows Terminal /agents → Runs → Background commands → Stop task，核实唯一启动、真实停写、一次通知及无新增推理，不能用自然结束替代。
+- [x] 3.2 实装 0.5.0 Windows Terminal ForgeStopCheck：粘贴因焦点校验未发出，改用绑定窗口逐键 /agents → Runs → Background commands → #bg-tui-BG_BUILD_ALL-c9dfc65a → Stop task。运行 4:45（夹具自然结束 300s），一次 finished(stopped (stopped by user), 4:45 / 600s, exit 1)，返回列表 stopped by user、槽 1/3→0/3（会话截图 frame-cbb9c176）。原工作树 archive/2026-12-21-shell/rpc/interactive-BG_BUILD_ALLOW-20261221-212056/{verified-stop.log,build-bg.log,provider-audit.jsonl}：START 1，tick 2612→2612→2612，随后 cmp 仍一致，停止前 issue-call/final-text 两请求，停止后仍为 2。另：约九分钟后手输 /exit 被此宿主当作新提示（时间戳 1797860120858），离线脚本新增两请求，旧调用 ID 被拒，21:36 再次 cmp 写入仍未变化。该手动输入不属通知触发。
 - [ ] 3.3 运行类型、构建、相关回归和严格校验；复核变更归属，提交经授权的本项文件并记录交接证据；立即进入第二项，不等归档。

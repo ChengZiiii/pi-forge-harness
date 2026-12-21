@@ -56,19 +56,18 @@ const {
   mockPruneWorktrees: vi.fn(),
 }));
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  createAgentSession,
-  createBashToolDefinition,
-  DefaultResourceLoader: class {
-    constructor(options: any) {
-      defaultResourceLoaderCtor(options);
-    }
-    async reload() {}
-  },
-  getAgentDir,
-  SessionManager: { inMemory: sessionManagerInMemory, create: vi.fn(() => ({ kind: "disk-session-manager" })) },
-  SettingsManager: { create: settingsManagerCreate },
-}));
+vi.mock("@earendil-works/pi-coding-agent", async () => {
+  // vi.mock factories are hoisted above imports: load the shared helper here.
+  const { createRecordingLoaderDouble } = await import("./helpers/recording-loader.js");
+  return {
+    createAgentSession,
+    createBashToolDefinition,
+    DefaultResourceLoader: createRecordingLoaderDouble((options) => defaultResourceLoaderCtor(options)),
+    getAgentDir,
+    SessionManager: { inMemory: sessionManagerInMemory, create: vi.fn(() => ({ kind: "disk-session-manager" })) },
+    SettingsManager: { create: settingsManagerCreate },
+  };
+});
 
 vi.mock("../src/agent-types.js", () => ({
   getConfig: vi.fn(() => ({

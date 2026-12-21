@@ -164,7 +164,7 @@ try {
   await pickOption('Permissions · Apply Read-only preset', 'apply read-only preset');
   screen = await waitFor(t => {
     const n = flat(t);
-    return n.includes('Role configuration — offline-agent') && n.includes('Permissions · Tools: read, grep') && n.includes('Permissions · Extensions: disabled (false)');
+    return n.includes('Role configuration — offline-agent') && n.includes('Permissions · Tools: read, grep') && n.includes('Permissions · External Extensions: saved none (disabled) → preflight effective none');
   }, 'read-only preset applied');
   stages.push('readonly-preset-applied');
 

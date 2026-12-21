@@ -19,19 +19,18 @@ const { createAgentSession, loaderOptions, getConfigMock, getAgentConfigMock, ge
   })),
 }));
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  createAgentSession,
-  createBashToolDefinition,
-  DefaultResourceLoader: class {
-    constructor(options: any) {
-      loaderOptions.push(options);
-    }
-    async reload() {}
-  },
-  getAgentDir: vi.fn(() => "/mock/agent-dir"),
-  SessionManager: { inMemory: vi.fn(() => ({ kind: "memory" })), create: vi.fn(() => ({ kind: "disk" })), forkFrom: vi.fn(() => ({ kind: "fork" })) },
-  SettingsManager: { create: vi.fn(() => settingsManagerMock) },
-}));
+vi.mock("@earendil-works/pi-coding-agent", async () => {
+  // vi.mock factories are hoisted above imports: load the shared helper here.
+  const { createRecordingLoaderDouble } = await import("./helpers/recording-loader.js");
+  return {
+    createAgentSession,
+    createBashToolDefinition,
+    DefaultResourceLoader: createRecordingLoaderDouble((options) => loaderOptions.push(options)),
+    getAgentDir: vi.fn(() => "/mock/agent-dir"),
+    SessionManager: { inMemory: vi.fn(() => ({ kind: "memory" })), create: vi.fn(() => ({ kind: "disk" })), forkFrom: vi.fn(() => ({ kind: "fork" })) },
+    SettingsManager: { create: vi.fn(() => settingsManagerMock) },
+  };
+});
 
 vi.mock("../src/settings.js", () => ({ loadSettings: vi.fn(() => ({})) }));
 vi.mock("../src/agent-types.js", () => ({
