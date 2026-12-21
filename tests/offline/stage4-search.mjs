@@ -7,6 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { createIsolatedEnv, assertLoopbackOnly } from './hardened-env.mjs';
 import { checkVersions } from './version-check.mjs';
 
+// Independent real Pi RPC main/child scope matrix (accelerate-native-project-search
+// 2.1/2.4). Runs before any original mode state exists and never changes the
+// behavior of the existing --catalog/--candidate/--baseline paths.
+if (process.argv.includes('--scope-matrix')) {
+  await runScopeMatrix();
+  process.exit(0);
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
 const catalog = process.argv.includes('--catalog');
@@ -358,4 +366,628 @@ Return a short response.
   server.close();
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   if (installRoot) rmSync(installRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+}
+
+// ============================================================================
+// --scope-matrix: isolated real Pi RPC main + child search semantics matrix.
+// Loopback mock provider only (zero real model tokens). Independent from every
+// original stage4-search mode; uses dist/index.js by default (PI_FORGE_DIST or
+// --scope-extension overrides the entry).
+// ============================================================================
+async function runScopeMatrix() {
+  const scopeHere = path.dirname(fileURLToPath(import.meta.url));
+  const scopeProject = path.resolve(scopeHere, '../..');
+  const scopePi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
+  const extIndex = process.argv.indexOf('--scope-extension');
+  const scopeExtension = extIndex >= 0
+    ? path.resolve(process.argv[extIndex + 1])
+    : path.resolve(process.env.PI_FORGE_DIST || path.join(scopeProject, 'dist/index.js'));
+  assert(existsSync(scopeExtension), `scope-matrix extension missing: ${scopeExtension}`);
+  const outIndex = process.argv.indexOf('--scope-matrix-out');
+  const scopeOut = outIndex >= 0 ? path.resolve(process.argv[outIndex + 1]) : null;
+
+  const where = spawnSync('where.exe', ['rg.exe'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(where.status, 0, 'ripgrep required for scope-matrix modes');
+  const rgBinary = where.stdout.split(/\r?\n/).find(Boolean);
+  const scopeWait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const readJsonLines = file => {
+    try { return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  };
+  const toolText = message => {
+    if (!message) return '';
+    const content = message.content;
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) return content.map(part => typeof part === 'string' ? part : part?.text ?? JSON.stringify(part)).join('\n');
+    return JSON.stringify(content);
+  };
+  const parseForgeText = text => {
+    const value = String(text || '');
+    const lines = value.split(/\r?\n/);
+    const heading = lines.find(line => /\(forge search: [^)]+\)/.test(line)) || '';
+    const engine = /\(forge search: ([^)]+)\)/.exec(heading)?.[1];
+    const status = /^([a-z]+):/.exec(heading)?.[1];
+    const counts = /(\d+) entries visited in .*?, (\d+) files checked, (\d+) skipped, (\d+) binary excluded, (\d+) external targets\./.exec(heading);
+    const summary = lines.find(line => /^(No matches found|Found \d+ matches|Found \d+ files|0 results retained)/.test(line)) || '';
+    const paths = [];
+    const re = /(?:^|\n)([^\r\n:]+):\r?\n\s+Line \d+:/g;
+    let match;
+    while ((match = re.exec(value))) paths.push(match[1].replaceAll('\\', '/'));
+    return {
+      heading, engine, status, summary, paths: paths.sort(),
+      visited: counts ? Number(counts[1]) : undefined,
+      filesChecked: counts ? Number(counts[2]) : undefined,
+      skipped: counts ? Number(counts[3]) : undefined,
+      binary: counts ? Number(counts[4]) : undefined,
+      external: counts ? Number(counts[5]) : undefined,
+      count: paths.length,
+    };
+  };
+  const hostPaths = text => {
+    const paths = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      const match = /^([^:]+):(\d+): /.exec(line);
+      if (match) paths.push(match[1].replaceAll('\\', '/'));
+    }
+    return paths.sort();
+  };
+  const countHostMatches = text => (String(text || '').match(/\bmany\.txt:\d+:/g) || []).length;
+  const underRoot = (candidate, root) => {
+    if (!candidate) return false;
+    const norm = p => path.resolve(String(p)).toLowerCase();
+    const c = norm(candidate);
+    const r = norm(root);
+    return c === r || c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+  };
+  const summarizeProbe = (events, watchOutside) => {
+    const spawns = events.filter(event => event.kind === 'spawn').map(event => ({
+      command: path.basename(String(event.command || '')).toLowerCase(),
+      args: (event.args || []).map(String),
+      cwd: event.cwd,
+    }));
+    const rgSpawns = spawns.filter(entry => entry.command === 'rg' || entry.command === 'rg.exe');
+    const hostRg = rgSpawns.filter(entry => entry.args.includes('--line-number') && entry.args.includes('--color=never'));
+    const forgeStdin = rgSpawns.filter(entry => entry.args.includes('--line-buffered') || (entry.args.includes('--encoding') && entry.args.includes('none')));
+    const outsideAccesses = events.filter(event => ['open', 'read', 'list'].includes(event.kind) && underRoot(event.path, watchOutside));
+    return {
+      totalSpawns: spawns.length,
+      rgSpawns: rgSpawns.length,
+      hostRg: hostRg.length,
+      forgeStdin: forgeStdin.length,
+      outsideAccesses: outsideAccesses.length,
+      sampleRg: rgSpawns.slice(0, 4).map(entry => ({ args: entry.args, cwd: entry.cwd })),
+    };
+  };
+
+  const fixtures = {
+    plainFiles: { 'a.txt': 'scope-plain-token alpha\nsecond line\n', 'b.txt': 'no scope token here\n' },
+    binary: Buffer.from([0, 1, 2, 0, ...Buffer.from('scope-binarytoken\u0000tail\n')]),
+    denseLines: Array.from({ length: 14 }, (_, i) => `scope-dense-token line ${i + 1}`).join('\n') + '\n',
+    // 100-file directory: above the fast path activation thresholds
+    // (FAST_ACTIVATION_BATCH=16, FAST_ACTIVATION_TOTAL=64), so the fast path
+    // truly activates for main and child instead of staying small-tree.
+    fastDirFiles: Array.from({ length: 100 }, (_, i) => [`f-${String(i).padStart(3, '0')}.txt`, `scope-fast-token file ${i}\n`]),
+    fastDirHitCount: 20,
+    ignoreFiles: {
+      '.gitignore': '*.tmp\n',
+      'nested/.ignore': '!keep.tmp\n',
+      'visible.ts': 'scope-ignore-token visible\n',
+      'ignored.tmp': 'scope-ignore-token ignored-root\n',
+      'nested/keep.tmp': 'scope-ignore-token keep\n',
+      'nested/skip.tmp': 'scope-ignore-token skip\n',
+      'nested/other.md': 'scope-ignore-token other\n',
+      'nested/visible.ts': 'scope-ignore-token nested-visible\n',
+    },
+    expectedGlobAll: ['nested/keep.tmp', 'nested/other.md', 'nested/visible.ts', 'visible.ts'],
+    expectedGlobNarrow: ['nested/keep.tmp'],
+    // Pi host grep passes --glob straight to ripgrep, so **/* overrides ignore
+    // files (unlike Forge, which intersects glob with ignore rules).
+    expectedHostGlobAll: ['ignored.tmp', 'nested/keep.tmp', 'nested/other.md', 'nested/skip.tmp', 'nested/visible.ts', 'visible.ts'],
+    outsideSecret: 'scope-outside-secret only-content\n',
+  };
+
+  const forgeScenarios = [
+    { name: 'grep-no-match', tool: 'grep', args: { pattern: 'scope-absent-zzz', path: 'plain' } },
+    { name: 'grep-binary', tool: 'grep', args: { pattern: 'scope-binarytoken', path: 'binary-only' } },
+    { name: 'grep-limit5', tool: 'grep', args: { pattern: 'scope-dense-token', path: 'dense', limit: 5 } },
+    { name: 'grep-fast-active', tool: 'grep', args: { pattern: 'scope-fast-token file (0?[0-9]|1[0-9])$', path: 'fast-dir', limit: 25 } },
+    { name: 'grep-glob-all', tool: 'grep', args: { pattern: 'scope-ignore-token', path: 'ignore-tree', glob: '**/*' } },
+    { name: 'grep-glob-narrow', tool: 'grep', args: { pattern: 'scope-ignore-token', path: 'ignore-tree', glob: '**/*.tmp' } },
+    { name: 'grep-junction-follow-false', tool: 'grep', args: { pattern: 'scope-outside-secret', path: 'link', follow: false } },
+  ];
+  const hostScenarios = [
+    { name: 'host-grep-no-match', tool: 'grep', args: { pattern: 'scope-absent-zzz', path: 'plain' } },
+    { name: 'host-grep-binary', tool: 'grep', args: { pattern: 'scope-binarytoken', path: 'binary-only' } },
+    { name: 'host-grep-limit5', tool: 'grep', args: { pattern: 'scope-dense-token', path: 'dense', limit: 5 } },
+    { name: 'host-grep-glob-all', tool: 'grep', args: { pattern: 'scope-ignore-token', path: 'ignore-tree', glob: '**/*' } },
+  ];
+  // Candidate fast-path kill switch: covers the disable-fast-path scenario.
+  const fastDisableEnv = { PI_FORGE_SEARCH_FAST: '0' };
+  const modes = [
+    { id: 'default', hasRg: true, env: {}, forge: true },
+    { id: 'fast-disabled', hasRg: true, env: fastDisableEnv, forge: true },
+    { id: 'no-rg', hasRg: false, env: {}, forge: true },
+    { id: 'takeover-off', hasRg: true, env: { PI_FORGE_SEARCH_ENABLED: '0' }, forge: false },
+  ];
+
+  const cells = new Map();
+  const serverRequests = [];
+  let serverFailure;
+  const scopeServer = createServer(async (req, res) => {
+    try {
+      assert.equal(req.method, 'POST');
+      assert.equal(req.url, '/v1/chat/completions');
+      let body = '';
+      for await (const part of req) body += part;
+      const request = JSON.parse(body);
+      const tools = (request.tools || []).map(tool => ({
+        name: tool.function?.name,
+        description: tool.function?.description,
+        parameters: tool.function?.parameters,
+      })).filter(tool => tool.name);
+      const toolNames = tools.map(tool => tool.name);
+      const messages = request.messages || [];
+      const input = JSON.stringify(messages);
+      const tag = /SCOPE_TAG:([A-Za-z0-9_:-]+)/.exec(input)?.[1] || 'unknown';
+      const parent = toolNames.includes('Agent');
+      const state = cells.get(tag);
+      if (!state) throw new Error(`scope-matrix request for unknown tag ${tag} parent=${parent} tools=${JSON.stringify(toolNames)} messages=${JSON.stringify(messages.map(message => ({ role: message.role, content: typeof message.content === 'string' ? message.content.slice(0, 300) : message.content })).slice(-4))}`);
+      serverRequests.push({ tag, role: parent ? 'parent' : 'child', tools: toolNames, inputLength: input.length });
+      if (parent) {
+        if (!state.parentTools) state.parentTools = tools;
+        state.parentRequests++;
+      } else {
+        if (!state.childTools) state.childTools = tools;
+        state.childRequests++;
+      }
+      const steps = parent ? state.stepsParent : state.stepsChild;
+      const results = parent ? state.parentResults : state.childResults;
+      const assistantCount = messages.filter(message => message.role === 'assistant').length;
+      const toolMessages = messages.filter(message => message.role === 'tool');
+      if (assistantCount > 0 && toolMessages.length) {
+        const previous = steps[assistantCount - 1];
+        if (previous) results[previous.name] = { content: toolText(toolMessages.at(-1)) };
+      }
+      let response;
+      if (assistantCount < steps.length) {
+        response = { tool: steps[assistantCount].tool, args: steps[assistantCount].args };
+      } else {
+        response = { text: parent ? 'scope-matrix-parent-complete' : 'scope-matrix-child-complete' };
+      }
+      if (response.tool) Object.assign(serverRequests.at(-1), { callId: `scope-call-${serverRequests.length}`, scenario: steps[assistantCount].name });
+      const id = `scope-${serverRequests.length}`;
+      const delta = response.tool
+        ? { tool_calls: [{ index: 0, id: `scope-call-${serverRequests.length}`, type: 'function', function: { name: response.tool, arguments: JSON.stringify(response.args) } }] }
+        : { content: response.text };
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'script', choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'script', choices: [{ index: 0, delta: {}, finish_reason: response.tool ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } })}\n\n`);
+      res.end('data: [DONE]\n\n');
+    } catch (error) {
+      serverFailure = error;
+      res.writeHead(500);
+      res.end(String(error));
+    }
+  });
+  await new Promise(resolve => scopeServer.listen(0, '127.0.0.1', resolve));
+  const scopePort = scopeServer.address().port;
+  const scopeRoot = mkdtempSync(path.join(scopeHere, '.stage4-scope-'));
+  const launched = [];
+  const evidence = {
+    task: 'accelerate-native-project-search 2.1/2.4 real Pi RPC main/child scope matrix',
+    recordedAt: new Date().toISOString(),
+    extension: scopeExtension,
+    port: scopePort,
+    modes: modes.map(mode => ({ id: mode.id, forge: mode.forge, hasRg: mode.hasRg, env: mode.env })),
+    cells: {},
+    ok: false,
+  };
+  let currentCellId;
+  try {
+    for (const mode of modes) {
+      currentCellId = mode.id;
+      const cellRoot = path.join(scopeRoot, mode.id);
+      const work = path.join(cellRoot, 'work');
+      const outside = path.join(cellRoot, 'outside');
+      const bin = path.join(cellRoot, 'bin');
+      for (const dir of [work, outside, bin]) mkdirSync(dir, { recursive: true });
+      const fsState = createIsolatedEnv(cellRoot);
+      const agent = fsState.agent;
+      if (mode.hasRg) copyFileSync(rgBinary, path.join(bin, 'rg.exe'));
+      const probeLog = path.join(cellRoot, 'probe.jsonl');
+      const env = {
+        ...fsState.env,
+        PATH: [bin, path.dirname(process.execPath), path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
+        OFFLINE_LOCAL_PORT: String(scopePort),
+        SHELL_BENCH_PROBE_LOG: probeLog,
+        SHELL_BENCH_WATCH_ROOTS: JSON.stringify([outside]),
+        SHELL_BENCH_SLOW_READ_MS: '0',
+        ...mode.env,
+      };
+      const telemetry = path.join(cellRoot, 'search-results.jsonl');
+      const subscriber = path.join(cellRoot, 'search-results.cjs');
+      writeFileSync(subscriber, `require('node:diagnostics_channel').subscribe('pi-forge:search-result', event => require('node:fs').appendFileSync(${JSON.stringify(telemetry)}, JSON.stringify(event) + String.fromCharCode(10)));`);
+      env.NODE_OPTIONS = `${fsState.env.NODE_OPTIONS} --require="${subscriber.split(path.sep).join('/')}" --require="${path.join(scopeHere, 'shell-search-bench-probe.cjs').replaceAll('\\', '/')}"`;
+      writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${scopePort}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
+      writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4, permissionMode: 'standard' }));
+      mkdirSync(path.join(agent, 'agents'));
+      writeFileSync(path.join(agent, 'agents', 'scope-explore.md'), '---\nname: scope-explore\ndescription: Scope matrix exploration role\ntools: read, grep, find\nextensions: false\nskills: false\n---\nExecute the scripted search fixture and report results.\n');
+
+      // Fixture tree: per-scenario target directories so main and child can use
+      // the exact same target, path and query without cross-scenario noise.
+      mkdirSync(path.join(work, 'plain'), { recursive: true });
+      for (const [name, content] of Object.entries(fixtures.plainFiles)) writeFileSync(path.join(work, 'plain', name), content);
+      mkdirSync(path.join(work, 'binary-only'), { recursive: true });
+      writeFileSync(path.join(work, 'binary-only', 'blob.bin'), fixtures.binary);
+      writeFileSync(path.join(work, 'binary-only', 'empty.txt'), '');
+      mkdirSync(path.join(work, 'dense'), { recursive: true });
+      writeFileSync(path.join(work, 'dense', 'many.txt'), fixtures.denseLines);
+      mkdirSync(path.join(work, 'fast-dir'), { recursive: true });
+      for (const [name, content] of fixtures.fastDirFiles) writeFileSync(path.join(work, 'fast-dir', name), content);
+      const ignoreRoot = path.join(work, 'ignore-tree');
+      mkdirSync(path.join(ignoreRoot, '.git'), { recursive: true });
+      mkdirSync(path.join(ignoreRoot, 'nested'), { recursive: true });
+      for (const [name, content] of Object.entries(fixtures.ignoreFiles)) writeFileSync(path.join(ignoreRoot, name), content);
+      writeFileSync(path.join(outside, 'secret.txt'), fixtures.outsideSecret);
+      symlinkSync(outside, path.join(work, 'link'), 'junction');
+
+      const versions = checkVersions(scopePi, env, path.join(cellRoot, 'coverage'));
+      const tag = `scope-${mode.id}-${process.pid}-${Date.now()}`;
+      const scenarios = mode.forge ? forgeScenarios : hostScenarios;
+      const agentStep = {
+        name: 'agent-spawn', tool: 'Agent',
+        args: { prompt: `SCOPE_TAG:${tag} CHILD`, description: 'scope matrix child', subagent_type: 'scope-explore', model: 'offline-script/script' },
+      };
+      const cellState = {
+        stepsParent: [agentStep, ...scenarios],
+        stepsChild: scenarios,
+        parentTools: null,
+        childTools: null,
+        parentResults: {},
+        childResults: {},
+        parentRequests: 0,
+        childRequests: 0,
+      };
+      cells.set(tag, cellState);
+      const args = [
+        '--mode', 'rpc', '--session-id', `scope-${mode.id}`, '--offline',
+        '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files',
+        // Preserve the original stage4-search main-session protection for
+        // Forge takeover modes; takeover-off deliberately leaves host builtins
+        // enabled so Pi's native grep/find are the ones under test.
+        ...(mode.forge ? ['--no-builtin-tools'] : []),
+        '--tools', 'read,grep,find,Agent',
+        '--provider', 'offline-script', '--model', 'script', '--extension', scopeExtension,
+      ];
+      const quoted = [scopePi, ...args].map(value => `"${value.replaceAll('"', '""')}"`).join(' ');
+      const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], {
+        cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true,
+      });
+      const processState = { child, records: [], stderr: '', exit: undefined };
+      launched.push(processState);
+      const confirms = [];
+      let buffer = '';
+      let closing = false;
+      child.stdout.on('data', chunk => {
+        buffer += chunk.toString();
+        let newline;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (!line) continue;
+          try {
+            const event = JSON.parse(line);
+            processState.records.push(event);
+            if (event.type === 'extension_ui_request' && event.method === 'confirm') {
+              confirms.push(event);
+              child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: event.id, confirmed: false }) + '\n');
+            }
+            if (event.type === 'agent_settled' && !closing) { closing = true; child.stdin.end(); }
+          } catch { processState.stderr += `\ninvalid RPC: ${line}`; }
+        }
+      });
+      child.stderr.on('data', chunk => { processState.stderr += chunk; });
+      child.on('error', error => { processState.stderr += String(error); });
+      child.on('exit', (code, signal) => { processState.exit = { code, signal }; });
+      child.stdin.write(JSON.stringify({ id: 'commands', type: 'get_commands' }) + '\n');
+      child.stdin.write(JSON.stringify({ id: 'prompt', type: 'prompt', message: `Execute scope matrix SCOPE_TAG:${tag}.` }) + '\n');
+      const end = Date.now() + 60000;
+      while (Date.now() < end) {
+        if (serverFailure) throw serverFailure;
+        if (processState.records.some(event => event.type === 'agent_settled') || processState.exit) break;
+        await scopeWait(50);
+      }
+      if (!processState.exit) {
+        if (!closing) { closing = true; child.stdin.end(); }
+        const closeEnd = Date.now() + 20000;
+        while (Date.now() < closeEnd && !processState.exit) await scopeWait(50);
+      }
+      assert(processState.exit, `scope-matrix ${mode.id}: Pi did not exit; stderr=${processState.stderr}`);
+      assert.equal(processState.exit.code, 0, `scope-matrix ${mode.id}: ${processState.stderr}`);
+      assert(!processState.records.some(event => event.type === 'extension_error'), `scope-matrix ${mode.id} extension error: ${JSON.stringify(processState.records.filter(event => event.type === 'extension_error'))}`);
+      assert(processState.records.some(event => event.type === 'agent_settled'), `scope-matrix ${mode.id}: missing agent_settled`);
+
+      assert(cellState.parentTools && cellState.childTools,
+        `scope-matrix ${mode.id}: missing provider tool tables main=${!!cellState.parentTools} child=${!!cellState.childTools}`);
+      assert(cellState.parentRequests > 0 && cellState.childRequests > 0,
+        `scope-matrix ${mode.id}: missing main/child provider requests parent=${cellState.parentRequests} child=${cellState.childRequests}`);
+
+      const parentEnds = processState.records.filter(event => event.type === 'tool_execution_end');
+      const parentSearchEnds = parentEnds.filter(event => event.toolName !== 'Agent');
+      const scenarioReport = {};
+      for (const [index, scenario] of scenarios.entries()) {
+        const endEvent = parentSearchEnds[index];
+        const mainContent = cellState.parentResults[scenario.name]?.content ?? '';
+        const childContent = cellState.childResults[scenario.name]?.content ?? '';
+        const details = endEvent?.result?.details;
+        scenarioReport[scenario.name] = {
+          args: scenario.args,
+          main: { text: mainContent, isError: endEvent?.isError, details },
+          child: { text: childContent },
+          parsed: { main: parseForgeText(mainContent), child: parseForgeText(childContent) },
+        };
+      }
+      const probeSummary = summarizeProbe(readJsonLines(probeLog), outside);
+      const network = readJsonLines(fsState.networkLog);
+      assertLoopbackOnly(fsState.networkLog, scopePort);
+      const messages = processState.records.filter(event => event.type === 'message_end' && event.message?.role === 'assistant').map(event => event.message);
+      assert(messages.length > 0, `scope-matrix ${mode.id}: no assistant messages`);
+      for (const message of messages) {
+        assert.equal(message.provider, 'offline-script', `scope-matrix ${mode.id}: non-fixture provider ${message.provider}`);
+        assert.equal(message.usage?.totalTokens ?? 0, 0, `scope-matrix ${mode.id}: non-zero fixture tokens ${JSON.stringify(message.usage)}`);
+      }
+      const commandsResponse = processState.records.find(event => event.type === 'response' && event.id === 'commands');
+      const extensionCommands = commandsResponse?.data?.commands?.filter(command => command.source === 'extension').map(command => command.name).sort() ?? [];
+      const cellReport = {
+        mode: mode.id,
+        env: mode.env,
+        versions,
+        extensionCommands,
+        parentRequests: cellState.parentRequests,
+        childRequests: cellState.childRequests,
+        tools: {
+          main: cellState.parentTools,
+          child: cellState.childTools,
+        },
+        scenarios: scenarioReport,
+        confirms: confirms.map(confirm => ({ title: confirm.title, message: String(confirm.message || '').slice(0, 400) })),
+        probe: probeSummary,
+        networkEvents: network.length,
+        outboundAttempts: network.filter(row => row.kind !== 'allowed-loopback').length,
+        tokens: 0,
+      };
+      evidence.cells[mode.id] = cellReport;
+
+      const toolMap = tools => Object.fromEntries((tools || []).map(tool => [tool.name, tool]));
+      const assertToolSurface = () => {
+        for (const [role, tools] of [['main', cellState.parentTools], ['child', cellState.childTools]]) {
+          const map = toolMap(tools);
+          assert(map.grep && map.find, `scope-matrix ${mode.id}/${role}: missing grep/find in tool table ${JSON.stringify(Object.keys(map))}`);
+          const grepDesc = map.grep.description || '';
+          const findDesc = map.find.description || '';
+          const grepProps = map.grep.parameters?.properties ?? {};
+          const findProps = map.find.parameters?.properties ?? {};
+          if (mode.forge) {
+            assert(/Search file contents by regex or literal/i.test(grepDesc), `scope-matrix ${mode.id}/${role}: grep is not Forge tool: ${grepDesc.slice(0, 200)}`);
+            assert(/Locate filenames by glob/i.test(findDesc), `scope-matrix ${mode.id}/${role}: find is not Forge tool: ${findDesc.slice(0, 200)}`);
+            assert(/Links followed by default/i.test(grepDesc), `scope-matrix ${mode.id}/${role}: grep missing link contract: ${grepDesc.slice(0, 200)}`);
+            assert(grepProps.hidden && grepProps.follow, `scope-matrix ${mode.id}/${role}: grep schema missing hidden/follow: ${JSON.stringify(Object.keys(grepProps))}`);
+            assert(findProps.hidden && findProps.follow, `scope-matrix ${mode.id}/${role}: find schema missing hidden/follow: ${JSON.stringify(Object.keys(findProps))}`);
+          } else {
+            assert(/Search file contents for a pattern/i.test(grepDesc), `scope-matrix ${mode.id}/${role}: grep is not host tool: ${grepDesc.slice(0, 200)}`);
+            assert(/Search for files by glob pattern/i.test(findDesc), `scope-matrix ${mode.id}/${role}: find is not host tool: ${findDesc.slice(0, 200)}`);
+            assert(!grepProps.hidden && !grepProps.follow, `scope-matrix ${mode.id}/${role}: host grep schema unexpectedly has hidden/follow: ${JSON.stringify(Object.keys(grepProps))}`);
+            assert(!findProps.hidden && !findProps.follow, `scope-matrix ${mode.id}/${role}: host find schema unexpectedly has hidden/follow: ${JSON.stringify(Object.keys(findProps))}`);
+          }
+        }
+      };
+      assertToolSurface();
+      assert.equal(cellReport.outboundAttempts, 0, `scope-matrix ${mode.id}: outbound network event`);
+      assert.equal(probeSummary.outsideAccesses, 0, `scope-matrix ${mode.id}: outside target accessed ${JSON.stringify(probeSummary)}`);
+
+      if (mode.forge) {
+        const checkParsed = (name, role, parsed, text) => {
+          assert(parsed.engine, `scope-matrix ${mode.id}/${name}/${role}: missing backend marker in ${JSON.stringify(text.slice(0, 300))}`);
+          if (mode.id === 'no-rg') assert.equal(parsed.engine, 'builtin-js', `scope-matrix ${mode.id}/${name}/${role}: expected builtin-js backend, got ${parsed.engine}`);
+          else assert.notEqual(parsed.engine, 'builtin-js', `scope-matrix ${mode.id}/${name}/${role}: expected rg-backed backend, got ${parsed.engine}`);
+        };
+        const scenario = name => {
+          const entry = scenarioReport[name];
+          assert(entry, `scope-matrix ${mode.id}: missing scenario ${name}`);
+          assert(entry.main.isError !== undefined, `scope-matrix ${mode.id}/${name}: missing main RPC tool result event`);
+          return entry;
+        };
+        const observed = readJsonLines(telemetry);
+        for (const step of forgeScenarios) {
+          const entry = scenario(step.name);
+          const request = serverRequests.find(r => r.tag === tag && r.role === 'child' && r.scenario === step.name);
+          const replies = observed.filter(r => r.callId === request?.callId);
+          assert.equal(replies.length, 1, `Worker ${step.name} missing or duplicate metadata: ${JSON.stringify(observed.map(r => r.callId))}`);
+          entry.child.details = replies[0].metadata;
+          for (const key of ['engine', 'status', 'complete', 'read', 'matches', 'fastPath', 'fastPathReader', 'fastPathReason']) {
+            assert.equal(entry.child.details[key], entry.main.details[key], `Worker ${step.name} differs on ${key}`);
+          }
+          if (step.name === 'grep-fast-active') for (const result of [entry.child, entry.main]) {
+            assert.equal(result.details.fastPathStats.readBytes, fixtures.fastDirFiles.reduce((sum, [, body]) => sum + Buffer.byteLength(body), 0));
+          }
+        }
+        const standard = ['grep-no-match', 'grep-binary', 'grep-limit5', 'grep-fast-active', 'grep-glob-all', 'grep-glob-narrow'];
+        for (const name of standard) {
+          const entry = scenario(name);
+          assert.equal(entry.main.isError, false, `scope-matrix ${mode.id}/${name}: main tool error ${entry.main.text.slice(0, 300)}`);
+          checkParsed(name, 'main', entry.parsed.main, entry.main.text);
+          checkParsed(name, 'child', entry.parsed.child, entry.child.text);
+          assert(entry.main.details && typeof entry.main.details === 'object', `scope-matrix ${mode.id}/${name}: missing structured metadata`);
+        }
+        // Coordinator contract: every Forge result exposes fastPath metadata.
+        // Small fixture trees run "fallback" — "small-tree" by default,
+        // "disabled" under PI_FORGE_SEARCH_FAST=0. The dedicated 100-file
+        // fast-dir crosses the activation thresholds, so default/no-rg cells
+        // must report fastPath="active" with real read stats, while the same
+        // scenario stays "disabled"-fallback in the fast-disabled cell. The
+        // junction rejection must record zero body reads.
+        if (mode.id !== 'takeover-off') {
+          const expectedReason = mode.id === 'fast-disabled' ? 'disabled' : 'small-tree';
+          for (const name of [...standard, 'grep-junction-follow-false']) {
+            const entry = scenario(name);
+            const details = entry.main.details ?? {};
+            const stats = details.fastPathStats ?? {};
+            assert(typeof stats.readFiles === 'number' && typeof stats.readBytes === 'number', `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles/readBytes missing ${JSON.stringify(stats)}`);
+            assert(typeof stats.statCalls === 'number' && typeof stats.readBatches === 'number', `scope-matrix ${mode.id}/${name}: fastPathStats counters missing ${JSON.stringify(stats)}`);
+            if (name === 'grep-fast-active' && mode.id !== 'fast-disabled') {
+              assert.equal(details.fastPath, 'active', `scope-matrix ${mode.id}/${name}: fastPath must activate on 100-file dir, got ${details.fastPath} reason=${details.fastPathReason}`);
+              assert(!details.fastPathReason, `scope-matrix ${mode.id}/${name}: active fastPath must not carry a reason, got ${details.fastPathReason}`);
+              assert(stats.readFiles >= 100, `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles ${stats.readFiles} < 100`);
+              assert(stats.readBytes > 0, `scope-matrix ${mode.id}/${name}: fastPathStats.readBytes ${stats.readBytes} must be positive`);
+            } else {
+              assert.equal(details.fastPath, 'fallback', `scope-matrix ${mode.id}/${name}: fastPath must be fallback, got ${details.fastPath}`);
+              assert.equal(details.fastPathReason, expectedReason, `scope-matrix ${mode.id}/${name}: fastPathReason ${details.fastPathReason}`);
+            }
+            if (name === 'grep-junction-follow-false') {
+              assert.equal(stats.readFiles, 0, `scope-matrix ${mode.id}/${name}: junction rejection must read zero bodies ${JSON.stringify(stats)}`);
+            } else {
+              // readFiles counts every body read attempt (including files later
+              // skipped as ignored/binary), so it is >= the eligible files checked.
+              assert(stats.readFiles >= entry.main.details.read, `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles ${stats.readFiles} < files checked ${entry.main.details.read}`);
+            }
+          }
+        }
+        {
+          // grep-fast-active: 100-file dir crosses the activation thresholds —
+          // real main/child fast-path execution, same target both roles.
+          const entry = scenario('grep-fast-active');
+          const { main, child } = entry.parsed;
+          assert.equal(main.count, fixtures.fastDirHitCount, `scope-matrix ${mode.id}/grep-fast-active main matches ${main.count}`);
+          assert.equal(child.count, fixtures.fastDirHitCount, `scope-matrix ${mode.id}/grep-fast-active child matches ${child.count}`);
+          assert.equal(main.status, 'completed', `scope-matrix ${mode.id}/grep-fast-active main status ${main.heading}`);
+          assert.equal(child.status, 'completed', `scope-matrix ${mode.id}/grep-fast-active child status ${child.heading}`);
+          assert(/Found 20 matches/.test(main.summary) && /Found 20 matches/.test(child.summary), `scope-matrix ${mode.id}/grep-fast-active summary main=${main.summary} child=${child.summary}`);
+          assert.deepEqual({ matches: entry.main.details.matches, complete: entry.main.details.complete, status: entry.main.details.status }, { matches: fixtures.fastDirHitCount, complete: true, status: 'completed' }, `scope-matrix ${mode.id}/grep-fast-active metadata ${JSON.stringify(entry.main.details)}`);
+        }
+        {
+          const entry = scenario('grep-no-match');
+          const { main, child } = entry.parsed;
+          assert.equal(main.status, 'completed', `scope-matrix ${mode.id}/grep-no-match main status ${main.heading}`);
+          assert.equal(child.status, 'completed', `scope-matrix ${mode.id}/grep-no-match child status ${child.heading}`);
+          assert.equal(main.count, 0, `scope-matrix ${mode.id}/grep-no-match main matches ${main.count}`);
+          assert.equal(child.count, 0, `scope-matrix ${mode.id}/grep-no-match child matches ${child.count}`);
+          assert(/No matches found/.test(main.summary) && /No matches found/.test(child.summary), `scope-matrix ${mode.id}/grep-no-match summary main=${main.summary} child=${child.summary}`);
+          assert.equal(main.binary, 0, `scope-matrix ${mode.id}/grep-no-match main binary ${main.binary}`);
+          assert.equal(child.binary, 0, `scope-matrix ${mode.id}/grep-no-match child binary ${child.binary}`);
+          assert.deepEqual({ matches: entry.main.details.matches, complete: entry.main.details.complete, status: entry.main.details.status, binary: entry.main.details.binary }, { matches: 0, complete: true, status: 'completed', binary: 0 }, `scope-matrix ${mode.id}/grep-no-match metadata ${JSON.stringify(entry.main.details)}`);
+        }
+        {
+          const entry = scenario('grep-binary');
+          const { main, child } = entry.parsed;
+          assert.equal(main.status, 'completed', `scope-matrix ${mode.id}/grep-binary main status ${main.heading}`);
+          assert.equal(child.status, 'completed', `scope-matrix ${mode.id}/grep-binary child status ${child.heading}`);
+          assert.equal(main.count, 0, `scope-matrix ${mode.id}/grep-binary main matches ${main.count}`);
+          assert.equal(child.count, 0, `scope-matrix ${mode.id}/grep-binary child matches ${child.count}`);
+          assert(/eligible text/i.test(main.summary) && /binary excluded/i.test(main.summary), `scope-matrix ${mode.id}/grep-binary main summary=${main.summary}`);
+          assert(/eligible text/i.test(child.summary) && /binary excluded/i.test(child.summary), `scope-matrix ${mode.id}/grep-binary child summary=${child.summary}`);
+          assert.equal(main.binary, 1, `scope-matrix ${mode.id}/grep-binary main binary ${main.binary}`);
+          assert.equal(child.binary, 1, `scope-matrix ${mode.id}/grep-binary child binary ${child.binary}`);
+          assert.deepEqual({ matches: entry.main.details.matches, complete: entry.main.details.complete, status: entry.main.details.status, binary: entry.main.details.binary }, { matches: 0, complete: true, status: 'completed', binary: 1 }, `scope-matrix ${mode.id}/grep-binary metadata ${JSON.stringify(entry.main.details)}`);
+          assert(!entry.main.text.includes('scope-binarytoken') && !entry.child.text.includes('scope-binarytoken'), `scope-matrix ${mode.id}/grep-binary leaked binary content`);
+        }
+        {
+          const entry = scenario('grep-limit5');
+          const { main, child } = entry.parsed;
+          assert.equal(main.status, 'partial', `scope-matrix ${mode.id}/grep-limit5 main status ${main.heading}`);
+          assert.equal(child.status, 'partial', `scope-matrix ${mode.id}/grep-limit5 child status ${child.heading}`);
+          assert.equal(main.count, 5, `scope-matrix ${mode.id}/grep-limit5 main count ${main.count}`);
+          assert.equal(child.count, 5, `scope-matrix ${mode.id}/grep-limit5 child count ${child.count}`);
+          assert(/result limit reached/i.test(main.heading) && /possibly incomplete/i.test(main.heading), `scope-matrix ${mode.id}/grep-limit5 main heading ${main.heading}`);
+          assert(/result limit reached/i.test(child.heading) && /possibly incomplete/i.test(child.heading), `scope-matrix ${mode.id}/grep-limit5 child heading ${child.heading}`);
+          assert(/Found 5 matches/.test(main.summary) && /Found 5 matches/.test(child.summary), `scope-matrix ${mode.id}/grep-limit5 summary main=${main.summary} child=${child.summary}`);
+          assert(!/No matches found/.test(main.summary), `scope-matrix ${mode.id}/grep-limit5 claimed absence`);
+          assert.deepEqual({ matches: entry.main.details.matches, complete: entry.main.details.complete, status: entry.main.details.status, reason: entry.main.details.reason }, { matches: 5, complete: false, status: 'partial', reason: 'result limit reached' }, `scope-matrix ${mode.id}/grep-limit5 metadata ${JSON.stringify(entry.main.details)}`);
+        }
+        {
+          const entry = scenario('grep-glob-all');
+          const { main, child } = entry.parsed;
+          assert.deepEqual(main.paths, fixtures.expectedGlobAll, `scope-matrix ${mode.id}/grep-glob-all main paths ${JSON.stringify(main.paths)}`);
+          assert.deepEqual(child.paths, fixtures.expectedGlobAll, `scope-matrix ${mode.id}/grep-glob-all child paths ${JSON.stringify(child.paths)}`);
+          assert.equal(main.status, 'completed', `scope-matrix ${mode.id}/grep-glob-all main status ${main.heading}`);
+          assert.equal(child.status, 'completed', `scope-matrix ${mode.id}/grep-glob-all child status ${child.heading}`);
+          assert(!entry.main.text.includes('skip.tmp') && !entry.main.text.includes('ignored.tmp'), `scope-matrix ${mode.id}/grep-glob-all main leaked ignored file`);
+          assert(!entry.child.text.includes('skip.tmp') && !entry.child.text.includes('ignored.tmp'), `scope-matrix ${mode.id}/grep-glob-all child leaked ignored file`);
+          assert.deepEqual({ matches: entry.main.details.matches, complete: entry.main.details.complete, status: entry.main.details.status }, { matches: 4, complete: true, status: 'completed' }, `scope-matrix ${mode.id}/grep-glob-all metadata ${JSON.stringify(entry.main.details)}`);
+        }
+        {
+          const entry = scenario('grep-glob-narrow');
+          const { main, child } = entry.parsed;
+          assert.deepEqual(main.paths, fixtures.expectedGlobNarrow, `scope-matrix ${mode.id}/grep-glob-narrow main paths ${JSON.stringify(main.paths)}`);
+          assert.deepEqual(child.paths, fixtures.expectedGlobNarrow, `scope-matrix ${mode.id}/grep-glob-narrow child paths ${JSON.stringify(child.paths)}`);
+          assert.equal(main.status, 'completed', `scope-matrix ${mode.id}/grep-glob-narrow main status ${main.heading}`);
+          assert.equal(child.status, 'completed', `scope-matrix ${mode.id}/grep-glob-narrow child status ${child.heading}`);
+          assert.deepEqual({ matches: entry.main.details.matches, complete: entry.main.details.complete, status: entry.main.details.status }, { matches: 1, complete: true, status: 'completed' }, `scope-matrix ${mode.id}/grep-glob-narrow metadata ${JSON.stringify(entry.main.details)}`);
+        }
+        {
+          const entry = scenario('grep-junction-follow-false');
+          const { main, child } = entry.parsed;
+          assert.equal(entry.main.isError, true, `scope-matrix ${mode.id}/junction: main must be an error result, got ${entry.main.text.slice(0, 300)}`);
+          assert(/symbolic link|junction/i.test(entry.main.text) && /real path/i.test(entry.main.text), `scope-matrix ${mode.id}/junction main message ${entry.main.text.slice(0, 300)}`);
+          assert(/symbolic link|junction/i.test(entry.child.text) && /real path/i.test(entry.child.text), `scope-matrix ${mode.id}/junction child message ${entry.child.text.slice(0, 300)}`);
+          assert.equal(main.status, 'failed', `scope-matrix ${mode.id}/junction main status ${main.heading}`);
+          assert.equal(child.status, 'failed', `scope-matrix ${mode.id}/junction child status ${child.heading}`);
+          assert(!entry.main.text.includes('scope-outside-secret') && !entry.child.text.includes('scope-outside-secret'), `scope-matrix ${mode.id}/junction leaked outside content`);
+          assert.deepEqual({ status: entry.main.details.status, complete: entry.main.details.complete, read: entry.main.details.read }, { status: 'failed', complete: false, read: 0 }, `scope-matrix ${mode.id}/junction metadata ${JSON.stringify(entry.main.details)}`);
+          assert.equal(confirms.length, 0, `scope-matrix ${mode.id}/junction asked external confirmation: ${JSON.stringify(cellReport.confirms)}`);
+        }
+        if (mode.id === 'no-rg') {
+          assert.equal(probeSummary.rgSpawns, 0, `scope-matrix ${mode.id}: builtin-js fallback spawned rg ${JSON.stringify(probeSummary.sampleRg)}`);
+        }
+      } else {
+        // Takeover off: only safe local files; the host's own grep/find tools
+        // and implementations must be the ones executing.
+        const entryNoMatch = scenarioReport['host-grep-no-match'];
+        const entryBinary = scenarioReport['host-grep-binary'];
+        const entryLimit = scenarioReport['host-grep-limit5'];
+        const entryGlob = scenarioReport['host-grep-glob-all'];
+        for (const [name, entry] of [['host-grep-no-match', entryNoMatch], ['host-grep-binary', entryBinary], ['host-grep-limit5', entryLimit], ['host-grep-glob-all', entryGlob]]) {
+          assert(entry && entry.main.isError === false, `scope-matrix ${mode.id}/${name}: expected successful host result, got ${JSON.stringify(entry?.main?.text?.slice(0, 300))}`);
+          assert(!/\(forge search:/.test(entry.main.text), `scope-matrix ${mode.id}/${name}: Forge search still handled safe local file`);
+          assert(!/\(forge search:/.test(entry.child.text), `scope-matrix ${mode.id}/${name}: child Forge search still handled safe local file`);
+        }
+        assert(/No matches found/.test(entryNoMatch.main.text) && /No matches found/.test(entryNoMatch.child.text), `scope-matrix ${mode.id}/host-grep-no-match output main=${entryNoMatch.main.text.slice(0, 200)} child=${entryNoMatch.child.text.slice(0, 200)}`);
+        assert(/No matches found/.test(entryBinary.main.text) && /No matches found/.test(entryBinary.child.text), `scope-matrix ${mode.id}/host-grep-binary output main=${entryBinary.main.text.slice(0, 200)} child=${entryBinary.child.text.slice(0, 200)}`);
+        assert.equal(countHostMatches(entryLimit.main.text), 5, `scope-matrix ${mode.id}/host-grep-limit5 main lines ${JSON.stringify(entryLimit.main.text.slice(0, 500))}`);
+        assert.equal(countHostMatches(entryLimit.child.text), 5, `scope-matrix ${mode.id}/host-grep-limit5 child lines ${JSON.stringify(entryLimit.child.text.slice(0, 500))}`);
+        assert(/5 matches limit reached/.test(entryLimit.main.text) && /5 matches limit reached/.test(entryLimit.child.text), `scope-matrix ${mode.id}/host-grep-limit5 missing host limit notice`);
+        assert.deepEqual(hostPaths(entryGlob.main.text), fixtures.expectedHostGlobAll, `scope-matrix ${mode.id}/host-grep-glob-all main paths ${JSON.stringify(hostPaths(entryGlob.main.text))}`);
+        assert.deepEqual(hostPaths(entryGlob.child.text), fixtures.expectedHostGlobAll, `scope-matrix ${mode.id}/host-grep-glob-all child paths ${JSON.stringify(hostPaths(entryGlob.child.text))}`);
+        assert(probeSummary.hostRg >= 8, `scope-matrix ${mode.id}: host rg implementation not observed (${JSON.stringify(probeSummary)})`);
+        assert.equal(probeSummary.forgeStdin, 0, `scope-matrix ${mode.id}: Forge stdin rg invocation observed while takeover off ${JSON.stringify(probeSummary.sampleRg)}`);
+      }
+    }
+    evidence.ok = true;
+    console.log(JSON.stringify({ ok: true, extension: scopeExtension, cells: Object.fromEntries(Object.entries(evidence.cells).map(([id, cell]) => [id, {
+      parentRequests: cell.parentRequests,
+      childRequests: cell.childRequests,
+      engines: Object.fromEntries(Object.entries(cell.scenarios).map(([name, entry]) => [name, { main: entry.parsed.main.engine ?? null, child: entry.parsed.child.engine ?? null }])),
+      probe: cell.probe,
+      confirms: cell.confirms.length,
+      outboundAttempts: cell.outboundAttempts,
+      tokens: cell.tokens,
+      versions: cell.versions,
+    }])) }));
+  } catch (error) {
+    evidence.ok = false;
+    evidence.failure = { cell: currentCellId, message: error?.message ?? String(error), stack: error?.stack ?? null };
+    console.error(JSON.stringify(evidence.failure));
+    throw error;
+  } finally {
+    for (const state of launched) {
+      if (state.child.exitCode === null) {
+        try { spawnSync('taskkill', ['/pid', String(state.child.pid), '/T', '/F'], { windowsHide: true }); } catch { /* best effort */ }
+      }
+    }
+    scopeServer.close();
+    rmSync(scopeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    if (scopeOut) {
+      mkdirSync(path.dirname(scopeOut), { recursive: true });
+      writeFileSync(scopeOut, JSON.stringify(evidence, null, 2));
+    }
+  }
 }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Adapted from opencode-forge/plugin.ts search wiring (MIT).
 import { searchPermission, searchPrompt } from "../permission-policy.js"
+import { channel } from "node:diagnostics_channel"
 import { lstat, opendir, realpath, open } from "node:fs/promises"
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
 import { Type } from "@sinclair/typebox"
 import { authorizedSearch, SearchStopped, type SearchInput, type SearchKind } from "./search-authorized.js"
 import { resolveRgBinaryAsync } from "./search-core.js"
 import { readBounded } from "./search-engine.js"
+import { createFastSearchSeams, fastSearchEnabled } from "./search-fast.js"
 import { MAX_FILE_BYTES } from "./search-js.js"
 import { acquireEngineSlot, releaseEngineSlot } from "./search-pool.js"
 import { SearchSession } from "./search-session.js"
@@ -24,7 +26,11 @@ const schema = Type.Object({
   context: Type.Optional(Type.Integer({ minimum: 0, maximum: 50 })),
 })
 
-type SearchOptions = { rgPath?: string; timeoutMs?: number; engine?: "builtin-js" | "auto" }
+// Diagnostic-only publication of the structured result metadata (provider sees
+// text only). Publishing happens only when a subscriber is attached.
+const searchResultChannel = channel("pi-forge:search-result")
+
+type SearchOptions = { rgPath?: string; timeoutMs?: number; engine?: "builtin-js" | "auto"; fastPath?: boolean }
 /** Runs the same authorized traversal for Pi and for isolated integration tests. */
 export async function runForgeSearch(kind: SearchKind, input: SearchInput, cwd: string, callId: string, assert: (input: unknown, signal?: AbortSignal) => Promise<void>, external?: AbortSignal, options: SearchOptions = {}) {
   const started = performance.now()
@@ -43,6 +49,24 @@ export async function runForgeSearch(kind: SearchKind, input: SearchInput, cwd: 
   const js = new JsGrepEngine()
   const results = new SearchResults(kind, input, cwd)
   let rg: SearchSession | undefined, slot = false, engine = "not started"
+  // Fast seam lifecycle spans the whole run so every terminal state (success,
+  // validation failure, cancel, timeout, early stop, engine failure) settles
+  // through the same finally block: cancel flags -> drain worker replies ->
+  // snapshot metadata -> release engine slot only after that settle.
+  const baseRealpath = realpath
+  const baseStat = async (path: string) => {
+    const info = await lstat(path, { bigint: true })
+    return { dev: info.dev, ino: info.ino, size: Number(info.size), isFile: () => info.isFile(),
+      isDirectory: () => info.isDirectory(), isSymbolicLink: () => info.isSymbolicLink() }
+  }
+  const baseRead = (path: string, info: { ino?: bigint; dev?: bigint }) =>
+    readBounded({ open, realpath }, path, MAX_FILE_BYTES, info, check)
+  const fast = createFastSearchSeams({
+    base: { stat: baseStat, realpath: baseRealpath, read: (path, info) => baseRead(path, info) },
+    signal,
+    check,
+    enabled: fastSearchEnabled(options.fastPath),
+  })
   const execute = async () => {
     check()
     if (kind === "grep" && (!input.pattern || /[\n\0]/.test(input.pattern))) throw new Error("Unsupported empty, multiline or NUL search pattern")
@@ -67,12 +91,8 @@ export async function runForgeSearch(kind: SearchKind, input: SearchInput, cwd: 
     }
     check()
     await authorizedSearch(kind, input, { sessionID: "pi", agent: "pi", messageID: callId, id: callId }, cwd, cwd, {
-      realpath,
-      async stat(path) {
-        const info = await lstat(path, { bigint: true })
-        return { dev: info.dev, ino: info.ino, size: Number(info.size), isFile: () => info.isFile(),
-          isDirectory: () => info.isDirectory(), isSymbolicLink: () => info.isSymbolicLink() }
-      },
+      realpath: fast.realpath,
+      stat: fast.stat,
       async *list(path) {
         check()
         const dir = await opendir(path, { bufferSize: 32 })
@@ -85,7 +105,7 @@ export async function runForgeSearch(kind: SearchKind, input: SearchInput, cwd: 
           }
         } finally { await dir.close() }
       },
-      read: (path, info) => readBounded({ open, realpath }, path, MAX_FILE_BYTES, info, check),
+      read: (path, info) => fast.read(path, info),
       assert, check, signal, matcher: js,
       async grep(files, remaining, emit, complete) {
         check()
@@ -109,23 +129,30 @@ export async function runForgeSearch(kind: SearchKind, input: SearchInput, cwd: 
   const cancelled = new Promise<never>((_, reject) => { rejectAbort = () => reject(signal.reason) })
   signal.addEventListener("abort", rejectAbort, { once: true })
   let failure: Error | undefined
+  let fastResult: ReturnType<ReturnType<typeof createFastSearchSeams>["snapshot"]> | undefined
   try {
     await Promise.race([execute(), cancelled])
   } catch (e) {
     if (!(e instanceof SearchLimit)) failure = signal.reason ?? (e instanceof Error ? e : new Error(String(e)))
   } finally {
+    try { fast.dispose() } catch { /* metadata snapshot below still runs */ }
     clearTimeout(timer); external?.removeEventListener("abort", abort)
     signal.removeEventListener("abort", rejectAbort)
     controller.abort()
   }
-  const cleanup = Promise.all([rg?.stop(), js.terminate()])
+  const cleanup = Promise.all([rg?.stop(), js.terminate(), fast.drain()])
   const released = cleanup.then(() => { if (slot) releaseEngineSlot(); return true }, () => false)
   let grace: ReturnType<typeof setTimeout> | undefined
   const confirmed = await Promise.race([released, new Promise<false>(resolve => { grace = setTimeout(() => resolve(false), 1750) })])
   clearTimeout(grace)
   if (!confirmed) failure ??= new Error("Search engine did not confirm shutdown")
+  try { fastResult = fast.snapshot() } catch { fastResult = undefined }
   const status = !confirmed ? "unconfirmed" : failure instanceof SearchStopped ? (failure.kind === "aborted" ? "cancelled" : "timeout") : failure ? "failed" : undefined
   const result = results.result(engine, started, timeoutMs, status, failure?.message)
+  if (fastResult) Object.assign(result.metadata, { ...fastResult })
+  if (searchResultChannel.hasSubscribers) {
+    searchResultChannel.publish({ callId, kind, metadata: structuredClone(result.metadata) })
+  }
   if (failure) {
     const error = failure instanceof SearchStopped ? failure : new Error(result.content, { cause: failure })
     throw Object.assign(error, { result, message: result.content })
@@ -144,8 +171,8 @@ export function registerForgeTools(pi: ExtensionAPI): void {
     pi.registerTool({
       name: kind, label: kind === "grep" ? "Search contents" : "Find files",
       description: kind === "grep"
-        ? 'Search file contents by regex or literal. Prefer a narrow path and file type, e.g. path="src", glob="*.ts", literal=true. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.'
-        : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.',
+        ? 'Search file contents by regex or literal. Prefer a narrow path and file type, e.g. path="src", glob="*.ts", literal=true. Links followed by default; external targets are subject to the search permission policy. 30s total; partial results may not exhaust the tree.'
+        : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts". Narrow the directory first. Links followed by default; external targets are subject to the search permission policy. 30s total; partial results may not exhaust the tree.',
       parameters: schema,
       async execute(id, params, signal, _update, ctx: ExtensionToolContext) {
         const access = searchPermission({
