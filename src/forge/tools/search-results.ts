@@ -74,7 +74,15 @@ export class SearchResults {
     status ??= complete ? "completed" : "partial"
     const scope = (this.input.path || ".").slice(0, 160)
     const heading = `${status === "unconfirmed" ? "unconfirmed (stopping not confirmed)" : status}: ${reason ? reason.slice(0, 300) + "; possibly incomplete" : "scope exhausted"}. ${elapsedMs} ms / ${timeoutMs} ms; ${this.visited} entries visited in ${scope}, ${this.scanned} files checked, ${this.skipped} skipped, ${this.binary} binary excluded, ${this.external} external targets. (forge search: ${engine})`
-    const summary = count ? `Found ${count} ${this.kind === "grep" ? "matches" : "files"}` : complete ? this.kind === "grep" ? "No matches found" : "No files found" : "0 results retained"
+    const summary = count
+      ? `Found ${count} ${this.kind === "grep" ? "matches" : "files"}`
+      : complete
+        ? this.kind === "grep"
+          ? this.binary > 0
+            ? `No matches found in eligible text (${this.binary} binary excluded)`
+            : "No matches found"
+          : "No files found"
+        : "0 results retained"
     this.records.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line)
     const lines = [heading, ...(guidance ? [guidance] : []), summary, ...this.records.map(r => r.text)]
     let used = Buffer.byteLength(lines.join("\n"))
