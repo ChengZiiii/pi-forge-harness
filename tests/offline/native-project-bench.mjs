@@ -693,6 +693,8 @@ function effectiveReads(run) {
   const probeWorkerBytes = run.probe?.workerProbe?.summaries > 0 ? run.probe.workerProbe.bytesRead : null;
   const workerBytesCandidates = [metaWorkerBytes, probeWorkerBytes].filter(value => value != null);
   const workerBytes = workerBytesCandidates.length ? Math.max(...workerBytesCandidates) : null;
+  // An idle worker can report zero even when the main thread read the entire tree.
+  const bytesRead = probeReads > 0 && !workerReads ? run.probe.bytesRead : workerBytes;
   if (probeReads != null && workerReads != null) {
     // probe=0 with worker reads means everything ran on the worker thread;
     // only reads counted on BOTH sides indicate genuinely mixed accounting.
@@ -702,11 +704,11 @@ function effectiveReads(run) {
       workerThread: workerReads,
       workerMetadata: metaWorkerReads ?? null,
       workerProbe: probeWorkerReads ?? null,
-      bytesRead: workerBytes,
+      bytesRead,
       mixed: probeReads > 0 && workerReads > 0,
     };
   }
-  if (probeReads != null) return { readFiles: probeReads, mainThread: probeReads, workerThread: null, workerMetadata: metaWorkerReads ?? null, workerProbe: probeWorkerReads ?? null, bytesRead: workerBytes, mixed: false };
+  if (probeReads != null) return { readFiles: probeReads, mainThread: probeReads, workerThread: null, workerMetadata: metaWorkerReads ?? null, workerProbe: probeWorkerReads ?? null, bytesRead, mixed: false };
   if (workerReads != null) return { readFiles: workerReads, mainThread: null, workerThread: workerReads, workerMetadata: metaWorkerReads ?? null, workerProbe: probeWorkerReads ?? null, bytesRead: workerBytes, mixed: false };
   return { readFiles: null, mainThread: null, workerThread: null, workerMetadata: null, workerProbe: null, bytesRead: null, mixed: false };
 }
@@ -1746,6 +1748,9 @@ function stageSelftest() {
   check('effective-reads-mixed-flagged', effectiveMixed.readFiles === 500 && effectiveMixed.mixed, effectiveMixed);
   const effectiveProbeWorker = effectiveReads({ probe: { candidateBodyReadCount: 0, workerProbe: { summaries: 1, candidateBodyReadCount: 4, bytesRead: 4096 } }, result: {} });
   check('effective-reads-worker-probe-fallback', effectiveProbeWorker.readFiles === 4 && effectiveProbeWorker.workerProbe === 4 && effectiveProbeWorker.bytesRead === 4096, effectiveProbeWorker);
+  const mainOnly = effectiveReads({ probe: { candidateBodyReadCount: 179, bytesRead: 2574174,
+    workerProbe: { summaries: 1, candidateBodyReadCount: 0, bytesRead: 0 } } });
+  check('idle-worker-main-bytes', mainOnly.bytesRead === 2574174 && !mainOnly.mixed, mainOnly);
   const workerAgg = aggregateProbe([
     { kind: 'win-read', type: 'read-end', path: 'C:/sample/a.txt', bytes: 300, ok: true },
     { kind: 'worker-summary', openOps: 1, readOps: 2, bytesRead: 512, readFiles: 2, candidateBodyReadCount: 2, readFileSample: ['C:/sample/a.txt', 'C:/sample/b.txt'], listOps: 1, listedEntries: 5, spawnCount: 0, winRead: { openStart: 1, openEnd: 1, readStart: 1, readEnd: 1, close: 1, bytes: 256, files: 1, okFalse: 0 } },
