@@ -6,6 +6,7 @@
  */
 
 import { isContextModeAvailable } from "./context-mode-bridge.js";
+import { BUILTIN_TOOL_NAMES as BUILTIN_TOOL_CATALOG } from "./forge/role-resolution.js";
 // `CTX_TOOL_NAMES` is intentionally imported (and re-exported below) from its
 // canonical home `./ctx-tool-names.ts` — NOT defined locally here. That breaks
 // the historical agent-types.ts ↔ context-mode-bridge.ts circular import:
@@ -76,11 +77,13 @@ export function filterByPartitions(config: AgentConfig, partitions?: readonly st
 /**
  * All known built-in tool names.
  *
- * Subset of the official opencode/pi tool list. `find` and `ls` were
- * removed in audit B8 — they are Claude Code carry-over, not real pi
- * tools, and would never be invoked successfully by this extension.
+ * The single authoritative catalog lives on `forge/role-resolution.ts` (the
+ * only zero-runtime-import module, so the isolated `node --test` engine and
+ * this registry share one definition); this re-export keeps the historical
+ * import path stable for every picker/validation/expansion site. Never
+ * inline a copy of the list.
  */
-export const BUILTIN_TOOL_NAMES: string[] = ["read", "bash", "edit", "write", "grep"];
+export const BUILTIN_TOOL_NAMES: string[] = [...BUILTIN_TOOL_CATALOG];
 
 /**
  * Minimal-safe tool allowlist for the general-purpose / unknown-type

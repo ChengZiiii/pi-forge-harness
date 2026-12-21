@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { BUILTIN_TOOL_NAMES } from "./agent-types.js";
 import type { AgentSourceCopies, AgentSourceCopy } from "./custom-agents.js";
 import { resolveRole, RoleResolutionError, type RoleResolutionErrorCode, type RolePermission, type RoleSourceName } from "./forge/role-resolution.js";
 import { evaluateExternalExtensions } from "./forge/pool/role-effective.js";
@@ -74,11 +75,14 @@ function sha256(value: string): string {
 
 function basicTools(copy: AgentSourceCopy): string[] {
   const raw = copy.config.builtinToolNames;
-  if (raw === undefined) return ["read", "bash", "edit", "write", "grep"];
-  const expanded = raw.includes("*")
-    ? [...new Set(["read", "bash", "edit", "write", "grep", ...raw.filter(t => t !== "*")])]
+  // Wildcard expands to the full catalog unioned with any concrete names;
+  // an omitted tools key means the full catalog. Denials (including a bare
+  // "*") always subtract — the early-return path must not skip them.
+  const expanded = raw === undefined || raw.includes("*")
+    ? [...new Set([...BUILTIN_TOOL_NAMES, ...(raw?.filter(t => t !== "*") ?? [])])]
     : [...raw];
   const denied = new Set(copy.config.disallowedTools ?? []);
+  if (denied.has("*")) return [];
   return [...new Set(expanded)].filter(t => !denied.has(t)).sort();
 }
 

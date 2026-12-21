@@ -15,9 +15,13 @@ try {
   assert.equal(where.status, 0, 'ripgrep required for rg matrix');
   const rg = where.stdout.split(/\r?\n/).find(Boolean);
   const results = [];
-  for (const engine of ['ripgrep', 'builtin-js']) for (const decision of [true, false]) {
+  const permissionMode = process.env.FORGE_TEST_PERMISSION_MODE ?? 'standard';
+  assert(['standard', 'session', 'readOnly', 'yolo'].includes(permissionMode));
+  const automatic = permissionMode === 'readOnly' || permissionMode === 'yolo';
+  for (const engine of ['ripgrep', 'builtin-js']) for (const decision of (automatic ? [true] : [true, false])) {
     const cell = path.join(root, `${engine}-${decision}`), agent = path.join(cell, 'agent'), work = path.join(cell, 'work'), outside = path.join(cell, 'outside'), bin = path.join(cell, 'bin');
     for (const dir of [cell, agent, work, outside, bin]) mkdirSync(dir);
+    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ permissionMode }));
     writeFileSync(path.join(work, '.hidden.txt'), 'matrix-needle local\n');
     writeFileSync(path.join(outside, 'secret.txt'), 'matrix-needle external\n');
     symlinkSync(outside, path.join(work, 'external'), 'junction');
@@ -51,18 +55,18 @@ try {
       assert(!/failed to load extension|extension path does not exist|extension.*error|extensions? failed/i.test(stderr), stderr);
       assert(records.find(e => e.type === 'response' && e.id === 'prompt')?.success);
       const prompts = records.filter(e => e.type === 'extension_ui_request' && e.method === 'confirm');
-      assert.equal(prompts.length, 2); for (const p of prompts) { assert.match(p.title, /external/i); assert(p.message.replaceAll('\\', '/').toLowerCase().includes(outside.replaceAll('\\', '/').toLowerCase()), JSON.stringify(p)); }
+      assert.equal(prompts.length, automatic ? 0 : 2); for (const p of prompts) { assert.match(p.title, /external/i); assert(p.message.replaceAll('\\', '/').toLowerCase().includes(outside.replaceAll('\\', '/').toLowerCase()), JSON.stringify(p)); }
       const calls = records.filter(e => e.type === 'tool_execution_end');
       assert.deepEqual(calls.map(e => e.toolName), ['grep', 'find']);
       for (const call of calls) {
         const text = JSON.stringify(call.result);
-        if (decision) { assert.equal(call.isError, false); assert.match(text, /secret\.txt/); assert.match(text, /\.hidden\.txt/); assert(text.includes(`forge search: ${engine}`), text); }
+        if (decision) { assert.equal(call.isError, false); assert.match(text, /secret\.txt/); assert.match(text, /\.hidden\.txt/); assert(text.includes(`forge search: ${call.toolName === 'find' ? 'builtin-js' : engine}`), text); }
         else { assert.equal(call.isError, true); assert.match(text, /external search denied/i); assert(!text.includes('matrix-needle external')); }
       }
       const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);
       assert(messages.length); for (const m of messages) { assert.equal(m.provider, 'offline-script'); assert.equal(m.usage.totalTokens, 0); }
       assert.equal(logs(provider).length, 3); assert.deepEqual(logs(network), []);
-      results.push({ engine, decision: decision ? 'allow' : 'deny', prompts: prompts.length, calls: calls.map(c => ({ tool: c.toolName, error: c.isError })), streams: 3, outboundAttempts: 0, tokens: 0, versions });
+      results.push({ engine, permissionMode, decision: decision ? 'allow' : 'deny', prompts: prompts.length, calls: calls.map(c => ({ tool: c.toolName, error: c.isError })), streams: 3, outboundAttempts: 0, tokens: 0, versions });
     } catch (error) { console.error(JSON.stringify({ engine, decision, records, stderr, network: logs(network), provider: logs(provider) })); throw error; }
   }
   console.log(JSON.stringify(results));

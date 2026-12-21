@@ -86,7 +86,7 @@ const server = createServer(async (req, res) => {
     const parent = tools.includes('Agent');
     const input = JSON.stringify(messages);
     const parentTag = /TAG:([A-Za-z0-9_:-]+)/.exec(input)?.[1] || 'unknown';
-    const cellMatch = /CELL:([A-Za-z0-9_:-]+):(strict|allow|deny|dedup)/.exec(input);
+    const cellMatch = /CELL:([A-Za-z0-9_:-]+):(strict|allow|deny|dedup|browse)/.exec(input);
     const childKind = cellMatch?.[2];
     const tag = parent ? parentTag : `${cellMatch?.[1] || 'unknown'}:${childKind || 'unknown'}`;
     const record = { tag, parent, tools, input };
@@ -99,6 +99,7 @@ const server = createServer(async (req, res) => {
         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:allow`, description: 'explore allow', subagent_type: 'p04-explore', model: 'offline-script/script' } },
         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:deny`, description: 'explore deny', subagent_type: 'p04-explore', model: 'offline-script/script' } },
         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:dedup`, description: 'explore dedup', subagent_type: 'p04-explore', model: 'offline-script/script' } },
+        { tool: 'Agent', args: { prompt: `CELL:${parentTag}:browse`, description: 'read-only discovery', subagent_type: 'p04-explore', model: 'offline-script/script' } },
       ];
       response = script[assistantCount] ? { tool: script[assistantCount].tool, args: script[assistantCount].args } : { text: 'p04-parent-complete' };
     } else {
@@ -109,7 +110,17 @@ const server = createServer(async (req, res) => {
       const cell = cells[tag] || (cells[tag] = { childRequests: [], childToolTexts: [], strictTools: [], exploreTools: [] });
       const childTools = [...tools].sort();
       if (childKind === 'strict') cell.strictTools.push(childTools); else cell.exploreTools.push(childTools);
-      if (assistantCount === 0) {
+      if (childKind === 'browse') {
+        if (lastTool) cell.childToolTexts.push({ text: textOfTool(lastTool) });
+        const steps = [
+          { tool: 'ls', args: { path: '.' } },
+          { tool: 'find', args: { pattern: 'local*.txt', follow: false } },
+          { tool: 'grep', args: { pattern: 'local-content', path: 'local.txt' } },
+          { tool: 'read', args: { path: 'local.txt' } },
+        ];
+        response = steps[assistantCount] ?? { text: 'browse complete' };
+        if (response.tool) cell.childRequests.push(response.tool);
+      } else if (assistantCount === 0) {
         if (childKind === 'strict') response = { tool: 'read', args: { path: 'local.txt' } };
         else if (childKind === 'allow') response = { tool: 'grep', args: { pattern: 'p04-needle', path: 'external-ok' } };
         else if (childKind === 'deny') response = { tool: 'grep', args: { pattern: 'p04-needle', path: 'external-deny' } };
@@ -157,6 +168,9 @@ async function close(state) {
 }
 const results = [];
 try {
+  const permissionMode = process.env.FORGE_TEST_PERMISSION_MODE ?? 'standard';
+  assert(['standard', 'session', 'readOnly', 'yolo'].includes(permissionMode));
+  const automatic = permissionMode === 'readOnly' || permissionMode === 'yolo';
   for (const engine of ['ripgrep', 'builtin-js']) {
     const cellRoot = path.join(root, engine);
     const work = path.join(cellRoot, 'work'), outsideOk = path.join(cellRoot, 'allowed-outside'), outsideDeny = path.join(cellRoot, 'denied-outside'), bin = path.join(cellRoot, 'bin');
@@ -170,10 +184,10 @@ try {
       OFFLINE_LOCAL_PORT: String(port),
     };
     writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
-    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
+    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4, permissionMode }));
     mkdirSync(path.join(agent, 'agents'));
     writeFileSync(path.join(agent, 'agents', 'p04-strict.md'), '---\nname: p04-strict\ndescription: P04 strict reader\ntools: read\nextensions: false\nskills: false\n---\nRead local.txt and return the scripted result.\n');
-    writeFileSync(path.join(agent, 'agents', 'p04-explore.md'), '---\nname: p04-explore\ndescription: P04 exploration role\ntools: read,grep,find\nextensions: false\nskills: false\n---\nUse grep/find on the requested path and return the scripted result.\n');
+    writeFileSync(path.join(agent, 'agents', 'p04-explore.md'), '---\nname: p04-explore\ndescription: P04 exploration role\ntools: read,grep,find,ls\nextensions: false\nskills: false\n---\nUse grep/find on the requested path and return the scripted result.\n');
     writeFileSync(path.join(work, 'local.txt'), 'p04-needle local-content\n');
     writeFileSync(path.join(work, 'local2.txt'), 'p04-needle second-line\n');
     writeFileSync(path.join(work, '.hidden.txt'), 'p04-needle hidden\n');
@@ -238,7 +252,14 @@ try {
     assert(exploreTools.includes('grep') && exploreTools.includes('find') && exploreTools.includes('read'), `exploration child missing grep/find/read: ${exploreTools}`);
     assert(!exploreTools.some(name => ['bash', 'write', 'edit', 'Agent'].includes(name)), `exploration child exposed prohibited tools: ${exploreTools}`);
     const agentCalls = state.records.filter(e => e.type === 'tool_execution_end' && e.toolName === 'Agent');
-    assert.equal(agentCalls.length, 4, JSON.stringify(agentCalls));
+    const browse = allCells[`${tag}:browse`];
+    assert.deepEqual(browse?.childRequests, ['ls', 'find', 'grep', 'read']);
+    for (const names of browse.exploreTools) assert.deepEqual(names, ['find', 'grep', 'ls', 'read']);
+    assert.equal(browse.childToolTexts.length, 4);
+    for (const [i, result] of browse.childToolTexts.entries()) {
+      assert.match(result.text, i < 2 ? /local2\.txt/ : /p04-needle local-content/);
+    }
+    assert.equal(agentCalls.length, 5, JSON.stringify(agentCalls));
     assert(agentCalls.every(e => !e.isError), JSON.stringify(agentCalls));
     const strictText = strict.childToolTexts.at(-1)?.text || '';
     assert.match(strictText, /local-content/);
@@ -247,12 +268,17 @@ try {
     assert.match(allowToolText, /allowed-external/);
     assert.match(allowToolText, new RegExp(`forge search: ${engine}`));
     assert.match(allowToolText, /secret-allowed\.txt/);
-    assert(confirms.some(c => String(c.message).includes('allowed-outside')), 'missing external allow confirmation');
+    assert.equal(confirms.length, automatic ? 0 : 2);
+    if (!automatic) assert(confirms.some(c => String(c.message).includes('allowed-outside')), 'missing external allow confirmation');
     const denyToolText = deny.childToolTexts.at(-1)?.text || '';
-    assert.match(denyToolText, /external search denied/i);
-    assert(!JSON.stringify(state.records).includes('denied-secret'), 'denied external target content leaked');
-    assert(!JSON.stringify(requests.filter(r => r.tag === `${tag}:deny`)).includes('denied-secret'));
-    assert(confirms.some(c => String(c.message).includes('denied-outside')), 'missing external deny confirmation');
+    if (automatic) {
+      assert.match(denyToolText, /denied-secret/);
+    } else {
+      assert.match(denyToolText, /external search denied/i);
+      assert(!JSON.stringify(state.records).includes('denied-secret'), 'denied external target content leaked');
+      assert(!JSON.stringify(requests.filter(r => r.tag === `${tag}:deny`)).includes('denied-secret'));
+      assert(confirms.some(c => String(c.message).includes('denied-outside')), 'missing external deny confirmation');
+    }
     const dedupText = dedup.childToolTexts.at(-1)?.text || '';
     assert.match(dedupText, new RegExp(`forge search: ${engine}`));
     assert.match(dedupText, /once\.txt/);
@@ -274,11 +300,11 @@ try {
     assert.equal(entryPaths[0], path.resolve(extension).toLowerCase(),
       `loaded entry mismatch: expected ${path.resolve(extension)} got ${entryPaths[0]}`);
     results.push({
-      engine, versions,
+      engine, permissionMode, versions,
       mode: candidateDir ? 'candidate-install' : 'src',
       realEntry: entryPaths[0],
       extensionCommands: extensionCommands.map(c => c.name).sort(),
-      strictTools: strict.strictTools[0], exploreTools,
+      strictTools: strict.strictTools[0], exploreTools, browseCalls: browse.childRequests,
       confirms: confirms.length,
       confirmTitles: confirms.map(c => String(c.title || c.message || '').slice(0, 120)),
       allow: allowToolText.match(/forge search: [a-z-]+/)?.[0],

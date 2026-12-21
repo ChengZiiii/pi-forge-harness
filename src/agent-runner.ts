@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import { searchPermission, type SearchPurpose } from "./forge/permission-policy.js";
 import { forgeSearchEnabled, runForgeSearch } from "./forge/tools/index.js";
 import { boundedBash } from "./forge/shell/tool.js";
 import { startProgress } from "./forge/shell/progress.js";
@@ -456,7 +457,7 @@ export interface RunOptions {
   isolated?: boolean;
   scopedFiles?: ReturnType<typeof prepareScopedFiles>;
   /** Trusted host approval seam for external search roots; absent means deny. */
-  searchApproval?: (resources: string[], signal?: AbortSignal) => Promise<boolean>;
+  searchApproval?: (resources: string[], signal?: AbortSignal, purpose?: SearchPurpose) => Promise<boolean>;
   inheritContext?: boolean;
   thinkingLevel?: ThinkingLevel;
   cwd?: string;
@@ -1106,15 +1107,17 @@ export async function runAgent(
       description: (name === "grep"
         ? 'Search file contents by regex or literal. Narrow by path and file type, e.g. path="src", glob="*.ts".'
         : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts".') +
-        " Links followed by default. External targets require explicit parent approval. 30s maximum; partial results may not exhaust the tree.",
+        " Links followed by default. External targets are subject to the parent search permission policy. 30s maximum; partial results may not exhaust the tree.",
       parameters: searchSchema,
       async execute(id: string, params: any, signal?: AbortSignal) {
-        const assert = async (raw: unknown, searchSignal?: AbortSignal) => {
-          const request = raw as { action: string; resources: string[] };
-          if (request.action !== "external_directory") return;
-          const approved = options.searchApproval ? await options.searchApproval([...request.resources], searchSignal ?? signal) : false;
-          if (!approved) throw new Error(`External search denied: ${request.resources.join(", ")}`);
-        };
+        const attempt = workerRuntime.currentAttempt(harnessKey);
+        if (!attempt) throw new Error("Worker search attempt expired");
+        const access = searchPermission({
+          project: effectiveCwd, sessionId: lease.ctx.sessionManager?.getSessionId?.() ?? "",
+          principal: JSON.stringify([type, workerRuntime.id, attempt.generation]),
+          action: name === "grep" ? "grep" : "glob", ask: options.searchApproval,
+          owner: signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal,
+        });
         const timeoutMs = Math.min(30_000, remainingMs());
         if (!(timeoutMs > 0)) throw new Error("Worker search budget exhausted");
         const progress = startProgress(lease.ctx, { id, kind: "search", seconds: timeoutMs / 1000, worker: lease.id, scope: params.path ?? "." });
@@ -1129,7 +1132,7 @@ export async function runAgent(
               caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit,
               ...(name === "grep" && params.context !== undefined ? { context: params.context } : {}),
             },
-            effectiveCwd, id, assert, signal, { timeoutMs },
+            effectiveCwd, id, access.assert, access.signal, { timeoutMs },
           ));
         } catch (error) {
           const result = (error as { result?: Parameters<typeof format>[0] }).result;

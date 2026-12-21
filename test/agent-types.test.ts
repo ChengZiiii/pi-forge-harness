@@ -121,25 +121,25 @@ describe("agent type registry", () => {
       expect(names).toContain("Plan");
     });
 
-    it("BUILTIN_TOOL_NAMES includes all built-in tools", () => {
+    it("BUILTIN_TOOL_NAMES includes all seven pi built-in tools", () => {
       expect(BUILTIN_TOOL_NAMES).toContain("read");
       expect(BUILTIN_TOOL_NAMES).toContain("bash");
       expect(BUILTIN_TOOL_NAMES).toContain("edit");
       expect(BUILTIN_TOOL_NAMES).toContain("write");
       expect(BUILTIN_TOOL_NAMES).toContain("grep");
-      expect(BUILTIN_TOOL_NAMES).not.toContain("find");
-      expect(BUILTIN_TOOL_NAMES).not.toContain("ls");
-      expect(BUILTIN_TOOL_NAMES).toEqual(["read", "bash", "edit", "write", "grep"]);
+      expect(BUILTIN_TOOL_NAMES).toContain("find");
+      expect(BUILTIN_TOOL_NAMES).toContain("ls");
+      expect(BUILTIN_TOOL_NAMES).toEqual(["read", "bash", "edit", "write", "grep", "find", "ls"]);
     });
 
-    // Audit B8: `find` and `ls` were never real pi tools — they were Claude
-    // Code carry-over. This test pins the post-fix BUILTIN_TOOL_NAMES list
-    // explicitly so a future regression that re-adds them is caught.
-    it("BUILTIN_TOOL_NAMES excludes non-pi tools (audit B8)", () => {
-      expect(BUILTIN_TOOL_NAMES).not.toContain("find");
-      expect(BUILTIN_TOOL_NAMES).not.toContain("ls");
-      expect(new Set(BUILTIN_TOOL_NAMES)).toEqual(
-        new Set(["read", "bash", "edit", "write", "grep"]),
+    // unify-tools-and-permission-modes 2.1: Pi 1.10.0 really ships find/ls
+    // (dist/core/tools createAllToolDefinitions, probe-executed offline), so
+    // the catalog is the seven-tool directory; wildcard and default access
+    // expand to exactly these names, deduplicated.
+    it("BUILTIN_TOOL_NAMES is the seven-tool pi directory without duplicates", () => {
+      expect(new Set(BUILTIN_TOOL_NAMES).size).toBe(BUILTIN_TOOL_NAMES.length);
+      expect([...BUILTIN_TOOL_NAMES].sort()).toEqual(
+        ["bash", "edit", "find", "grep", "ls", "read", "write"].sort(),
       );
     });
   });
@@ -820,43 +820,102 @@ describe("agent type registry", () => {
     });
   });
 
-  // Audit B8: BUILTIN_TOOL_NAMES previously listed `find` and `ls`, which
-  // are not real pi tools (they are Claude Code carry-over and would
-  // never be invoked successfully by this extension). These tests pin
-  // the post-fix BUILTIN_TOOL_NAMES list explicitly.
-  describe("audit B8: BUILTIN_TOOL_NAMES is the correct pi subset", () => {
-    it("BUILTIN_TOOL_NAMES excludes find and ls", () => {
-      expect(BUILTIN_TOOL_NAMES).not.toContain("find");
-      expect(BUILTIN_TOOL_NAMES).not.toContain("ls");
+  // Audit B8 pinned BUILTIN_TOOL_NAMES to five tools because find/ls looked
+  // like Claude Code carry-over. Pi 1.10.0 ships both as real built-ins
+  // (dist/core/tools: createFindTool/createLsTool), so unify-tools-and-
+  // permission-modes 2.1 restores them; read-only preset floors keep
+  // Explore/Plan/Analysis bounded to READ_ONLY_TOOLS.
+  describe("BUILTIN_TOOL_NAMES is the seven-tool pi directory (2.1)", () => {
+    it("find and ls are real pi built-ins and back in the catalog", () => {
+      expect(BUILTIN_TOOL_NAMES).toContain("find");
+      expect(BUILTIN_TOOL_NAMES).toContain("ls");
     });
 
     it("BUILTIN_TOOL_NAMES contains exactly the official pi builtin tools", () => {
       // The full expected list. A future regression that drops a tool
       // or adds a non-pi tool will fail this test.
       expect([...BUILTIN_TOOL_NAMES].sort()).toEqual(
-        ["bash", "edit", "grep", "read", "write"].sort(),
+        ["bash", "edit", "find", "grep", "ls", "read", "write"].sort(),
       );
     });
 
-    it("default read-only agents (Explore, Plan, Analysis) do not list find/ls", () => {
+    it("default read-only agents (Explore, Plan, Analysis) stay bounded to read/grep", () => {
       // The Explore / Plan / Analysis defaults inherit from
-      // READ_ONLY_TOOLS in default-agents.ts, which after B8 must not
-      // include find/ls.
+      // READ_ONLY_TOOLS in default-agents.ts; the read-only preset floor
+      // must not widen even though the catalog grew to seven tools.
       for (const name of ["Explore", "Plan", "Analysis"]) {
         const config = getConfig(name);
-        expect(config.builtinToolNames, `${name}`).not.toContain("find");
-        expect(config.builtinToolNames, `${name}`).not.toContain("ls");
+        expect(config.builtinToolNames, `${name}`).toEqual(["read", "grep"]);
       }
     });
 
-    it("normalizeBuiltinToolNames wildcard expansion no longer carries find/ls", () => {
-      // The wildcard `*` expands to a copy of BUILTIN_TOOL_NAMES. If
-      // BUILTIN_TOOL_NAMES were to regress and re-include find/ls,
-      // wildcard expansion would propagate the regression.
+    it("normalizeBuiltinToolNames wildcard expansion covers find/ls without duplicates", () => {
+      // The wildcard `*` expands to a copy of BUILTIN_TOOL_NAMES; mixed
+      // explicit entries are deduplicated against it.
       const result = normalizeBuiltinToolNames(["*"]);
-      expect(result).not.toContain("find");
-      expect(result).not.toContain("ls");
       expect(result).toEqual(BUILTIN_TOOL_NAMES);
+      expect(new Set(result).size).toBe(result.length);
+      const mixed = normalizeBuiltinToolNames(["*", "find", "custom_ext_tool"]);
+      expect(mixed).toEqual([...BUILTIN_TOOL_NAMES, "custom_ext_tool"]);
+    });
+
+    // unify-tools-and-permission-modes spec: "旧角色和拒绝项" scenario —
+    // omitted tools key, wildcard, none, explicit lists, denials and exact
+    // readers must resolve against the seven-tool directory without widening
+    // legacy explicit lists or dropping custom entries.
+    describe("role resolution matrix over the seven-tool directory", () => {
+      function withAgent(name: string, names: readonly string[] | undefined) {
+        registerAgents(new Map([["matrix-role", {
+          ...makeAgentConfig({ name: "matrix-role" }),
+          ...(names === undefined ? { builtinToolNames: undefined } : { builtinToolNames: [...names] }),
+        } as AgentConfig]]));
+        return name;
+      }
+
+      it("omitted tools resolves to the full seven-tool directory", () => {
+        withAgent("matrix-role", undefined);
+        expect(getConfig("matrix-role").builtinToolNames).toEqual([
+          "read", "bash", "edit", "write", "grep", "find", "ls",
+        ]);
+        expect(getToolNamesForType("matrix-role")).toEqual([
+          "read", "bash", "edit", "write", "grep", "find", "ls",
+        ]);
+      });
+
+      it("wildcard expands to seven tools plus preserved custom names, never duplicated", () => {
+        withAgent("matrix-role", ["*", "my_custom_tool"]);
+        const tools = getConfig("matrix-role").builtinToolNames;
+        expect(tools).toEqual([...BUILTIN_TOOL_NAMES, "my_custom_tool"]);
+        expect(new Set(tools).size).toBe(tools.length);
+      });
+
+      it("legacy explicit lists are preserved verbatim — not widened, not reordered", () => {
+        withAgent("matrix-role", ["read"]);
+        expect(getConfig("matrix-role").builtinToolNames).toEqual(["read"]);
+        withAgent("matrix-role", ["grep", "read"]);
+        expect(getConfig("matrix-role").builtinToolNames).toEqual(["grep", "read"]);
+        // A pre-0.5.1 five-tool explicit list gains nothing.
+        withAgent("matrix-role", ["read", "bash", "edit", "write", "grep"]);
+        const tools = getConfig("matrix-role").builtinToolNames;
+        expect(tools).toEqual(["read", "bash", "edit", "write", "grep"]);
+        expect(tools).not.toContain("find");
+        expect(tools).not.toContain("ls");
+        // A custom (unknown-to-the-catalog) tool name survives unchanged.
+        withAgent("matrix-role", ["read", "my_ext_tool"]);
+        expect(getConfig("matrix-role").builtinToolNames).toEqual(["read", "my_ext_tool"]);
+      });
+
+      it("deny lists and read-only preset floors stay subtractive over seven tools", () => {
+        // Exact reader: explicit read-only list minus everything else.
+        withAgent("matrix-role", ["read"]);
+        const agents = new Map([["matrix-role", makeAgentConfig({
+          name: "matrix-role",
+          builtinToolNames: ["read"],
+          disallowedTools: ["write", "edit", "bash", "grep", "find", "ls"],
+        })]]);
+        registerAgents(agents);
+        expect(getConfig("matrix-role").builtinToolNames).toEqual(["read"]);
+      });
     });
   });
 });

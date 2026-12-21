@@ -5,6 +5,7 @@ import {
   setPromptCompressionLevel,
 } from "../agent-registry.js";
 import { t } from "../i18n.js";
+import { showPermissionModeMenu } from "../forge/permission-settings.js";
 import { resolveProjectTrust } from "../project-trust.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { SettingsGetters, SettingsSetters } from "../settings.js";
@@ -34,6 +35,7 @@ export async function showSettings(
   const entries = buildSettingEntries({
     openCoordination: (c, d) => showCoordinationMenu(c, d.pi, d.manager, d.getters, d.setters),
     openCompression: (c, d) => showPromptCompressionMenu(c, d.pi, d.manager, d.getters),
+    openPermissionMode: (c) => showPermissionModeMenu(c),
   });
 
   const labels = entries.map((e) => e.label(deps));

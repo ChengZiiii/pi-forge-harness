@@ -109,19 +109,27 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   if (input.context !== undefined && (!Number.isSafeInteger(input.context) || input.context < 0)) throw new Error("Invalid search context")
   if ((input.context ?? 0) > 50) throw new Error("Invalid search context")
   const filter = kind === "glob" ? strictGlobToRegExp(input.pattern) : input.include ? strictGlobToRegExp(input.include) : undefined
-  const checked = new Set<string>(), seen = new Set<string>(), ancestors = new Set<string>()
+  const checked = new Map<string, Info>(), seen = new Set<string>(), ancestors = new Set<string>()
   const root = resolve(directory, path ?? ".")
   const internal = (p: string) => contains(directory, p) || (project !== parse(project).root && contains(project, p))
-  async function authorize(p: string, dir: boolean) {
+  async function authorize(p: string, info: Info, metadata?: "git-config" | "git-ignore") {
     checkStopped()
-    if (internal(p)) return true
-    const boundary = dir ? p : dirname(p)
-    const resource = slash(join(boundary, "*"))
-    if (checked.has(resource)) return true
-    await seams.assert({ ...permission, action: "external_directory", resources: [resource], save: [resource] }, signal)
+    if (!metadata && internal(p)) return true
+    const purpose = metadata ?? (info.isDirectory() ? "directory" : "file")
+    const key = `${purpose}:${p}`
+    const previous = checked.get(key)
+    if (previous?.ino && previous.ino === info.ino && previous.dev === info.dev) return true
+    const parent = !metadata && checked.get(`directory:${dirname(p)}`)
+    if (parent && parent.ino) {
+      const now = await seams.stat(dirname(p))
+      checkStopped()
+      if (!now.isDirectory() || now.ino !== parent.ino || now.dev !== parent.dev) throw new Error("Authorized directory changed")
+      return true
+    }
+    await seams.assert({ ...permission, action: "external_directory", purpose, resources: [p], save: [] }, signal)
     checkStopped()
-    checked.add(resource)
-    results.external++; results.notice("outside-workspace target authorized: " + resource)
+    checked.set(key, info)
+    results.external++; results.notice("outside-workspace target authorized: " + p)
     return true
   }
   const hidden = input.hidden !== false
@@ -192,7 +200,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   }
   async function verify(t: Target) {
     const { logical, real, info } = t
-    await authorize(real, info.isDirectory())
+    await authorize(real, info)
     checkStopped()
     const now = await seams.stat(real)
     if (await seams.realpath(logical) !== real || now.ino !== info.ino || now.dev !== info.dev || now.isDirectory() !== info.isDirectory()) {
@@ -292,7 +300,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   if (!target) throw new Error("Search root excluded")
   const rootDir = target.info.isDirectory()
   if (path !== undefined && rootDir) results.root = root
-  await authorize(root, rootDir)
+  await authorize(target.real, target.info)
   checkStopped()
   await seams.assert({ ...permission, action: kind, resources: [input.pattern], save: ["*"], metadata: { ...input, root: path ?? "." } }, signal)
   checkStopped()
@@ -313,15 +321,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         if (await optionalStat(join(p, ".git"))) { anyGit = true; break }
         if (p === dirname(p)) break
       }
-      async function readOptional(path: string): Promise<Buffer | undefined> {
+      async function readOptional(path: string, purpose: "git-config" | "git-ignore"): Promise<Buffer | undefined> {
         if (!await optionalStat(path)) return undefined
         // An abort delivered while discovery was pending must stop the
         // discovery reads right here.
         checkStopped()
         const real = await seams.realpath(path)
         const st = await seams.stat(real)
-        await authorize(path, false)
-        await authorize(real, false)
+        await authorize(real, st, purpose)
         if (!st.isFile() || (st.size ?? 0) > MAX_FILE_BYTES || !equal(await seams.realpath(path), real)) throw new Error("Global ignore source unavailable")
         // The abort check sits between the LAST realpath identity check and
         // the read (review round 3): an abort delivered during identity
@@ -337,14 +344,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         const configDir = source.xdg || join(source.home, ".config")
         let excludes: string | undefined
         for (const config of [join(source.home, ".gitconfig"), join(configDir, "git", "config")]) {
-          const bytes = await readOptional(config)
+          const bytes = await readOptional(config, "git-config")
           checkStopped()
           if (bytes !== undefined) excludes = parseGlobalExcludes(bytes)
           if (excludes !== undefined) break
         }
         const file = excludes === undefined ? join(configDir, "git", "ignore") : excludes.startsWith("~/") ? resolve(source.home, excludes.slice(2)) : resolve(cwd, excludes)
         if (excludes !== undefined && (!excludes || ambiguousSearchPath(excludes) && !excludes.startsWith("~/"))) throw new Error("Unknown global ignore path")
-        const bytes = await readOptional(file)
+        const bytes = await readOptional(file, "git-ignore")
         if (bytes !== undefined) { await parseIgnoreRules(bytes, cwd, inherited); for (const rule of inherited) rule.global = true }
       }
     }

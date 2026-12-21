@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getLanguage, setLanguage } from "../src/i18n.js";
 import {
   ChecklistComponent,
   createChecklistState,
@@ -292,6 +293,102 @@ describe("Tools picker", () => {
     } finally {
       t.cleanup();
     }
+  });
+
+  // unify-tools-and-permission-modes 2.2: the picker exposes the full
+  // seven-tool directory in both languages, selections round-trip through
+  // draft tools (save → reopen shows the same state), and the cancel,
+  // none, default, wildcard and explicit paths keep their semantics.
+  describe("seven-tool picker and save round-trip (2.2)", () => {
+    const SEVEN = ["bash", "edit", "find", "grep", "ls", "read", "write"];
+
+    it("lists exactly the seven built-in tool rows in English and Chinese", () => {
+      const previous = getLanguage();
+      try {
+        setLanguage("en");
+        const en = toolsPickerRows(createToolsPickerState({ mode: "default", names: [] }));
+        const enTools = en.filter((row) => row.key.startsWith("tool:")).map((row) => row.key.slice("tool:".length)).sort();
+        expect(enTools).toEqual(SEVEN);
+        expect(new Set(enTools).size).toBe(7);
+        expect(en.some((row) => row.label.includes("Default — all built-in tools"))).toBe(true);
+
+        setLanguage("zh");
+        const zh = toolsPickerRows(createToolsPickerState({ mode: "default", names: [] }));
+        const zhTools = zh.filter((row) => row.key.startsWith("tool:")).map((row) => row.key.slice("tool:".length)).sort();
+        expect(zhTools).toEqual(SEVEN);
+        expect(zh.some((row) => row.label.includes("默认 — 所有内置工具"))).toBe(true);
+        expect(zh.some((row) => row.label.includes("无 — 不使用内置工具"))).toBe(true);
+        expect(zh.some((row) => row.label.includes("通配 — 所有内置工具"))).toBe(true);
+        for (const tool of SEVEN) {
+          expect(zh.some((row) => row.key === `tool:${tool}` && row.label === tool)).toBe(true);
+        }
+      } finally {
+        setLanguage(previous);
+      }
+    });
+
+    it("round-trips each selection mode through draft tools (reopen shows same state)", () => {
+      // default → default
+      expect(toDraftTools(createToolsPickerState({ mode: "default", names: [] }))).toEqual({ mode: "default", names: [] });
+      expect(createToolsPickerState({ mode: "default", names: [] }).mode).toBe("default");
+      // none → none
+      expect(toDraftTools(createToolsPickerState({ mode: "none", names: [] }))).toEqual({ mode: "none", names: [] });
+      expect(createToolsPickerState({ mode: "none", names: [] }).mode).toBe("none");
+      // wildcard stored as tools: '*' → reopened as wildcard
+      const wildcard = toDraftTools(createToolsPickerState({ mode: "wildcard", names: ["*"] }));
+      expect(wildcard).toEqual({ mode: "selected", names: ["*"] });
+      expect(createToolsPickerState(wildcard)).toMatchObject({ mode: "wildcard", names: ["*"] });
+      // explicit four-tool read-only set → reopened with identical sorted names
+      const explicit = { mode: "selected" as const, names: ["ls", "read", "find", "grep"] };
+      const saved = toDraftTools(createToolsPickerState(explicit));
+      expect(saved).toEqual({ mode: "selected", names: ["find", "grep", "ls", "read"] });
+      const reopened = createToolsPickerState(saved);
+      expect(reopened.mode).toBe("selected");
+      expect(reopened.names).toEqual(["find", "grep", "ls", "read"]);
+      // wildcard + explicit extension tool: any '*' entry collapses the
+      // picker to wildcard mode, so saving through the picker writes the
+      // canonical `tools: '*'` (documents keep explicit entries byte-for-
+      // byte via the untouched-frontmatter save path).
+      const wildcardPlus = toDraftTools(createToolsPickerState({ mode: "wildcard", names: ["*", "my_ext_tool"] }));
+      expect(wildcardPlus).toEqual({ mode: "selected", names: ["*"] });
+      expect(createToolsPickerState(wildcardPlus)).toMatchObject({ mode: "wildcard", names: ["*"] });
+      // legacy explicit five-tool list reopens unchanged (no widening);
+      // picker keeps insertion order, the saved draft is sorted.
+      const legacyNames = ["read", "bash", "edit", "write", "grep"];
+      const legacy = createToolsPickerState({ mode: "selected", names: legacyNames });
+      expect(legacy.mode).toBe("selected");
+      expect(legacy.names).toEqual(legacyNames);
+      expect(toDraftTools(legacy)).toEqual({ mode: "selected", names: ["bash", "edit", "grep", "read", "write"] });
+    });
+
+    it("explicit all-select toggling every tool row yields the full directory once", () => {
+      let state = createToolsPickerState({ mode: "none", names: [] });
+      const rows = toolsPickerRows(state);
+      for (let index = 0; index < rows.length; index++) {
+        if (rows[index].key.startsWith("tool:")) state = toggleToolPickerRow(state, index);
+      }
+      expect(state.mode).toBe("selected");
+      expect(state.names.slice().sort()).toEqual(SEVEN);
+      expect(new Set(state.names).size).toBe(7);
+    });
+
+    it("cancel keeps the draft untouched in both scripted and custom pickers", async () => {
+      const t = makeRoleTestEnv();
+      try {
+        const scripted = createScriptedCtx({ env: t.env });
+        scripted.answer("select", "Cancel");
+        expect(await runToolsPicker(scripted as any, { mode: "selected", names: ["read"] })).toBeUndefined();
+
+        const custom = createScriptedCtx({ env: t.env });
+        driveCustom(custom as any, (component) => {
+          component.handleInput("space"); // toggles a row
+          component.handleInput("escape"); // then cancels
+        });
+        expect(await runToolsPicker(custom as any, { mode: "selected", names: ["read"] })).toBeUndefined();
+      } finally {
+        t.cleanup();
+      }
+    });
   });
 });
 

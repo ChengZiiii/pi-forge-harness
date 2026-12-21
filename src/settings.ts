@@ -78,6 +78,12 @@ export interface SubagentsSettings {
   computerUse?: boolean;
   /** Global management UI language (default en). */
   language?: Language;
+  /**
+   * Global Forge permission mode (default "standard"). Global-only: project
+   * files and model input can never override it; invalid values are dropped
+   * here and read back as standard (see forge/permission-mode.ts).
+   */
+  permissionMode?: "standard" | "session" | "readOnly" | "yolo";
 }
 
 export interface SettingsAppliers {
@@ -127,10 +133,15 @@ export interface SettingsSetters {
 }
 
 export type SettingsEmit = (event: string, payload: unknown) => void;
-export type GlobalSettingKey = "computerUse" | "language";
+export type GlobalSettingKey = "computerUse" | "language" | "permissionMode";
 
 const VALID_JOIN_MODES = ["async", "group", "smart", "swarm"] as const;
 const VALID_ORCHESTRATION_MODES = ["auto", "single", "swarm", "crew"] as const;
+const VALID_PERMISSION_MODES = ["standard", "session", "readOnly", "yolo"] as const;
+
+function isPermissionModeValue(value: unknown): value is "standard" | "session" | "readOnly" | "yolo" {
+  return typeof value === "string" && (VALID_PERMISSION_MODES as readonly string[]).includes(value);
+}
 export const VALID_ANIMATION_STYLES = [
   "orchestrator",
   "signals",
@@ -155,7 +166,7 @@ const DEPRECATED_SESSION_LIMIT_ALIASES = ["sessionMaxSpawns", "sessionMaxTurns"]
 
 const GLOBAL_FILE_NAME = "forgeharness.json";
 const LEGACY_FILE_NAME = "subagents.json";
-const GLOBAL_ONLY_KEYS = ["computerUse", "language"] as const;
+const GLOBAL_ONLY_KEYS = ["computerUse", "language", "permissionMode"] as const;
 const EDITABLE_KEYS = [
   "maxConcurrent",
   "perAgentTokenLimit",
@@ -176,6 +187,7 @@ const EDITABLE_KEYS = [
   "promptCompressionLevel",
   "computerUse",
   "language",
+  "permissionMode",
 ] as const;
 
 export type SettingsScope = "global" | "project";
@@ -287,6 +299,15 @@ function sanitize(raw: unknown): SubagentsSettings {
 
   if (source.language === "en" || source.language === "zh") {
     settings.language = source.language;
+  }
+
+  if (
+    source.permissionMode === "standard" ||
+    source.permissionMode === "session" ||
+    source.permissionMode === "readOnly" ||
+    source.permissionMode === "yolo"
+  ) {
+    settings.permissionMode = source.permissionMode;
   }
 
   const rawPaths = source.debugCapturePaths;
@@ -729,12 +750,20 @@ function saveScopePatch(
 }
 
 /** Persist one setting in the global settings file without touching project files. */
-export function saveGlobalSetting(key: GlobalSettingKey, value: boolean | Language): boolean {
+export function saveGlobalSetting(
+  key: GlobalSettingKey,
+  value: boolean | Language | "standard" | "session" | "readOnly" | "yolo",
+): boolean {
   if (key === "computerUse" && typeof value !== "boolean") return false;
   if (key === "language" && value !== "en" && value !== "zh") return false;
+  if (key === "permissionMode" && value !== "standard" && value !== "session" && value !== "readOnly" && value !== "yolo") {
+    return false;
+  }
   const patch: SubagentsSettings = key === "computerUse"
     ? { computerUse: value as boolean }
-    : { language: value as Language };
+    : key === "permissionMode"
+      ? { permissionMode: value as "standard" | "session" | "readOnly" | "yolo" }
+      : { language: value as Language };
   return saveScopePatch("global", process.cwd(), patch, { replaceEditable: false }).ok;
 }
 
@@ -940,7 +969,9 @@ export function saveAndEmitChanged(
   options: SaveAndEmitOptions = {},
 ): { message: string; level: "info" | "warning" } {
   const scope: SettingsScope = options.scope
-    ?? (options.settingId === "computerUse" || options.settingId === "language" ? "global" : "project");
+    ?? (options.settingId === "computerUse" || options.settingId === "language" || options.settingId === "permissionMode"
+      ? "global"
+      : "project");
 
   if (scope === "global") {
     const patch: SubagentsSettings = {};
@@ -948,12 +979,16 @@ export function saveAndEmitChanged(
       ? (["computerUse"] as const)
       : options.settingId === "language"
         ? (["language"] as const)
-        : GLOBAL_ONLY_KEYS.filter((key) => snapshot[key] !== undefined);
+        : options.settingId === "permissionMode"
+          ? (["permissionMode"] as const)
+          : GLOBAL_ONLY_KEYS.filter((key) => snapshot[key] !== undefined);
     for (const key of keys) {
       if (key === "computerUse" && typeof snapshot.computerUse === "boolean") {
         patch.computerUse = snapshot.computerUse;
       } else if (key === "language" && (snapshot.language === "en" || snapshot.language === "zh")) {
         patch.language = snapshot.language;
+      } else if (key === "permissionMode" && isPermissionModeValue(snapshot.permissionMode)) {
+        patch.permissionMode = snapshot.permissionMode;
       }
     }
     let persisted = false;

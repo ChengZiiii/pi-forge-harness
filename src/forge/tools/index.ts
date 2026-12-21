@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Adapted from opencode-forge/plugin.ts search wiring (MIT).
+import { searchPermission, searchPrompt } from "../permission-policy.js"
 import { lstat, opendir, realpath, open } from "node:fs/promises"
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
 import { Type } from "@sinclair/typebox"
@@ -147,16 +148,16 @@ export function registerForgeTools(pi: ExtensionAPI): void {
         : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.',
       parameters: schema,
       async execute(id, params, signal, _update, ctx: ExtensionToolContext) {
-        const assert = async (raw: unknown, searchSignal?: AbortSignal) => {
-          const request = raw as { action: string; resources: string[] }
-          if (request.action !== "external_directory") return
-          if (!ctx.hasUI || !await ctx.ui.confirm("Allow external search?", `Read external target: ${request.resources.join(", ")}`, { signal: searchSignal })) throw new Error(`External search denied: ${request.resources.join(", ")}`)
-        }
+        const access = searchPermission({
+          project: ctx.cwd, sessionId: ctx.sessionManager?.getSessionId?.() ?? "", principal: "main",
+          action: kind === "grep" ? "grep" : "glob", owner: signal,
+          ask: ctx.hasUI ? (resources, signal, purpose) => ctx.ui.confirm("Allow external search?", searchPrompt(resources, purpose), { signal }) : undefined,
+        })
         const format = (result: Awaited<ReturnType<typeof runForgeSearch>>) => ({
           content: [{ type: "text" as const, text: result.content }], details: { ...result.metadata, output: result.output },
         })
         try {
-          return format(await runForgeSearch(kind === "grep" ? "grep" : "glob", { pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal, caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit, ...(kind === "grep" && params.context !== undefined ? { context: params.context } : {}) }, ctx.cwd, id, assert, signal))
+          return format(await runForgeSearch(kind === "grep" ? "grep" : "glob", { pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal, caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit, ...(kind === "grep" && params.context !== undefined ? { context: params.context } : {}) }, ctx.cwd, id, access.assert, access.signal))
         } catch (error) {
           const result = (error as { result?: Parameters<typeof format>[0] }).result
           if (!result) throw error

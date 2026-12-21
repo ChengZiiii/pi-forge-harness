@@ -23,8 +23,21 @@ import type { AgentConfig, IsolationMode, MemoryScope } from "../types.js";
 
 // ---- Constants mirroring existing role/tool semantics ----
 
-/** Same built-in tool list as `BUILTIN_TOOL_NAMES` in agent-types.ts. */
-export const BUILTIN_TOOL_NAMES: readonly string[] = ["read", "bash", "edit", "write", "grep"];
+/**
+ * The single authoritative built-in tool catalog (unify-tools-and-permission-modes
+ * 2.1): the seven tools Pi 1.10.0 actually ships and registers on every session
+ * (`createAllToolDefinitions` in dist/core/tools: read, bash, edit, write, grep,
+ * find, ls — probe-verified by executing find/ls offline). `find`/`ls` were
+ * restored by 2.1; audit B8 had dropped them when the host did not yet provide
+ * them. `powershell` stays out: Windows-only host variant, not part of the
+ * cross-platform Forge tool surface.
+ *
+ * This constant lives HERE — the only zero-runtime-import module in `src/` — so
+ * both the isolated `node --test` resolution engine and `agent-types.ts` (which
+ * re-exports it as `BUILTIN_TOOL_NAMES`) consume one definition. No other file
+ * may inline a copy of this list.
+ */
+export const BUILTIN_TOOL_NAMES: readonly string[] = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
 /** Tools that may remain under a read-only/planning floor (includes search aliases). */
 export const READ_ONLY_TOOL_NAMES: readonly string[] = ["read", "grep", "find", "ls"];
@@ -1103,6 +1116,9 @@ function computeTools(
     ...host.deniedTools,
     ...task.deniedTools,
   ]);
+  // A bare "*" deny is the documented all-tools denial (same semantics as
+  // agent-runner's permitted/denied intersections and the /agent projection).
+  if (denied.has("*")) return { tools: [], deniedTools: sortUnique([...denied]) };
   for (const name of denied) allow.delete(name);
   for (const name of EXCLUDED_CHILD_TOOL_NAMES) allow.delete(name);
 

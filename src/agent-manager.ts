@@ -17,6 +17,7 @@ export const activeAgentStorage = new AsyncLocalStorage<string>();
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
+import { searchPrompt } from "./forge/permission-policy.js";
 import { getAllTypes, getAgentConfig, getConfig, isValidType } from "./agent-types.js";
 import {
   revalidateRoleSnapshot,
@@ -1927,12 +1928,12 @@ export class AgentManager {
         isolated: options.isolated,
         scopedFiles,
         desktopToolsFor: (input) => this.createWorkerDesktopTools(id, record, ctx, input),
-        searchApproval: async (resources, signal) => {
+        searchApproval: async (resources, signal, purpose) => {
           if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
           try {
             // Pass the abort signal through so the dialog is withdrawn as soon
             // as the call is cancelled or times out (Pi ExtensionUIDialogOptions).
-            return await ctx.ui.confirm("Allow external search?", `Read external target: ${resources.join(", ")}`, { signal });
+            return await ctx.ui.confirm("Allow external search?", searchPrompt(resources, purpose), { signal });
           } catch { return false; }
         },
         inheritContext: options.inheritContext,

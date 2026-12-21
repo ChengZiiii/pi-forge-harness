@@ -28,6 +28,7 @@ import {
   setUiStyle,
 } from "../agent-registry.js";
 import { format, getLanguage, languageMenuLabel, t, type Language } from "../i18n.js";
+import { readPermissionMode } from "../forge/permission-settings.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { SettingsGetters, SettingsSetters } from "../settings.js";
 import { setSpinnerStyle } from "./animation.js";
@@ -206,6 +207,7 @@ const UI_STYLE_OPTIONS = [
 export function buildSettingEntries(submenus: {
   openCoordination: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
   openCompression: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
+  openPermissionMode: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
 }): ReadonlyArray<SettingEntry> {
   return [
     {
@@ -247,6 +249,14 @@ export function buildSettingEntries(submenus: {
           "language",
         );
       },
+    },
+    {
+      id: "permissionMode",
+      label: () => t(
+        `Permission mode (current: ${readPermissionMode()})`,
+        `权限模式（当前：${readPermissionMode()}）`,
+      ),
+      edit: (ctx, deps) => submenus.openPermissionMode(ctx, deps),
     },
     toggleEntry({
       id: "computerUse",

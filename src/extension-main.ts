@@ -18,6 +18,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { ForgeLedger, canonicalClaimPath, runIdFor, type Claim } from "./forge/ledger.js";
+import { clearSessionGrants } from "./forge/permission-policy.js";
 import { ForgeRuntime } from "./forge/runtime.js";
 import {
   HARNESS_COMPACTION_HOOK,
@@ -1024,6 +1025,8 @@ export default async function (pi: ExtensionAPI) {
     runtime.beginStopping();
     // Main harness lifecycle: quit destroys the core; replacement reasons
     // only retire the current generation until the next session_start.
+    const closingSession = runtime.status().sessionId;
+    if (closingSession) clearSessionGrants(closingSession);
     mainHarness.onSessionShutdown(event.reason);
     stopObservation();
     manager.stopDispatch();

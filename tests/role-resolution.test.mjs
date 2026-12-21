@@ -51,7 +51,7 @@ test("defaults to general-purpose and resolves project > global > builtin with s
   assert.equal(projectSnapshot.source, "project");
   assert.equal(projectSnapshot.prompt, "project worker");
   assert.deepEqual(projectSnapshot.shadowedSources, ["global", "builtin"]);
-  assert.deepEqual(projectSnapshot.tools, ["bash", "edit", "grep", "read", "write"]);
+  assert.deepEqual(projectSnapshot.tools, ["bash", "edit", "find", "grep", "ls", "read", "write"]);
   assert.equal(projectSnapshot.extensions, true);
 
   // Untrusted/unknown project trust must not apply project overrides.
