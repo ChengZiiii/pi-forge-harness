@@ -15,6 +15,6 @@
 
 ## 3. 本项门禁
 
-- [ ] 3.1 在真实 Pi 验证只读内存会话、普通会话、恢复、消息、桌面权限、Plan/Crew/Goal/Swarm 与无重复后台注册，记录请求数及截图。
+- [x] 3.1 pi-forge-delivery/archive/2026-12-21-runtime/gate/：first/core-gate-report.rerun.json 17/18（Plan 7 streams、Goal 5、Crew/Swarm 各 2 子任务，消息 10/18 请求），菜单遗漏已有后台项修正后 overview-fixed.log 通过。worker-permissions.json 验全局开、角色关、全局关三种桌面权限及状态，无桌面输入；截图 frame-b4f6fa9a、frame-cbb9c176。交付树 release-runtime-core-e2e.out 13 请求，主/子压缩各一次，reader 内存、普通持久；release-harness-resume.out 恢复与分叉 11 请求。
 - [x] 3.2 实装 0.5.0 Windows Terminal ForgeStopCheck：粘贴因焦点校验未发出，改用绑定窗口逐键 /agents → Runs → Background commands → #bg-tui-BG_BUILD_ALL-c9dfc65a → Stop task。运行 4:45（夹具自然结束 300s），一次 finished(stopped (stopped by user), 4:45 / 600s, exit 1)，返回列表 stopped by user、槽 1/3→0/3（会话截图 frame-cbb9c176）。原工作树 archive/2026-12-21-shell/rpc/interactive-BG_BUILD_ALLOW-20261221-212056/{verified-stop.log,build-bg.log,provider-audit.jsonl}：START 1，tick 2612→2612→2612，随后 cmp 仍一致，停止前 issue-call/final-text 两请求，停止后仍为 2。另：约九分钟后手输 /exit 被此宿主当作新提示（时间戳 1797860120858），离线脚本新增两请求，旧调用 ID 被拒，21:36 再次 cmp 写入仍未变化。该手动输入不属通知触发。
-- [ ] 3.3 运行类型、构建、相关回归和严格校验；复核变更归属，提交经授权的本项文件并记录交接证据；立即进入第二项，不等归档。
+- [x] 3.3 交付分支 7d78b34，41 个文件，白名单移交逐文件核对，排除旧树与归档。独立依赖 typecheck/build、严格校验 9/9、176 文件 2809 过 6 跳过；交付 dist 的 harness-resume、runtime-core-e2e、worker-extension-dispatch、role-extensions-rpc 均通过。追加大套件单独记账，不等归档。
