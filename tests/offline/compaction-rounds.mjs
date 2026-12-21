@@ -1,0 +1,105 @@
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
+
+const root = mkdtempSync(path.join(tmpdir(), 'forge-compact-rounds-'))
+const agentDir = path.join(root, 'agent'), cwd = path.join(root, 'work')
+for (const d of [agentDir, cwd]) mkdirSync(d)
+Object.assign(process.env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
+  PI_CODING_AGENT_DIR: agentDir, PI_CODING_AGENT_SESSION_DIR: path.join(root, 'sessions'), PI_OFFLINE: '1',
+  PI_FORGE_DATA_DIR: path.join(root, 'forge'), PI_FORGE_ENABLED: '1', PI_FORGE_SCHEDULE_ENABLED: '0',
+  XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root, XDG_STATE_HOME: root })
+const sdk = await import('@earendil-works/pi-coding-agent')
+const { createAssistantMessageEventStream } = await import('@earendil-works/pi-ai')
+const main = (await import(pathToFileURL(path.resolve(process.env.PI_FORGE_DIST ?? 'dist/index.js')).href)).default
+const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: null,
+  modelsStorePath: path.join(agentDir, 'store.json'), refreshOnCreate: false, allowModelNetwork: false })
+const requests = []
+let failure = '', usage = 100
+const facts = { goal: 'deliver 39', constraints: 'limit 32', decisions: 'green replaces red', completed: 'probe', inProgress: 'test', blockers: 'E_FAIL', evidence: 'E_FAIL 503', files: 'a.ts', next: 'verify 39', unanswered: 'deadline?' }
+for (const provider of ['fixture', 'secondary']) modelRuntime.registerProvider(provider, {
+  baseUrl: 'http://127.0.0.1:1', apiKey: 'synthetic', api: `${provider}-script`,
+  models: [{ id: 'local', name: 'Fixture', reasoning: false, input: ['text'], contextWindow: 262144, maxTokens: 4096,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  streamSimple(model, context, options) {
+    const messages = context.messages
+    const structured = JSON.stringify(messages.at(-1)).includes('Return ONLY a JSON object')
+    const summary = structured || JSON.stringify(messages[0]).includes('summarization assistant')
+    requests.push({ provider, summary, structured, messages: structuredClone(messages), choice: options.toolChoice, cache: options.cacheRetention })
+    const stream = createAssistantMessageEventStream()
+    const text = summary ? failure || (structured ? JSON.stringify(facts) : Object.values(facts).join('; ')) : 'ok'
+    const message = { role: 'assistant', content: [{ type: 'text', text }], api: model.api, provider, model: model.id,
+      usage: { input: usage - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: usage, cost: { ...model.cost, total: 0 } }, stopReason: 'stop', timestamp: Date.now() }
+    stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: 'stop', message }); stream.end(message)
+    return stream
+  },
+})
+const model = modelRuntime.getModel('fixture', 'local'), other = modelRuntime.getModel('secondary', 'local')
+const hash = createHash('sha256').update(JSON.stringify([other.provider, other.id, other.api, other.baseUrl])).digest('hex')
+const independent = { summaryModel: 'secondary/local', summaryEndpointHash: hash, crossProviderConsent: { provider: 'secondary', modelRef: 'secondary/local', endpointHash: hash } }
+function save(compaction) { writeFileSync(path.join(agentDir, 'forgeharness.json'), JSON.stringify({ compaction })) }
+async function open(sm, enabled) {
+  const settingsManager = sdk.SettingsManager.inMemory({ compaction: { reserveTokens: 16384, keepRecentTokens: 1 } })
+  const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    extensionFactories: enabled ? [{ name: 'forge', factory: main }] : [] })
+  await loader.reload()
+  assert.deepEqual(loader.getExtensions().errors, [])
+  const { session } = await sdk.createAgentSession({ cwd, agentDir, modelRuntime, model, resourceLoader: loader, settingsManager, sessionManager: sm })
+  await session.bindExtensions({ mode: 'print' })
+  return session
+}
+async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
+for (const mode of ['native', 'prefix', 'independent']) {
+  save(mode === 'independent' ? independent : { reuseCache: true })
+  const sm = sdk.SessionManager.create(cwd, path.join(root, mode))
+  const session = await open(sm, mode !== 'native')
+  try {
+    const events = []; session.subscribe(e => { if (e.type.startsWith('compaction_')) events.push(e.type) })
+    let first
+    for (let i = 0; i < 3; i++) {
+      await session.prompt(`Round ${i}: deliver 39; limit 32; red. Probe a.ts. E_FAIL 503. Test. Verify 39. Deadline?`)
+      first ??= sm.getBranch().find(e => e.type === 'message' && e.message.role === 'user').id
+      await session.prompt(`Round ${i}: green replaces red; keep limit 32`)
+      const start = requests.length, before = performance.now()
+      const result = await session.compact('Preserve E_FAIL and the decision.')
+      const request = requests.at(-1)
+      console.log(JSON.stringify({ mode, i, ms: Math.round(performance.now() - before), requests: requests.length - start, provider: request.provider, structured: request.structured, prefix: result.details?.prefixMessages, reason: result.details?.cacheFallback, usage: result.usage?.totalTokens }))
+      assert.equal(requests.length, start + (mode === 'native' ? 2 : 1))
+      assert.equal(request.provider, mode === 'independent' ? 'secondary' : 'fixture')
+      assert.equal(request.structured, mode !== 'native')
+      assert.match(result.summary, /E_FAIL 503/)
+      assert.match(result.summary, /green replaces red/)
+      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, i + 1)
+      assert.equal(session.model.id, 'local'); assert.equal(session.model.provider, 'fixture')
+      if (mode === 'native') continue
+      assert(result.details.anchors.includes(first)); assert.equal(request.choice, 'none')
+      if (mode === 'prefix') {
+        assert(result.details.prefixMessages > 0)
+        assert.deepEqual(request.messages.slice(0, -1), requests[start - 1].messages.slice(0, result.details.prefixMessages))
+      }
+      const tool = session.getToolDefinition('session_search')
+      assert(session.getActiveToolNames().includes('session_search'))
+      const recalled = await tool.execute('verify', { entryId: first, before: 0, after: 0 }, undefined, undefined, { sessionManager: sm })
+      assert.match(recalled.content[0].text, /Round 0: deliver 39; limit 32/)
+      assert.equal(requests.length, start + 1)
+    }
+    assert.deepEqual(events, Array(3).fill(['compaction_start', 'compaction_end']).flat())
+    if (mode === 'prefix') {
+      await session.prompt('do not commit bad summaries'); failure = 'bad JSON'
+      const n = requests.length
+      await assert.rejects(session.compact(), /cancel/i)
+      assert.equal(requests.length, n + 1); failure = ''
+      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 3)
+    }
+  } finally { await close(session) }
+  const reopened = await open(sdk.SessionManager.open(sm.getSessionFile()), false)
+  try {
+    assert(!reopened.getActiveToolNames().includes('session_search'))
+    await reopened.prompt('native continuation')
+    assert.match(JSON.stringify(requests.at(-1).messages), /E_FAIL 503/)
+  } finally { await close(reopened) }
+}
+console.log(JSON.stringify({ passed: true, realInference: 0, root }))

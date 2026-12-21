@@ -5,6 +5,7 @@ import {
   setPromptCompressionLevel,
 } from "../agent-registry.js";
 import { t } from "../i18n.js";
+import { showCompactionSettingsMenu } from "../forge/compaction-settings.js";
 import { showPermissionModeMenu } from "../forge/permission-settings.js";
 import { resolveProjectTrust } from "../project-trust.js";
 import type { SubagentScheduler } from "../schedule.js";
@@ -35,6 +36,15 @@ export async function showSettings(
   const entries = buildSettingEntries({
     openCoordination: (c, d) => showCoordinationMenu(c, d.pi, d.manager, d.getters, d.setters),
     openCompression: (c, d) => showPromptCompressionMenu(c, d.pi, d.manager, d.getters),
+    openCompaction: (c) => showCompactionSettingsMenu(c, {
+      modelRegistry: c.modelRegistry,
+      getSessionModel: () => c.model,
+      getWindowTokens: () => c.getContextUsage()?.contextWindow ?? c.model?.contextWindow,
+      getHostSettings: () => {
+        const host = pi.getSettings().compaction;
+        return { ...host, ...host?.modelOverrides?.[c.model?.provider + "/" + c.model?.id] };
+      },
+    }),
     openPermissionMode: (c) => showPermissionModeMenu(c),
   });
 

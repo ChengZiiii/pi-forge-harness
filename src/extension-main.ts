@@ -67,6 +67,8 @@ import { getDefaultMaxTurns, globalCircuitBreaker, setDefaultMaxTurns, setGraceT
 import { BatchOrchestrator } from "./batch-orchestrator.js";
 import { registerAgentsCommand } from "./commands/agents.js";
 import { registerAgentCommand } from "./commands/agent.js";
+import { createCompactionController } from "./forge/compaction-controller.js";
+import { createSessionSearchTool } from "./forge/session-search.js";
 import { registerHooksCommand } from "./commands/hooks.js";
 import {
   createTokenAuthProvider,
@@ -259,7 +261,10 @@ function acquireMainHarness(pi: ExtensionAPI): MainHarnessClaim {
 
   // The shared core entry: counts real compactions once per generation. No
   // product events are emitted from inside the hook.
+  const compaction = createCompactionController(true);
+  compaction.attach(pi);
   runtime.registerHooks(pi, MAIN_HARNESS_KEY, {
+    summarize: compaction.summarize,
     onCompaction: (event) => {
       const attempt = runtime.currentAttempt(MAIN_HARNESS_KEY);
       logger.debug("main harness observed real compaction", {
@@ -1270,6 +1275,7 @@ export default async function (pi: ExtensionAPI) {
   const agentTool = createAgentTool(toolCtx);
   const agentCatalog = bindAgentCatalog(pi, agentTool, () => runtime.isReady());
   pi.registerTool(agentTool);
+  pi.registerTool(createSessionSearchTool({ allowedTools: () => pi.getActiveTools() }));
   pi.registerTool(createGetResultTool(toolCtx));
   pi.registerTool(createSendMessageTool(toolCtx));
   pi.registerTool(createSteerTool(toolCtx));

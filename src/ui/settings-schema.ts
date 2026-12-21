@@ -207,6 +207,7 @@ const UI_STYLE_OPTIONS = [
 export function buildSettingEntries(submenus: {
   openCoordination: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
   openCompression: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
+  openCompaction: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
   openPermissionMode: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
 }): ReadonlyArray<SettingEntry> {
   return [
@@ -249,6 +250,11 @@ export function buildSettingEntries(submenus: {
           "language",
         );
       },
+    },
+    {
+      id: "contextCompaction",
+      label: () => t("Context compaction", "上下文压缩"),
+      edit: (ctx, deps) => submenus.openCompaction(ctx, deps),
     },
     {
       id: "permissionMode",

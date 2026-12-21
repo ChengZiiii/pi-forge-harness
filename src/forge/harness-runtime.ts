@@ -121,6 +121,7 @@ export interface HarnessEffectiveView {
 }
 
 interface CompactionHooks {
+  attach?: (pi: ExtensionAPI) => void;
   onCompaction?: (event: SessionBeforeCompactEvent, ctx: unknown, attempt: HarnessAttempt) => void;
   summarize?: (event: SessionBeforeCompactEvent, ctx: ExtensionContext, attempt: HarnessAttempt) => Promise<SessionBeforeCompactResult | undefined>;
 }
@@ -594,6 +595,7 @@ export function createHarnessExtension(
   return {
     name: HARNESS_CORE_EXTENSION_NAME,
     factory: (pi: ExtensionAPI) => {
+      options.attach?.(pi);
       runtime.registerHooks(pi, key, options);
     },
   };

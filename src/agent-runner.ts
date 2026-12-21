@@ -43,6 +43,8 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { isAbortError } from "./abort-wait.js";
+import { createCompactionController, configureWorkerCompaction } from "./forge/compaction-controller.js";
+import { createSessionSearchTool, SESSION_SEARCH_TOOL_NAME } from "./forge/session-search.js";
 import { getPromptCompressionLevel, isFreeModelsOnly } from "./agent-registry.js";
 import {
   runAdversarialValidation,
@@ -854,7 +856,10 @@ export async function runAgent(
   // BEFORE any reply tool is injected. Read-only, strict scopes, empty tools,
   // fixed explicit tool lists and denials never gain a reply capability.
   const deniedTools = new Set(agentConfig.disallowedTools ?? []);
-  const isReadOnly = toolNames.every((name) => deniedTools.has(name) || ["read", "grep", "find", "ls"].includes(name));
+  const recallGranted = () => !!getAgentConfig(type)?.builtinToolNames?.includes(SESSION_SEARCH_TOOL_NAME)
+    && !options.isolated && !options.scopedFiles && options.pi.getActiveTools?.().includes(SESSION_SEARCH_TOOL_NAME);
+  toolNames = toolNames.filter(name => name !== SESSION_SEARCH_TOOL_NAME || recallGranted());
+  const isReadOnly = toolNames.every((name) => deniedTools.has(name) || ["read", "grep", "find", "ls", SESSION_SEARCH_TOOL_NAME].includes(name));
   const toolsSpecified = agentConfig?.toolsSpecified === true
     || (agentConfig?.toolsSpecified === undefined && agentConfig?.builtinToolNames !== undefined);
   let replyPort: { name: string; tool: any } | undefined;
@@ -1002,7 +1007,7 @@ export async function runAgent(
     noContextFiles: true,
     // Inline factories still load under noExtensions (probe-verified): the
     // shared core hook plus admitted trusted extension tools, nothing else.
-    extensionFactories: [createHarnessExtension(workerRuntime, harnessKey), ...workerExtensionFactories],
+    extensionFactories: [createHarnessExtension(workerRuntime, harnessKey, createCompactionController(false)), ...workerExtensionFactories],
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
   });
@@ -1166,12 +1171,28 @@ export async function runAgent(
     }
   }
   const settingsManager = SettingsManager.create(effectiveCwd, agentDir);
+  configureWorkerCompaction(settingsManager, model, agentDir);
   const bashTools = permitted.includes("bash") ? [boundedBash(effectiveCwd, {
     get parent() { return lease.ctx; }, get worker() { return lease.id; },
     get ownerSignal() { return lease.signal; }, remainingMs,
     shellPath: settingsManager.getShellPath(), commandPrefix: settingsManager.getShellCommandPrefix(),
   })] : [];
-  const customTools = [...fileTools, ...searchTools, ...bashTools, ...(replyPort ? [replyPort.tool] : []), ...desktopTools.map((entry) => entry.tool)];
+  const recallTools = permitted.includes(SESSION_SEARCH_TOOL_NAME) ? [createSessionSearchTool({ allowedTools: () => permitted })] : [];
+  for (const tool of recallTools) {
+    const execute = tool.execute;
+    tool.execute = async (id, params, signal, update, context) => {
+      const attempt = workerRuntime.currentAttempt(harnessKey);
+      const guard = () => {
+        if (!attempt?.isCurrent() || !recallGranted() || authorization() !== initialAuthorization ||
+            context.sessionManager.getSessionId() !== sessionManager.getSessionId()) throw new Error("History unavailable");
+      };
+      guard();
+      const result = await execute(id, params, signal ? AbortSignal.any([signal, attempt!.signal]) : attempt!.signal, update, context);
+      guard();
+      return result;
+    };
+  }
+  const customTools = [...recallTools, ...fileTools, ...searchTools, ...bashTools, ...(replyPort ? [replyPort.tool] : []), ...desktopTools.map((entry) => entry.tool)];
   // Trusted extension tools are registered by inline factories, not
   // customTools; they only become callable when their names are in the
   // session's tool list. Names are already the intersection with the final
@@ -1377,9 +1398,9 @@ export async function runAgent(
       // A strict reader must never hold mutating tools; extension tool names
       // are part of the audited permission intersection, never an escape.
       ok: !isReadOnly || activeNames.every((name) =>
-        ["read", "grep", "find", "ls", ...workerExtensionToolNames].includes(name)),
+        ["read", "grep", "find", "ls", ...recallTools.map(t => t.name), ...workerExtensionToolNames].includes(name)),
       ...(isReadOnly && activeNames.some((name) =>
-        !["read", "grep", "find", "ls", ...workerExtensionToolNames].includes(name))
+        !["read", "grep", "find", "ls", ...recallTools.map(t => t.name), ...workerExtensionToolNames].includes(name))
         ? { reason: "read-only role holds mutating tools" }
         : {}),
     },
