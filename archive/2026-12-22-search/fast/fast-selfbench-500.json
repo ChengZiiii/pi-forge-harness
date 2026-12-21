@@ -1,0 +1,81 @@
+{
+  "at": "2026-12-21T17:11:43.885Z",
+  "node": "v24.14.0",
+  "platform": "win32",
+  "count": 500,
+  "tree": "d0..d4 x100 files, 1KiB each",
+  "cases": [
+    {
+      "mode": "fast",
+      "run": 0,
+      "ms": 427.6,
+      "fastPath": "active",
+      "reader": "windows-native",
+      "stats": {
+        "statCalls": 550,
+        "statBatches": 40,
+        "realpathCalls": 19,
+        "realpathBatches": 4,
+        "readBatches": 35,
+        "readFiles": 502,
+        "readBytes": 512365
+      },
+      "read": 500,
+      "complete": true
+    },
+    {
+      "mode": "fast",
+      "run": 1,
+      "ms": 318.1,
+      "fastPath": "active",
+      "reader": "windows-native",
+      "stats": {
+        "statCalls": 550,
+        "statBatches": 40,
+        "realpathCalls": 19,
+        "realpathBatches": 4,
+        "readBatches": 35,
+        "readFiles": 502,
+        "readBytes": 512365
+      },
+      "read": 500,
+      "complete": true
+    },
+    {
+      "mode": "disabled",
+      "run": 0,
+      "ms": 598.1,
+      "fastPath": "fallback",
+      "reason": "disabled",
+      "stats": {
+        "statCalls": 550,
+        "statBatches": 0,
+        "realpathCalls": 19,
+        "realpathBatches": 0,
+        "readBatches": 0,
+        "readFiles": 502,
+        "readBytes": 512365
+      },
+      "read": 500,
+      "complete": true
+    },
+    {
+      "mode": "disabled",
+      "run": 1,
+      "ms": 554.4,
+      "fastPath": "fallback",
+      "reason": "disabled",
+      "stats": {
+        "statCalls": 550,
+        "statBatches": 0,
+        "realpathCalls": 19,
+        "realpathBatches": 0,
+        "readBatches": 0,
+        "readFiles": 502,
+        "readBytes": 512365
+      },
+      "read": 500,
+      "complete": true
+    }
+  ]
+}

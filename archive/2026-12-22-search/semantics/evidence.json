@@ -1,0 +1,135 @@
+{
+  "task": "accelerate-native-project-search 1.3",
+  "recordedAt": "2026-12-22",
+  "repoHead": "cafab03862dda835071d503c22c01151e7414ed6",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.0",
+    "ripgrep": "15.2.0 (rev e89fff89ac)",
+    "vitest": "4.1.11"
+  },
+  "entry": {
+    "run": "archive/2026-12-22-search/semantics/candidate-638b4bd-dist/forge/tools/index.js",
+    "note": "Snapshot of the un-rebuilt dist before product changes; labeled candidate 638b4bd (second-item candidate), NOT formal 0.5.0.",
+    "snapshotDir": "archive/2026-12-22-search/semantics/candidate-638b4bd-dist",
+    "sha256": {
+      "forge/tools/index.js": "1f7acbe9c4384f449f50872319906836992d6f51bca5d3976fdd31d1d217b51a",
+      "forge/tools/search-authorized.js": "7a68cb7a8bc45effc4d479a1ad6b0564e8ba79d0e1dc2bd497865357f02f4b65",
+      "forge/tools/search-results.js": "767254e4c0c64555b7da8ff1c79979144f0704a3dc7e22cc5597100f0ef5ff27"
+    },
+    "testDefaultAfterRun": "test/native-project-semantics.test.ts imports ../src/forge/tools/index.js (restored after the temporary snapshot run)"
+  },
+  "command": "node --max-old-space-size=4096 ./node_modules/vitest/vitest.mjs run test/native-project-semantics.test.ts --reporter=verbose --retry=0",
+  "log": "archive/2026-12-22-search/semantics/first-failure-candidate-638b4bd.log",
+  "totals": { "failed": 7, "passed": 2, "total": 9 },
+  "passedControls": [
+    "no glob baseline honors global, nested and negated ignores with metadata authorization",
+    "partial result copy names coverage reason and never claims definite absence"
+  ],
+  "firstFailures": [
+    {
+      "id": "all-match-glob",
+      "case": "grep glob=**/* (direct include)",
+      "expected": ["nested/keep.tmp", "nested/other.md", "nested/visible.ts", "visible.ts"],
+      "observed": ["ignored.tmp", "nested/global.txt", "nested/keep.tmp", "nested/other.md", "nested/skip.tmp", "nested/visible.ts", "visible.ts"],
+      "permission": {
+        "externalMetadataRequests": [],
+        "baselineExternalMetadataRequests": [
+          "git-config:<home>/.gitconfig",
+          "git-ignore:<home>/excluded"
+        ]
+      },
+      "fileAccess": {
+        "metadata": { "read": 9, "skipped": 0, "binary": 0, "external": 0 },
+        "openedIgnoredContent": ["project/ignored.tmp", "project/nested/global.txt", "project/nested/skip.tmp"]
+      }
+    },
+    {
+      "id": "narrow-glob",
+      "case": "grep glob=**/*.tmp (direct include)",
+      "expected": ["nested/keep.tmp"],
+      "observed": ["ignored.tmp", "nested/keep.tmp", "nested/skip.tmp"],
+      "permission": { "externalMetadataRequests": [] },
+      "fileAccess": {
+        "metadata": { "read": 3, "skipped": 0, "binary": 0, "external": 0 },
+        "openedIgnoredContent": ["project/ignored.tmp", "project/nested/skip.tmp"]
+      }
+    },
+    {
+      "id": "grep-explicit-link-root-follow-false",
+      "case": "grep path=link follow=false where link is a junction to an outside tree",
+      "expected": "reject before external authorization, listing or reads",
+      "observed": "succeeded and searched the linked tree",
+      "permission": {
+        "externalDirectoryRequests": [
+          { "purpose": "directory", "resources": ["<base>/outside"] },
+          { "purpose": "file", "resources": ["<base>/outside/sub/deep.txt"] }
+        ]
+      },
+      "fileAccess": {
+        "metadata": { "read": 2 },
+        "opened": ["<base>/outside/secret.txt", "<base>/outside/sub/deep.txt"],
+        "listed": ["<base>/outside", "<base>/outside/sub"]
+      }
+    },
+    {
+      "id": "grep-parent-link-segment-follow-false",
+      "case": "grep path=link/sub follow=false",
+      "expected": "reject before external authorization, listing or reads",
+      "observed": "succeeded and searched the linked tree",
+      "permission": {
+        "externalDirectoryRequests": [
+          { "purpose": "directory", "resources": ["<base>/outside/sub"] }
+        ]
+      },
+      "fileAccess": {
+        "metadata": { "read": 1 },
+        "opened": ["<base>/outside/sub/deep.txt"],
+        "listed": ["<base>/outside/sub"]
+      }
+    },
+    {
+      "id": "glob-explicit-link-root-follow-false",
+      "case": "glob path=link follow=false",
+      "expected": "reject before external authorization or enumeration",
+      "observed": "succeeded and enumerated the linked tree",
+      "permission": {
+        "externalDirectoryRequests": [
+          { "purpose": "directory", "resources": ["<base>/outside"] },
+          { "purpose": "file", "resources": ["<base>/outside/sub/deep.txt"] }
+        ]
+      },
+      "fileAccess": {
+        "metadata": { "read": 0 },
+        "opened": [],
+        "listed": ["<base>/outside", "<base>/outside/sub"]
+      }
+    },
+    {
+      "id": "glob-parent-link-segment-follow-false",
+      "case": "glob path=link/sub follow=false",
+      "expected": "reject before external authorization or enumeration",
+      "observed": "succeeded and enumerated the linked tree",
+      "permission": {
+        "externalDirectoryRequests": [
+          { "purpose": "directory", "resources": ["<base>/outside/sub"] }
+        ]
+      },
+      "fileAccess": {
+        "metadata": { "read": 0 },
+        "opened": [],
+        "listed": ["<base>/outside/sub"]
+      }
+    },
+    {
+      "id": "binary-only-copy",
+      "case": "grep pattern=needle over a tree containing one binary file with needle and no eligible text match",
+      "expected": "summary states eligible-text no-match and reports excluded count",
+      "observed": {
+        "summary": "No matches found",
+        "metadata": { "complete": true, "status": "completed", "matches": 0, "binary": 1, "skipped": 0 },
+        "headingExcludedCount": "1 binary excluded"
+      }
+    }
+  ]
+}

@@ -1,0 +1,355 @@
+{
+  "schema": "pi-forge-native-project-bench/selftest@1",
+  "generatedAt": "2026-12-21T18:27:11.924Z",
+  "checks": [
+    {
+      "name": "median",
+      "pass": true
+    },
+    {
+      "name": "p95-nearest-rank-10",
+      "pass": true
+    },
+    {
+      "name": "p95-nearest-rank-20",
+      "pass": true
+    },
+    {
+      "name": "normal-content-1024",
+      "pass": true
+    },
+    {
+      "name": "tokens-distinct",
+      "pass": true
+    },
+    {
+      "name": "native-parse-preserves-content-spaces",
+      "pass": true,
+      "detail": {
+        "path": "tree/a.txt",
+        "line": 12,
+        "text": " two leading spaces"
+      }
+    },
+    {
+      "name": "direct-rg-parse-preserves-content-spaces",
+      "pass": true,
+      "detail": {
+        "path": "tree/a.txt",
+        "line": 12,
+        "text": "  two leading spaces"
+      }
+    },
+    {
+      "name": "forge-parse-line-text",
+      "pass": true,
+      "detail": {
+        "path": "tree/a.txt",
+        "line": 12,
+        "text": "indented content"
+      }
+    },
+    {
+      "name": "entry-text-mismatch-detected",
+      "pass": true,
+      "detail": [
+        "FASTPATH_METADATA_INVALID:undefined",
+        "FASTPATH_STATS_MISSING",
+        "INCOMPLETE",
+        "ENTRY_DIGEST_MISMATCH",
+        "ENTRY_CONTENT_DIGEST_MISMATCH",
+        "PATH_DIGEST_MISMATCH",
+        "ENTRY_FILE_MISSING:a.txt"
+      ]
+    },
+    {
+      "name": "entry-file-missing-detected",
+      "pass": true,
+      "detail": [
+        "FASTPATH_METADATA_INVALID:undefined",
+        "FASTPATH_STATS_MISSING",
+        "INCOMPLETE",
+        "ENTRY_DIGEST_MISMATCH",
+        "ENTRY_CONTENT_DIGEST_MISMATCH",
+        "PATH_DIGEST_MISMATCH",
+        "ENTRY_FILE_MISSING:zzz-missing.txt"
+      ]
+    },
+    {
+      "name": "effective-reads-worker",
+      "pass": true,
+      "detail": {
+        "readFiles": 500,
+        "mainThread": null,
+        "workerThread": 500,
+        "workerMetadata": 500,
+        "workerProbe": null,
+        "bytesRead": 512000,
+        "mixed": false
+      }
+    },
+    {
+      "name": "effective-reads-mixed-flagged",
+      "pass": true,
+      "detail": {
+        "readFiles": 500,
+        "mainThread": 3,
+        "workerThread": 500,
+        "workerMetadata": 500,
+        "workerProbe": null,
+        "bytesRead": 512000,
+        "mixed": true
+      }
+    },
+    {
+      "name": "effective-reads-worker-probe-fallback",
+      "pass": true,
+      "detail": {
+        "readFiles": 4,
+        "mainThread": 0,
+        "workerThread": 4,
+        "workerMetadata": null,
+        "workerProbe": 4,
+        "bytesRead": 4096,
+        "mixed": false
+      }
+    },
+    {
+      "name": "idle-worker-main-bytes",
+      "pass": true,
+      "detail": {
+        "readFiles": 179,
+        "mainThread": 179,
+        "workerThread": 0,
+        "workerMetadata": null,
+        "workerProbe": 0,
+        "bytesRead": 2574174,
+        "mixed": false
+      }
+    },
+    {
+      "name": "worker-probe-aggregate",
+      "pass": true,
+      "detail": {
+        "winRead": {
+          "events": 1,
+          "workerSummaries": 1,
+          "openStart": 1,
+          "openEnd": 1,
+          "readStart": 1,
+          "readEnd": 2,
+          "close": 1,
+          "bytes": 556,
+          "files": 1,
+          "workerFiles": 1,
+          "okFalse": 0
+        },
+        "workerProbe": {
+          "summaries": 1,
+          "openOps": 1,
+          "readOps": 2,
+          "bytesRead": 512,
+          "readFiles": 2,
+          "candidateBodyReadCount": 2,
+          "candidateBodyReadSample": [
+            "C:/sample/a.txt",
+            "C:/sample/b.txt"
+          ],
+          "listOps": 1,
+          "listedEntries": 5,
+          "spawnCount": 0,
+          "winRead": {
+            "openStart": 1,
+            "openEnd": 1,
+            "readStart": 1,
+            "readEnd": 1,
+            "close": 1,
+            "bytes": 256,
+            "files": 1,
+            "okFalse": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "scan-read-count-enforced",
+      "pass": true,
+      "detail": [
+        "SCAN_READ_FILES:499!=500",
+        "SCAN_READ_BYTES:511000!=512000"
+      ]
+    },
+    {
+      "name": "scan-read-count-ok",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "name": "fastpath-metadata-required",
+      "pass": true,
+      "detail": [
+        "FASTPATH_METADATA_INVALID:undefined",
+        "FASTPATH_STATS_MISSING",
+        "SCAN_READ_FILES:0!=1"
+      ]
+    },
+    {
+      "name": "direct-rg-grep-flags",
+      "pass": true,
+      "detail": [
+        "--no-config",
+        "--line-number",
+        "--no-heading",
+        "--color=never",
+        "--with-filename",
+        "--hidden",
+        "--max-filesize",
+        "8M",
+        "--glob=!**/.git/**",
+        "--fixed-strings",
+        "--glob",
+        "*.txt",
+        "-e",
+        "tok",
+        "."
+      ]
+    },
+    {
+      "name": "direct-rg-git-exclusion",
+      "pass": true,
+      "detail": [
+        "--no-config",
+        "--line-number",
+        "--no-heading",
+        "--color=never",
+        "--with-filename",
+        "--hidden",
+        "--max-filesize",
+        "8M",
+        "--glob=!**/.git/**",
+        "--fixed-strings",
+        "--glob",
+        "*.txt",
+        "-e",
+        "tok",
+        "."
+      ]
+    },
+    {
+      "name": "direct-rg-default-follow",
+      "pass": true,
+      "detail": [
+        "--no-config",
+        "--line-number",
+        "--no-heading",
+        "--color=never",
+        "--with-filename",
+        "--hidden",
+        "--follow",
+        "--max-filesize",
+        "8M",
+        "--glob=!**/.git/**",
+        "-e",
+        "tok",
+        "."
+      ]
+    },
+    {
+      "name": "direct-rg-find-no-ignore",
+      "pass": true,
+      "detail": [
+        "--no-config",
+        "--color=never",
+        "--files",
+        "--no-ignore",
+        "--hidden",
+        "--follow",
+        "--max-filesize",
+        "8M",
+        "--glob=!**/.git/**",
+        "--glob",
+        "*.txt",
+        "."
+      ]
+    },
+    {
+      "name": "threshold-missing-controls-gate",
+      "pass": true,
+      "detail": [
+        "MISSING_CONTROL:forge-0.5.0",
+        "MISSING_CONTROL:rg-direct",
+        "ENVIRONMENT_RG_MISSING"
+      ]
+    },
+    {
+      "name": "threshold-control-correctness-gated",
+      "pass": true,
+      "detail": [
+        "forge-0.5.0:round1:ENTRY_DIGEST_MISMATCH",
+        "rg-direct:round1:PATH_DIGEST_MISMATCH"
+      ]
+    },
+    {
+      "name": "threshold-100k-baseline-timeout-separate",
+      "pass": true,
+      "detail": {
+        "violations": [],
+        "separateFindings": [
+          {
+            "kind": "control-timeout",
+            "source": "forge-0.5.0",
+            "phase": "warmup",
+            "durationMs": 30000,
+            "runsTimedOut": 2,
+            "note": "0.5.0 exceeded the per-call time budget on 100k; listed separately from candidate hard gate"
+          }
+        ]
+      }
+    },
+    {
+      "name": "timeout-does-not-hide-other-control-errors",
+      "pass": true,
+      "detail": [
+        "forge-0.5.0:round2:ENTRY_DIGEST_MISMATCH"
+      ]
+    },
+    {
+      "name": "threshold-bench-enforces-rounds-warmup",
+      "pass": true,
+      "detail": [
+        "forge-new:ROUNDS:1!=10",
+        "forge-new:MISSING_WARMUP",
+        "forge-0.5.0:ROUNDS:1!=10",
+        "rg-direct:ROUNDS:1!=10"
+      ]
+    }
+  ],
+  "acceptance": {
+    "pass": true,
+    "failures": []
+  },
+  "samples": {
+    "ids": [
+      "179-ts",
+      "tree-500",
+      "tree-427",
+      "tree-8643",
+      "tree-10000",
+      "tree-100000"
+    ],
+    "seed": 20261222,
+    "generator": "native-project-bench/generator@1",
+    "tsFileCount": 179
+  },
+  "paths": {
+    "base": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22",
+    "fixtures": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures",
+    "snapshot179": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\samples\\179-ts-snapshot",
+    "runs": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\runs",
+    "archiveRoot": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench",
+    "samplesDir": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\samples",
+    "resultsDir": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\results",
+    "archive179": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\samples\\179-ts-snapshot",
+    "manifest179": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\samples\\179-ts.manifest.json"
+  }
+}

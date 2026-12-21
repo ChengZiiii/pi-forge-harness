@@ -1,0 +1,56 @@
+{
+  "scenario": "external-link",
+  "uiPolicy": "autoApproveExternal",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "counts": {
+    "toolCallsStarted": 3,
+    "toolCallsEnded": 3,
+    "toolErrors": 0,
+    "uiRequestsTotal": 2,
+    "uiApproved": 1,
+    "uiDenied": 1,
+    "uiUnanswered": 0,
+    "providerRequests": 4
+  },
+  "toolCalls": [
+    {
+      "tool": "grep",
+      "isError": false,
+      "ms": 94,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 94 ms / 30000 ms; 1 entries visited in link-out, 1 files checked, 0 skipped, 0 binary excluded, 1 external targets. (forge search: ripgrep)\\nFound 1 matches\\"
+    },
+    {
+      "tool": "read",
+      "isError": false,
+      "ms": 4,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"outside PermNeedle_77 secret\\n\"}],\"structuredContent\":\"outside PermNeedle_77 secret\\n\"}"
+    },
+    {
+      "tool": "ls",
+      "isError": false,
+      "ms": 3,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"secret.txt\"}]}"
+    }
+  ],
+  "ui": [
+    {
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied"
+    },
+    {
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-uXinpf/outside-target/*",
+      "verdict": "approved"
+    }
+  ],
+  "evidence": {
+    "outDir": "runs/B2-external-approve",
+    "eventsFile": "runs\\B2-external-approve\\events.jsonl"
+  }
+}

@@ -1,0 +1,201 @@
+// Verification executors for the forge goal harness.
+//
+// Two kinds of checks, both executed BY THE PLUGIN on the host (never by the
+// model's own bash): shell commands (spawned with the worktree as cwd and a
+// per-command timeout) and file contracts (re-read from disk inside the
+// project boundary, literal substring assertion). No @opencode-ai imports;
+// the shell runner is injectable so tests drive fake outcomes determinately.
+import { spawn } from "node:child_process";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { killTree, shellSpawn } from "./proc.js";
+export const DEFAULT_TIMEOUT_SEC = 120;
+export const MAX_TIMEOUT_SEC = 600;
+export const OUTPUT_LIMIT = 2048;
+// Real shell execution for the Plan/Goal completion gates: configured
+// interpreter (PowerShell fallback on Windows, login-shell fallback on
+// POSIX), stdout+stderr merged and truncated, hard kill on
+// timeout. On Windows the kill escalates to `taskkill /F /T` (the direct
+// child is the interpreter wrapper; the command runs as a grand-child); on
+// POSIX the child is spawned detached so the whole process group can be
+// signalled.
+export const defaultShellRunner = (cmd, opts) => new Promise((resolveRun) => {
+    if (opts.signal?.aborted) {
+        resolveRun({ code: null, output: "", timedOut: false, aborted: true });
+        return;
+    }
+    let child;
+    try {
+        child = shellSpawn(spawn, cmd, { cwd: opts.cwd });
+    }
+    catch (err) {
+        resolveRun({ code: null, output: "", timedOut: false, spawnError: String(err) });
+        return;
+    }
+    let output = "";
+    let timedOut = false;
+    let settled = false;
+    let aborted = false;
+    const onAbort = () => { aborted = true; killTree(child); settle({ code: null, output, timedOut: false, aborted: true }); };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => {
+        timedOut = true;
+        killTree(child);
+    }, opts.timeoutMs);
+    // Safety net: never hold the gate longer than timeout + 30s even if the
+    // tree kill raced (orphaned grand-child still streaming). Unref'd and
+    // cleared on settle so a completed check leaves no timer delaying
+    // process exit.
+    const failsafe = setTimeout(() => settle({ code: null, output, timedOut: true, spawnError: "timeout settle fallback" }), opts.timeoutMs + 30_000);
+    failsafe.unref?.();
+    const settle = (r) => {
+        if (settled)
+            return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(failsafe);
+        opts.signal?.removeEventListener("abort", onAbort);
+        resolveRun(r);
+    };
+    child.stdout?.on("data", (d) => {
+        if (output.length < OUTPUT_LIMIT * 2 + 1)
+            output += d.toString().slice(0, OUTPUT_LIMIT * 2 + 1 - output.length);
+    });
+    child.stderr?.on("data", (d) => {
+        if (output.length < OUTPUT_LIMIT * 2 + 1)
+            output += d.toString().slice(0, OUTPUT_LIMIT * 2 + 1 - output.length);
+    });
+    child.on("error", (err) => settle({ code: null, output, timedOut, spawnError: err.message }));
+    child.on("close", (code) => settle({ code, output, timedOut, aborted }));
+    if (opts.signal?.aborted)
+        onAbort();
+});
+// Test seam: swap the shell runner (goal-mode tests inject fakes).
+let shellRunner = defaultShellRunner;
+export function setShellRunnerForTests(runner) {
+    shellRunner = runner ?? defaultShellRunner;
+}
+function truncateOutput(output) {
+    const flat = output.replace(/\r?\n/g, " ⏎ ").trim();
+    return flat.length > OUTPUT_LIMIT ? `${flat.slice(0, OUTPUT_LIMIT)}…` : flat;
+}
+// Path boundary: the resolved target must be the worktree itself or live
+// under it — `..` escapes and absolute-path tricks are rejected.
+function insideWorktree(worktree, file) {
+    const root = resolve(worktree);
+    const abs = resolve(root, file);
+    return abs === root || abs.startsWith(root + sep);
+}
+async function runShellItem(item, index, worktree, signal) {
+    const requested = item.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
+    const timeoutSec = Number.isFinite(requested) && requested > 0 ? Math.min(requested, MAX_TIMEOUT_SEC) : DEFAULT_TIMEOUT_SEC;
+    const started = Date.now();
+    const r = await shellRunner(item.cmd, { cwd: worktree, timeoutMs: timeoutSec * 1000, signal });
+    const durationMs = Date.now() - started;
+    if (r.aborted || signal?.aborted)
+        return { index, kind: "shell", label: item.cmd, ok: false, detail: "cancelled; descendant termination is not confirmed", durationMs };
+    if (r.spawnError) {
+        return { index, kind: "shell", label: item.cmd, ok: false, detail: `spawn failed: ${r.spawnError}`, durationMs };
+    }
+    if (r.timedOut) {
+        return { index, kind: "shell", label: item.cmd, ok: false, detail: `timed out after ${timeoutSec}s; descendant termination is not confirmed (partial output: ${truncateOutput(r.output) || "none"})`, durationMs };
+    }
+    const displayed = truncateOutput(r.output);
+    return {
+        index,
+        kind: "shell",
+        label: item.cmd,
+        ok: r.code === 0,
+        detail: `exit=${r.code} ${displayed}`.trim(),
+        durationMs,
+        comparable: Number.isInteger(r.code) && r.output.length <= OUTPUT_LIMIT && displayed.length <= OUTPUT_LIMIT
+            ? JSON.stringify([r.code, r.output]) : undefined,
+    };
+}
+function runContainsItem(item, index, worktree) {
+    const started = Date.now();
+    const label = `${item.file} :: ${item.text}`;
+    if (!insideWorktree(worktree, item.file)) {
+        return { index, kind: "contains", label, ok: false, detail: "path escapes the workspace boundary", durationMs: Date.now() - started };
+    }
+    const abs = join(worktree, item.file);
+    let content;
+    try {
+        // File checks follow the same bounded, single-link regular-file rules as
+        // scoped worker files: no symlink traversal, no hard-link aliasing, max 4 MiB.
+        const normalizedRoot = realpathSync(worktree);
+        const relative = item.file.replace(/\\/g, "/").split("/").filter(Boolean);
+        let current = normalizedRoot;
+        for (const part of relative) {
+            if (part === ".")
+                continue;
+            if (part === "..")
+                throw new Error("path escapes the workspace boundary");
+            current = join(current, part);
+            if (lstatSync(current).isSymbolicLink())
+                throw new Error("symlinks are not permitted in check paths");
+        }
+        if (!insideWorktree(normalizedRoot, realpathSync(current))) {
+            return { index, kind: "contains", label, ok: false, detail: "resolved path escapes the workspace boundary", durationMs: Date.now() - started };
+        }
+        const before = lstatSync(current, { bigint: true });
+        if (!before.isFile())
+            throw new Error("check target must be a regular file");
+        if (before.nlink !== 1n)
+            throw new Error("check target must be a single-link regular file");
+        if (before.size > 4n * 1024n * 1024n)
+            throw new Error("check target exceeds 4 MiB");
+        const fd = openSync(current, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+        try {
+            const opened = fstatSync(fd, { bigint: true });
+            const buffer = Buffer.alloc(4 * 1024 * 1024 + 1);
+            let length = 0, count;
+            while (length < buffer.length && (count = readSync(fd, buffer, length, buffer.length - length, null)) > 0)
+                length += count;
+            if (length > 4 * 1024 * 1024)
+                throw new Error("check target exceeds 4 MiB");
+            const after = lstatSync(current, { bigint: true });
+            if (opened.dev !== before.dev || opened.ino !== before.ino || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1n || after.isSymbolicLink())
+                throw new Error("check target changed during read");
+            content = buffer.subarray(0, length).toString("utf8");
+        }
+        finally {
+            closeSync(fd);
+        }
+    }
+    catch (err) {
+        return { index, kind: "contains", label, ok: false, detail: `cannot read file: ${err.message}`, durationMs: Date.now() - started };
+    }
+    const ok = content.includes(item.text);
+    return {
+        index,
+        kind: "contains",
+        label,
+        ok,
+        detail: ok ? `found in ${item.file} (${content.length} chars)` : `required text not found in ${item.file} (${content.length} chars)`,
+        durationMs: Date.now() - started,
+        comparable: JSON.stringify([ok, content.length]),
+    };
+}
+export async function runCheck(item, worktree, signal) {
+    if (signal?.aborted)
+        return { index: 1, kind: item.kind, label: item.kind === "shell" ? item.cmd : item.file, ok: false, detail: "cancelled", durationMs: 0 };
+    return item.kind === "shell" ? runShellItem(item, 1, worktree, signal) : runContainsItem(item, 1, worktree);
+}
+export async function runChecks(checks, worktree, signal) {
+    const outcomes = [];
+    for (let i = 0; i < checks.length; i++) {
+        const item = checks[i];
+        const result = await runCheck(item, worktree, signal);
+        outcomes.push({ ...result, index: i + 1 });
+        if (signal?.aborted)
+            break;
+    }
+    return outcomes;
+}
+export function outcomesAllOk(outcomes) {
+    return outcomes.every((o) => o.ok);
+}
+export function formatOutcomes(outcomes) {
+    return outcomes.map((o) => `#${o.index} [${o.ok ? "PASS" : "FAIL"}] (${o.kind}) ${o.label}\n    ${o.detail}`).join("\n");
+}

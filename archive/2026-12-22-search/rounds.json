@@ -1,0 +1,6004 @@
+{
+  "candidate": "9087ee5",
+  "baseline": "pi-forge-harness@0.5.0",
+  "machine": "Windows 26200 / Ryzen 5700X3D / WD Blue SN580 NVMe SSD / Node 24.14 / Pi 1.10.0 / rg 15.2",
+  "seed": 20261222,
+  "inputs": [
+    {
+      "sha256": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "generatedAt": "2026-12-21T17:14:26.569Z",
+      "pass": false,
+      "failed": {
+        "tree-427:grep-hits-739": [
+          "forge-new:NO_TOOL_RUN",
+          "forge-0.5.0:NO_TOOL_RUN",
+          "native-pi:NO_TOOL_RUN",
+          "TOOL_ERROR"
+        ],
+        "tree-8643:grep-hits-258": [
+          "forge-new:NO_TOOL_RUN",
+          "forge-0.5.0:NO_TOOL_RUN",
+          "native-pi:NO_TOOL_RUN",
+          "TOOL_ERROR"
+        ],
+        "tree-10000:grep-dense-limit-5": [
+          "native-pi:DENSE_FIRST_FIVE_SET_MISMATCH",
+          "native-pi:warmup:DENSE_FIRST_FIVE_SET_MISMATCH"
+        ]
+      }
+    },
+    {
+      "sha256": "0edbd407c0fd83f0a1cf6ee23af1f49162675aafc55f3ef1dd2ef56450215911",
+      "generatedAt": "2026-12-21T17:31:27.071Z",
+      "pass": true
+    }
+  ],
+  "workloads": {
+    "179-ts:grep-no-hit": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "dc95e3b6bf3112754105e1e58210b95a8795c385ce12fa32ea42beb9da4c6756",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 308.5,
+          "p95": 412,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 355,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "scanned": 179,
+            "read": 179,
+            "listed": 191,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 313,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 379,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 298,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 293,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 287,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 291,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 304,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 347,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 321,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 412,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 179,
+              "read": 179,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 126,
+          "p95": 165,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 147,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 135,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 124,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 127,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 125,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 116,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 123,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 149,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 114,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 145,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 165,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 238.5,
+          "p95": 294,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 367,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "reader": "windows-native",
+            "scanned": 179,
+            "read": 179,
+            "bytes": 2574174,
+            "listed": 191,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 232,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 242,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 258,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 224,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 233,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 235,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 249,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 227,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 255,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 294,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 179,
+              "bytes": 2574174,
+              "listed": 191,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 120.934,
+          "p95": 157.975,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 121.039,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 124.826,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 109.215,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 108.61,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 112.261,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 117.043,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 157.975,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 133.142,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 110.714,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 126.413,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 131.581,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "179-ts:grep-import-limit-5": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "dc95e3b6bf3112754105e1e58210b95a8795c385ce12fa32ea42beb9da4c6756",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 135.5,
+          "p95": 152,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 156,
+            "status": "partial",
+            "complete": false,
+            "hits": 5,
+            "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+            "scanned": 1,
+            "read": 10,
+            "listed": 33,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 143,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 130,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 128,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 135,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 132,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 141,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 124,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 136,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 136,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 152,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "scanned": 1,
+              "read": 10,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 77.5,
+          "p95": 85,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 85,
+            "hits": 5,
+            "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 77,
+              "hits": 5,
+              "digest": "2a78959d00eb60b1234b8de7b0bfd57e8c24feb5db80a55a7846efad8d9c5d58",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 80,
+              "hits": 5,
+              "digest": "2a78959d00eb60b1234b8de7b0bfd57e8c24feb5db80a55a7846efad8d9c5d58",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 75,
+              "hits": 5,
+              "digest": "2a78959d00eb60b1234b8de7b0bfd57e8c24feb5db80a55a7846efad8d9c5d58",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 74,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 78,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 73,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 73,
+              "hits": 5,
+              "digest": "2a78959d00eb60b1234b8de7b0bfd57e8c24feb5db80a55a7846efad8d9c5d58",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 85,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 78,
+              "hits": 5,
+              "digest": "2a78959d00eb60b1234b8de7b0bfd57e8c24feb5db80a55a7846efad8d9c5d58",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 85,
+              "hits": 5,
+              "digest": "2a78959d00eb60b1234b8de7b0bfd57e8c24feb5db80a55a7846efad8d9c5d58",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 129.5,
+          "p95": 154,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 251,
+            "status": "partial",
+            "complete": false,
+            "hits": 5,
+            "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+            "reader": "windows-native",
+            "scanned": 1,
+            "read": 10,
+            "bytes": 232678,
+            "listed": 33,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 121,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 130,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 133,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 127,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 123,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 123,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 129,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 131,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 146,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 154,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "caa0abc27194f039da6c412ed5d22012bf4ea85396d76096b6a448890c924b95",
+              "reader": "windows-native",
+              "scanned": 1,
+              "read": 10,
+              "bytes": 232678,
+              "listed": 33,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "179-ts:find-complete-ts": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "dc95e3b6bf3112754105e1e58210b95a8795c385ce12fa32ea42beb9da4c6756",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 252.5,
+          "p95": 414,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 410,
+            "status": "completed",
+            "complete": true,
+            "hits": 179,
+            "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+            "scanned": 179,
+            "read": 0,
+            "listed": 191,
+            "processes": 0,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 318,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 414,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 370,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 253,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 252,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 243,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 234,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 299,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 243,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 237,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "scanned": 179,
+              "read": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 85.5,
+          "p95": 144,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 108,
+            "hits": 179,
+            "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 107,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 144,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 98,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 84,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 92,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 78,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 73,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 87,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 83,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 80,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 275,
+          "p95": 369,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 518,
+            "status": "completed",
+            "complete": true,
+            "hits": 179,
+            "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+            "reader": "windows-native",
+            "scanned": 179,
+            "read": 0,
+            "bytes": 0,
+            "listed": 191,
+            "processes": 0,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 361,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 369,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 308,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 276,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 313,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 265,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 253,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 252,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 274,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 260,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "reader": "windows-native",
+              "scanned": 179,
+              "read": 0,
+              "bytes": 0,
+              "listed": 191,
+              "processes": 0,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 65.441,
+          "p95": 80.745,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 76.641,
+            "status": "completed",
+            "complete": true,
+            "hits": 179,
+            "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 80.745,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 74.248,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 64.166,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 71.225,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 66.028,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 68.103,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 60.607,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 57.725,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 64.854,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 61.942,
+              "status": "completed",
+              "complete": true,
+              "hits": 179,
+              "digest": "a1bae94fbd68b15161c5b600aef770901d2f142c4803b427a0c6de2efae1b9ca",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-500:grep-no-hit": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "3c8d6a685d45c18538feccdca7bc92b8ff782420f4029c73da30cfd080481a2c",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "rgPlus150Ms": {
+            "limitMs": 279.272,
+            "met": true,
+            "deltaMs": 84.728
+          }
+        },
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 428.5,
+          "p95": 523,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 466,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "scanned": 500,
+            "read": 500,
+            "listed": 506,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 440,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 403,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 417,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 407,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 389,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 411,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 444,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 503,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 523,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 469,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 131,
+          "p95": 153,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 149,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 136,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 125,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 153,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 123,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 129,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 120,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 131,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 150,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 144,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 131,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 214,
+          "p95": 237,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 304,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "reader": "windows-native",
+            "scanned": 500,
+            "read": 500,
+            "bytes": 512000,
+            "listed": 506,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 220,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 175,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 208,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 186,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 185,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 188,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 228,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 237,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 221,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 225,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 129.272,
+          "p95": 163.656,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 122.067,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 136.571,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 114.596,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 119.693,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 117.208,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 123.445,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 117.349,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 135.099,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 156.085,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 163.656,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 144.49,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-500:grep-sparse-complete": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "3c8d6a685d45c18538feccdca7bc92b8ff782420f4029c73da30cfd080481a2c",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "rgPlus150Ms": {
+            "limitMs": 270.802,
+            "met": true,
+            "deltaMs": 82.698
+          }
+        },
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 469,
+          "p95": 510,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 454,
+            "status": "completed",
+            "complete": true,
+            "hits": 25,
+            "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+            "scanned": 500,
+            "read": 500,
+            "listed": 506,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 467,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 453,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 483,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 473,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 434,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 411,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 442,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 510,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 480,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 471,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "scanned": 500,
+              "read": 500,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 136.5,
+          "p95": 148,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 128,
+            "hits": 25,
+            "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 133,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 141,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 148,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 144,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 122,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 137,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 136,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 143,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 125,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 131,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 203.5,
+          "p95": 251,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 300,
+            "status": "completed",
+            "complete": true,
+            "hits": 25,
+            "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+            "reader": "windows-native",
+            "scanned": 500,
+            "read": 500,
+            "bytes": 512000,
+            "listed": 506,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 206,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 242,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 201,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 251,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 174,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 177,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 198,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 216,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 201,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 208,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "reader": "windows-native",
+              "scanned": 500,
+              "read": 500,
+              "bytes": 512000,
+              "listed": 506,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 120.802,
+          "p95": 126.906,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 163.716,
+            "status": "completed",
+            "complete": true,
+            "hits": 25,
+            "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 115.265,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 117.942,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 126.906,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 121.857,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 114.426,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 122.503,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 120.207,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 123.921,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 121.178,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 120.426,
+              "status": "completed",
+              "complete": true,
+              "hits": 25,
+              "digest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-10000:grep-no-hit": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "2b6a02bfc13874ada1715168602a77d1fe76fd91708f3c4cc894358b5e1e912a",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "2xRg": {
+            "thresholdMs": 2406.897,
+            "met": false,
+            "gapMs": 484.603,
+            "ratioToRg": 2.403,
+            "ratioTo050": 0.355
+          }
+        },
+        "notes": [
+          "2x target not met; remaining gap 484.603ms (new=2891.5ms, 2xrg=2406.897ms)"
+        ]
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 8145,
+          "p95": 8794,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 8060,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "scanned": 10000,
+            "read": 10000,
+            "listed": 10101,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 7668,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7591,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6983,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7657,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 8121,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 8744,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 8206,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 8794,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 8169,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 8621,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 1124,
+          "p95": 1340,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 1143,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 1130,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1118,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1009,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1055,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1063,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1171,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1065,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1299,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1340,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1238,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 2891.5,
+          "p95": 3350,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 2875,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "reader": "windows-native",
+            "scanned": 10000,
+            "read": 10000,
+            "bytes": 10240000,
+            "listed": 10101,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 2703,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2587,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2425,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2811,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 3133,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 3350,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2689,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2988,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 3246,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2972,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 1203.449,
+          "p95": 1315.394,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 1130.347,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 1024.283,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1099.104,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 896.264,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1061.735,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1223.135,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1254.077,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1315.394,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1265.452,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1183.762,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1278.579,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-10000:grep-sparse-complete": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "2b6a02bfc13874ada1715168602a77d1fe76fd91708f3c4cc894358b5e1e912a",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "2xRg": {
+            "thresholdMs": 2281.47,
+            "met": false,
+            "gapMs": 499.03,
+            "ratioToRg": 2.437,
+            "ratioTo050": 0.376
+          }
+        },
+        "notes": [
+          "2x target not met; remaining gap 499.03ms (new=2780.5ms, 2xrg=2281.47ms)"
+        ]
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 7395.5,
+          "p95": 7773,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 7811,
+            "status": "completed",
+            "complete": true,
+            "hits": 40,
+            "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+            "scanned": 10000,
+            "read": 10000,
+            "listed": 10101,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 7414,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7773,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7591,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7381,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7324,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7371,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7323,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7235,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7434,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7410,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "scanned": 10000,
+              "read": 10000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 1102.5,
+          "p95": 1276,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 1051,
+            "hits": 40,
+            "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 1136,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1159,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1159,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1276,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1069,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1260,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 989,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1009,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1050,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1031,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 2780.5,
+          "p95": 3125,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 2645,
+            "status": "completed",
+            "complete": true,
+            "hits": 40,
+            "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+            "reader": "windows-native",
+            "scanned": 10000,
+            "read": 10000,
+            "bytes": 10240000,
+            "listed": 10101,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 2884,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 3125,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 3024,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2997,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2776,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2707,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2633,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2785,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2554,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2286,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "reader": "windows-native",
+              "scanned": 10000,
+              "read": 10000,
+              "bytes": 10240000,
+              "listed": 10101,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 1140.735,
+          "p95": 1273.846,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 982.986,
+            "status": "completed",
+            "complete": true,
+            "hits": 40,
+            "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 1268.761,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1273.846,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1102.588,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1085.086,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1125.357,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1166.306,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1156.114,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1262.707,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 865.624,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 907.65,
+              "status": "completed",
+              "complete": true,
+              "hits": 40,
+              "digest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-10000:find-limit-5": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "2b6a02bfc13874ada1715168602a77d1fe76fd91708f3c4cc894358b5e1e912a",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 84,
+          "p95": 99,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 83,
+            "status": "partial",
+            "complete": false,
+            "hits": 5,
+            "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+            "scanned": 5,
+            "read": 0,
+            "listed": 65,
+            "processes": 0,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 78,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 78,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 74,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 90,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 85,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 79,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 83,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 97,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 94,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 99,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "scanned": 5,
+              "read": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 74,
+          "p95": 88,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 81,
+            "hits": 5,
+            "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 67,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 72,
+              "hits": 5,
+              "digest": "060ee4113b7226bd063ae50e832f3593f810961457c9e775389de6bd96e107fc",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 74,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 71,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 72,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 80,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 74,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 85,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 80,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 88,
+              "hits": 5,
+              "digest": "f6083ab73a30ba99e805b156c21ea5df4e2d776183a36e33afc52a2c081dad47",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 83.5,
+          "p95": 111,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 168,
+            "status": "partial",
+            "complete": false,
+            "hits": 5,
+            "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+            "reader": "windows-native",
+            "scanned": 5,
+            "read": 0,
+            "bytes": 0,
+            "listed": 65,
+            "processes": 0,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 82,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 79,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 76,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 81,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 85,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 82,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 93,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 111,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 106,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            },
+            {
+              "ms": 101,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "14ef98c7566d8a4b3049e4f508001eae81dac6314fdb946e1ed757e9b55d7a68",
+              "reader": "windows-native",
+              "scanned": 5,
+              "read": 0,
+              "bytes": 0,
+              "listed": 65,
+              "processes": 0,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-100000:grep-no-hit": {
+      "input": "31517153478fb6a5d70962f56b381c6c1ecea0732efed7890b3ae506fef21ebf",
+      "digest": "87a14d31bf26359e9bf2475c8f9f923809461d0eb4e3a64cef20a0876a88c5f0",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "baseline050MedianMs": 30003
+        },
+        "notes": [
+          "control forge-0.5.0 timed out (4 run(s), first warmup 30004ms); listed separately"
+        ]
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 30003,
+          "p95": 30003,
+          "correctness": {
+            "pass": false,
+            "measuredViolations": [
+              "round1:TOOL_ERROR",
+              "round1:INCOMPLETE",
+              "round1:NO_HIT_TEXT_MISSING",
+              "round1:SCAN_READ_FILES:39080!=100000",
+              "round2:TOOL_ERROR",
+              "round2:INCOMPLETE",
+              "round2:NO_HIT_TEXT_MISSING",
+              "round2:SCAN_READ_FILES:40864!=100000",
+              "round3:TOOL_ERROR",
+              "round3:INCOMPLETE",
+              "round3:NO_HIT_TEXT_MISSING",
+              "round3:SCAN_READ_FILES:40829!=100000"
+            ],
+            "warmupViolations": [
+              "warmup:TOOL_ERROR",
+              "warmup:INCOMPLETE",
+              "warmup:NO_HIT_TEXT_MISSING",
+              "warmup:SCAN_READ_FILES:37732!=100000"
+            ]
+          },
+          "warmup": {
+            "ms": 30004,
+            "status": "timeout",
+            "complete": false,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "scanned": 37716,
+            "read": 37732,
+            "listed": 38117,
+            "processes": 1,
+            "error": true
+          },
+          "rounds": [
+            {
+              "ms": 30003,
+              "status": "timeout",
+              "complete": false,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 39064,
+              "read": 39080,
+              "listed": 39513,
+              "processes": 1,
+              "error": true
+            },
+            {
+              "ms": 30003,
+              "status": "timeout",
+              "complete": false,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 40850,
+              "read": 40864,
+              "listed": 41281,
+              "processes": 1,
+              "error": true
+            },
+            {
+              "ms": 30002,
+              "status": "timeout",
+              "complete": false,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "scanned": 40816,
+              "read": 40832,
+              "listed": 41249,
+              "processes": 1,
+              "error": true
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 12610,
+          "p95": 12721,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 13551,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 12721,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 12610,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 11191,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 27729,
+          "p95": 28742,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 28239,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "reader": "windows-native",
+            "scanned": 100000,
+            "read": 100000,
+            "bytes": 102400000,
+            "listed": 101001,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 27729,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 100000,
+              "read": 100000,
+              "bytes": 102400000,
+              "listed": 101001,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 28742,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 100000,
+              "read": 100000,
+              "bytes": 102400000,
+              "listed": 101001,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 27708,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reader": "windows-native",
+              "scanned": 100000,
+              "read": 100000,
+              "bytes": 102400000,
+              "listed": 101001,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 13011.092,
+          "p95": 13574.992,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 12187.224,
+            "status": "completed",
+            "complete": true,
+            "hits": 0,
+            "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 13011.092,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 13574.992,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 12570.537,
+              "status": "completed",
+              "complete": true,
+              "hits": 0,
+              "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-427:grep-hits-739": {
+      "input": "0edbd407c0fd83f0a1cf6ee23af1f49162675aafc55f3ef1dd2ef56450215911",
+      "digest": "57cc05074d9367eba63c39818c052c466a7abdaa582f1c69298602d4798e6d79",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": [
+          "default limit 100 would truncate 739 matches; explicit limit=1000"
+        ]
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 380,
+          "p95": 431,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 378,
+            "status": "completed",
+            "complete": true,
+            "hits": 739,
+            "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+            "scanned": 427,
+            "read": 427,
+            "workerBytes": 0,
+            "listed": 433,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 377,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 376,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 353,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 431,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 382,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 380,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 368,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 404,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 406,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 380,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "scanned": 427,
+              "read": 427,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 122.5,
+          "p95": 146,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 124,
+            "hits": 739,
+            "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+            "workerBytes": 0,
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 118,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 124,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 114,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 121,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 126,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 116,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 126,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 124,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 146,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 118,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 212.5,
+          "p95": 292,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 276,
+            "status": "completed",
+            "complete": true,
+            "hits": 739,
+            "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+            "reader": "windows-native",
+            "scanned": 427,
+            "read": 427,
+            "bytes": 437248,
+            "workerBytes": 0,
+            "listed": 433,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 182,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 196,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 255,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 194,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 276,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 200,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 276,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 225,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 292,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 182,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "reader": "windows-native",
+              "scanned": 427,
+              "read": 427,
+              "bytes": 437248,
+              "workerBytes": 0,
+              "listed": 433,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 116.082,
+          "p95": 136.346,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 106.996,
+            "status": "completed",
+            "complete": true,
+            "hits": 739,
+            "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 111.726,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 114.926,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 104.839,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 121.559,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 107.067,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 109.163,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 117.239,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 136.346,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 135.234,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 128.107,
+              "status": "completed",
+              "complete": true,
+              "hits": 739,
+              "digest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-8643:grep-hits-258": {
+      "input": "0edbd407c0fd83f0a1cf6ee23af1f49162675aafc55f3ef1dd2ef56450215911",
+      "digest": "0656e081585c67b460a929de47cf8ca8e8389aacb7fac38bb0b738e55c4cd79f",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": [
+          "default limit 100 would truncate 258 matches; explicit limit=1000"
+        ]
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 6511.5,
+          "p95": 7029,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 6695,
+            "status": "completed",
+            "complete": true,
+            "hits": 258,
+            "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+            "scanned": 8643,
+            "read": 8643,
+            "workerBytes": 0,
+            "listed": 8731,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 6623,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6400,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6363,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6828,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 7029,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6638,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6662,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6186,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6291,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 6171,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "scanned": 8643,
+              "read": 8643,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 1254.5,
+          "p95": 1366,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 1355,
+            "hits": 258,
+            "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+            "workerBytes": 0,
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 1231,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1282,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1305,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1300,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1366,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1278,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1176,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1014,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 936,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 1073,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 2585,
+          "p95": 3313,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 2915,
+            "status": "completed",
+            "complete": true,
+            "hits": 258,
+            "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+            "reader": "windows-native",
+            "scanned": 8643,
+            "read": 8643,
+            "bytes": 8850432,
+            "workerBytes": 0,
+            "listed": 8731,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 2561,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2635,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2609,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2864,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2744,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 3313,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2519,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2389,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2505,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 2490,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "reader": "windows-native",
+              "scanned": 8643,
+              "read": 8643,
+              "bytes": 8850432,
+              "workerBytes": 0,
+              "listed": 8731,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "rg-direct": {
+          "median": 1272.043,
+          "p95": 1415.715,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 1335.994,
+            "status": "completed",
+            "complete": true,
+            "hits": 258,
+            "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+            "listed": null,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 1327.223,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1254.587,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1388.307,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1334.331,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1289.498,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1415.715,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1125.411,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1084.584,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1174.135,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 1145.568,
+              "status": "completed",
+              "complete": true,
+              "hits": 258,
+              "digest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+              "listed": null,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    },
+    "tree-10000:grep-dense-limit-5": {
+      "input": "0edbd407c0fd83f0a1cf6ee23af1f49162675aafc55f3ef1dd2ef56450215911",
+      "digest": "2b6a02bfc13874ada1715168602a77d1fe76fd91708f3c4cc894358b5e1e912a",
+      "gate": {
+        "pass": true,
+        "violations": [],
+        "target": {},
+        "notes": []
+      },
+      "sources": {
+        "forge-0.5.0": {
+          "median": 102,
+          "p95": 107,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 103,
+            "status": "partial",
+            "complete": false,
+            "hits": 5,
+            "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+            "scanned": 40,
+            "read": 48,
+            "workerBytes": 0,
+            "listed": 97,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 106,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 103,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 107,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 101,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 107,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 97,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 96,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 97,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 106,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 101,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "scanned": 40,
+              "read": 48,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        },
+        "native-pi": {
+          "median": 72.5,
+          "p95": 109,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 77,
+            "hits": 5,
+            "digest": "872605aaf31fe9bfdbd42ed77020aaa6008ad44b88ec0065da0fb539b3c7f8af",
+            "workerBytes": 0,
+            "listed": 0,
+            "processes": 2,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 75,
+              "hits": 5,
+              "digest": "dddc8d9bfe7fc82929c1071e16fb59fadef9a308d0c297bc0ee922bc4e633f2a",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 67,
+              "hits": 5,
+              "digest": "88ff3df6272c6faf3ad0f46056bf5a33f59b2bd95a35b70bc5e7f6a6d67d9151",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 109,
+              "hits": 5,
+              "digest": "2361d573c0fe0fc045a7ef1fe8dc45e04bfe820b894e8575be9bb3166418f70f",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 76,
+              "hits": 5,
+              "digest": "fc5d5545281a3b9b649d9eb784456dc68ccfbc52b66a260a2a35772d4e2fdee7",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 68,
+              "hits": 5,
+              "digest": "2bb9b30df295d53d51ea5de3c939623101af54eaec4bb96df4f693b3a831cf1d",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 76,
+              "hits": 5,
+              "digest": "540cb00995e6609ab2880c9ef23db52bfcf75559cb545a2d02d88fefff45305b",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 66,
+              "hits": 5,
+              "digest": "f51d39a36a847151b68315811622b6bb2a0013731e772d492712020fabe65d1d",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 70,
+              "hits": 5,
+              "digest": "9d3d59eeed86de48d68851c407fe1d359f29cde0db4e99949ef66edbd1cc80a0",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 91,
+              "hits": 5,
+              "digest": "5827ca298e5f2ef4268fee124ce663527a9d684658e52d10087fa912faeb8166",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            },
+            {
+              "ms": 65,
+              "hits": 5,
+              "digest": "49661b72608507ffc1fd8d95766249164af27a28ce86cc7105bf85b3a71d879a",
+              "workerBytes": 0,
+              "listed": 0,
+              "processes": 2,
+              "error": false
+            }
+          ]
+        },
+        "forge-new": {
+          "median": 79,
+          "p95": 90,
+          "correctness": {
+            "pass": true,
+            "measuredViolations": [],
+            "warmupViolations": []
+          },
+          "warmup": {
+            "ms": 168,
+            "status": "partial",
+            "complete": false,
+            "hits": 5,
+            "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+            "reader": "windows-native",
+            "scanned": 40,
+            "read": 48,
+            "bytes": 49152,
+            "workerBytes": 0,
+            "listed": 97,
+            "processes": 1,
+            "error": false
+          },
+          "rounds": [
+            {
+              "ms": 83,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 79,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 79,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 90,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 79,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 83,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 78,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 77,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 78,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            },
+            {
+              "ms": 80,
+              "status": "partial",
+              "complete": false,
+              "hits": 5,
+              "digest": "517cbfb5eb178e93256952d72b79db561c335812d8e828dcf535293d74fb1c97",
+              "reader": "windows-native",
+              "scanned": 40,
+              "read": 48,
+              "bytes": 49152,
+              "workerBytes": 0,
+              "listed": 97,
+              "processes": 1,
+              "error": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

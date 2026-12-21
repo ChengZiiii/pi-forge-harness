@@ -1,0 +1,229 @@
+{
+  "task": "accelerate-native-project-search 2.3 / 2.5 black-box guard (tasks.md 2.3/2.5 acceptance leg)",
+  "recordedAt": "2026-12-22",
+  "workspace": "pi-forge-release",
+  "driver": {
+    "files": [
+      "archive/2026-12-22-search/guard/instrument.mjs",
+      "archive/2026-12-22-search/guard/fs-meter.cjs",
+      "archive/2026-12-22-search/guard/worker-preload.cjs",
+      "archive/2026-12-22-search/guard/fake-rg.mjs",
+      "archive/2026-12-22-search/guard/verify.mjs"
+    ],
+    "contract": "PI_FORGE_DIST points at dist/index.js | dist/forge/tools/index.js | a tools dist dir; driver reads only the dist (runForgeSearch + search-pool exports), never modifies product/global files, no Git writes, no rebuild, no TUI/RPC/model.",
+    "run": "PI_FORGE_DIST=<entry> node archive/2026-12-22-search/guard/verify.mjs --out <json>",
+    "modes": [
+      "default",
+      "PI_FORGE_SEARCH_FAST=0 (import-time env, separate process)"
+    ],
+    "rerunNote": "Both preview2 and the rebuilt dist were run after the instrumentation upgrade: PI_FORGE_DIST=<entry> node archive/2026-12-22-search/guard/verify.mjs --out archive/2026-12-22-search/guard/results-<label>.json",
+    "instrumentation": {
+      "loading": "Main thread: node --import guard/instrument.mjs. Worker threads: instrument.mjs wraps worker_threads.Worker and prepends `-r guard/worker-preload.cjs` to execArgv. On Node v24.14.0 eval workers silently ignore --import while -r runs; file workers get both (idempotent per-thread global flags).",
+      "fsAsync": "node:fs/promises open/opendir/readdir/readFile + FileHandle.read/readFile/close wrapped; slow-disk delay injected on read/readFile.",
+      "fsSync": "node:fs openSync/readSync/closeSync wrapped with metering + slow-disk delay (Atomics.wait in workers, spin on main); fstatSync/lstatSync/statSync/realpathSync(.native) metered; fd->path table correlates readSync/closeSync/fstatSync.",
+      "winReadChannel": "Per-thread subscription to diagnostics_channel 'pi-forge:win-read' (main via instrument.mjs, workers via worker-preload.cjs). Published {type:'open-start'|'open-end'|'read-start'|'read-end'|'close',path,ok?,bytes?} is logged as standard read JSONL events with source='win-read-channel'; on open-start/read-start publish the subscriber logs the event then synchronously delays matching slow paths (publisher blocked, delaying the subsequent native Koffi handle operation).",
+      "recursionSafety": "Logging uses captured original fs.appendFileSync/readFileSync plus reentrancy guards; patched wrappers call captured originals. Self-check asserts zero read events under the guard log directory and exactly one open-start per test operation.",
+      "eventSchema": "read-<pid>-<tid>.jsonl: {t,pid,tid,type,path,source?,sync?,ok?,bytesRead?,bytes?,fd?,delayMs?}; spawn/stdin unchanged."
+    }
+  },
+  "environment": {
+    "platform": "win32",
+    "os": "10.0.26200",
+    "node": "v24.14.0",
+    "ripgrep": "ripgrep 15.2.0 (rev e89fff89ac)",
+    "powershell": "5.1.26100.9818 (exclusive-handle canary driver)"
+  },
+  "dist": {
+    "oldPinned": {
+      "snapshot": "archive/2026-12-22-search/semantics/candidate-638b4bd-dist",
+      "entry": "dist/forge/tools/index.js",
+      "sha256": {
+        "forge/tools/index.js": "1f7acbe9c4384f449f50872319906836992d6f51bca5d3976fdd31d1d217b51a",
+        "forge/tools/search-authorized.js": "7a68cb7a8bc45effc4d479a1ad6b0564e8ba79d0e1dc2bd497865357f02f4b65"
+      },
+      "results": "archive/2026-12-22-search/guard/results-old-638b4bd.json",
+      "note": "Pre-fast-path candidate: no fastPath metadata, no rejectLinkedScope fix, no native reader. Fixed old comparison point (118 checks: 108 pass, 10 fail = follow:false link rejection in both modes)."
+    },
+    "preview2": {
+      "entry": "archive/2026-12-22-search/preview2/forge/tools/index.js",
+      "results": "archive/2026-12-22-search/guard/results-preview2.json",
+      "sha256": {
+        "entry": "5f333ebdb9d14548d031703a5aca6d56eff8dc73078ac8e847384abad4dc1346",
+        "forge/tools/index.js": "5f333ebdb9d14548d031703a5aca6d56eff8dc73078ac8e847384abad4dc1346",
+        "forge/tools/search-authorized.js": "0a20356b5876949f380579bc8fe5967668d26508d07b4e5eb490dabef2a0a7c6",
+        "forge/tools/search-fast.js": "db5b52f0543cb1ec1808df4164fe4c22580b809651e6439735c277c76f2acb16"
+      },
+      "labels": [
+        "fast-path worker pool with fs.promises reads; no native win-read module (search-win-read.js absent)"
+      ],
+      "totals": {
+        "checks": 138,
+        "passed": 138,
+        "failed": 0
+      }
+    },
+    "newDist": {
+      "entry": "dist/forge/tools/index.js",
+      "results": "archive/2026-12-22-search/guard/results-new-dist.json",
+      "sha256": {
+        "entry": "5f333ebdb9d14548d031703a5aca6d56eff8dc73078ac8e847384abad4dc1346",
+        "forge/tools/index.js": "5f333ebdb9d14548d031703a5aca6d56eff8dc73078ac8e847384abad4dc1346",
+        "forge/tools/search-authorized.js": "0a20356b5876949f380579bc8fe5967668d26508d07b4e5eb490dabef2a0a7c6",
+        "forge/tools/search-fast.js": "f605fee58bef10034cd99cfb44921c019cd2515f53873042dc290e181699bc7e",
+        "forge/tools/search-win-read.js": "a1d973f7fa300fa708c9c5d3a3343ba475e0b1e67a5311ec7aa218007af59fcb"
+      },
+      "labels": [
+        "rebuilt dist with fast path + native Windows Koffi reader (fastPathReader='windows-native'); native reads publish 'pi-forge:win-read'"
+      ],
+      "totals": {
+        "checks": 138,
+        "passed": 138,
+        "failed": 0
+      }
+    }
+  },
+  "resultsFiles": {
+    "oldPinned": "archive/2026-12-22-search/guard/results-old-638b4bd.json",
+    "currentDistPreFast": "archive/2026-12-22-search/guard/results-current-dist.json",
+    "preview2": "archive/2026-12-22-search/guard/results-preview2.json",
+    "newDist": "archive/2026-12-22-search/guard/results-new-dist.json"
+  },
+  "totals": {
+    "checksOldPinned": 118,
+    "passedOldPinned": 108,
+    "failedOldPinned": 10,
+    "checksPreview2": 138,
+    "passedPreview2": 138,
+    "failedPreview2": 0,
+    "checksNewDist": 138,
+    "passedNewDist": 138,
+    "failedNewDist": 0,
+    "oldFailureSet": [
+      "external-link-and-hardlink: 5 follow:false link-rejection checks x 2 modes (fix existed only in src at old pin time)"
+    ]
+  },
+  "coverage": {
+    "canary-read-instrumentation": {
+      "checks": 8,
+      "result": "PASS both dists, both modes",
+      "facts": [
+        "Windows exclusive-handle canary (PowerShell FileShare.None) positive control: node fs open fails EBUSY while locked; negative control identical.",
+        "Unlocked control grep finds both eligible files; instrumentation records open-start/open-end for canary + allowed.",
+        "Included canary locked: search fails loudly ('failed: EBUSY ...'), never a silent zero-match completion; the attempted open is visible in the read log.",
+        "Ignored (.gitignore) canary locked: complete=true matches=2 with ZERO open-start on the ignored file — no read of the excluded file.",
+        "Worker preload injected via CJS -r (eval workers ignore --import): worker cache/stat/read events land in read-<pid>-<tid>.jsonl with tid>0."
+      ]
+    },
+    "external-link-and-hardlink": {
+      "checks": 13,
+      "result": "PASS preview2 and newDist both modes (all 138 checks; follow:false rejections now present in dist)",
+      "facts": [
+        "follow:false linked root, parent segment and linked file (grep + glob): rejected before authorization or outside read with linked-path error ('Search path contains a symbolic link or junction ... use its real path'); zero external_directory asks and zero outside reads.",
+        "follow:true control: junction followed only after explicit external_directory authorization (2 asks), complete=true matches=2.",
+        "follow:false unlinked explicit root: works normally (complete, 1 match).",
+        "Hard-link dedup grep: 2 names in tree, 1 result, duplicates=1, one open-start; body needle crosses stdin once.",
+        "Hard-link dedup glob: 1 result, duplicates=1, read=0, zero open events."
+      ]
+    },
+    "rg-argv-stdin": {
+      "checks": 2,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "Exactly one real rg child per grep; argv tail = --no-config --text --encoding none --json --line-buffered --fixed-strings -e <pattern> -e forge<uuid> -- - ; after '--' only '-' (no filesystem path argument anywhere in argv).",
+        "stdin carries framing marker lines + file bytes only: ALLOWED_MARK_1 present, ignored-file bytes and file NAMES absent from stdin; .gitignore-ignored file never opened (0 open-start).",
+        "spawn argv and exact stdin bytes captured per child (stdin-*.bin + spawn JSONL); fake substitution records the original argv untouched."
+      ]
+    },
+    "rg-empty-output-stall": {
+      "checks": 4,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "fake-rg stall-empty-output substituted for rg (original argv recorded): search settles bounded at timeout (324ms for a 300ms budget), status=timeout, complete=false, never fakes success.",
+        "The single substituted child is confirmed dead (close event, SIGKILL) before the run completes; no second spawn.",
+        "No new fs open/read start on the tree after settle (late-start count 0).",
+        "Engine slots released: follow-up real search completes (1 match)."
+      ]
+    },
+    "queue-and-pre-cancel": {
+      "checks": 5,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "All 8 ENGINE_GLOBAL_LIMIT slots held: queued search settles timeout at 127ms for a 120ms budget with ZERO engine start (engine 'not started'), zero assert calls, zero rg spawns, zero tree opens.",
+        "Slot release restores capacity; follow-up search completes.",
+        "Pre-aborted external signal: settles cancelled, zero authorization, zero spawns, zero opens, well under 1s; slots intact."
+      ]
+    },
+    "slow-disk-cancel-late-read": {
+      "checks": 9,
+      "result": "PASS preview2 and newDist both modes (guard fixed: timeout 90ms -> 250ms with adaptive 400ms retry so delayed reads are actually exercised)",
+      "facts": [
+        "40-file slow_*.txt tree, 150ms delay per slow read, budget 250ms: settles timeout within bound; zero NEW read/open starts after settle+25ms in every mode.",
+        "preview2 default (fast path active, JS fsp.open/handle.read in workers): 16 tree opens, 16 worker read-starts, 16 slow-delay events, 16 in-flight completions after settle (bounded by metadata.read=16). fast-off: 16 main-thread read-starts, 16 slow-delay events, 8 in-flight completions.",
+        "newDist default (fast path active, fastPathReader='windows-native'): slow injection observed on 'pi-forge:win-read' open-start publish in 4 workers (4 slow-delay events, 4 worker open events); cancellation during the 150ms delay prevents any native read-start; 4 bounded in-flight open-end completions after settle; 0 late starts; metadata.read=16, tree opens=4.",
+        "newDist fast-off: fallback (disabled), 16 main-thread read-starts with 16 slow-delay events, 1 in-flight completion, zero late starts.",
+        "Single rg child closed; slots free; follow-up normal search completes (40 matches)."
+      ]
+    },
+    "dense-early-stop": {
+      "checks": 9,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "Shared 10,000-file tree (100x100). grep limit=5: complete=false, 5 matches, reason 'result limit reached'; 17 unique body opens (<=100), needle crosses stdin <=100 times, single closed rg child, no late starts/ends. Preview2 ~0.30-0.33s; newDist ~0.25s; fast-off ~0.18-0.24s.",
+        "default fastPath metadata: preview2 'active' (worker fs opens, reader null/js); newDist 'active' with fastPathReader='windows-native' and all 17 grep open-starts logged from worker threads via source='win-read-channel' (tids ~10-13).",
+        "PI_FORGE_SEARCH_FAST=0 mode fastPath='fallback', fastPathReason='disabled', zero worker opens (main thread only).",
+        "find (glob) limit=5: complete=false, 5 results, read=0, ZERO body opens, visited=64 (<100), no late reads."
+      ]
+    },
+    "no-replay-faults": {
+      "checks": 8,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "Mid-scan locked canary (z.txt locked after a,b read): final status failed with the EBUSY reason disclosed; per-file open counts are exactly 1 for every tree file (no retry/replay opens); exactly one rg child; slots free; follow-up search completes 3/3.",
+        "fake-rg fail-fast (exit 1): status failed, single substituted child closed code=1, NO fallback reads of the tree (0 opens), no replay; slots free; follow-up works."
+      ]
+    },
+    "authorization-wait-timeout": {
+      "checks": 6,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "follow:true external authorization request held unresolved (target file also exclusively locked): search settles timeout within 250ms+bound after exactly ONE external_directory ask; the late resolution delivered after settle triggers zero outside reads (0 outside fs events, 0 late starts/ends).",
+        "No replay spawn; slots free; follow-up unlinked search completes."
+      ]
+    },
+    "worker-sync-and-channel-selfcheck": {
+      "checks": 6,
+      "result": "PASS preview2 and newDist both modes",
+      "facts": [
+        "Dedicated eval worker performs openSync/readSync/closeSync + lstatSync/realpathSync on a slow_ path: exactly 1 open-start/open-end, 1 read-start/read-end (bytesRead=26), 1 close, 1 lstat, 1 realpath logged with tid>0, sync=true; no duplicate/recursive events.",
+        "Same worker publishes 'pi-forge:win-read' open-start/open-end/read-start/read-end/close; subscriber logs all 5 with source='win-read-channel' and tid>0; bytes=7 preserved.",
+        "Slow-disk 120ms: sync read-end minus read-start ~123ms, channel read-end minus read-start ~123-139ms, worker elapsed ~520-539ms — delay applied on both fs sync and channel publish paths.",
+        "Recursion proof: zero read JSONL events reference the guard LOG_DIR; total events exactly 16 per worker run; open-start count stays 1 per operation."
+      ]
+    }
+  },
+  "oldVsCurrent": {
+    "method": "Old pinned candidate-638b4bd results (118 checks: 108 pass, 10 fail) vs preview2 results (138/138) and rebuilt newDist results (138/138), each in default and PI_FORGE_SEARCH_FAST=0 modes.",
+    "delta": [
+      "5 follow:false external-link rejection checks per mode now pass on preview2 and newDist (rejectLinkedScope fix now in dist).",
+      "fastPath metadata observed: default ['fallback','active'] (small-tree fallback vs dense active), fast-off ['fallback'] with reason disabled.",
+      "newDist dense worker reads are natively metered through 'pi-forge:win-read' (source='win-read-channel', fastPathReader='windows-native'); preview2 uses worker fs.promises (source='fs').",
+      "New sync/channel self-check and slow-disk injection checks added (138 checks vs old 118)."
+    ]
+  },
+  "observationLimits": [
+    "Black-box through dist runForgeSearch + assert seam only: no real Pi TUI/RPC session, no model traffic (prohibited by task constraints), so ui.confirm rendering and worker/RPC plumbing are NOT exercised here.",
+    "Read counts come from runtime-patched node:fs/promises + node:fs sync APIs in main and every worker_thread; eval workers ignore --import on Node v24.14.0 so guard/worker-preload.cjs is injected via `-r`. Native Koffi handle reads bypass fs and are metered only through the product's per-thread 'pi-forge:win-read' diagnostics channel subscription (source='win-read-channel'); a build that stopped publishing would be invisible to JSONL (FileShare.None canary remains OS-level backstop). Worker events appear as tid>0 in read-<pid>-<tid>.jsonl.",
+    "Slow disk is injected as a delay in wrapped FileHandle.read/readFile, wrapped sync openSync/readSync, and synchronously inside the 'pi-forge:win-read' subscriber on open-start/read-start publish (blocking the publishing worker); it is not physical disk latency. For windows-native reads cancellation can occur during the open-start delay: newDist showed 4 delayed open-starts, zero native read-starts before timeout, 4 bounded in-flight open-end completions after settle.",
+    "Guard correction vs old pinned run: the old 90ms slow-disk budget produced 0 tree read-starts (only 16 opens), so old slow-disk evidence proves the settle bound and zero late starts but did NOT exercise read-delay injection. The upgraded scenario uses 250ms (adaptive 400ms retry only if no tree read/delay observed) and asserts slow-delay events were observed; preview2/newDist exercised 16 or 4 slow-delay events.",
+    "Cancellation checks distinguish (a) NEW fs/native starts after settle+25ms — must be zero — from (b) completions of reads/opens already started before settle — recorded and bounded by max(metadata.read, readStarts).",
+    "fake-rg (stall-empty-output / fail-fast) substitutes the spawned child while recording the original argv; it tests control flow, cleanup and disclosure, not real ripgrep behavior.",
+    "Synthetic Windows temp trees on a single local NTFS volume; cross-volume/network semantics are not physically tested.",
+    "Slot inspection relies on dist search-pool exports (ENGINE_GLOBAL_LIMIT=8); if a rebuild removes/renames them slot checks degrade to skipped, not false failures.",
+    "Fast path activation depends on batching thresholds (batch>=16 or cumulative>=64); the 40-file slow-disk tree may run fallback ('small-tree') depending on timing, so slow scenario requires fallback only for PI_FORGE_SEARCH_FAST=0 and accepts active|fallback in default mode. Dense 10k tree deterministically activates in default mode.",
+    "Channel events carry path/ok/bytes only (bytes copied to bytesRead for schema parity). Guard assumes open-start/read-start are published before the native operation and applies slow delay at publish; ordering is the product's contract."
+  ],
+  "constraintsHonored": [
+    "This upgrade modified only files under archive/2026-12-22-search/guard/ (instrument.mjs, fs-meter.cjs, worker-preload.cjs, verify.mjs, evidence.json, run logs/results JSON); obsolete win-read-relay.cjs draft was removed. No product/global/other-file modifications, no Git writes, no stash, no build, no desktop access, no real model traffic, no delegation.",
+    "Guard runs used PI_FORGE_DIST pointing at preview2/forge/tools/index.js and the rebuilt dist/forge/tools/index.js; synthetic trees/logs live under the OS temp dir and are cleaned up by the driver; %TEMP%/guardprobe probe scratch removed."
+  ]
+}

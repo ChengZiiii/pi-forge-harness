@@ -1,0 +1,106 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "extension": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js",
+  "scenarios": [
+    {
+      "id": "agent-tool-host-b",
+      "parentModel": "offline-script/parent-a",
+      "parentReasoning": "high",
+      "childRequest": {
+        "model": "setting-b",
+        "reasoning": "high",
+        "tools": [
+          "read"
+        ]
+      },
+      "roleSnapshot": {
+        "model": "offline-script/setting-b",
+        "modelMode": "host",
+        "provider": "offline-script",
+        "modelId": "setting-b",
+        "reasoning": "high",
+        "digest": "75af95b14741f17c9c4c483de32f00d915fe30fbb21701ac5869f989a8483d20"
+      },
+      "attemptState": "reported"
+    },
+    {
+      "id": "slash-agent-host-b",
+      "preview": {
+        "model": "offline-script/setting-b",
+        "modelMode": "host",
+        "reasoning": "high"
+      },
+      "childRequest": {
+        "model": "setting-b",
+        "reasoning": "high",
+        "tools": [
+          "read"
+        ]
+      },
+      "roleSnapshot": {
+        "model": "offline-script/setting-b",
+        "modelMode": "host",
+        "provider": "offline-script",
+        "modelId": "setting-b",
+        "reasoning": "high",
+        "digest": "75af95b14741f17c9c4c483de32f00d915fe30fbb21701ac5869f989a8483d20"
+      },
+      "attemptState": "reported",
+      "parentModelCallsDuringSlash": 0
+    },
+    {
+      "id": "agent-tool-inherit-parent",
+      "childRequest": {
+        "model": "parent-a",
+        "reasoning": "high",
+        "tools": [
+          "read"
+        ]
+      },
+      "roleSnapshot": {
+        "model": "offline-script/parent-a",
+        "modelMode": "inherit",
+        "provider": "offline-script",
+        "modelId": "parent-a",
+        "reasoning": "high",
+        "digest": "0ffcf4aa55d4f4aa065f31e920c5874f0b94919f54dd2f7551395ccb52cfc98f"
+      },
+      "attemptState": "reported"
+    },
+    {
+      "id": "fixed-unavailable-blocked",
+      "childRequests": 0,
+      "tasks": 0,
+      "toolResult": "{\"content\":[{\"type\":\"text\",\"text\":\"Model not found: \\\"offline-script/missing-model\\\".\\n\\nAvailable models:\\n  offline-script/parent-a\\n  offline-script/setting-b\"}]}"
+    }
+  ],
+  "prompts": [
+    {
+      "id": "p-agent-b",
+      "success": true
+    },
+    {
+      "id": "slash-b",
+      "success": true
+    },
+    {
+      "id": "p-inherit",
+      "success": true
+    },
+    {
+      "id": "p-missing",
+      "success": true
+    }
+  ],
+  "providerTurns": 9,
+  "parentRequests": 6,
+  "childRequests": 3,
+  "localConnections": 2,
+  "realTokens": 0,
+  "blockedOutboundAttempts": 0,
+  "exitCode": 0
+}

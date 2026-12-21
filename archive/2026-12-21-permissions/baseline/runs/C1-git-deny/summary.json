@@ -1,0 +1,176 @@
+{
+  "driver": "permission-probe.mjs",
+  "scenario": "git-excludes",
+  "uiPolicy": "autoDenyAll",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "piCmd": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+  "extension": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\baseline\\dist-e8194db\\index.js",
+  "extensionSource": "baseline dist-e8194db (pinned)",
+  "work": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-Ufj3gD\\work",
+  "home": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-Ufj3gD\\home",
+  "rpcArgs": [
+    "--mode",
+    "rpc",
+    "--session-id",
+    "perm-probe-git-excludes",
+    "--offline",
+    "--approve",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-skills",
+    "--no-prompt-templates",
+    "--no-themes",
+    "--no-context-files",
+    "--tools",
+    "read,grep,find,ls",
+    "--provider",
+    "offline-script",
+    "--model",
+    "script",
+    "--extension",
+    "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\baseline\\dist-e8194db\\index.js"
+  ],
+  "startedAt": "2026-12-21T15:18:56.507Z",
+  "prompts": [],
+  "toolCalls": [
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:59.042Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:59.123Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": true,
+      "durationMs": 78,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*; possibly incomplete. 78 ms / 30000 ms; 0 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\\n0 results retained\"}],\"details\":{\"matches\":0,\"complete\":false,\"truncated\":true,\"status\":\"failed\",\"reason\":\"External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:59.134Z",
+      "toolName": "find",
+      "toolCallId": "req-2-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:59.190Z",
+      "toolName": "find",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 56,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 57 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 8 files\\n.gitignore\\n.perm-global-ignore\\\\deep.txt\\nignored-dir\\\\needle-ignored.txt\\nkeep.txt\\nnoise.ignored\\nsrc\\\\alpha.txt\\nsrc\\\\beta.txt\\nsrc\\\\note.md\"}],\"details\":{\"count\":8,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"builtin-js\",\"scope\":\".\",\"elapsedMs\":57,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.057,\"backend\":\"builtin-js\",\"unknown\":false,\"visited\":12,\"read\":0,\"sc"
+    }
+  ],
+  "uiRequests": [
+    {
+      "at": "2026-12-21T15:18:58.951Z",
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    },
+    {
+      "at": "2026-12-21T15:18:59.100Z",
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*",
+      "verdict": "denied",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    }
+  ],
+  "providerRequests": [
+    {
+      "id": "req-1",
+      "step": 0,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [],
+      "toolResultCount": 0
+    },
+    {
+      "id": "req-2",
+      "step": 1,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*; possibly incomplete. 78 ms / 30000 ms; 0 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained"
+      ],
+      "toolResultCount": 1
+    },
+    {
+      "id": "req-3",
+      "step": 2,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*; possibly incomplete. 78 ms / 30000 ms; 0 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+        "completed: scope exhausted. 57 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 8 files\n.gitignore\n.perm-global-ignore\\deep.txt\nignored-dir\\needle-ignored.txt\nkeep.txt\nnoise.ignored\nsrc\\alpha.txt\nsrc\\beta.txt\nsrc\\note.md"
+      ],
+      "toolResultCount": 2
+    }
+  ],
+  "settledAt": "2026-12-21T15:18:59.200Z",
+  "reads": [
+    {
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": true,
+      "durationMs": 78,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*; possibly incomplete. 78 ms / 30000 ms; 0 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\\n0 results retained\"}],\"details\":{\"matches\":0,\"complete\":false,\"truncated\":true,\"status\":\"failed\",\"reason\":\"External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/"
+    },
+    {
+      "toolName": "find",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 56,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 57 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 8 files\\n.gitignore\\n.perm-global-ignore\\\\deep.txt\\nignored-dir\\\\needle-ignored.txt\\nkeep.txt\\nnoise.ignored\\nsrc\\\\alpha.txt\\nsrc\\\\beta.txt\\nsrc\\\\note.md\"}],\"details\":{\"count\":8,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"builtin-js\",\"scope\":\".\",\"elapsedMs\":57,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.057,\"backend\":\"builtin-js\",\"unknown\":false,\"visited\":12,\"read\":0,\"sc"
+    }
+  ],
+  "counts": {
+    "toolCallsStarted": 2,
+    "toolCallsEnded": 2,
+    "toolErrors": 1,
+    "uiRequestsTotal": 2,
+    "uiApproved": 0,
+    "uiDenied": 2,
+    "uiUnanswered": 0,
+    "providerRequests": 3
+  },
+  "networkEvents": [
+    {
+      "kind": "allowed-loopback",
+      "port": 57437
+    }
+  ]
+}

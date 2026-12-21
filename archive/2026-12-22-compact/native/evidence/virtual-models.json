@@ -1,0 +1,427 @@
+{
+  "passed": true,
+  "selection": {
+    "selected": "offline-virtual/auto",
+    "isVirtualApi": "pi-virtual",
+    "virtualContextWindow": 100000,
+    "settingsForVirtual": {
+      "enabled": true,
+      "reserveTokens": 16384,
+      "keepRecentTokens": 1000
+    },
+    "settingsForSmallPhysical": {
+      "enabled": true,
+      "reserveTokens": 5000,
+      "keepRecentTokens": 111
+    },
+    "settingsForLargePhysical": {
+      "enabled": true,
+      "reserveTokens": 12000,
+      "keepRecentTokens": 222
+    }
+  },
+  "afterLargeRoute": {
+    "routeLog": [
+      {
+        "reason": "user",
+        "selected": "offline-virtual/auto",
+        "target": "offline-script/large"
+      }
+    ],
+    "contextUsage": {
+      "tokens": 90000,
+      "contextWindow": 200000,
+      "percent": 45
+    },
+    "routedModel": "offline-script/large",
+    "compactionCount": 0,
+    "providerModels": [
+      {
+        "index": 1,
+        "isSummary": false,
+        "model": "large"
+      }
+    ],
+    "hookLog": []
+  },
+  "afterSmallRoute": {
+    "routeLog": [
+      {
+        "reason": "user",
+        "selected": "offline-virtual/auto",
+        "target": "offline-script/large"
+      },
+      {
+        "reason": "user",
+        "selected": "offline-virtual/auto",
+        "target": "offline-script/small"
+      },
+      {
+        "reason": "direct",
+        "selected": "offline-virtual/auto",
+        "target": "offline-script/large"
+      }
+    ],
+    "contextUsage": {
+      "tokens": 25000,
+      "contextWindow": 30000,
+      "percent": 83.33333333333334
+    },
+    "routedModel": "offline-script/small",
+    "compactionCount": 1,
+    "compactionEntries": [
+      {
+        "id": "74f6d995",
+        "parentId": "70176bf7",
+        "type": "compaction",
+        "timestamp": "2026-12-21T18:06:31.594Z",
+        "summary": "SUMMARY_VIRTUAL_large",
+        "summaryChars": 21,
+        "firstKeptEntryId": "70176bf7",
+        "tokensBefore": 96000,
+        "fromHook": false,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        },
+        "hasSystemMessage": true,
+        "systemMessageKeys": [
+          "role",
+          "content",
+          "sections",
+          "timestamp"
+        ]
+      }
+    ],
+    "providerRequests": [
+      {
+        "index": 1,
+        "isSummary": false,
+        "model": "large",
+        "roles": [
+          "system",
+          "user"
+        ]
+      },
+      {
+        "index": 2,
+        "isSummary": true,
+        "model": "large",
+        "roles": [
+          "system",
+          "user"
+        ]
+      },
+      {
+        "index": 3,
+        "isSummary": false,
+        "model": "small",
+        "roles": [
+          "system",
+          "user",
+          "user"
+        ]
+      }
+    ],
+    "hookLog": [
+      {
+        "reason": "threshold",
+        "willRetry": false,
+        "tokensBefore": 96000,
+        "settings": {
+          "enabled": true,
+          "reserveTokens": 16384,
+          "keepRecentTokens": 1000
+        }
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876391575,
+      "count": 1,
+      "paths": [
+        "<inline:1>"
+      ],
+      "errors": [],
+      "factories": 1
+    },
+    {
+      "seq": 2,
+      "source": "session",
+      "at": 1797876391576,
+      "type": "agent_start"
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876391576,
+      "type": "turn_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876391576,
+      "type": "message_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876391576,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876391576,
+      "type": "message_start"
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876391576,
+      "type": "message_end",
+      "role": "user",
+      "text": "VIRT-M1 route-large xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 24000
+    },
+    {
+      "seq": 8,
+      "source": "session",
+      "at": 1797876391581,
+      "type": "message_start"
+    },
+    {
+      "seq": 9,
+      "source": "session",
+      "at": 1797876391582,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "large",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 89999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 90000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876391582,
+      "type": "turn_end"
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876391582,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876391582,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876391584,
+      "type": "agent_start"
+    },
+    {
+      "seq": 14,
+      "source": "session",
+      "at": 1797876391584,
+      "type": "turn_start"
+    },
+    {
+      "seq": 15,
+      "source": "session",
+      "at": 1797876391584,
+      "type": "message_start"
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876391584,
+      "type": "message_end",
+      "role": "user",
+      "text": "VIRT-M2 route-small xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 24000
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876391585,
+      "type": "compaction_start",
+      "reason": "threshold"
+    },
+    {
+      "seq": 18,
+      "source": "ext",
+      "type": "session_before_compact",
+      "at": 1797876391585,
+      "reason": "threshold",
+      "willRetry": false,
+      "tokensBefore": 96000,
+      "settings": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 1000
+      }
+    },
+    {
+      "seq": 19,
+      "source": "ext",
+      "type": "session_compact",
+      "at": 1797876391594,
+      "reason": "threshold",
+      "entryId": "74f6d995",
+      "firstKeptEntryId": "70176bf7"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876391595,
+      "type": "compaction_end",
+      "reason": "threshold",
+      "aborted": false,
+      "willRetry": false,
+      "result": {
+        "summary": "SUMMARY_VIRTUAL_large",
+        "summaryChars": 21,
+        "firstKeptEntryId": "70176bf7",
+        "tokensBefore": 96000,
+        "estimatedTokensAfter": 6489,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "source": "session",
+      "at": 1797876391596,
+      "type": "message_start"
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876391596,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "small",
+      "text": "reply-2",
+      "chars": 7,
+      "usage": {
+        "input": 24999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 25000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876391597,
+      "type": "turn_end"
+    },
+    {
+      "seq": 24,
+      "source": "session",
+      "at": 1797876391597,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 25,
+      "source": "session",
+      "at": 1797876391597,
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ],
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62421
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62421
+      }
+    ],
+    "allowedOnly": true
+  }
+}

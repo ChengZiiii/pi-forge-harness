@@ -1,0 +1,14 @@
+diff --git a/src/forge/role-resolution.ts b/src/forge/role-resolution.ts
+index 774fe2a..86be1ee 100644
+--- a/src/forge/role-resolution.ts
++++ b/src/forge/role-resolution.ts
+@@ -1103,6 +1103,9 @@ function computeTools(
+     ...host.deniedTools,
+     ...task.deniedTools,
+   ]);
++  // A bare "*" deny is the documented all-tools denial (same semantics as
++  // agent-runner's permitted/denied intersections and the /agent projection).
++  if (denied.has("*")) return { tools: [], deniedTools: sortUnique([...denied]) };
+   for (const name of denied) allow.delete(name);
+   for (const name of EXCLUDED_CHILD_TOOL_NAMES) allow.delete(name);
+ 

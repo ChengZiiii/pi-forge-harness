@@ -1,0 +1,12 @@
+﻿{
+    "scenario":  "WORKER_EXPLORE",
+    "providerPort":  55301,
+    "isoRoot":  "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-interactive-WORKER_EXPLORE-20261222-002815",
+    "evidenceDir":  "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-interactive-WORKER_EXPLORE-20261222-002815\\evidence",
+    "pi":  "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+    "language":  "en",
+    "workDir":  "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-interactive-WORKER_EXPLORE-20261222-002815\\work",
+    "stamp":  "20261222-002815",
+    "auditLog":  "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\tui\\interactive-WORKER_EXPLORE-20261222-002815\\provider-audit.jsonl",
+    "dist":  "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js"
+}

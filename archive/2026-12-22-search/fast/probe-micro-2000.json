@@ -1,0 +1,107 @@
+{
+  "count": 2000,
+  "startupMs": 25.111400000000003,
+  "node": "v24.14.0",
+  "platform": "win32",
+  "results": [
+    {
+      "name": "worker-startup-ping",
+      "ms": 25.1
+    },
+    {
+      "name": "list-opendir",
+      "ms": 34.2,
+      "r": 2000
+    },
+    {
+      "name": "list-readdir-sync-main",
+      "ms": 4.5,
+      "r": 2000
+    },
+    {
+      "name": "list-readdir-worker",
+      "ms": 6.4,
+      "r": 2000
+    },
+    {
+      "name": "stat-main-async-b32",
+      "ms": 14.6,
+      "r": 2000
+    },
+    {
+      "name": "stat-worker-sync-b32",
+      "ms": 27.1,
+      "r": 2000
+    },
+    {
+      "name": "stat-worker-async-b32",
+      "ms": 20.9,
+      "r": 2000
+    },
+    {
+      "name": "stat-main-async-b128",
+      "ms": 13.9,
+      "r": 2000
+    },
+    {
+      "name": "stat-worker-sync-b128",
+      "ms": 19.6,
+      "r": 2000
+    },
+    {
+      "name": "stat-worker-async-b128",
+      "ms": 17.3,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-sync-b16",
+      "ms": 920,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-hybrid-b16",
+      "ms": 506.1,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-async-b16",
+      "ms": 1317,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-sync-b32",
+      "ms": 885.1,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-hybrid-b32",
+      "ms": 628.3,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-async-b32",
+      "ms": 1261.2,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-sync-b64",
+      "ms": 1044.2,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-hybrid-b64",
+      "ms": 633.7,
+      "r": 2000
+    },
+    {
+      "name": "read-worker-async-b64",
+      "ms": 1315.9,
+      "r": 2000
+    },
+    {
+      "name": "read-main-readBounded-b16",
+      "ms": 1228.5,
+      "r": 2000
+    }
+  ]
+}

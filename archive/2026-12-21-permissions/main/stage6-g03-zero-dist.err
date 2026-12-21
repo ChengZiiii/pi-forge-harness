@@ -1,0 +1,4 @@
+(node:3940) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"error":"AssertionError [ERR_ASSERTION]: no executed createAgentSession found in V8 coverage","stack":"AssertionError [ERR_ASSERTION]: no executed createAgentSession found in V8 coverage\n    at checkExecutedSdk (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/version-check.mjs:43:3)\n    at scenario (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage6-g03-zero.mjs:112:17)\n    at async file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage6-g03-zero.mjs:125:3","serverError":"","outcomes":[]}
+(node:3940) [DEP0187] DeprecationWarning: Passing invalid argument types to fs.existsSync is deprecated

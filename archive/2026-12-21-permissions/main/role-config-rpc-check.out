@@ -1,0 +1,88 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "entry": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js",
+  "modelsConfig": {
+    "availableProvider": "fixture-host",
+    "availableModels": [
+      "fixture-host/plain",
+      "fixture-host/reasoner"
+    ],
+    "catalogOnlyControl": "catalog-only/ghost",
+    "reasonerThinkingMap": {
+      "minimal": null,
+      "medium": null,
+      "xhigh": null,
+      "max": null
+    }
+  },
+  "before": {
+    "role": "51493207894c250ce1b92fb2a5c066e3332d3ef9f4cc3407c9f78610c4df64f1",
+    "globalCanonical": null,
+    "workTree": {},
+    "globalAgents": {
+      "fixture-legacy.md": "199:51493207894c250ce1b92fb2a5c066e3332d3ef9f4cc3407c9f78610c4df64f1"
+    }
+  },
+  "flows": [
+    {
+      "id": "A",
+      "purpose": "bilingual overview + roles category + JOIN four options",
+      "selects": 13
+    },
+    {
+      "id": "B",
+      "purpose": "switch Chinese back to English",
+      "selects": 6
+    },
+    {
+      "id": "C",
+      "purpose": "JOIN/generate wizard/pool/config host models & thinking/discard",
+      "selects": 31
+    }
+  ],
+  "commands": [
+    "agent",
+    "agents",
+    "crew",
+    "forge",
+    "goal",
+    "hooks",
+    "plan",
+    "swarm",
+    "todos"
+  ],
+  "inspected": {
+    "providerMenuTitle": "Model provider — choose an available provider, inherit, repair a stale reference, or type an exact provider/modelId\n3 available models from host getAvailable()",
+    "reasonerThinkingOptions": [
+      "inherit (parent reasoning)",
+      "off (disable reasoning) — supported",
+      "low — supported",
+      "high — supported ✓"
+    ],
+    "plainThinkingOptions": [
+      "inherit (parent reasoning)",
+      "off (disable reasoning) — supported"
+    ],
+    "editorTitles": [
+      "Describe the outcome, inputs, tools, success criteria, constraints, and failure behavior"
+    ],
+    "inputTitles": [
+      "New role name (required; ASCII portable, no spaces/path separators, ≤100)",
+      "Repair model reference — current legacy/provider-missing is unavailable. Enter an exact available provider/modelId, inherit, or Esc to keep the draft unchanged",
+      "Repair model reference — current legacy/provider-missing is unavailable. Enter an exact available provider/modelId, inherit, or Esc to keep the draft unchanged"
+    ]
+  },
+  "roleWrites": 0,
+  "projectRoleFilesCreated": 0,
+  "dispatchCount": 0,
+  "providerTurns": 0,
+  "networkEvents": 0,
+  "globalSettingsAfter": {
+    "language": "en"
+  },
+  "exitCode": 0
+}

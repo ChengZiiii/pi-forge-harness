@@ -1,0 +1,1038 @@
+{
+  "passed": true,
+  "duringAutoCompaction": {
+    "isCompacting": true,
+    "isStreaming": true,
+    "isIdle": false,
+    "pendingMessageCount": 2,
+    "steerResult": "resolved",
+    "followResult": "resolved"
+  },
+  "afterCancel": {
+    "promptOutcome": "resolved",
+    "steerOutcome": "resolved",
+    "followOutcome": "resolved",
+    "pendingMessageCount": 0,
+    "steering": [],
+    "followUp": [],
+    "isCompacting": false,
+    "isStreaming": false,
+    "compactionEntries": [],
+    "summaryRequests": 1,
+    "mainRequests": 4,
+    "timeline": [
+      {
+        "seq": 5,
+        "source": "session",
+        "at": 1797876389149,
+        "type": "message_end",
+        "role": "system",
+        "text": "",
+        "chars": 0
+      },
+      {
+        "seq": 7,
+        "source": "session",
+        "at": 1797876389149,
+        "type": "message_end",
+        "role": "user",
+        "text": "CAQ0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "chars": 400
+      },
+      {
+        "seq": 10,
+        "source": "session",
+        "at": 1797876389153,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-1",
+        "chars": 7,
+        "usage": {
+          "input": 999,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1000,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 12,
+        "source": "session",
+        "at": 1797876389154,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 3
+      },
+      {
+        "seq": 13,
+        "source": "session",
+        "at": 1797876389154,
+        "type": "agent_settled",
+        "aborted": false
+      },
+      {
+        "seq": 17,
+        "source": "session",
+        "at": 1797876389155,
+        "type": "message_end",
+        "role": "user",
+        "text": "CAQ1 trigger auto compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "chars": 400
+      },
+      {
+        "seq": 20,
+        "source": "session",
+        "at": 1797876389158,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-2",
+        "chars": 7,
+        "usage": {
+          "input": 5999,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 6000,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 22,
+        "source": "session",
+        "at": 1797876389159,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 2
+      },
+      {
+        "seq": 23,
+        "source": "session",
+        "at": 1797876389159,
+        "type": "compaction_start",
+        "reason": "threshold"
+      },
+      {
+        "seq": 24,
+        "source": "ext",
+        "type": "session_before_compact",
+        "at": 1797876389159,
+        "reason": "threshold",
+        "willRetry": false,
+        "tokensBefore": 6000,
+        "firstKeptEntryId": "f722523c"
+      },
+      {
+        "seq": 26,
+        "source": "session",
+        "at": 1797876389160,
+        "type": "queue_update",
+        "steering": [
+          "CAQ steer during auto compact"
+        ],
+        "followUp": []
+      },
+      {
+        "seq": 27,
+        "source": "session",
+        "at": 1797876389160,
+        "type": "queue_update",
+        "steering": [
+          "CAQ steer during auto compact"
+        ],
+        "followUp": [
+          "CAQ followup during auto compact"
+        ]
+      },
+      {
+        "seq": 28,
+        "source": "session",
+        "at": 1797876389273,
+        "type": "compaction_end",
+        "reason": "threshold",
+        "aborted": true,
+        "willRetry": false
+      },
+      {
+        "seq": 29,
+        "source": "ext",
+        "type": "session_compact_failed",
+        "at": 1797876389273,
+        "reason": "threshold",
+        "aborted": true,
+        "willRetry": false,
+        "fromExtension": false
+      },
+      {
+        "seq": 32,
+        "source": "session",
+        "at": 1797876389273,
+        "type": "queue_update",
+        "steering": [],
+        "followUp": [
+          "CAQ followup during auto compact"
+        ]
+      },
+      {
+        "seq": 34,
+        "source": "session",
+        "at": 1797876389273,
+        "type": "message_end",
+        "role": "user",
+        "text": "CAQ steer during auto compact",
+        "chars": 29
+      },
+      {
+        "seq": 37,
+        "source": "session",
+        "at": 1797876389276,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-3",
+        "chars": 7,
+        "usage": {
+          "input": 999,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1000,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 40,
+        "source": "session",
+        "at": 1797876389277,
+        "type": "queue_update",
+        "steering": [],
+        "followUp": []
+      },
+      {
+        "seq": 42,
+        "source": "session",
+        "at": 1797876389277,
+        "type": "message_end",
+        "role": "user",
+        "text": "CAQ followup during auto compact",
+        "chars": 32
+      },
+      {
+        "seq": 45,
+        "source": "session",
+        "at": 1797876389280,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-4",
+        "chars": 7,
+        "usage": {
+          "input": 999,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1000,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 47,
+        "source": "session",
+        "at": 1797876389281,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 4
+      },
+      {
+        "seq": 48,
+        "source": "session",
+        "at": 1797876389281,
+        "type": "agent_settled",
+        "aborted": false
+      }
+    ]
+  },
+  "postCancel": {
+    "postPrompt": "resolved",
+    "mainRequests": 5,
+    "userMessages": [
+      "CAQ0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "CAQ1 trigger auto compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "CAQ steer during auto compact",
+      "CAQ followup during auto compact",
+      "CAQ post cancel prompt"
+    ],
+    "compactionEntries": 0,
+    "timelineTail": [
+      {
+        "seq": 39,
+        "source": "session",
+        "at": 1797876389277,
+        "type": "turn_start"
+      },
+      {
+        "seq": 40,
+        "source": "session",
+        "at": 1797876389277,
+        "type": "queue_update",
+        "steering": [],
+        "followUp": []
+      },
+      {
+        "seq": 41,
+        "source": "session",
+        "at": 1797876389277,
+        "type": "message_start"
+      },
+      {
+        "seq": 42,
+        "source": "session",
+        "at": 1797876389277,
+        "type": "message_end",
+        "role": "user",
+        "text": "CAQ followup during auto compact",
+        "chars": 32
+      },
+      {
+        "seq": 43,
+        "source": "provider",
+        "type": "main_request",
+        "at": 1797876389280,
+        "n": 4
+      },
+      {
+        "seq": 44,
+        "source": "session",
+        "at": 1797876389280,
+        "type": "message_start"
+      },
+      {
+        "seq": 45,
+        "source": "session",
+        "at": 1797876389280,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-4",
+        "chars": 7,
+        "usage": {
+          "input": 999,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1000,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 46,
+        "source": "session",
+        "at": 1797876389281,
+        "type": "turn_end"
+      },
+      {
+        "seq": 47,
+        "source": "session",
+        "at": 1797876389281,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 4
+      },
+      {
+        "seq": 48,
+        "source": "session",
+        "at": 1797876389281,
+        "type": "agent_settled",
+        "aborted": false
+      },
+      {
+        "seq": 49,
+        "source": "session",
+        "at": 1797876389586,
+        "type": "agent_start"
+      },
+      {
+        "seq": 50,
+        "source": "session",
+        "at": 1797876389586,
+        "type": "turn_start"
+      },
+      {
+        "seq": 51,
+        "source": "session",
+        "at": 1797876389586,
+        "type": "message_start"
+      },
+      {
+        "seq": 52,
+        "source": "session",
+        "at": 1797876389586,
+        "type": "message_end",
+        "role": "user",
+        "text": "CAQ post cancel prompt",
+        "chars": 22
+      },
+      {
+        "seq": 53,
+        "source": "provider",
+        "type": "main_request",
+        "at": 1797876389588,
+        "n": 5
+      },
+      {
+        "seq": 54,
+        "source": "session",
+        "at": 1797876389589,
+        "type": "message_start"
+      },
+      {
+        "seq": 55,
+        "source": "session",
+        "at": 1797876389589,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-5",
+        "chars": 7,
+        "usage": {
+          "input": 999,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1000,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 56,
+        "source": "session",
+        "at": 1797876389589,
+        "type": "turn_end"
+      },
+      {
+        "seq": 57,
+        "source": "session",
+        "at": 1797876389589,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 2
+      },
+      {
+        "seq": 58,
+        "source": "session",
+        "at": 1797876389589,
+        "type": "agent_settled",
+        "aborted": false
+      }
+    ]
+  },
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62538
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62538
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62538
+      }
+    ],
+    "allowedOnly": true
+  },
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876389148,
+      "count": 1,
+      "paths": [
+        "<inline:1>"
+      ],
+      "errors": [],
+      "factories": 1
+    },
+    {
+      "seq": 2,
+      "source": "session",
+      "at": 1797876389149,
+      "type": "agent_start"
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876389149,
+      "type": "turn_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876389149,
+      "type": "message_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876389149,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876389149,
+      "type": "message_start"
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876389149,
+      "type": "message_end",
+      "role": "user",
+      "text": "CAQ0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 8,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876389153,
+      "n": 1
+    },
+    {
+      "seq": 9,
+      "source": "session",
+      "at": 1797876389153,
+      "type": "message_start"
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876389153,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876389154,
+      "type": "turn_end"
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876389154,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876389154,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 14,
+      "source": "session",
+      "at": 1797876389155,
+      "type": "agent_start"
+    },
+    {
+      "seq": 15,
+      "source": "session",
+      "at": 1797876389155,
+      "type": "turn_start"
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876389155,
+      "type": "message_start"
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876389155,
+      "type": "message_end",
+      "role": "user",
+      "text": "CAQ1 trigger auto compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 18,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876389158,
+      "n": 2
+    },
+    {
+      "seq": 19,
+      "source": "session",
+      "at": 1797876389158,
+      "type": "message_start"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876389158,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-2",
+      "chars": 7,
+      "usage": {
+        "input": 5999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 6000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "source": "session",
+      "at": 1797876389159,
+      "type": "turn_end"
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876389159,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876389159,
+      "type": "compaction_start",
+      "reason": "threshold"
+    },
+    {
+      "seq": 24,
+      "source": "ext",
+      "type": "session_before_compact",
+      "at": 1797876389159,
+      "reason": "threshold",
+      "willRetry": false,
+      "tokensBefore": 6000,
+      "firstKeptEntryId": "f722523c"
+    },
+    {
+      "seq": 25,
+      "source": "provider",
+      "type": "summary_request_start",
+      "at": 1797876389160,
+      "n": 1,
+      "attempt": 1
+    },
+    {
+      "seq": 26,
+      "source": "session",
+      "at": 1797876389160,
+      "type": "queue_update",
+      "steering": [
+        "CAQ steer during auto compact"
+      ],
+      "followUp": []
+    },
+    {
+      "seq": 27,
+      "source": "session",
+      "at": 1797876389160,
+      "type": "queue_update",
+      "steering": [
+        "CAQ steer during auto compact"
+      ],
+      "followUp": [
+        "CAQ followup during auto compact"
+      ]
+    },
+    {
+      "seq": 28,
+      "source": "session",
+      "at": 1797876389273,
+      "type": "compaction_end",
+      "reason": "threshold",
+      "aborted": true,
+      "willRetry": false
+    },
+    {
+      "seq": 29,
+      "source": "ext",
+      "type": "session_compact_failed",
+      "at": 1797876389273,
+      "reason": "threshold",
+      "aborted": true,
+      "willRetry": false,
+      "fromExtension": false
+    },
+    {
+      "seq": 30,
+      "source": "session",
+      "at": 1797876389273,
+      "type": "agent_start"
+    },
+    {
+      "seq": 31,
+      "source": "session",
+      "at": 1797876389273,
+      "type": "turn_start"
+    },
+    {
+      "seq": 32,
+      "source": "session",
+      "at": 1797876389273,
+      "type": "queue_update",
+      "steering": [],
+      "followUp": [
+        "CAQ followup during auto compact"
+      ]
+    },
+    {
+      "seq": 33,
+      "source": "session",
+      "at": 1797876389273,
+      "type": "message_start"
+    },
+    {
+      "seq": 34,
+      "source": "session",
+      "at": 1797876389273,
+      "type": "message_end",
+      "role": "user",
+      "text": "CAQ steer during auto compact",
+      "chars": 29
+    },
+    {
+      "seq": 35,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876389275,
+      "n": 3
+    },
+    {
+      "seq": 36,
+      "source": "session",
+      "at": 1797876389276,
+      "type": "message_start"
+    },
+    {
+      "seq": 37,
+      "source": "session",
+      "at": 1797876389276,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-3",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 38,
+      "source": "session",
+      "at": 1797876389276,
+      "type": "turn_end"
+    },
+    {
+      "seq": 39,
+      "source": "session",
+      "at": 1797876389277,
+      "type": "turn_start"
+    },
+    {
+      "seq": 40,
+      "source": "session",
+      "at": 1797876389277,
+      "type": "queue_update",
+      "steering": [],
+      "followUp": []
+    },
+    {
+      "seq": 41,
+      "source": "session",
+      "at": 1797876389277,
+      "type": "message_start"
+    },
+    {
+      "seq": 42,
+      "source": "session",
+      "at": 1797876389277,
+      "type": "message_end",
+      "role": "user",
+      "text": "CAQ followup during auto compact",
+      "chars": 32
+    },
+    {
+      "seq": 43,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876389280,
+      "n": 4
+    },
+    {
+      "seq": 44,
+      "source": "session",
+      "at": 1797876389280,
+      "type": "message_start"
+    },
+    {
+      "seq": 45,
+      "source": "session",
+      "at": 1797876389280,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-4",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 46,
+      "source": "session",
+      "at": 1797876389281,
+      "type": "turn_end"
+    },
+    {
+      "seq": 47,
+      "source": "session",
+      "at": 1797876389281,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 4
+    },
+    {
+      "seq": 48,
+      "source": "session",
+      "at": 1797876389281,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 49,
+      "source": "session",
+      "at": 1797876389586,
+      "type": "agent_start"
+    },
+    {
+      "seq": 50,
+      "source": "session",
+      "at": 1797876389586,
+      "type": "turn_start"
+    },
+    {
+      "seq": 51,
+      "source": "session",
+      "at": 1797876389586,
+      "type": "message_start"
+    },
+    {
+      "seq": 52,
+      "source": "session",
+      "at": 1797876389586,
+      "type": "message_end",
+      "role": "user",
+      "text": "CAQ post cancel prompt",
+      "chars": 22
+    },
+    {
+      "seq": 53,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876389588,
+      "n": 5
+    },
+    {
+      "seq": 54,
+      "source": "session",
+      "at": 1797876389589,
+      "type": "message_start"
+    },
+    {
+      "seq": 55,
+      "source": "session",
+      "at": 1797876389589,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-5",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 56,
+      "source": "session",
+      "at": 1797876389589,
+      "type": "turn_end"
+    },
+    {
+      "seq": 57,
+      "source": "session",
+      "at": 1797876389589,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 58,
+      "source": "session",
+      "at": 1797876389589,
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ]
+}

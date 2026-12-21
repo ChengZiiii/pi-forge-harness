@@ -1,0 +1,86 @@
+{
+  "count": 2000,
+  "node": "v24.14.0",
+  "results": [
+    {
+      "name": "A-main-open-read-close-b8",
+      "ms": 252.5,
+      "r": 2000
+    },
+    {
+      "name": "B-main-full-b8",
+      "ms": 1036.6,
+      "r": 2000
+    },
+    {
+      "name": "C-main-open-read-close-worker-meta-b8",
+      "ms": 660.2,
+      "r": 2000
+    },
+    {
+      "name": "D-worker-hybrid-b8",
+      "ms": 594,
+      "r": 2000
+    },
+    {
+      "name": "A-main-open-read-close-b16",
+      "ms": 168.6,
+      "r": 2000
+    },
+    {
+      "name": "B-main-full-b16",
+      "ms": 1319.8,
+      "r": 2000
+    },
+    {
+      "name": "C-main-open-read-close-worker-meta-b16",
+      "ms": 746.3,
+      "r": 2000
+    },
+    {
+      "name": "D-worker-hybrid-b16",
+      "ms": 772.7,
+      "r": 2000
+    },
+    {
+      "name": "A-main-open-read-close-b32",
+      "ms": 194.2,
+      "r": 2000
+    },
+    {
+      "name": "B-main-full-b32",
+      "ms": 1588.5,
+      "r": 2000
+    },
+    {
+      "name": "C-main-open-read-close-worker-meta-b32",
+      "ms": 692.1,
+      "r": 2000
+    },
+    {
+      "name": "D-worker-hybrid-b32",
+      "ms": 618.9,
+      "r": 2000
+    },
+    {
+      "name": "A-main-open-read-close-b64",
+      "ms": 166.9,
+      "r": 2000
+    },
+    {
+      "name": "B-main-full-b64",
+      "ms": 1316.2,
+      "r": 2000
+    },
+    {
+      "name": "C-main-open-read-close-worker-meta-b64",
+      "ms": 614.6,
+      "r": 2000
+    },
+    {
+      "name": "D-worker-hybrid-b64",
+      "ms": 629.8,
+      "r": 2000
+    }
+  ]
+}

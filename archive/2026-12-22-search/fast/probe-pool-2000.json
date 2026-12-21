@@ -1,0 +1,21 @@
+{
+  "count": 2000,
+  "node": "v24.14.0",
+  "results": [
+    {
+      "size": 1,
+      "startupMs": 30.5,
+      "readMs": 664.6
+    },
+    {
+      "size": 2,
+      "startupMs": 26.5,
+      "readMs": 468.8
+    },
+    {
+      "size": 4,
+      "startupMs": 37.2,
+      "readMs": 316
+    }
+  ]
+}

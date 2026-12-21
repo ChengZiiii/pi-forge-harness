@@ -1,0 +1,135 @@
+{
+  "providers": {
+    "probe-local": {
+      "baseUrl": "http://127.0.0.1:50701/v1",
+      "api": "openai-completions",
+      "apiKey": "fixture-local-api-key",
+      "compat": {
+        "sendSessionAffinityHeaders": true,
+        "promptCacheKeyMode": "enabled",
+        "sessionAffinityFormat": "openai"
+      },
+      "models": [
+        {
+          "id": "main",
+          "name": "Probe Main",
+          "reasoning": false,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 10,
+            "output": 20,
+            "cacheRead": 1,
+            "cacheWrite": 15
+          },
+          "contextWindow": 100000,
+          "maxTokens": 512,
+          "compat": {
+            "sendSessionAffinityHeaders": true,
+            "promptCacheKeyMode": "enabled",
+            "sessionAffinityFormat": "openai"
+          }
+        },
+        {
+          "id": "compact-alt",
+          "name": "Probe Compact Alt (same provider)",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 8,
+            "output": 16,
+            "cacheRead": 0.8,
+            "cacheWrite": 12
+          },
+          "contextWindow": 8192,
+          "maxTokens": 256,
+          "thinkingLevelMap": {
+            "xhigh": "xhigh"
+          },
+          "compat": {
+            "sendSessionAffinityHeaders": true,
+            "promptCacheKeyMode": "enabled",
+            "sessionAffinityFormat": "openai"
+          }
+        }
+      ]
+    },
+    "probe-alt": {
+      "baseUrl": "http://127.0.0.1:50701/v1-alt",
+      "api": "openai-completions",
+      "apiKey": "fixture-alt-api-key",
+      "compat": {
+        "sendSessionAffinityHeaders": true,
+        "promptCacheKeyMode": "enabled",
+        "sessionAffinityFormat": "openai"
+      },
+      "models": [
+        {
+          "id": "alt",
+          "name": "Probe Alt",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 5,
+            "output": 7,
+            "cacheRead": 0.5,
+            "cacheWrite": 2
+          },
+          "contextWindow": 8192,
+          "maxTokens": 256,
+          "thinkingLevelMap": {
+            "minimal": "alt-minimal",
+            "low": "alt-low",
+            "medium": "alt-medium",
+            "high": "alt-high",
+            "xhigh": "alt-xhigh",
+            "max": null
+          },
+          "compat": {
+            "sendSessionAffinityHeaders": true,
+            "promptCacheKeyMode": "enabled",
+            "sessionAffinityFormat": "openai"
+          }
+        }
+      ]
+    },
+    "probe-noauth": {
+      "baseUrl": "http://127.0.0.1:50701/v1-ghost",
+      "api": "openai-completions",
+      "apiKey": "$PROBE_NEVER_SET_API_KEY",
+      "compat": {
+        "sendSessionAffinityHeaders": true,
+        "promptCacheKeyMode": "enabled",
+        "sessionAffinityFormat": "openai"
+      },
+      "models": [
+        {
+          "id": "ghost",
+          "name": "Probe Ghost (missing env key)",
+          "reasoning": false,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 1,
+            "output": 1,
+            "cacheRead": 1,
+            "cacheWrite": 1
+          },
+          "contextWindow": 4096,
+          "maxTokens": 256,
+          "compat": {
+            "sendSessionAffinityHeaders": true,
+            "promptCacheKeyMode": "enabled",
+            "sessionAffinityFormat": "openai"
+          }
+        }
+      ]
+    }
+  }
+}

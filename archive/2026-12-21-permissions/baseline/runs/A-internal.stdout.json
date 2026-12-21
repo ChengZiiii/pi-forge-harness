@@ -1,0 +1,74 @@
+{
+  "scenario": "internal",
+  "uiPolicy": "autoDenyAll",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "counts": {
+    "toolCallsStarted": 7,
+    "toolCallsEnded": 7,
+    "toolErrors": 0,
+    "uiRequestsTotal": 1,
+    "uiApproved": 0,
+    "uiDenied": 1,
+    "uiUnanswered": 0,
+    "providerRequests": 8
+  },
+  "toolCalls": [
+    {
+      "tool": "grep",
+      "isError": false,
+      "ms": 62,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nFound 3 matches\\nalph"
+    },
+    {
+      "tool": "grep",
+      "isError": false,
+      "ms": 53,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nFound 3 matches\\nalph"
+    },
+    {
+      "tool": "find",
+      "isError": false,
+      "ms": 41,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 2 files\\nalp"
+    },
+    {
+      "tool": "read",
+      "isError": false,
+      "ms": 3,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}],\"structuredContent\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}"
+    },
+    {
+      "tool": "read",
+      "isError": false,
+      "ms": 1,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}],\"structuredContent\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}"
+    },
+    {
+      "tool": "ls",
+      "isError": false,
+      "ms": 2,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"alpha.txt\\nbeta.txt\\nnote.md\"}]}"
+    },
+    {
+      "tool": "ls",
+      "isError": false,
+      "ms": 1,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"alpha.txt\\nbeta.txt\\nnote.md\"}]}"
+    }
+  ],
+  "ui": [
+    {
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied"
+    }
+  ],
+  "evidence": {
+    "outDir": "runs/A-internal",
+    "eventsFile": "runs\\A-internal\\events.jsonl"
+  }
+}

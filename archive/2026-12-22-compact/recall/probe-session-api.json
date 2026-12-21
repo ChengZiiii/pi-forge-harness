@@ -1,0 +1,575 @@
+{
+  "persistedBefore": false,
+  "sessionFile": null,
+  "sessionId": "01a299b7-4272-7076-8a4d-805af35e29a2",
+  "branch": [],
+  "entries": [],
+  "projection": [
+    {
+      "id": "d1e34584",
+      "type": "message",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "alpha SECRET_USER"
+            },
+            {
+              "type": "image",
+              "data": "QUJD",
+              "mimeType": "image/png"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bd62c2b6",
+      "type": "message",
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "hidden chain alpha",
+              "thinkingSignature": "sig"
+            },
+            {
+              "type": "text",
+              "text": "visible alpha answer"
+            },
+            {
+              "type": "toolCall",
+              "id": "call-1",
+              "name": "read",
+              "arguments": {
+                "path": "secret.txt"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c254d1f4",
+      "type": "message",
+      "messages": [
+        {
+          "role": "user",
+          "content": "sibling SECRET_BRANCH alpha"
+        }
+      ]
+    }
+  ],
+  "branchBefore": [
+    {
+      "type": "message",
+      "id": "d1e34584",
+      "parentId": null,
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "alpha SECRET_USER"
+          },
+          {
+            "type": "image",
+            "data": "QUJD",
+            "mimeType": "image/png"
+          }
+        ],
+        "timestamp": 1700000000001
+      }
+    },
+    {
+      "type": "message",
+      "id": "bd62c2b6",
+      "parentId": "d1e34584",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "assistant",
+        "api": "openai-completions",
+        "provider": "probe",
+        "model": "probe-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "stop",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "hidden chain alpha",
+            "thinkingSignature": "sig"
+          },
+          {
+            "type": "text",
+            "text": "visible alpha answer"
+          },
+          {
+            "type": "toolCall",
+            "id": "call-1",
+            "name": "read",
+            "arguments": {
+              "path": "secret.txt"
+            }
+          }
+        ],
+        "timestamp": 1700000000002
+      }
+    },
+    {
+      "type": "message",
+      "id": "40eeaa6c",
+      "parentId": "bd62c2b6",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "call-1",
+        "toolName": "read",
+        "content": [
+          {
+            "type": "text",
+            "text": "tool alpha output"
+          },
+          {
+            "type": "image",
+            "data": "QUJD",
+            "mimeType": "image/png"
+          }
+        ],
+        "details": {
+          "secret": "DETAIL_SECRET"
+        },
+        "isError": false,
+        "timestamp": 1700000000003
+      }
+    },
+    {
+      "type": "message",
+      "id": "21da7046",
+      "parentId": "40eeaa6c",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "system",
+        "content": "SYSTEM_SECRET",
+        "timestamp": 1700000000004
+      }
+    },
+    {
+      "type": "custom_message",
+      "customType": "forge-hidden",
+      "content": "hidden custom alpha",
+      "display": false,
+      "details": {
+        "secret": true
+      },
+      "id": "0d2596cb",
+      "parentId": "21da7046",
+      "timestamp": "2026-12-21T17:47:33.877Z"
+    },
+    {
+      "type": "custom_message",
+      "customType": "forge-visible",
+      "content": "visible custom alpha",
+      "display": true,
+      "id": "bf0f1788",
+      "parentId": "0d2596cb",
+      "timestamp": "2026-12-21T17:47:33.877Z"
+    },
+    {
+      "type": "context_edit",
+      "id": "cc57e5c6",
+      "parentId": "bf0f1788",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "targetId": "d1e34584",
+      "replacement": null
+    },
+    {
+      "type": "context_edit",
+      "id": "4b161db2",
+      "parentId": "cc57e5c6",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "targetId": "40eeaa6c",
+      "replacement": {
+        "content": [
+          {
+            "type": "text",
+            "text": "EDITED_TOOL_ALPHA"
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "id": "8ba9a319",
+      "parentId": "4b161db2",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "user",
+        "content": "after edit alpha",
+        "timestamp": 1700000000005
+      }
+    }
+  ],
+  "branchAfter": [
+    {
+      "type": "message",
+      "id": "d1e34584",
+      "parentId": null,
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "alpha SECRET_USER"
+          },
+          {
+            "type": "image",
+            "data": "QUJD",
+            "mimeType": "image/png"
+          }
+        ],
+        "timestamp": 1700000000001
+      }
+    },
+    {
+      "type": "message",
+      "id": "bd62c2b6",
+      "parentId": "d1e34584",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "assistant",
+        "api": "openai-completions",
+        "provider": "probe",
+        "model": "probe-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "stop",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "hidden chain alpha",
+            "thinkingSignature": "sig"
+          },
+          {
+            "type": "text",
+            "text": "visible alpha answer"
+          },
+          {
+            "type": "toolCall",
+            "id": "call-1",
+            "name": "read",
+            "arguments": {
+              "path": "secret.txt"
+            }
+          }
+        ],
+        "timestamp": 1700000000002
+      }
+    },
+    {
+      "type": "message",
+      "id": "c254d1f4",
+      "parentId": "bd62c2b6",
+      "timestamp": "2026-12-21T17:47:33.877Z",
+      "message": {
+        "role": "user",
+        "content": "sibling SECRET_BRANCH alpha",
+        "timestamp": 1700000000006
+      }
+    }
+  ],
+  "leafId": "c254d1f4",
+  "siblingEntry": {
+    "id": "c254d1f4",
+    "getEntryFromBranch": false,
+    "getEntryDirect": true,
+    "inBranch": true,
+    "inEntries": true
+  },
+  "ids": {
+    "u1": "d1e34584",
+    "a1": "bd62c2b6",
+    "t1": "40eeaa6c",
+    "s1": "21da7046",
+    "customHidden": "0d2596cb",
+    "customVisible": "bf0f1788",
+    "edit1": "cc57e5c6",
+    "edit2": "4b161db2",
+    "u2": "8ba9a319",
+    "sibling": "c254d1f4"
+  },
+  "projectMessages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "alpha SECRET_USER"
+        },
+        {
+          "type": "image",
+          "data": "QUJD",
+          "mimeType": "image/png"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "hidden chain alpha",
+          "thinkingSignature": "sig"
+        },
+        {
+          "type": "text",
+          "text": "visible alpha answer"
+        },
+        {
+          "type": "toolCall",
+          "id": "call-1",
+          "name": "read",
+          "arguments": {
+            "path": "secret.txt"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "sibling SECRET_BRANCH alpha"
+    }
+  ],
+  "contextEditVisible": {
+    "u1MessageInBranch": true,
+    "edit1Type": "context_edit",
+    "edit2Replacement": {
+      "content": [
+        {
+          "type": "text",
+          "text": "EDITED_TOOL_ALPHA"
+        }
+      ]
+    },
+    "projectionHasU1": true,
+    "projectionHasT1": false
+  },
+  "getBranchArg": [
+    "d1e34584",
+    "bd62c2b6",
+    "40eeaa6c",
+    "21da7046",
+    "0d2596cb",
+    "bf0f1788",
+    "cc57e5c6",
+    "4b161db2",
+    "8ba9a319"
+  ],
+  "branchResults": {
+    "countBefore": 9,
+    "countAfter": 3,
+    "afterDoesNotContainOldLeaf": true,
+    "afterContainsSibling": true,
+    "siblingNotInOldBranch": true
+  },
+  "customTypesInBranch": [
+    {
+      "id": "0d2596cb",
+      "type": "custom_message",
+      "display": false,
+      "customType": "forge-hidden"
+    },
+    {
+      "id": "bf0f1788",
+      "type": "custom_message",
+      "display": true,
+      "customType": "forge-visible"
+    }
+  ],
+  "persistedAfter": false,
+  "sessionFileAfter": null,
+  "isolation": {
+    "otherBranchIds": [
+      "989c7c56"
+    ],
+    "firstSessionEntryIdLookupInOther": null,
+    "otherIdsIncludeFirst": false
+  },
+  "activeBranchEdits": {
+    "ids": {
+      "eUser": "4684824f",
+      "eAssistant": "8eac61a9",
+      "eTool": "90dae3e0",
+      "eNull": "d0528097",
+      "eReplace": "1abd9499",
+      "eReplace2": "0008720e"
+    },
+    "branch": [
+      {
+        "id": "4684824f",
+        "type": "message"
+      },
+      {
+        "id": "8eac61a9",
+        "type": "message"
+      },
+      {
+        "id": "90dae3e0",
+        "type": "message"
+      },
+      {
+        "id": "d0528097",
+        "type": "context_edit",
+        "targetId": "4684824f",
+        "replacement": null
+      },
+      {
+        "id": "1abd9499",
+        "type": "context_edit",
+        "targetId": "8eac61a9",
+        "replacement": {
+          "content": [
+            {
+              "type": "text",
+              "text": "replacement alpha answer"
+            }
+          ]
+        }
+      },
+      {
+        "id": "0008720e",
+        "type": "context_edit",
+        "targetId": "8eac61a9",
+        "replacement": {
+          "content": [
+            {
+              "type": "text",
+              "text": "latest replacement alpha"
+            }
+          ]
+        }
+      }
+    ],
+    "projection": [
+      {
+        "id": "4684824f",
+        "messages": []
+      },
+      {
+        "id": "8eac61a9",
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "latest replacement alpha"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "90dae3e0",
+        "messages": [
+          {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "raw bash alpha"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "d0528097",
+        "messages": []
+      },
+      {
+        "id": "1abd9499",
+        "messages": []
+      },
+      {
+        "id": "0008720e",
+        "messages": []
+      }
+    ],
+    "projectionIds": [
+      "4684824f",
+      "8eac61a9",
+      "90dae3e0",
+      "d0528097",
+      "1abd9499",
+      "0008720e"
+    ]
+  },
+  "compaction": {
+    "ids": {
+      "c1": "718116f8",
+      "c2": "1da1a7a5",
+      "c3": "4cd3e133",
+      "compactId": "cecf4d91"
+    },
+    "branch": [
+      {
+        "id": "718116f8",
+        "type": "message"
+      },
+      {
+        "id": "1da1a7a5",
+        "type": "message"
+      },
+      {
+        "id": "4cd3e133",
+        "type": "message"
+      },
+      {
+        "id": "cecf4d91",
+        "type": "compaction"
+      }
+    ],
+    "hasPreCompactionMessages": true,
+    "contextEntries": [
+      {
+        "id": "cecf4d91",
+        "type": "compaction"
+      },
+      {
+        "id": "4cd3e133",
+        "type": "message"
+      }
+    ]
+  }
+}

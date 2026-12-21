@@ -1,0 +1,24 @@
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    'find',
+    'grep',
+-   'ls',
+    'read'
+  ]
+
+    at file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:257:53 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [ 'find', 'grep', 'read' ],
+  expected: [ 'find', 'grep', 'ls', 'read' ],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.14.0

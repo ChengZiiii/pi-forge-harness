@@ -1,0 +1,71 @@
+{
+  "scenario": "harness-resume-e2e",
+  "dist": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\packed-oU1ga9\\package\\dist",
+  "passed": true,
+  "requests": {
+    "total": 11,
+    "worker": 6,
+    "summary": 5
+  },
+  "hooks": {
+    "diagnostics": 2,
+    "runOnCompaction": 1,
+    "resumeOnCompaction": 1,
+    "resumeHookEvents": [
+      {
+        "event": "compaction:start",
+        "agentId": "harness-resume-fixture",
+        "data": {
+          "reason": "overflow"
+        }
+      },
+      {
+        "event": "compaction:end",
+        "agentId": "harness-resume-fixture",
+        "data": {
+          "reason": "overflow",
+          "tokensBefore": 901,
+          "tokensAfter": 664,
+          "reductionPercent": 26,
+          "aborted": false,
+          "willRetry": false
+        }
+      }
+    ]
+  },
+  "attempt": {
+    "runGeneration": 1
+  },
+  "signals": {
+    "staleAbortedFired": true,
+    "staleSignalStillAborted": true
+  },
+  "failure": {
+    "resumeFailed": "This operation was aborted",
+    "runtimeDisposed": true,
+    "retryRejected": true
+  },
+  "disabled": {
+    "failedClosed": true,
+    "messageMatches": true
+  },
+  "compaction": {
+    "attempt1": {
+      "reason": "overflow",
+      "diagnostics": 1
+    },
+    "attempt2": {
+      "reason": "overflow",
+      "diagnostics": 1
+    },
+    "durableFork": {
+      "onCompaction": 1,
+      "reason": "overflow"
+    }
+  },
+  "session": {
+    "file": "2026-12-21T17-15-00-929Z_01a29999-75c0-73bb-916f-6fa992b4ebcf.jsonl",
+    "forkFile": "2026-12-21T17-15-01-539Z_01a29999-7823-73bb-916f-6fb048fc9593.jsonl"
+  },
+  "realInference": 0
+}

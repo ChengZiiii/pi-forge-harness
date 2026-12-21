@@ -1,0 +1,22 @@
+(node:74688) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"error":"AssertionError [ERR_ASSERTION]: The input did not match the regular expression /conflict/i. Input:\n\n'{\"role\":\"tool\",\"content\":\"Agent completed in 1.4s (1 tool uses).\\\\n\\\\nworker-result-two\",\"tool_call_id\":\"call-4\"}'\n","stack":"AssertionError [ERR_ASSERTION]: The input did not match the regular expression /conflict/i. Input:\n\n'{\"role\":\"tool\",\"content\":\"Agent completed in 1.4s (1 tool uses).\\\\n\\\\nworker-result-two\",\"tool_call_id\":\"call-4\"}'\n\n    at Server.<anonymous> (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/write-dispatch.mjs:50:27)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)","stderr":"","serverError":"AssertionError [ERR_ASSERTION]: The input did not match the regular expression /conflict/i. Input:\n\n'{\"role\":\"tool\",\"content\":\"Agent completed in 1.4s (1 tool uses).\\\\n\\\\nworker-result-two\",\"tool_call_id\":\"call-4\"}'\n"}
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /conflict/i. Input:
+
+'{"role":"tool","content":"Agent completed in 1.4s (1 tool uses).\\n\\nworker-result-two","tool_call_id":"call-4"}'
+
+    at Server.<anonymous> (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/write-dispatch.mjs:50:27)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: '{"role":"tool","content":"Agent completed in 1.4s (1 tool uses).\\n\\nworker-result-two","tool_call_id":"call-4"}',
+  expected: /conflict/i,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v24.14.0

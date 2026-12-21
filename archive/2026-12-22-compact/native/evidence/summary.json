@@ -1,0 +1,56 @@
+{
+  "api-surface": {
+    "passed": true
+  },
+  "threshold-strict-default": {
+    "passed": true
+  },
+  "threshold-session-overrides": {
+    "passed": true
+  },
+  "threshold-settings-file": {
+    "passed": true
+  },
+  "retention": {
+    "passed": true
+  },
+  "cancel-manual": {
+    "passed": true
+  },
+  "auto-queue": {
+    "passed": true
+  },
+  "cancel-auto-queue": {
+    "passed": true
+  },
+  "overflow": {
+    "passed": true
+  },
+  "extension-early-turn_end": {
+    "passed": true
+  },
+  "extension-early-agent_end": {
+    "passed": true
+  },
+  "extension-early-agent_before_settle": {
+    "passed": true
+  },
+  "extension-early-agent_settled": {
+    "passed": true
+  },
+  "extension-early-before_agent_start": {
+    "passed": true
+  },
+  "extension-late": {
+    "passed": true
+  },
+  "extension-late-overflow": {
+    "passed": true
+  },
+  "virtual-models": {
+    "passed": true
+  },
+  "disabled-auto": {
+    "passed": true
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "task": "accelerate-native-project-search 2.1/2.4 real Pi RPC main/child scope matrix",
+  "recordedAt": "2026-12-21T17:18:56.507Z",
+  "extension": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\packed-oU1ga9\\package\\dist\\index.js",
+  "port": 65041,
+  "modes": [
+    {
+      "id": "default",
+      "forge": true,
+      "hasRg": true,
+      "env": {}
+    },
+    {
+      "id": "fast-disabled",
+      "forge": true,
+      "hasRg": true,
+      "env": {
+        "PI_FORGE_SEARCH_FAST": "0"
+      }
+    },
+    {
+      "id": "no-rg",
+      "forge": true,
+      "hasRg": false,
+      "env": {}
+    },
+    {
+      "id": "takeover-off",
+      "forge": false,
+      "hasRg": true,
+      "env": {
+        "PI_FORGE_SEARCH_ENABLED": "0"
+      }
+    }
+  ],
+  "cells": {},
+  "ok": false,
+  "failure": {
+    "cell": "default",
+    "message": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   '..\\\\..\\\\..\\\\..\\\\..\\\\archive\\\\2026-12-22-search\\\\packed-oU1ga9\\\\package'\n-   'C:\\\\Users\\\\Soren\\\\Desktop\\\\AgentWorkCommon\\\\opencode_plugin_dev\\\\pi-forge-release\\\\archive\\\\2026-12-22-search\\\\packed-oU1ga9\\\\package'\n  ]\n",
+    "stack": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   '..\\\\..\\\\..\\\\..\\\\..\\\\archive\\\\2026-12-22-search\\\\packed-oU1ga9\\\\package'\n-   'C:\\\\Users\\\\Soren\\\\Desktop\\\\AgentWorkCommon\\\\opencode_plugin_dev\\\\pi-forge-release\\\\archive\\\\2026-12-22-search\\\\packed-oU1ga9\\\\package'\n  ]\n\n    at manage (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:663:16)\n    at runScopeMatrix (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:665:22)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:14:3"
+  }
+}

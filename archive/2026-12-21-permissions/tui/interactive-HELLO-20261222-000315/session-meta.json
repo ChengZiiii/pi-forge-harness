@@ -1,0 +1,12 @@
+﻿{
+    "scenario":  "HELLO",
+    "providerPort":  63127,
+    "isoRoot":  "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-interactive-HELLO-20261222-000315",
+    "evidenceDir":  "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-interactive-HELLO-20261222-000315\\evidence",
+    "pi":  "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+    "language":  "zh",
+    "workDir":  "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-interactive-HELLO-20261222-000315\\work",
+    "stamp":  "20261222-000315",
+    "auditLog":  "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\tui\\interactive-HELLO-20261222-000315\\provider-audit.jsonl",
+    "dist":  "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js"
+}

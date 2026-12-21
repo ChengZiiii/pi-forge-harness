@@ -1,0 +1,264 @@
+{
+  "passed": true,
+  "autoEnabled": false,
+  "afterAutoPrompt": {
+    "compactionCount": 0,
+    "contextUsage": {
+      "tokens": 6000,
+      "contextWindow": 100000,
+      "percent": 6
+    }
+  },
+  "manual": {
+    "compactionCount": 1,
+    "firstKeptEntryId": "74efe9a4",
+    "summary": "SUMMARY_MANUAL_WHEN_DISABLED"
+  },
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876391738,
+      "count": 0,
+      "paths": [],
+      "errors": [],
+      "factories": 0
+    },
+    {
+      "seq": 2,
+      "source": "session",
+      "at": 1797876391739,
+      "type": "agent_start"
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876391739,
+      "type": "turn_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876391739,
+      "type": "message_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876391739,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876391739,
+      "type": "message_start"
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876391739,
+      "type": "message_end",
+      "role": "user",
+      "text": "DIS1 triggers nothing because auto off xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 8,
+      "source": "session",
+      "at": 1797876391743,
+      "type": "message_start"
+    },
+    {
+      "seq": 9,
+      "source": "session",
+      "at": 1797876391743,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 5999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 6000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "turn_end"
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "agent_start"
+    },
+    {
+      "seq": 14,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "turn_start"
+    },
+    {
+      "seq": 15,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "message_start"
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876391744,
+      "type": "message_end",
+      "role": "user",
+      "text": "DIS2 still auto off xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876391747,
+      "type": "message_start"
+    },
+    {
+      "seq": 18,
+      "source": "session",
+      "at": 1797876391747,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-2",
+      "chars": 7,
+      "usage": {
+        "input": 5999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 6000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "source": "session",
+      "at": 1797876391748,
+      "type": "turn_end"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876391748,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 21,
+      "source": "session",
+      "at": 1797876391748,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876391748,
+      "type": "compaction_start",
+      "reason": "manual"
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876391750,
+      "type": "compaction_end",
+      "reason": "manual",
+      "aborted": false,
+      "willRetry": false,
+      "result": {
+        "summary": "SUMMARY_MANUAL_WHEN_DISABLED",
+        "summaryChars": 28,
+        "firstKeptEntryId": "74efe9a4",
+        "tokensBefore": 6000,
+        "estimatedTokensAfter": 593,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        }
+      }
+    }
+  ],
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62424
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62424
+      }
+    ],
+    "allowedOnly": true
+  }
+}

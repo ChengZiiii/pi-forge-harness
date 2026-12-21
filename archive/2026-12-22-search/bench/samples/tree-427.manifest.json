@@ -1,0 +1,75 @@
+{
+  "schema": "pi-forge-native-project-bench/sample@1",
+  "id": "tree-427",
+  "kind": "sub427",
+  "generator": "native-project-bench/generator@1",
+  "seed": 20261222,
+  "createdAt": "2026-12-21T16:57:21.880Z",
+  "root": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-427",
+  "archiveRoot": null,
+  "fileCount": 427,
+  "directoryCount": 6,
+  "bytesPerFile": 1024,
+  "totalBaseBytes": 437248,
+  "treeDigest": "57cc05074d9367eba63c39818c052c466a7abdaa582f1c69298602d4798e6d79",
+  "layout": "tree/d{floor(index/100)}/file-{index padded 5}.txt",
+  "spec": {
+    "id": "tree-427",
+    "kind": "sub427",
+    "count": 427
+  },
+  "known": {
+    "token": "PI_FORGE_SUB427_NEEDLE",
+    "matches": {
+      "count": 739,
+      "pathCount": 427,
+      "pathDigest": "02822897a73b8a81af05218691e8c759ef81d8a60cb511d107a61e7219fe6542",
+      "entryDigest": "a4c0b91ce5eb12513a94b64af5eacba1c5e38e091894ac5cf20dab7416d18f8b",
+      "entryContentDigest": "068132b0a77d8ccdc94a496afa1326bd61bb30cfefdf48468a79f126e5a8f997",
+      "firstFive": [
+        {
+          "path": "tree/d0/file-00000.txt",
+          "line": 1,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00000.txt",
+          "line": 2,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00001.txt",
+          "line": 1,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00001.txt",
+          "line": 2,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00002.txt",
+          "line": 1,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        }
+      ],
+      "lastThree": [
+        {
+          "path": "tree/d4/file-00424.txt",
+          "line": 1,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        },
+        {
+          "path": "tree/d4/file-00425.txt",
+          "line": 1,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        },
+        {
+          "path": "tree/d4/file-00426.txt",
+          "line": 1,
+          "text": "PI_FORGE_SUB427_NEEDLE"
+        }
+      ]
+    }
+  }
+}

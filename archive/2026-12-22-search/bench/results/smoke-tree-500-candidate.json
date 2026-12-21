@@ -1,0 +1,2837 @@
+{
+  "schema": "pi-forge-native-project-bench/result@1",
+  "generatedAt": "2026-12-21T17:06:58.948Z",
+  "mode": "smoke",
+  "options": {
+    "samples": [
+      "tree-500"
+    ],
+    "queries": null,
+    "engines": [
+      "forge-new",
+      "forge-0.5.0",
+      "rg-direct"
+    ],
+    "runs": 1,
+    "warmup": 1,
+    "extension": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js",
+    "baselineExtension": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+    "timeoutMs": null,
+    "gate": false,
+    "fastDisabled": false
+  },
+  "environment": {
+    "platform": "win32",
+    "osRelease": "10.0.26200",
+    "hostname": "ShenJi",
+    "cpuModel": "AMD Ryzen 7 5700X3D 8-Core Processor",
+    "cpuCount": 16,
+    "totalMemBytes": 68625215488,
+    "nodeVersion": "v24.14.0",
+    "pi": {
+      "command": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+      "launcher": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi-launcher.js",
+      "status": 0,
+      "version": "1.10.0",
+      "attempts": [
+        {
+          "via": "node pi-launcher.js",
+          "command": "C:\\Program Files\\nodejs\\node.exe",
+          "status": 0,
+          "version": "1.10.0"
+        }
+      ]
+    },
+    "packageVersion": "0.5.1",
+    "releaseGitHead": "d3d0ba69727b9be1c26866303f459074175ddcbf",
+    "rg": {
+      "path": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+      "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+      "status": 0,
+      "version": "ripgrep 15.2.0 (rev e89fff89ac)"
+    },
+    "fd": {
+      "path": "C:\\Users\\Soren\\.pi\\agent\\bin\\fd.exe",
+      "command": "C:\\Users\\Soren\\.pi\\agent\\bin\\fd.exe",
+      "status": 0,
+      "version": "fd 10.5.2"
+    },
+    "tempBase": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22",
+    "prerequisiteChanges": {
+      "unify-worker-harness-runtime": {
+        "file": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\openspec\\changes\\unify-worker-harness-runtime\\tasks.md",
+        "checked": 12,
+        "unchecked": 0,
+        "total": 12
+      },
+      "unify-tools-and-permission-modes": {
+        "file": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\openspec\\changes\\unify-tools-and-permission-modes\\tasks.md",
+        "checked": 15,
+        "unchecked": 1,
+        "total": 16
+      }
+    }
+  },
+  "baseline": {
+    "ok": true,
+    "problems": [],
+    "extensionPath": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+    "packageRoot": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness",
+    "packageName": "pi-forge-harness",
+    "packageVersion": "0.5.0",
+    "fileCount": 384,
+    "totalBytes": 3103893,
+    "aggregateSha256": "041cba87544ff299df278ccacbc9f1ea61c5336953bdc11301e37aee5ae8ac5b",
+    "frozenManifestPath": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\baseline-0.5.0.manifest.json",
+    "tarballCheck": {
+      "available": true,
+      "ok": true,
+      "tarball": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\archive\\2026-12-21-shell\\release\\pi-forge-harness-0.5.0.tgz",
+      "tarballSha256": "507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef",
+      "tgzDistFiles": 384,
+      "installedDistFiles": 384,
+      "tgzAggregateSha256": "041cba87544ff299df278ccacbc9f1ea61c5336953bdc11301e37aee5ae8ac5b",
+      "installedAggregateSha256": "041cba87544ff299df278ccacbc9f1ea61c5336953bdc11301e37aee5ae8ac5b",
+      "missing": [],
+      "extra": [],
+      "modified": [],
+      "missingCount": 0,
+      "extraCount": 0,
+      "modifiedCount": 0
+    }
+  },
+  "methodology": {
+    "timing": "Isolated Pi deterministic provider (zero real tokens); primary timing is RPC tool_execution_end.durationMs (tool entry to return, including authorization/read/match/cleanup); observerDurationMs is recorded as cross-check. Direct rg timing is spawn-to-exit with full stdout consumed and excludes Pi startup.",
+    "warmup": 1,
+    "rounds": "Alternating engine order each measured round (forward/reverse rotation); nearest-rank P95 = ceil(0.95*n); cold/warm separated by recording warmup rounds separately.",
+    "perRound": "Every measured round records correctness, match/path/entry digests, completeness, duration, external search process spawns, file reads/opens, directory enumeration, manual confirm waits and stderr/exit.",
+    "isolation": "Each Pi process uses an isolated HOME/agent/session dir, --offline, loopback deterministic scripted provider, offline network guard and preload process/file-access probe.",
+    "probeThreads": "The bench preload probe instruments the Pi main thread only; worker_threads inherit NODE_OPTIONS --require but the probe intentionally skips non-main threads to avoid mixed logs and timing pollution. Worker-side body reads are accounted from Forge result metadata fastPathStats.readFiles/readBytes; the summary reports both and flags mixed accounting.",
+    "fastPathSwitch": "PI_FORGE_SEARCH_FAST is left unset (fast path default-enabled) unless --fast-disabled is passed, which sets the documented PI_FORGE_SEARCH_FAST=0 kill switch. forge-new sources record result metadata fastPath (active|fallback) and fastPathReason per round.",
+    "directRg": "rg direct process mirrors the Forge contract: --hidden/--follow/--max-filesize 8M and the .git exclusion glob follow the same defaults as Forge search (find adds --no-ignore because Forge find reads ignore rules itself); timing is startup-to-exit with full stdout consumed and excludes Pi startup.",
+    "thresholds": {
+      "179-ts": "median <= 500ms, nearest-rank P95 <= 1000ms, external search processes <= 2 per call",
+      "500-complete": "median <= rg median + 150ms",
+      "10k-complete": "hard gate: median <= 10000ms and >= 50% shorter than 0.5.0 plus complete/correct; 2x rg target reported separately with remaining gap",
+      "100k-no-hit": "warmup + 3 measured rounds complete and < 30000ms; environment rg itself < 30000ms",
+      "dense-10k": "limit 5 <= 2000ms and candidate body reads <= 100",
+      "find-10k": "limit 5 body reads = 0 and enumerated entries < 100",
+      "replacement": "exact known hits with explicit limit raised and output bytes < 262144",
+      "findComplete": "exact path set with zero body reads; native control included"
+    }
+  },
+  "results": {
+    "tree-500": {
+      "sample": {
+        "id": "tree-500",
+        "kind": "normal",
+        "root": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+        "manifestPath": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\samples\\tree-500.manifest.json",
+        "fileCount": 500,
+        "directoryCount": 6,
+        "totalBaseBytes": 512000,
+        "treeDigest": "3c8d6a685d45c18538feccdca7bc92b8ff782420f4029c73da30cfd080481a2c",
+        "aggregateSha256": null,
+        "known": {
+          "noHitToken": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+          "noHitMatches": 0,
+          "sparseToken": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+          "sparse": {
+            "count": 25,
+            "pathCount": 25,
+            "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+            "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+            "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+            "firstFive": [
+              {
+                "path": "tree/d0/file-00000.txt",
+                "line": 1,
+                "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00020.txt",
+                "line": 1,
+                "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00040.txt",
+                "line": 1,
+                "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00060.txt",
+                "line": 1,
+                "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00080.txt",
+                "line": 1,
+                "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              }
+            ],
+            "lastThree": [
+              {
+                "path": "tree/d4/file-00440.txt",
+                "line": 1,
+                "text": "index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d4/file-00460.txt",
+                "line": 1,
+                "text": "index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d4/file-00480.txt",
+                "line": 1,
+                "text": "index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              }
+            ]
+          },
+          "denseToken": "PI_FORGE_NPROJ_DENSE_NEEDLE",
+          "dense": {
+            "count": 50,
+            "pathCount": 50,
+            "pathDigest": "ee62ad897cd59b66c490f4df03258528c1f99db5ce2336ac4ae993c61b38de3f",
+            "entryDigest": "e7b61fc910824ebf9b1444171cbc99ceaaf1f926971f6e0ded24322c1ca91ed8",
+            "entryContentDigest": "98a73af7baaa7a1e0c79cdf6af8fa1d6c156daed37315e3df9409df23af85ee0",
+            "firstFive": [
+              {
+                "path": "tree/d0/file-00000.txt",
+                "line": 1,
+                "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00010.txt",
+                "line": 1,
+                "text": "index=000010 PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00020.txt",
+                "line": 1,
+                "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00030.txt",
+                "line": 1,
+                "text": "index=000030 PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d0/file-00040.txt",
+                "line": 1,
+                "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              }
+            ],
+            "lastThree": [
+              {
+                "path": "tree/d4/file-00470.txt",
+                "line": 1,
+                "text": "index=000470 PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d4/file-00480.txt",
+                "line": 1,
+                "text": "index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+              },
+              {
+                "path": "tree/d4/file-00490.txt",
+                "line": 1,
+                "text": "index=000490 PI_FORGE_NPROJ_DENSE_NEEDLE"
+              }
+            ]
+          }
+        }
+      },
+      "queries": {
+        "grep-no-hit": {
+          "query": {
+            "id": "grep-no-hit",
+            "description": "complete no-hit on 500-file ordinary tree",
+            "toolName": "grep",
+            "kind": "complete-no-hit",
+            "forgeArgs": {
+              "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+              "path": ".",
+              "literal": true,
+              "follow": false
+            },
+            "nativeArgs": {
+              "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+              "path": ".",
+              "literal": true
+            },
+            "directTool": "grep",
+            "limitRaised": null,
+            "expected": {
+              "matchCount": 0
+            }
+          },
+          "sources": {
+            "forge-new": {
+              "sourceId": "forge-new",
+              "queryId": "grep-no-hit",
+              "sampleId": "tree-500",
+              "args": {
+                "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                "path": ".",
+                "literal": true,
+                "follow": false
+              },
+              "stats": {
+                "count": 1,
+                "minMs": 190,
+                "medianMs": 190,
+                "p95Ms": 190,
+                "maxMs": 190,
+                "valuesMs": [
+                  190
+                ]
+              },
+              "fastPath": {
+                "states": [
+                  "active"
+                ],
+                "reasons": [
+                  null
+                ],
+                "active": true,
+                "probeScope": [
+                  "main-thread-only"
+                ],
+                "workerReadStats": {
+                  "maxReadFiles": 500,
+                  "readFilesValues": [
+                    500
+                  ],
+                  "maxReadBytes": 512000,
+                  "readBytesValues": [
+                    512000
+                  ]
+                }
+              },
+              "processStats": {
+                "max": 1,
+                "min": 1,
+                "values": [
+                  1
+                ]
+              },
+              "readStats": {
+                "maxCandidateBodyRead": 500,
+                "candidateBodyReadValues": [
+                  500
+                ],
+                "mainThreadReadValues": [
+                  0
+                ],
+                "workerThreadReadValues": [
+                  500
+                ],
+                "maxContentRead": 0,
+                "contentReadValues": [
+                  0
+                ]
+              },
+              "listStats": {
+                "maxListedEntries": 506,
+                "values": [
+                  506
+                ]
+              },
+              "manualWait": {
+                "totalMs": 0,
+                "values": [
+                  0
+                ],
+                "confirmCount": 0
+              },
+              "warmup": {
+                "round": 0,
+                "toolName": "grep",
+                "expectedToolName": "grep",
+                "args": {
+                  "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                  "path": ".",
+                  "literal": true,
+                  "follow": false
+                },
+                "isError": false,
+                "durationMs": 305,
+                "observerDurationMs": 310.724609375,
+                "turnMs": 3268,
+                "manualWaitMs": 0,
+                "confirms": [],
+                "result": {
+                  "text": "completed: scope exhausted. 304 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNo matches found",
+                  "textBytes": 182,
+                  "textSha256": "dd5f876f5271ac70b7ecb0be3ca5aee1770c489debfaebd6f2333bdd40386abe",
+                  "details": {
+                    "matches": 0,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 304,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.304,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 182,
+                    "limit": 100,
+                    "fastPath": "active",
+                    "fastPathReader": "windows-native",
+                    "fastPathStats": {
+                      "statCalls": 557,
+                      "statBatches": 40,
+                      "realpathCalls": 15,
+                      "realpathBatches": 4,
+                      "readBatches": 35,
+                      "readFiles": 500,
+                      "readBytes": 512000
+                    }
+                  },
+                  "rawDetails": {
+                    "matches": 0,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 304,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.304,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 182,
+                    "limit": 100,
+                    "fastPath": "active",
+                    "fastPathReader": "windows-native",
+                    "fastPathStats": {
+                      "statCalls": 557,
+                      "statBatches": 40,
+                      "realpathCalls": 15,
+                      "realpathBatches": 4,
+                      "readBatches": 35,
+                      "readFiles": 500,
+                      "readBytes": 512000
+                    }
+                  },
+                  "matchCount": 0,
+                  "pathCount": 0,
+                  "pathDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "entryCount": 0,
+                  "entryDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "entryContentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fastPath": "active",
+                  "fastPathReason": null,
+                  "fastPathStats": {
+                    "readFiles": 500,
+                    "readBytes": 512000,
+                    "raw": {
+                      "statCalls": 557,
+                      "statBatches": 40,
+                      "realpathCalls": 15,
+                      "realpathBatches": 4,
+                      "readBatches": 35,
+                      "readFiles": 500,
+                      "readBytes": 512000
+                    }
+                  },
+                  "pathsSample": [],
+                  "entriesSample": [],
+                  "isError": false,
+                  "complete": true,
+                  "truncated": false,
+                  "status": "completed",
+                  "engine": "ripgrep",
+                  "outputBytes": 182
+                },
+                "probe": {
+                  "spawns": [
+                    {
+                      "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                      "args": [
+                        "--no-config",
+                        "--text",
+                        "--encoding",
+                        "none",
+                        "--json",
+                        "--line-buffered",
+                        "--fixed-strings",
+                        "-e",
+                        "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                        "-e",
+                        "forge9793207b0453483c82823c5b529f72ff",
+                        "--",
+                        "-"
+                      ],
+                      "sync": false
+                    }
+                  ],
+                  "allSpawnCount": 1,
+                  "searchProcessCount": 1,
+                  "opensCount": 0,
+                  "contentReadCount": 0,
+                  "candidateBodyReadCount": 0,
+                  "contentReadSample": [],
+                  "candidateBodyReadSample": [],
+                  "readOps": 0,
+                  "bytesRead": 0,
+                  "listedEntries": 506,
+                  "listEventsCount": 7
+                }
+              },
+              "measured": [
+                {
+                  "round": 1,
+                  "toolName": "grep",
+                  "expectedToolName": "grep",
+                  "args": {
+                    "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                    "path": ".",
+                    "literal": true,
+                    "follow": false
+                  },
+                  "isError": false,
+                  "durationMs": 190,
+                  "observerDurationMs": 191.586181640625,
+                  "turnMs": 214,
+                  "manualWaitMs": 0,
+                  "confirms": [],
+                  "result": {
+                    "text": "completed: scope exhausted. 191 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNo matches found",
+                    "textBytes": 182,
+                    "textSha256": "32805722dd3be0163c8745fb2499e03f973123ba7686313de349e0fc9006bef1",
+                    "details": {
+                      "matches": 0,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 191,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.191,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 182,
+                      "limit": 100,
+                      "fastPath": "active",
+                      "fastPathReader": "windows-native",
+                      "fastPathStats": {
+                        "statCalls": 557,
+                        "statBatches": 40,
+                        "realpathCalls": 15,
+                        "realpathBatches": 4,
+                        "readBatches": 35,
+                        "readFiles": 500,
+                        "readBytes": 512000
+                      }
+                    },
+                    "rawDetails": {
+                      "matches": 0,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 191,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.191,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 182,
+                      "limit": 100,
+                      "fastPath": "active",
+                      "fastPathReader": "windows-native",
+                      "fastPathStats": {
+                        "statCalls": 557,
+                        "statBatches": 40,
+                        "realpathCalls": 15,
+                        "realpathBatches": 4,
+                        "readBatches": 35,
+                        "readFiles": 500,
+                        "readBytes": 512000
+                      }
+                    },
+                    "matchCount": 0,
+                    "pathCount": 0,
+                    "pathDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "entryCount": 0,
+                    "entryDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "entryContentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "fastPath": "active",
+                    "fastPathReason": null,
+                    "fastPathStats": {
+                      "readFiles": 500,
+                      "readBytes": 512000,
+                      "raw": {
+                        "statCalls": 557,
+                        "statBatches": 40,
+                        "realpathCalls": 15,
+                        "realpathBatches": 4,
+                        "readBatches": 35,
+                        "readFiles": 500,
+                        "readBytes": 512000
+                      }
+                    },
+                    "pathsSample": [],
+                    "entriesSample": [],
+                    "isError": false,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "outputBytes": 182
+                  },
+                  "probe": {
+                    "spawns": [
+                      {
+                        "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                        "args": [
+                          "--no-config",
+                          "--text",
+                          "--encoding",
+                          "none",
+                          "--json",
+                          "--line-buffered",
+                          "--fixed-strings",
+                          "-e",
+                          "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                          "-e",
+                          "forge6b83d2e8c9a54bba9d0c27f120a4ac36",
+                          "--",
+                          "-"
+                        ],
+                        "sync": false
+                      }
+                    ],
+                    "allSpawnCount": 1,
+                    "searchProcessCount": 1,
+                    "opensCount": 0,
+                    "contentReadCount": 0,
+                    "candidateBodyReadCount": 0,
+                    "contentReadSample": [],
+                    "candidateBodyReadSample": [],
+                    "readOps": 0,
+                    "bytesRead": 0,
+                    "listedEntries": 506,
+                    "listEventsCount": 7
+                  }
+                }
+              ],
+              "correctness": {
+                "pass": true,
+                "measuredViolations": [],
+                "warmupViolations": []
+              },
+              "session": {
+                "label": "forge-new:grep-no-hit",
+                "engine": "forge",
+                "extensionPath": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js",
+                "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                "cellRoot": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\runs\\smoke-tree-500\\grep-no-hit-forge-new-1797872818949-f7ikx",
+                "exit": {
+                  "code": 0,
+                  "signal": null,
+                  "at": 1797872828592
+                },
+                "stderr": "Warning: No project session found with id 'nbench-34288-1797872818957-6mwfy1'; creating a new session with that id.\n",
+                "confirms": [],
+                "networkEvents": [],
+                "providerStreams": 4,
+                "timedOut": false,
+                "probeScope": "main-thread-only",
+                "fastEnv": null,
+                "fastDisabled": false
+              }
+            },
+            "forge-0.5.0": {
+              "sourceId": "forge-0.5.0",
+              "queryId": "grep-no-hit",
+              "sampleId": "tree-500",
+              "args": {
+                "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                "path": ".",
+                "literal": true,
+                "follow": false
+              },
+              "stats": {
+                "count": 1,
+                "minMs": 431,
+                "medianMs": 431,
+                "p95Ms": 431,
+                "maxMs": 431,
+                "valuesMs": [
+                  431
+                ]
+              },
+              "fastPath": {
+                "states": [
+                  null
+                ],
+                "reasons": [
+                  null
+                ],
+                "active": false,
+                "probeScope": [
+                  "main-thread-only"
+                ],
+                "workerReadStats": {
+                  "maxReadFiles": null,
+                  "readFilesValues": [
+                    null
+                  ],
+                  "maxReadBytes": null,
+                  "readBytesValues": [
+                    null
+                  ]
+                }
+              },
+              "processStats": {
+                "max": 1,
+                "min": 1,
+                "values": [
+                  1
+                ]
+              },
+              "readStats": {
+                "maxCandidateBodyRead": 500,
+                "candidateBodyReadValues": [
+                  500
+                ],
+                "mainThreadReadValues": [
+                  500
+                ],
+                "workerThreadReadValues": [
+                  null
+                ],
+                "maxContentRead": 500,
+                "contentReadValues": [
+                  500
+                ]
+              },
+              "listStats": {
+                "maxListedEntries": 506,
+                "values": [
+                  506
+                ]
+              },
+              "manualWait": {
+                "totalMs": 0,
+                "values": [
+                  0
+                ],
+                "confirmCount": 0
+              },
+              "warmup": {
+                "round": 0,
+                "toolName": "grep",
+                "expectedToolName": "grep",
+                "args": {
+                  "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                  "path": ".",
+                  "literal": true,
+                  "follow": false
+                },
+                "isError": false,
+                "durationMs": 480,
+                "observerDurationMs": 486.325439453125,
+                "turnMs": 1250,
+                "manualWaitMs": 0,
+                "confirms": [],
+                "result": {
+                  "text": "completed: scope exhausted. 480 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNo matches found",
+                  "textBytes": 182,
+                  "textSha256": "c759263a79693c0636b5aa24f85af2b09058e55fe63d803b900dc1090092d079",
+                  "details": {
+                    "matches": 0,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 480,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.48,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 182,
+                    "limit": 100
+                  },
+                  "rawDetails": {
+                    "matches": 0,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 480,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.48,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 182,
+                    "limit": 100
+                  },
+                  "matchCount": 0,
+                  "pathCount": 0,
+                  "pathDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "entryCount": 0,
+                  "entryDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "entryContentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fastPath": null,
+                  "fastPathReason": null,
+                  "fastPathStats": null,
+                  "pathsSample": [],
+                  "entriesSample": [],
+                  "isError": false,
+                  "complete": true,
+                  "truncated": false,
+                  "status": "completed",
+                  "engine": "ripgrep",
+                  "outputBytes": 182
+                },
+                "probe": {
+                  "spawns": [
+                    {
+                      "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                      "args": [
+                        "--no-config",
+                        "--text",
+                        "--encoding",
+                        "none",
+                        "--json",
+                        "--line-buffered",
+                        "--fixed-strings",
+                        "-e",
+                        "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                        "-e",
+                        "forge74982cf8b8354337b9b18cc4f9c85478",
+                        "--",
+                        "-"
+                      ],
+                      "sync": false
+                    }
+                  ],
+                  "allSpawnCount": 1,
+                  "searchProcessCount": 1,
+                  "opensCount": 500,
+                  "contentReadCount": 500,
+                  "candidateBodyReadCount": 500,
+                  "contentReadSample": [
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                  ],
+                  "candidateBodyReadSample": [
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                  ],
+                  "readOps": 500,
+                  "bytesRead": 512000,
+                  "listedEntries": 506,
+                  "listEventsCount": 7
+                }
+              },
+              "measured": [
+                {
+                  "round": 1,
+                  "toolName": "grep",
+                  "expectedToolName": "grep",
+                  "args": {
+                    "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                    "path": ".",
+                    "literal": true,
+                    "follow": false
+                  },
+                  "isError": false,
+                  "durationMs": 431,
+                  "observerDurationMs": 432.599609375,
+                  "turnMs": 454,
+                  "manualWaitMs": 0,
+                  "confirms": [],
+                  "result": {
+                    "text": "completed: scope exhausted. 432 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNo matches found",
+                    "textBytes": 182,
+                    "textSha256": "fdda25ff8215d0fc1ecffd776927e2c0528aa4e5f4e3ac415b18183561745b86",
+                    "details": {
+                      "matches": 0,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 432,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.432,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 182,
+                      "limit": 100
+                    },
+                    "rawDetails": {
+                      "matches": 0,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 432,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.432,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 182,
+                      "limit": 100
+                    },
+                    "matchCount": 0,
+                    "pathCount": 0,
+                    "pathDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "entryCount": 0,
+                    "entryDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "entryContentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "fastPath": null,
+                    "fastPathReason": null,
+                    "fastPathStats": null,
+                    "pathsSample": [],
+                    "entriesSample": [],
+                    "isError": false,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "outputBytes": 182
+                  },
+                  "probe": {
+                    "spawns": [
+                      {
+                        "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                        "args": [
+                          "--no-config",
+                          "--text",
+                          "--encoding",
+                          "none",
+                          "--json",
+                          "--line-buffered",
+                          "--fixed-strings",
+                          "-e",
+                          "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                          "-e",
+                          "forgee6571611bbee481ba4426f345310b0c3",
+                          "--",
+                          "-"
+                        ],
+                        "sync": false
+                      }
+                    ],
+                    "allSpawnCount": 1,
+                    "searchProcessCount": 1,
+                    "opensCount": 500,
+                    "contentReadCount": 500,
+                    "candidateBodyReadCount": 500,
+                    "contentReadSample": [
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                    ],
+                    "candidateBodyReadSample": [
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                    ],
+                    "readOps": 500,
+                    "bytesRead": 512000,
+                    "listedEntries": 506,
+                    "listEventsCount": 7
+                  }
+                }
+              ],
+              "correctness": {
+                "pass": true,
+                "measuredViolations": [],
+                "warmupViolations": []
+              },
+              "session": {
+                "label": "forge-0.5.0:grep-no-hit",
+                "engine": "forge",
+                "extensionPath": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+                "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                "cellRoot": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\runs\\smoke-tree-500\\grep-no-hit-forge-0.5.0-1797872818967-zsbnx",
+                "exit": {
+                  "code": 0,
+                  "signal": null,
+                  "at": 1797872829329
+                },
+                "stderr": "Warning: No project session found with id 'nbench-34288-1797872818976-da8myv'; creating a new session with that id.\n",
+                "confirms": [],
+                "networkEvents": [],
+                "providerStreams": 4,
+                "timedOut": false,
+                "probeScope": "main-thread-only",
+                "fastEnv": null,
+                "fastDisabled": false
+              }
+            },
+            "rg-direct": {
+              "sourceId": "rg-direct",
+              "queryId": "grep-no-hit",
+              "sampleId": "tree-500",
+              "args": {
+                "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                "path": ".",
+                "literal": true,
+                "follow": false
+              },
+              "stats": {
+                "count": 1,
+                "minMs": 113.57099999999991,
+                "medianMs": 113.57099999999991,
+                "p95Ms": 113.57099999999991,
+                "maxMs": 113.57099999999991,
+                "valuesMs": [
+                  113.57099999999991
+                ]
+              },
+              "fastPath": {
+                "states": [
+                  null
+                ],
+                "reasons": [
+                  null
+                ],
+                "active": false,
+                "probeScope": [
+                  "direct-process"
+                ],
+                "workerReadStats": {
+                  "maxReadFiles": null,
+                  "readFilesValues": [
+                    null
+                  ],
+                  "maxReadBytes": null,
+                  "readBytesValues": [
+                    null
+                  ]
+                }
+              },
+              "processStats": {
+                "max": 1,
+                "min": 1,
+                "values": [
+                  1
+                ]
+              },
+              "readStats": {
+                "maxCandidateBodyRead": null,
+                "candidateBodyReadValues": [
+                  null
+                ],
+                "mainThreadReadValues": [
+                  null
+                ],
+                "workerThreadReadValues": [
+                  null
+                ],
+                "maxContentRead": null,
+                "contentReadValues": [
+                  null
+                ]
+              },
+              "listStats": {
+                "maxListedEntries": null,
+                "values": [
+                  null
+                ]
+              },
+              "manualWait": {
+                "totalMs": 0,
+                "values": [
+                  0
+                ],
+                "confirmCount": 0
+              },
+              "warmup": {
+                "toolName": "grep",
+                "args": {
+                  "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                  "path": ".",
+                  "literal": true,
+                  "follow": false
+                },
+                "isError": false,
+                "durationMs": 130.97090000000026,
+                "observerDurationMs": 130.97090000000026,
+                "turnMs": 130.97090000000026,
+                "manualWaitMs": 0,
+                "confirms": [],
+                "result": {
+                  "text": "",
+                  "textBytes": 0,
+                  "textSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "details": null,
+                  "rawDetails": {
+                    "complete": true,
+                    "truncated": false,
+                    "exitCode": 1,
+                    "signal": null,
+                    "timedOut": false,
+                    "stderr": ""
+                  },
+                  "matchCount": 0,
+                  "pathCount": 0,
+                  "pathDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "entryCount": 0,
+                  "entryDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "entryContentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "fastPath": null,
+                  "fastPathReason": null,
+                  "fastPathStats": null,
+                  "pathsSample": [],
+                  "entriesSample": [],
+                  "isError": false,
+                  "complete": true,
+                  "truncated": false,
+                  "status": "completed",
+                  "outputBytes": 0
+                },
+                "probe": {
+                  "spawns": [
+                    {
+                      "command": "rg.exe",
+                      "args": [
+                        "--no-config",
+                        "--line-number",
+                        "--no-heading",
+                        "--color=never",
+                        "--with-filename",
+                        "--hidden",
+                        "--max-filesize",
+                        "8M",
+                        "--glob=!**/.git/**",
+                        "--fixed-strings",
+                        "-e",
+                        "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                        "."
+                      ],
+                      "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                      "sync": false
+                    }
+                  ],
+                  "allSpawnCount": 1,
+                  "searchProcessCount": 1,
+                  "opensCount": 0,
+                  "contentReadCount": null,
+                  "candidateBodyReadCount": null,
+                  "contentReadSample": [],
+                  "candidateBodyReadSample": [],
+                  "readOps": null,
+                  "bytesRead": null,
+                  "listedEntries": null,
+                  "listEventsCount": 0,
+                  "note": "direct rg process: startup-to-exit with full stdout consumed; file reads are not preload-instrumented"
+                }
+              },
+              "measured": [
+                {
+                  "toolName": "grep",
+                  "args": {
+                    "pattern": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                    "path": ".",
+                    "literal": true,
+                    "follow": false
+                  },
+                  "isError": false,
+                  "durationMs": 113.57099999999991,
+                  "observerDurationMs": 113.57099999999991,
+                  "turnMs": 113.57099999999991,
+                  "manualWaitMs": 0,
+                  "confirms": [],
+                  "result": {
+                    "text": "",
+                    "textBytes": 0,
+                    "textSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "details": null,
+                    "rawDetails": {
+                      "complete": true,
+                      "truncated": false,
+                      "exitCode": 1,
+                      "signal": null,
+                      "timedOut": false,
+                      "stderr": ""
+                    },
+                    "matchCount": 0,
+                    "pathCount": 0,
+                    "pathDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "entryCount": 0,
+                    "entryDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "entryContentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "fastPath": null,
+                    "fastPathReason": null,
+                    "fastPathStats": null,
+                    "pathsSample": [],
+                    "entriesSample": [],
+                    "isError": false,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "outputBytes": 0
+                  },
+                  "probe": {
+                    "spawns": [
+                      {
+                        "command": "rg.exe",
+                        "args": [
+                          "--no-config",
+                          "--line-number",
+                          "--no-heading",
+                          "--color=never",
+                          "--with-filename",
+                          "--hidden",
+                          "--max-filesize",
+                          "8M",
+                          "--glob=!**/.git/**",
+                          "--fixed-strings",
+                          "-e",
+                          "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+                          "."
+                        ],
+                        "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                        "sync": false
+                      }
+                    ],
+                    "allSpawnCount": 1,
+                    "searchProcessCount": 1,
+                    "opensCount": 0,
+                    "contentReadCount": null,
+                    "candidateBodyReadCount": null,
+                    "contentReadSample": [],
+                    "candidateBodyReadSample": [],
+                    "readOps": null,
+                    "bytesRead": null,
+                    "listedEntries": null,
+                    "listEventsCount": 0,
+                    "note": "direct rg process: startup-to-exit with full stdout consumed; file reads are not preload-instrumented"
+                  }
+                }
+              ],
+              "correctness": {
+                "pass": true,
+                "measuredViolations": [],
+                "warmupViolations": []
+              },
+              "session": null
+            }
+          },
+          "comparisons": {
+            "newVsRg": {
+              "medianRatio": 1.673,
+              "medianDeltaMs": 76.429
+            },
+            "newVs050": {
+              "medianRatio": 0.441,
+              "medianDeltaMs": -241,
+              "reductionPercent": 55.9
+            },
+            "nativePiVsRg": {
+              "medianRatio": null
+            }
+          },
+          "thresholds": {
+            "hardGatePass": true,
+            "violations": [],
+            "target": {
+              "rgPlus150Ms": {
+                "limitMs": 263.571,
+                "met": true,
+                "deltaMs": 76.429
+              }
+            },
+            "notes": []
+          },
+          "acceptance": {
+            "pass": true,
+            "targetMet": true,
+            "notes": []
+          },
+          "firstFailure": null,
+          "crossEngineFirstFailures": []
+        },
+        "grep-sparse-complete": {
+          "query": {
+            "id": "grep-sparse-complete",
+            "description": "complete sparse matches on 500-file ordinary tree",
+            "toolName": "grep",
+            "kind": "complete-matches",
+            "forgeArgs": {
+              "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+              "path": ".",
+              "literal": true,
+              "follow": false
+            },
+            "nativeArgs": {
+              "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+              "path": ".",
+              "literal": true
+            },
+            "directTool": "grep",
+            "limitRaised": null,
+            "expected": {
+              "matchCount": 25,
+              "count": 25,
+              "pathCount": 25,
+              "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+              "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488"
+            }
+          },
+          "sources": {
+            "forge-new": {
+              "sourceId": "forge-new",
+              "queryId": "grep-sparse-complete",
+              "sampleId": "tree-500",
+              "args": {
+                "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                "path": ".",
+                "literal": true,
+                "follow": false
+              },
+              "stats": {
+                "count": 1,
+                "minMs": 263,
+                "medianMs": 263,
+                "p95Ms": 263,
+                "maxMs": 263,
+                "valuesMs": [
+                  263
+                ]
+              },
+              "fastPath": {
+                "states": [
+                  "active"
+                ],
+                "reasons": [
+                  null
+                ],
+                "active": true,
+                "probeScope": [
+                  "main-thread-only"
+                ],
+                "workerReadStats": {
+                  "maxReadFiles": 500,
+                  "readFilesValues": [
+                    500
+                  ],
+                  "maxReadBytes": 512000,
+                  "readBytesValues": [
+                    512000
+                  ]
+                }
+              },
+              "processStats": {
+                "max": 1,
+                "min": 1,
+                "values": [
+                  1
+                ]
+              },
+              "readStats": {
+                "maxCandidateBodyRead": 500,
+                "candidateBodyReadValues": [
+                  500
+                ],
+                "mainThreadReadValues": [
+                  0
+                ],
+                "workerThreadReadValues": [
+                  500
+                ],
+                "maxContentRead": 0,
+                "contentReadValues": [
+                  0
+                ]
+              },
+              "listStats": {
+                "maxListedEntries": 506,
+                "values": [
+                  506
+                ]
+              },
+              "manualWait": {
+                "totalMs": 0,
+                "values": [
+                  0
+                ],
+                "confirmCount": 0
+              },
+              "warmup": {
+                "round": 0,
+                "toolName": "grep",
+                "expectedToolName": "grep",
+                "args": {
+                  "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                  "path": ".",
+                  "literal": true,
+                  "follow": false
+                },
+                "isError": false,
+                "durationMs": 366,
+                "observerDurationMs": 371.7841796875,
+                "turnMs": 3969,
+                "manualWaitMs": 0,
+                "confirms": [],
+                "result": {
+                  "text": "completed: scope exhausted. 365 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 25 matches\ntree\\d0\\file-00000.txt:\n  Line 1: index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00020.txt:\n  Line 1: index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00040.txt:\n  Line 1: index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00060.txt:\n  Line 1: index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00080.txt:\n  Line 1: index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00100.txt:\n  Line 1: index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00120.txt:\n  Line 1: index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00140.txt:\n  Line 1: index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00160.txt:\n  Line 1: index=000160 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00180.txt:\n  Line 1: index=000180 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00200.txt:\n  Line 1: index=000200 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00220.txt:\n  Line 1: index=000220 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00240.txt:\n  Line 1: index=000240 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00260.txt:\n  Line 1: index=000260 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00280.txt:\n  Line 1: index=000280 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00300.txt:\n  Line 1: index=000300 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00320.txt:\n  Line 1: index=000320 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00340.txt:\n  Line 1: index=000340 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00360.txt:\n  Line 1: index=000360 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00380.txt:\n  Line 1: index=000380 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00400.txt:\n  Line 1: index=000400 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00420.txt:\n  Line 1: index=000420 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00440.txt:\n  Line 1: index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00460.txt:\n  Line 1: index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00480.txt:\n  Line 1: index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE",
+                  "textBytes": 2782,
+                  "textSha256": "070b0647aaf5b412d5a62e5ce307ae092cd8a268a6d4ad807bb44e0c4d070708",
+                  "details": {
+                    "matches": 25,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 365,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.365,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 2782,
+                    "limit": 100,
+                    "fastPath": "active",
+                    "fastPathReader": "windows-native",
+                    "fastPathStats": {
+                      "statCalls": 557,
+                      "statBatches": 40,
+                      "realpathCalls": 15,
+                      "realpathBatches": 4,
+                      "readBatches": 35,
+                      "readFiles": 500,
+                      "readBytes": 512000
+                    }
+                  },
+                  "rawDetails": {
+                    "matches": 25,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 365,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.365,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 2782,
+                    "limit": 100,
+                    "fastPath": "active",
+                    "fastPathReader": "windows-native",
+                    "fastPathStats": {
+                      "statCalls": 557,
+                      "statBatches": 40,
+                      "realpathCalls": 15,
+                      "realpathBatches": 4,
+                      "readBatches": 35,
+                      "readFiles": 500,
+                      "readBytes": 512000
+                    }
+                  },
+                  "matchCount": 25,
+                  "pathCount": 25,
+                  "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+                  "entryCount": 25,
+                  "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+                  "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+                  "fastPath": "active",
+                  "fastPathReason": null,
+                  "fastPathStats": {
+                    "readFiles": 500,
+                    "readBytes": 512000,
+                    "raw": {
+                      "statCalls": 557,
+                      "statBatches": 40,
+                      "realpathCalls": 15,
+                      "realpathBatches": 4,
+                      "readBatches": 35,
+                      "readFiles": 500,
+                      "readBytes": 512000
+                    }
+                  },
+                  "pathsSample": [
+                    "tree/d0/file-00000.txt",
+                    "tree/d0/file-00020.txt",
+                    "tree/d0/file-00040.txt",
+                    "tree/d0/file-00060.txt",
+                    "tree/d0/file-00080.txt",
+                    "tree/d1/file-00100.txt",
+                    "tree/d1/file-00120.txt",
+                    "tree/d1/file-00140.txt"
+                  ],
+                  "entriesSample": [
+                    {
+                      "path": "tree/d0/file-00000.txt",
+                      "line": 1,
+                      "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00020.txt",
+                      "line": 1,
+                      "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00040.txt",
+                      "line": 1,
+                      "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00060.txt",
+                      "line": 1,
+                      "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00080.txt",
+                      "line": 1,
+                      "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00100.txt",
+                      "line": 1,
+                      "text": "index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00120.txt",
+                      "line": 1,
+                      "text": "index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00140.txt",
+                      "line": 1,
+                      "text": "index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    }
+                  ],
+                  "isError": false,
+                  "complete": true,
+                  "truncated": false,
+                  "status": "completed",
+                  "engine": "ripgrep",
+                  "outputBytes": 2782
+                },
+                "probe": {
+                  "spawns": [
+                    {
+                      "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                      "args": [
+                        "--no-config",
+                        "--text",
+                        "--encoding",
+                        "none",
+                        "--json",
+                        "--line-buffered",
+                        "--fixed-strings",
+                        "-e",
+                        "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                        "-e",
+                        "forged6bf1a18b0d24360bdd58f0cdddf017a",
+                        "--",
+                        "-"
+                      ],
+                      "sync": false
+                    }
+                  ],
+                  "allSpawnCount": 1,
+                  "searchProcessCount": 1,
+                  "opensCount": 0,
+                  "contentReadCount": 0,
+                  "candidateBodyReadCount": 0,
+                  "contentReadSample": [],
+                  "candidateBodyReadSample": [],
+                  "readOps": 0,
+                  "bytesRead": 0,
+                  "listedEntries": 506,
+                  "listEventsCount": 7
+                }
+              },
+              "measured": [
+                {
+                  "round": 1,
+                  "toolName": "grep",
+                  "expectedToolName": "grep",
+                  "args": {
+                    "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                    "path": ".",
+                    "literal": true,
+                    "follow": false
+                  },
+                  "isError": false,
+                  "durationMs": 263,
+                  "observerDurationMs": 263.963623046875,
+                  "turnMs": 293,
+                  "manualWaitMs": 0,
+                  "confirms": [],
+                  "result": {
+                    "text": "completed: scope exhausted. 263 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 25 matches\ntree\\d0\\file-00000.txt:\n  Line 1: index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00020.txt:\n  Line 1: index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00040.txt:\n  Line 1: index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00060.txt:\n  Line 1: index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00080.txt:\n  Line 1: index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00100.txt:\n  Line 1: index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00120.txt:\n  Line 1: index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00140.txt:\n  Line 1: index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00160.txt:\n  Line 1: index=000160 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00180.txt:\n  Line 1: index=000180 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00200.txt:\n  Line 1: index=000200 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00220.txt:\n  Line 1: index=000220 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00240.txt:\n  Line 1: index=000240 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00260.txt:\n  Line 1: index=000260 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00280.txt:\n  Line 1: index=000280 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00300.txt:\n  Line 1: index=000300 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00320.txt:\n  Line 1: index=000320 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00340.txt:\n  Line 1: index=000340 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00360.txt:\n  Line 1: index=000360 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00380.txt:\n  Line 1: index=000380 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00400.txt:\n  Line 1: index=000400 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00420.txt:\n  Line 1: index=000420 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00440.txt:\n  Line 1: index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00460.txt:\n  Line 1: index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00480.txt:\n  Line 1: index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE",
+                    "textBytes": 2782,
+                    "textSha256": "2218a0597ee8b32e83c5ee25bdca338182eb6d7883085fa6b674afcf783f6113",
+                    "details": {
+                      "matches": 25,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 263,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.263,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 2782,
+                      "limit": 100,
+                      "fastPath": "active",
+                      "fastPathReader": "windows-native",
+                      "fastPathStats": {
+                        "statCalls": 557,
+                        "statBatches": 40,
+                        "realpathCalls": 15,
+                        "realpathBatches": 4,
+                        "readBatches": 35,
+                        "readFiles": 500,
+                        "readBytes": 512000
+                      }
+                    },
+                    "rawDetails": {
+                      "matches": 25,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 263,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.263,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 2782,
+                      "limit": 100,
+                      "fastPath": "active",
+                      "fastPathReader": "windows-native",
+                      "fastPathStats": {
+                        "statCalls": 557,
+                        "statBatches": 40,
+                        "realpathCalls": 15,
+                        "realpathBatches": 4,
+                        "readBatches": 35,
+                        "readFiles": 500,
+                        "readBytes": 512000
+                      }
+                    },
+                    "matchCount": 25,
+                    "pathCount": 25,
+                    "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+                    "entryCount": 25,
+                    "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+                    "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+                    "fastPath": "active",
+                    "fastPathReason": null,
+                    "fastPathStats": {
+                      "readFiles": 500,
+                      "readBytes": 512000,
+                      "raw": {
+                        "statCalls": 557,
+                        "statBatches": 40,
+                        "realpathCalls": 15,
+                        "realpathBatches": 4,
+                        "readBatches": 35,
+                        "readFiles": 500,
+                        "readBytes": 512000
+                      }
+                    },
+                    "pathsSample": [
+                      "tree/d0/file-00000.txt",
+                      "tree/d0/file-00020.txt",
+                      "tree/d0/file-00040.txt",
+                      "tree/d0/file-00060.txt",
+                      "tree/d0/file-00080.txt",
+                      "tree/d1/file-00100.txt",
+                      "tree/d1/file-00120.txt",
+                      "tree/d1/file-00140.txt"
+                    ],
+                    "entriesSample": [
+                      {
+                        "path": "tree/d0/file-00000.txt",
+                        "line": 1,
+                        "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00020.txt",
+                        "line": 1,
+                        "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00040.txt",
+                        "line": 1,
+                        "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00060.txt",
+                        "line": 1,
+                        "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00080.txt",
+                        "line": 1,
+                        "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00100.txt",
+                        "line": 1,
+                        "text": "index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00120.txt",
+                        "line": 1,
+                        "text": "index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00140.txt",
+                        "line": 1,
+                        "text": "index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      }
+                    ],
+                    "isError": false,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "outputBytes": 2782
+                  },
+                  "probe": {
+                    "spawns": [
+                      {
+                        "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                        "args": [
+                          "--no-config",
+                          "--text",
+                          "--encoding",
+                          "none",
+                          "--json",
+                          "--line-buffered",
+                          "--fixed-strings",
+                          "-e",
+                          "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                          "-e",
+                          "forge99fd3d43ddf84bbf98827a09adc88639",
+                          "--",
+                          "-"
+                        ],
+                        "sync": false
+                      }
+                    ],
+                    "allSpawnCount": 1,
+                    "searchProcessCount": 1,
+                    "opensCount": 0,
+                    "contentReadCount": 0,
+                    "candidateBodyReadCount": 0,
+                    "contentReadSample": [],
+                    "candidateBodyReadSample": [],
+                    "readOps": 0,
+                    "bytesRead": 0,
+                    "listedEntries": 506,
+                    "listEventsCount": 7
+                  }
+                }
+              ],
+              "correctness": {
+                "pass": true,
+                "measuredViolations": [],
+                "warmupViolations": []
+              },
+              "session": {
+                "label": "forge-new:grep-sparse-complete",
+                "engine": "forge",
+                "extensionPath": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\dist\\index.js",
+                "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                "cellRoot": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\runs\\smoke-tree-500\\grep-sparse-complete-forge-new-1797872829341-bvoh5",
+                "exit": {
+                  "code": 0,
+                  "signal": null,
+                  "at": 1797872842009
+                },
+                "stderr": "Warning: No project session found with id 'nbench-34288-1797872829349-qlrdxg'; creating a new session with that id.\n",
+                "confirms": [],
+                "networkEvents": [],
+                "providerStreams": 4,
+                "timedOut": false,
+                "probeScope": "main-thread-only",
+                "fastEnv": null,
+                "fastDisabled": false
+              }
+            },
+            "forge-0.5.0": {
+              "sourceId": "forge-0.5.0",
+              "queryId": "grep-sparse-complete",
+              "sampleId": "tree-500",
+              "args": {
+                "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                "path": ".",
+                "literal": true,
+                "follow": false
+              },
+              "stats": {
+                "count": 1,
+                "minMs": 628,
+                "medianMs": 628,
+                "p95Ms": 628,
+                "maxMs": 628,
+                "valuesMs": [
+                  628
+                ]
+              },
+              "fastPath": {
+                "states": [
+                  null
+                ],
+                "reasons": [
+                  null
+                ],
+                "active": false,
+                "probeScope": [
+                  "main-thread-only"
+                ],
+                "workerReadStats": {
+                  "maxReadFiles": null,
+                  "readFilesValues": [
+                    null
+                  ],
+                  "maxReadBytes": null,
+                  "readBytesValues": [
+                    null
+                  ]
+                }
+              },
+              "processStats": {
+                "max": 1,
+                "min": 1,
+                "values": [
+                  1
+                ]
+              },
+              "readStats": {
+                "maxCandidateBodyRead": 500,
+                "candidateBodyReadValues": [
+                  500
+                ],
+                "mainThreadReadValues": [
+                  500
+                ],
+                "workerThreadReadValues": [
+                  null
+                ],
+                "maxContentRead": 500,
+                "contentReadValues": [
+                  500
+                ]
+              },
+              "listStats": {
+                "maxListedEntries": 506,
+                "values": [
+                  506
+                ]
+              },
+              "manualWait": {
+                "totalMs": 0,
+                "values": [
+                  0
+                ],
+                "confirmCount": 0
+              },
+              "warmup": {
+                "round": 0,
+                "toolName": "grep",
+                "expectedToolName": "grep",
+                "args": {
+                  "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                  "path": ".",
+                  "literal": true,
+                  "follow": false
+                },
+                "isError": false,
+                "durationMs": 579,
+                "observerDurationMs": 585.8818359375,
+                "turnMs": 1398,
+                "manualWaitMs": 0,
+                "confirms": [],
+                "result": {
+                  "text": "completed: scope exhausted. 579 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 25 matches\ntree\\d0\\file-00000.txt:\n  Line 1: index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00020.txt:\n  Line 1: index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00040.txt:\n  Line 1: index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00060.txt:\n  Line 1: index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00080.txt:\n  Line 1: index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00100.txt:\n  Line 1: index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00120.txt:\n  Line 1: index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00140.txt:\n  Line 1: index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00160.txt:\n  Line 1: index=000160 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00180.txt:\n  Line 1: index=000180 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00200.txt:\n  Line 1: index=000200 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00220.txt:\n  Line 1: index=000220 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00240.txt:\n  Line 1: index=000240 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00260.txt:\n  Line 1: index=000260 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00280.txt:\n  Line 1: index=000280 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00300.txt:\n  Line 1: index=000300 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00320.txt:\n  Line 1: index=000320 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00340.txt:\n  Line 1: index=000340 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00360.txt:\n  Line 1: index=000360 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00380.txt:\n  Line 1: index=000380 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00400.txt:\n  Line 1: index=000400 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00420.txt:\n  Line 1: index=000420 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00440.txt:\n  Line 1: index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00460.txt:\n  Line 1: index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00480.txt:\n  Line 1: index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE",
+                  "textBytes": 2782,
+                  "textSha256": "208c67de9fd064300cb2a83813abc014dcb00df3766c5acce6cd61ced34bf470",
+                  "details": {
+                    "matches": 25,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 579,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.579,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 2782,
+                    "limit": 100
+                  },
+                  "rawDetails": {
+                    "matches": 25,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "scope": ".",
+                    "elapsedMs": 579,
+                    "timeoutMs": 30000,
+                    "seconds": 30,
+                    "elapsed": 0.579,
+                    "backend": "ripgrep",
+                    "unknown": false,
+                    "visited": 506,
+                    "read": 500,
+                    "scanned": 500,
+                    "skipped": 0,
+                    "duplicates": 0,
+                    "binary": 0,
+                    "external": 0,
+                    "outputBytes": 2782,
+                    "limit": 100
+                  },
+                  "matchCount": 25,
+                  "pathCount": 25,
+                  "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+                  "entryCount": 25,
+                  "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+                  "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+                  "fastPath": null,
+                  "fastPathReason": null,
+                  "fastPathStats": null,
+                  "pathsSample": [
+                    "tree/d0/file-00000.txt",
+                    "tree/d0/file-00020.txt",
+                    "tree/d0/file-00040.txt",
+                    "tree/d0/file-00060.txt",
+                    "tree/d0/file-00080.txt",
+                    "tree/d1/file-00100.txt",
+                    "tree/d1/file-00120.txt",
+                    "tree/d1/file-00140.txt"
+                  ],
+                  "entriesSample": [
+                    {
+                      "path": "tree/d0/file-00000.txt",
+                      "line": 1,
+                      "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00020.txt",
+                      "line": 1,
+                      "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00040.txt",
+                      "line": 1,
+                      "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00060.txt",
+                      "line": 1,
+                      "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00080.txt",
+                      "line": 1,
+                      "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00100.txt",
+                      "line": 1,
+                      "text": "index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00120.txt",
+                      "line": 1,
+                      "text": "index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00140.txt",
+                      "line": 1,
+                      "text": "index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    }
+                  ],
+                  "isError": false,
+                  "complete": true,
+                  "truncated": false,
+                  "status": "completed",
+                  "engine": "ripgrep",
+                  "outputBytes": 2782
+                },
+                "probe": {
+                  "spawns": [
+                    {
+                      "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                      "args": [
+                        "--no-config",
+                        "--text",
+                        "--encoding",
+                        "none",
+                        "--json",
+                        "--line-buffered",
+                        "--fixed-strings",
+                        "-e",
+                        "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                        "-e",
+                        "forgea40dc34ec8104b79b9c2a4fde6f1e7d1",
+                        "--",
+                        "-"
+                      ],
+                      "sync": false
+                    }
+                  ],
+                  "allSpawnCount": 1,
+                  "searchProcessCount": 1,
+                  "opensCount": 500,
+                  "contentReadCount": 500,
+                  "candidateBodyReadCount": 500,
+                  "contentReadSample": [
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                  ],
+                  "candidateBodyReadSample": [
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                    "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                  ],
+                  "readOps": 500,
+                  "bytesRead": 512000,
+                  "listedEntries": 506,
+                  "listEventsCount": 7
+                }
+              },
+              "measured": [
+                {
+                  "round": 1,
+                  "toolName": "grep",
+                  "expectedToolName": "grep",
+                  "args": {
+                    "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                    "path": ".",
+                    "literal": true,
+                    "follow": false
+                  },
+                  "isError": false,
+                  "durationMs": 628,
+                  "observerDurationMs": 629.79296875,
+                  "turnMs": 669,
+                  "manualWaitMs": 0,
+                  "confirms": [],
+                  "result": {
+                    "text": "completed: scope exhausted. 629 ms / 30000 ms; 506 entries visited in ., 500 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 25 matches\ntree\\d0\\file-00000.txt:\n  Line 1: index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00020.txt:\n  Line 1: index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00040.txt:\n  Line 1: index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00060.txt:\n  Line 1: index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d0\\file-00080.txt:\n  Line 1: index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00100.txt:\n  Line 1: index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00120.txt:\n  Line 1: index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00140.txt:\n  Line 1: index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00160.txt:\n  Line 1: index=000160 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d1\\file-00180.txt:\n  Line 1: index=000180 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00200.txt:\n  Line 1: index=000200 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00220.txt:\n  Line 1: index=000220 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00240.txt:\n  Line 1: index=000240 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00260.txt:\n  Line 1: index=000260 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d2\\file-00280.txt:\n  Line 1: index=000280 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00300.txt:\n  Line 1: index=000300 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00320.txt:\n  Line 1: index=000320 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00340.txt:\n  Line 1: index=000340 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00360.txt:\n  Line 1: index=000360 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d3\\file-00380.txt:\n  Line 1: index=000380 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00400.txt:\n  Line 1: index=000400 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00420.txt:\n  Line 1: index=000420 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00440.txt:\n  Line 1: index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00460.txt:\n  Line 1: index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\ntree\\d4\\file-00480.txt:\n  Line 1: index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE",
+                    "textBytes": 2782,
+                    "textSha256": "e55ea2bda5970cf0dfc68c388c9073f8f637390180b59f017b243f3b0976d8a6",
+                    "details": {
+                      "matches": 25,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 629,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.629,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 2782,
+                      "limit": 100
+                    },
+                    "rawDetails": {
+                      "matches": 25,
+                      "complete": true,
+                      "truncated": false,
+                      "status": "completed",
+                      "engine": "ripgrep",
+                      "scope": ".",
+                      "elapsedMs": 629,
+                      "timeoutMs": 30000,
+                      "seconds": 30,
+                      "elapsed": 0.629,
+                      "backend": "ripgrep",
+                      "unknown": false,
+                      "visited": 506,
+                      "read": 500,
+                      "scanned": 500,
+                      "skipped": 0,
+                      "duplicates": 0,
+                      "binary": 0,
+                      "external": 0,
+                      "outputBytes": 2782,
+                      "limit": 100
+                    },
+                    "matchCount": 25,
+                    "pathCount": 25,
+                    "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+                    "entryCount": 25,
+                    "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+                    "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+                    "fastPath": null,
+                    "fastPathReason": null,
+                    "fastPathStats": null,
+                    "pathsSample": [
+                      "tree/d0/file-00000.txt",
+                      "tree/d0/file-00020.txt",
+                      "tree/d0/file-00040.txt",
+                      "tree/d0/file-00060.txt",
+                      "tree/d0/file-00080.txt",
+                      "tree/d1/file-00100.txt",
+                      "tree/d1/file-00120.txt",
+                      "tree/d1/file-00140.txt"
+                    ],
+                    "entriesSample": [
+                      {
+                        "path": "tree/d0/file-00000.txt",
+                        "line": 1,
+                        "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00020.txt",
+                        "line": 1,
+                        "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00040.txt",
+                        "line": 1,
+                        "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00060.txt",
+                        "line": 1,
+                        "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00080.txt",
+                        "line": 1,
+                        "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00100.txt",
+                        "line": 1,
+                        "text": "index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00120.txt",
+                        "line": 1,
+                        "text": "index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00140.txt",
+                        "line": 1,
+                        "text": "index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      }
+                    ],
+                    "isError": false,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "engine": "ripgrep",
+                    "outputBytes": 2782
+                  },
+                  "probe": {
+                    "spawns": [
+                      {
+                        "command": "C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe",
+                        "args": [
+                          "--no-config",
+                          "--text",
+                          "--encoding",
+                          "none",
+                          "--json",
+                          "--line-buffered",
+                          "--fixed-strings",
+                          "-e",
+                          "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                          "-e",
+                          "forgeb8bca21452834d77805c6befe342376b",
+                          "--",
+                          "-"
+                        ],
+                        "sync": false
+                      }
+                    ],
+                    "allSpawnCount": 1,
+                    "searchProcessCount": 1,
+                    "opensCount": 500,
+                    "contentReadCount": 500,
+                    "candidateBodyReadCount": 500,
+                    "contentReadSample": [
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                    ],
+                    "candidateBodyReadSample": [
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00000.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00001.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00002.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00003.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00004.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00005.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00006.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00007.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00008.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00009.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00010.txt",
+                      "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500\\tree\\d0\\file-00011.txt"
+                    ],
+                    "readOps": 500,
+                    "bytesRead": 512000,
+                    "listedEntries": 506,
+                    "listEventsCount": 7
+                  }
+                }
+              ],
+              "correctness": {
+                "pass": true,
+                "measuredViolations": [],
+                "warmupViolations": []
+              },
+              "session": {
+                "label": "forge-0.5.0:grep-sparse-complete",
+                "engine": "forge",
+                "extensionPath": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+                "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                "cellRoot": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\runs\\smoke-tree-500\\grep-sparse-complete-forge-0.5.0-1797872829361-8j61r",
+                "exit": {
+                  "code": 0,
+                  "signal": null,
+                  "at": 1797872842763
+                },
+                "stderr": "Warning: No project session found with id 'nbench-34288-1797872829373-1i0g9d'; creating a new session with that id.\n",
+                "confirms": [],
+                "networkEvents": [],
+                "providerStreams": 4,
+                "timedOut": false,
+                "probeScope": "main-thread-only",
+                "fastEnv": null,
+                "fastDisabled": false
+              }
+            },
+            "rg-direct": {
+              "sourceId": "rg-direct",
+              "queryId": "grep-sparse-complete",
+              "sampleId": "tree-500",
+              "args": {
+                "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                "path": ".",
+                "literal": true,
+                "follow": false
+              },
+              "stats": {
+                "count": 1,
+                "minMs": 174.2322000000022,
+                "medianMs": 174.2322000000022,
+                "p95Ms": 174.2322000000022,
+                "maxMs": 174.2322000000022,
+                "valuesMs": [
+                  174.2322000000022
+                ]
+              },
+              "fastPath": {
+                "states": [
+                  null
+                ],
+                "reasons": [
+                  null
+                ],
+                "active": false,
+                "probeScope": [
+                  "direct-process"
+                ],
+                "workerReadStats": {
+                  "maxReadFiles": null,
+                  "readFilesValues": [
+                    null
+                  ],
+                  "maxReadBytes": null,
+                  "readBytesValues": [
+                    null
+                  ]
+                }
+              },
+              "processStats": {
+                "max": 1,
+                "min": 1,
+                "values": [
+                  1
+                ]
+              },
+              "readStats": {
+                "maxCandidateBodyRead": null,
+                "candidateBodyReadValues": [
+                  null
+                ],
+                "mainThreadReadValues": [
+                  null
+                ],
+                "workerThreadReadValues": [
+                  null
+                ],
+                "maxContentRead": null,
+                "contentReadValues": [
+                  null
+                ]
+              },
+              "listStats": {
+                "maxListedEntries": null,
+                "values": [
+                  null
+                ]
+              },
+              "manualWait": {
+                "totalMs": 0,
+                "values": [
+                  0
+                ],
+                "confirmCount": 0
+              },
+              "warmup": {
+                "toolName": "grep",
+                "args": {
+                  "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                  "path": ".",
+                  "literal": true,
+                  "follow": false
+                },
+                "isError": false,
+                "durationMs": 162.1857999999993,
+                "observerDurationMs": 162.1857999999993,
+                "turnMs": 162.1857999999993,
+                "manualWaitMs": 0,
+                "confirms": [],
+                "result": {
+                  "text": ".\\tree\\d0\\file-00000.txt:1:index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00100.txt:1:index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00400.txt:1:index=000400 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00200.txt:1:index=000200 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00300.txt:1:index=000300 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00120.txt:1:index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00420.txt:1:index=000420 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00020.txt:1:index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00220.txt:1:index=000220 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00140.txt:1:index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00240.txt:1:index=000240 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00320.txt:1:index=000320 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00440.txt:1:index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00040.txt:1:index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00340.txt:1:index=000340 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00160.txt:1:index=000160 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00460.txt:1:index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00260.txt:1:index=000260 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00060.txt:1:index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00360.txt:1:index=000360 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00280.txt:1:index=000280 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00480.txt:1:index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00180.txt:1:index=000180 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00080.txt:1:index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00380.txt:1:index=000380 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n",
+                  "textBytes": 2425,
+                  "textSha256": "caf9961743ffc723923228a68b96b5f749ecc1b5573567f96071e281d39e1edb",
+                  "details": null,
+                  "rawDetails": {
+                    "complete": true,
+                    "truncated": false,
+                    "exitCode": 0,
+                    "signal": null,
+                    "timedOut": false,
+                    "stderr": ""
+                  },
+                  "matchCount": 25,
+                  "pathCount": 25,
+                  "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+                  "entryCount": 25,
+                  "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+                  "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+                  "fastPath": null,
+                  "fastPathReason": null,
+                  "fastPathStats": null,
+                  "pathsSample": [
+                    "tree/d0/file-00000.txt",
+                    "tree/d0/file-00020.txt",
+                    "tree/d0/file-00040.txt",
+                    "tree/d0/file-00060.txt",
+                    "tree/d0/file-00080.txt",
+                    "tree/d1/file-00100.txt",
+                    "tree/d1/file-00120.txt",
+                    "tree/d1/file-00140.txt"
+                  ],
+                  "entriesSample": [
+                    {
+                      "path": "tree/d0/file-00000.txt",
+                      "line": 1,
+                      "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00020.txt",
+                      "line": 1,
+                      "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00040.txt",
+                      "line": 1,
+                      "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00060.txt",
+                      "line": 1,
+                      "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d0/file-00080.txt",
+                      "line": 1,
+                      "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00100.txt",
+                      "line": 1,
+                      "text": "index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00120.txt",
+                      "line": 1,
+                      "text": "index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    },
+                    {
+                      "path": "tree/d1/file-00140.txt",
+                      "line": 1,
+                      "text": "index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                    }
+                  ],
+                  "isError": false,
+                  "complete": true,
+                  "truncated": false,
+                  "status": "completed",
+                  "outputBytes": 2425
+                },
+                "probe": {
+                  "spawns": [
+                    {
+                      "command": "rg.exe",
+                      "args": [
+                        "--no-config",
+                        "--line-number",
+                        "--no-heading",
+                        "--color=never",
+                        "--with-filename",
+                        "--hidden",
+                        "--max-filesize",
+                        "8M",
+                        "--glob=!**/.git/**",
+                        "--fixed-strings",
+                        "-e",
+                        "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                        "."
+                      ],
+                      "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                      "sync": false
+                    }
+                  ],
+                  "allSpawnCount": 1,
+                  "searchProcessCount": 1,
+                  "opensCount": 0,
+                  "contentReadCount": null,
+                  "candidateBodyReadCount": null,
+                  "contentReadSample": [],
+                  "candidateBodyReadSample": [],
+                  "readOps": null,
+                  "bytesRead": null,
+                  "listedEntries": null,
+                  "listEventsCount": 0,
+                  "note": "direct rg process: startup-to-exit with full stdout consumed; file reads are not preload-instrumented"
+                }
+              },
+              "measured": [
+                {
+                  "toolName": "grep",
+                  "args": {
+                    "pattern": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                    "path": ".",
+                    "literal": true,
+                    "follow": false
+                  },
+                  "isError": false,
+                  "durationMs": 174.2322000000022,
+                  "observerDurationMs": 174.2322000000022,
+                  "turnMs": 174.2322000000022,
+                  "manualWaitMs": 0,
+                  "confirms": [],
+                  "result": {
+                    "text": ".\\tree\\d0\\file-00000.txt:1:index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00200.txt:1:index=000200 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00100.txt:1:index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00300.txt:1:index=000300 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00400.txt:1:index=000400 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00120.txt:1:index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00220.txt:1:index=000220 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00240.txt:1:index=000240 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00420.txt:1:index=000420 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00140.txt:1:index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00020.txt:1:index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00320.txt:1:index=000320 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00260.txt:1:index=000260 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00440.txt:1:index=000440 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00040.txt:1:index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00340.txt:1:index=000340 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00160.txt:1:index=000160 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d2\\file-00280.txt:1:index=000280 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00360.txt:1:index=000360 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d1\\file-00180.txt:1:index=000180 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00460.txt:1:index=000460 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00060.txt:1:index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d3\\file-00380.txt:1:index=000380 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d4\\file-00480.txt:1:index=000480 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n.\\tree\\d0\\file-00080.txt:1:index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE\n",
+                    "textBytes": 2425,
+                    "textSha256": "c89e7aaa25bdb5953af3cdc8ca130da135df1248275a36affed8078bb1a0722f",
+                    "details": null,
+                    "rawDetails": {
+                      "complete": true,
+                      "truncated": false,
+                      "exitCode": 0,
+                      "signal": null,
+                      "timedOut": false,
+                      "stderr": ""
+                    },
+                    "matchCount": 25,
+                    "pathCount": 25,
+                    "pathDigest": "863310d08da863fb7e848e9c578648ea539c19c777ccf612d49d28ce98242488",
+                    "entryCount": 25,
+                    "entryDigest": "202dd6677d688db5d2b8ececb0be5dfa94217cb0ba49d3d1a4900142dee4637d",
+                    "entryContentDigest": "0bc6ef64c9e8fa7b3cd6f9d1f8425cdbbfab5760e10ca6cf82406ed9392becc5",
+                    "fastPath": null,
+                    "fastPathReason": null,
+                    "fastPathStats": null,
+                    "pathsSample": [
+                      "tree/d0/file-00000.txt",
+                      "tree/d0/file-00020.txt",
+                      "tree/d0/file-00040.txt",
+                      "tree/d0/file-00060.txt",
+                      "tree/d0/file-00080.txt",
+                      "tree/d1/file-00100.txt",
+                      "tree/d1/file-00120.txt",
+                      "tree/d1/file-00140.txt"
+                    ],
+                    "entriesSample": [
+                      {
+                        "path": "tree/d0/file-00000.txt",
+                        "line": 1,
+                        "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00020.txt",
+                        "line": 1,
+                        "text": "index=000020 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00040.txt",
+                        "line": 1,
+                        "text": "index=000040 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00060.txt",
+                        "line": 1,
+                        "text": "index=000060 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d0/file-00080.txt",
+                        "line": 1,
+                        "text": "index=000080 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00100.txt",
+                        "line": 1,
+                        "text": "index=000100 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00120.txt",
+                        "line": 1,
+                        "text": "index=000120 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      },
+                      {
+                        "path": "tree/d1/file-00140.txt",
+                        "line": 1,
+                        "text": "index=000140 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+                      }
+                    ],
+                    "isError": false,
+                    "complete": true,
+                    "truncated": false,
+                    "status": "completed",
+                    "outputBytes": 2425
+                  },
+                  "probe": {
+                    "spawns": [
+                      {
+                        "command": "rg.exe",
+                        "args": [
+                          "--no-config",
+                          "--line-number",
+                          "--no-heading",
+                          "--color=never",
+                          "--with-filename",
+                          "--hidden",
+                          "--max-filesize",
+                          "8M",
+                          "--glob=!**/.git/**",
+                          "--fixed-strings",
+                          "-e",
+                          "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+                          "."
+                        ],
+                        "cwd": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-500",
+                        "sync": false
+                      }
+                    ],
+                    "allSpawnCount": 1,
+                    "searchProcessCount": 1,
+                    "opensCount": 0,
+                    "contentReadCount": null,
+                    "candidateBodyReadCount": null,
+                    "contentReadSample": [],
+                    "candidateBodyReadSample": [],
+                    "readOps": null,
+                    "bytesRead": null,
+                    "listedEntries": null,
+                    "listEventsCount": 0,
+                    "note": "direct rg process: startup-to-exit with full stdout consumed; file reads are not preload-instrumented"
+                  }
+                }
+              ],
+              "correctness": {
+                "pass": true,
+                "measuredViolations": [],
+                "warmupViolations": []
+              },
+              "session": null
+            }
+          },
+          "comparisons": {
+            "newVsRg": {
+              "medianRatio": 1.509,
+              "medianDeltaMs": 88.768
+            },
+            "newVs050": {
+              "medianRatio": 0.419,
+              "medianDeltaMs": -365,
+              "reductionPercent": 58.1
+            },
+            "nativePiVsRg": {
+              "medianRatio": null
+            }
+          },
+          "thresholds": {
+            "hardGatePass": true,
+            "violations": [],
+            "target": {
+              "rgPlus150Ms": {
+                "limitMs": 324.232,
+                "met": true,
+                "deltaMs": 88.768
+              }
+            },
+            "notes": []
+          },
+          "acceptance": {
+            "pass": true,
+            "targetMet": true,
+            "notes": []
+          },
+          "firstFailure": null,
+          "crossEngineFirstFailures": []
+        }
+      }
+    }
+  },
+  "summary": {
+    "hardGates": {
+      "tree-500:grep-no-hit": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "rgPlus150Ms": {
+            "limitMs": 263.571,
+            "met": true,
+            "deltaMs": 76.429
+          }
+        },
+        "notes": []
+      },
+      "tree-500:grep-sparse-complete": {
+        "pass": true,
+        "violations": [],
+        "target": {
+          "rgPlus150Ms": {
+            "limitMs": 324.232,
+            "met": true,
+            "deltaMs": 88.768
+          }
+        },
+        "notes": []
+      }
+    },
+    "firstFailures": [],
+    "anomalies": [],
+    "acceptance": {
+      "pass": true,
+      "hardGateCount": 2,
+      "failedHardGates": [],
+      "targets": {
+        "tree-500:grep-no-hit": {
+          "rgPlus150Ms": {
+            "limitMs": 263.571,
+            "met": true,
+            "deltaMs": 76.429
+          }
+        },
+        "tree-500:grep-sparse-complete": {
+          "rgPlus150Ms": {
+            "limitMs": 324.232,
+            "met": true,
+            "deltaMs": 88.768
+          }
+        }
+      },
+      "notes": "Hard gate excludes 2x-rg target status, which is reported with gap quantification; anomalies listed separately."
+    }
+  },
+  "resultPath": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\results\\smoke-tree-500-candidate.json"
+}

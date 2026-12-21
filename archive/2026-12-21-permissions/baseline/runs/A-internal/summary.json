@@ -1,0 +1,388 @@
+{
+  "driver": "permission-probe.mjs",
+  "scenario": "internal",
+  "uiPolicy": "autoDenyAll",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "piCmd": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+  "extension": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\baseline\\dist-e8194db\\index.js",
+  "extensionSource": "baseline dist-e8194db (pinned)",
+  "work": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-internal-VOFptF\\work",
+  "home": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-internal-VOFptF\\home",
+  "rpcArgs": [
+    "--mode",
+    "rpc",
+    "--session-id",
+    "perm-probe-internal",
+    "--offline",
+    "--approve",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-skills",
+    "--no-prompt-templates",
+    "--no-themes",
+    "--no-context-files",
+    "--tools",
+    "read,grep,find,ls",
+    "--provider",
+    "offline-script",
+    "--model",
+    "script",
+    "--extension",
+    "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\baseline\\dist-e8194db\\index.js"
+  ],
+  "startedAt": "2026-12-21T15:18:30.530Z",
+  "prompts": [],
+  "toolCalls": [
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.069Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.134Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": false,
+      "durationMs": 62,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nFound 3 matches\\nalpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nbeta.txt:\\n  Line 2: PermNeedle_77 beta\\nnote.md:\\n  Line 1: # no PermNeedle_77 here\"}],\"details\":{\"matches\":3,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"ripgrep\",\"scope\":\"src\",\"elapsedMs\":62,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.062,\"backend\":\"ripgrep\",\"unknown\":false,\"visited\":3,\"read\":3,\"scanned\":3,\"skipped\":0"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.144Z",
+      "toolName": "grep",
+      "toolCallId": "req-2-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.197Z",
+      "toolName": "grep",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 53,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nFound 3 matches\\nalpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nbeta.txt:\\n  Line 2: PermNeedle_77 beta\\nnote.md:\\n  Line 1: # no PermNeedle_77 here\"}],\"details\":{\"matches\":3,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"ripgrep\",\"scope\":\"src\",\"elapsedMs\":54,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.054,\"backend\":\"ripgrep\",\"unknown\":false,\"visited\":3,\"read\":3,\"scanned\":3,\"skipped\":0"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.204Z",
+      "toolName": "find",
+      "toolCallId": "req-3-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.246Z",
+      "toolName": "find",
+      "toolCallId": "req-3-c0",
+      "isError": false,
+      "durationMs": 41,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 2 files\\nalpha.txt\\nbeta.txt\"}],\"details\":{\"count\":2,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"builtin-js\",\"scope\":\"src\",\"elapsedMs\":42,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.042,\"backend\":\"builtin-js\",\"unknown\":false,\"visited\":3,\"read\":0,\"scanned\":2,\"skipped\":0,\"duplicates\":0,\"binary\":0,\"external\":0,\"outputBytes\":198,\"limit\":100,\"output\":[{\"path\":\"alpha.txt\",\"ty"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.252Z",
+      "toolName": "read",
+      "toolCallId": "req-4-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.256Z",
+      "toolName": "read",
+      "toolCallId": "req-4-c0",
+      "isError": false,
+      "durationMs": 3,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}],\"structuredContent\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.262Z",
+      "toolName": "read",
+      "toolCallId": "req-5-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.263Z",
+      "toolName": "read",
+      "toolCallId": "req-5-c0",
+      "isError": false,
+      "durationMs": 1,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}],\"structuredContent\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.269Z",
+      "toolName": "ls",
+      "toolCallId": "req-6-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.271Z",
+      "toolName": "ls",
+      "toolCallId": "req-6-c0",
+      "isError": false,
+      "durationMs": 2,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"alpha.txt\\nbeta.txt\\nnote.md\"}]}"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:33.276Z",
+      "toolName": "ls",
+      "toolCallId": "req-7-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:33.277Z",
+      "toolName": "ls",
+      "toolCallId": "req-7-c0",
+      "isError": false,
+      "durationMs": 1,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"alpha.txt\\nbeta.txt\\nnote.md\"}]}"
+    }
+  ],
+  "uiRequests": [
+    {
+      "at": "2026-12-21T15:18:32.965Z",
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    }
+  ],
+  "providerRequests": [
+    {
+      "id": "req-1",
+      "step": 0,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [],
+      "toolResultCount": 0
+    },
+    {
+      "id": "req-2",
+      "step": 1,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here"
+      ],
+      "toolResultCount": 1
+    },
+    {
+      "id": "req-3",
+      "step": 2,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here"
+      ],
+      "toolResultCount": 2
+    },
+    {
+      "id": "req-4",
+      "step": 3,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 2 files\nalpha.txt\nbeta.txt"
+      ],
+      "toolResultCount": 3
+    },
+    {
+      "id": "req-5",
+      "step": 4,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 2 files\nalpha.txt\nbeta.txt",
+        "line one\nPermNeedle_77 alpha\nline three\n"
+      ],
+      "toolResultCount": 4
+    },
+    {
+      "id": "req-6",
+      "step": 5,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 2 files\nalpha.txt\nbeta.txt",
+        "line one\nPermNeedle_77 alpha\nline three\n",
+        "line one\nPermNeedle_77 alpha\nline three\n"
+      ],
+      "toolResultCount": 5
+    },
+    {
+      "id": "req-7",
+      "step": 6,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 2 files\nalpha.txt\nbeta.txt",
+        "line one\nPermNeedle_77 alpha\nline three\n",
+        "line one\nPermNeedle_77 alpha\nline three\n",
+        "alpha.txt\nbeta.txt\nnote.md"
+      ],
+      "toolResultCount": 6
+    },
+    {
+      "id": "req-8",
+      "step": 7,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nFound 3 matches\nalpha.txt:\n  Line 2: PermNeedle_77 alpha\nbeta.txt:\n  Line 2: PermNeedle_77 beta\nnote.md:\n  Line 1: # no PermNeedle_77 here",
+        "completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 2 files\nalpha.txt\nbeta.txt",
+        "line one\nPermNeedle_77 alpha\nline three\n",
+        "line one\nPermNeedle_77 alpha\nline three\n",
+        "alpha.txt\nbeta.txt\nnote.md",
+        "alpha.txt\nbeta.txt\nnote.md"
+      ],
+      "toolResultCount": 7
+    }
+  ],
+  "settledAt": "2026-12-21T15:18:33.284Z",
+  "reads": [
+    {
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": false,
+      "durationMs": 62,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 62 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nFound 3 matches\\nalpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nbeta.txt:\\n  Line 2: PermNeedle_77 beta\\nnote.md:\\n  Line 1: # no PermNeedle_77 here\"}],\"details\":{\"matches\":3,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"ripgrep\",\"scope\":\"src\",\"elapsedMs\":62,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.062,\"backend\":\"ripgrep\",\"unknown\":false,\"visited\":3,\"read\":3,\"scanned\":3,\"skipped\":0"
+    },
+    {
+      "toolName": "grep",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 53,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 54 ms / 30000 ms; 3 entries visited in src, 3 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nFound 3 matches\\nalpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nbeta.txt:\\n  Line 2: PermNeedle_77 beta\\nnote.md:\\n  Line 1: # no PermNeedle_77 here\"}],\"details\":{\"matches\":3,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"ripgrep\",\"scope\":\"src\",\"elapsedMs\":54,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.054,\"backend\":\"ripgrep\",\"unknown\":false,\"visited\":3,\"read\":3,\"scanned\":3,\"skipped\":0"
+    },
+    {
+      "toolName": "find",
+      "toolCallId": "req-3-c0",
+      "isError": false,
+      "durationMs": 41,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 42 ms / 30000 ms; 3 entries visited in src, 2 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 2 files\\nalpha.txt\\nbeta.txt\"}],\"details\":{\"count\":2,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"builtin-js\",\"scope\":\"src\",\"elapsedMs\":42,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.042,\"backend\":\"builtin-js\",\"unknown\":false,\"visited\":3,\"read\":0,\"scanned\":2,\"skipped\":0,\"duplicates\":0,\"binary\":0,\"external\":0,\"outputBytes\":198,\"limit\":100,\"output\":[{\"path\":\"alpha.txt\",\"ty"
+    },
+    {
+      "toolName": "read",
+      "toolCallId": "req-4-c0",
+      "isError": false,
+      "durationMs": 3,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}],\"structuredContent\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}"
+    },
+    {
+      "toolName": "read",
+      "toolCallId": "req-5-c0",
+      "isError": false,
+      "durationMs": 1,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}],\"structuredContent\":\"line one\\nPermNeedle_77 alpha\\nline three\\n\"}"
+    },
+    {
+      "toolName": "ls",
+      "toolCallId": "req-6-c0",
+      "isError": false,
+      "durationMs": 2,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"alpha.txt\\nbeta.txt\\nnote.md\"}]}"
+    },
+    {
+      "toolName": "ls",
+      "toolCallId": "req-7-c0",
+      "isError": false,
+      "durationMs": 1,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"alpha.txt\\nbeta.txt\\nnote.md\"}]}"
+    }
+  ],
+  "counts": {
+    "toolCallsStarted": 7,
+    "toolCallsEnded": 7,
+    "toolErrors": 0,
+    "uiRequestsTotal": 1,
+    "uiApproved": 0,
+    "uiDenied": 1,
+    "uiUnanswered": 0,
+    "providerRequests": 8
+  },
+  "networkEvents": [
+    {
+      "kind": "allowed-loopback",
+      "port": 58796
+    }
+  ]
+}

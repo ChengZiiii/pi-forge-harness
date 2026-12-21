@@ -1,0 +1,2 @@
+export const MAX_SEARCH_RESULTS = 5000;
+export const MAX_SEARCH_OUTPUT_BYTES = 256 * 1024;

@@ -1,0 +1,1 @@
+{"defaultProjectTrust":"always","compaction":{"enabled":true,"reserveTokens":12000,"keepRecentTokens":20000,"modelOverrides":{"offline-script/script":{"reserveTokens":5000,"keepRecentTokens":777}}}}

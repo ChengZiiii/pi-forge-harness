@@ -1,0 +1,75 @@
+{
+  "schema": "pi-forge-native-project-bench/sample@1",
+  "id": "tree-8643",
+  "kind": "sub8643",
+  "generator": "native-project-bench/generator@1",
+  "seed": 20261222,
+  "createdAt": "2026-12-21T16:57:33.856Z",
+  "root": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-8643",
+  "archiveRoot": null,
+  "fileCount": 8643,
+  "directoryCount": 88,
+  "bytesPerFile": 1024,
+  "totalBaseBytes": 8850432,
+  "treeDigest": "0656e081585c67b460a929de47cf8ca8e8389aacb7fac38bb0b738e55c4cd79f",
+  "layout": "tree/d{floor(index/100)}/file-{index padded 5}.txt",
+  "spec": {
+    "id": "tree-8643",
+    "kind": "sub8643",
+    "count": 8643
+  },
+  "known": {
+    "token": "PI_FORGE_SUB8643_NEEDLE",
+    "matches": {
+      "count": 258,
+      "pathCount": 258,
+      "pathDigest": "047e3fc74de9707004daa8aaa29db5fce35dc7fc81954289d8ec9b71fd327adc",
+      "entryDigest": "5904bf204e963c84de9dec28f1eaff5b4ecc5a8c1eff513a54b07d7ff7de400e",
+      "entryContentDigest": "b8f46f23e219303833837f382f673c9f7b6cf77398f07d038a49934e75af314c",
+      "firstFive": [
+        {
+          "path": "tree/d0/file-00000.txt",
+          "line": 1,
+          "text": "index=000000 PI_FORGE_SUB8643_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00001.txt",
+          "line": 1,
+          "text": "index=000001 PI_FORGE_SUB8643_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00002.txt",
+          "line": 1,
+          "text": "index=000002 PI_FORGE_SUB8643_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00003.txt",
+          "line": 1,
+          "text": "index=000003 PI_FORGE_SUB8643_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00004.txt",
+          "line": 1,
+          "text": "index=000004 PI_FORGE_SUB8643_NEEDLE"
+        }
+      ],
+      "lastThree": [
+        {
+          "path": "tree/d2/file-00255.txt",
+          "line": 1,
+          "text": "index=000255 PI_FORGE_SUB8643_NEEDLE"
+        },
+        {
+          "path": "tree/d2/file-00256.txt",
+          "line": 1,
+          "text": "index=000256 PI_FORGE_SUB8643_NEEDLE"
+        },
+        {
+          "path": "tree/d2/file-00257.txt",
+          "line": 1,
+          "text": "index=000257 PI_FORGE_SUB8643_NEEDLE"
+        }
+      ]
+    }
+  }
+}

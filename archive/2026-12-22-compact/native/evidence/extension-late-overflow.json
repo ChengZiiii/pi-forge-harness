@@ -1,0 +1,437 @@
+{
+  "passed": true,
+  "triggerOutcome": "resolved",
+  "events": [
+    {
+      "reason": "overflow",
+      "willRetry": true,
+      "contextUsage": {
+        "tokens": 688,
+        "contextWindow": 100000,
+        "percent": 0.688
+      },
+      "tokensBefore": 688,
+      "action": "allow"
+    }
+  ],
+  "types": [
+    "model_change",
+    "thinking_level_change",
+    "message",
+    "message",
+    "message",
+    "message",
+    "message",
+    "context_edit",
+    "compaction",
+    "message"
+  ],
+  "compactionEntries": [
+    {
+      "id": "84e72791",
+      "parentId": "cfe68d4e",
+      "type": "compaction",
+      "timestamp": "2026-12-21T18:06:31.417Z",
+      "summary": "SUMMARY_LATE_OVERFLOW\n\n---\n\n**Turn Context (split turn):**\n\nSUMMARY_LATE_OVERFLOW",
+      "summaryChars": 81,
+      "firstKeptEntryId": "8fe41a73",
+      "tokensBefore": 688,
+      "fromHook": false,
+      "usage": {
+        "input": 238,
+        "output": 2,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 240,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      },
+      "details": {
+        "readFiles": [],
+        "modifiedFiles": []
+      },
+      "hasSystemMessage": true,
+      "systemMessageKeys": [
+        "role",
+        "content",
+        "sections",
+        "timestamp"
+      ]
+    }
+  ],
+  "mainRequests": 3,
+  "summaryRequests": 2,
+  "requests": [
+    {
+      "index": 1,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user"
+      ]
+    },
+    {
+      "index": 2,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user"
+      ]
+    },
+    {
+      "index": 3,
+      "isSummary": true,
+      "roles": [
+        "system",
+        "user"
+      ]
+    },
+    {
+      "index": 4,
+      "isSummary": true,
+      "roles": [
+        "system",
+        "user"
+      ]
+    },
+    {
+      "index": 5,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876391400,
+      "count": 1,
+      "paths": [
+        "<inline:1>"
+      ],
+      "errors": [],
+      "factories": 1
+    },
+    {
+      "seq": 2,
+      "source": "session",
+      "at": 1797876391401,
+      "type": "agent_start"
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876391401,
+      "type": "turn_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876391401,
+      "type": "message_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876391401,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876391401,
+      "type": "message_start"
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876391401,
+      "type": "message_end",
+      "role": "user",
+      "text": "ELOV0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 8,
+      "source": "session",
+      "at": 1797876391406,
+      "type": "message_start"
+    },
+    {
+      "seq": 9,
+      "source": "session",
+      "at": 1797876391406,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876391407,
+      "type": "turn_end"
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876391407,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876391407,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876391408,
+      "type": "agent_start"
+    },
+    {
+      "seq": 14,
+      "source": "session",
+      "at": 1797876391408,
+      "type": "turn_start"
+    },
+    {
+      "seq": 15,
+      "source": "session",
+      "at": 1797876391408,
+      "type": "message_start"
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876391408,
+      "type": "message_end",
+      "role": "user",
+      "text": "ELOV1 trigger overflow below late threshold xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876391411,
+      "type": "message_start"
+    },
+    {
+      "seq": 18,
+      "source": "session",
+      "at": 1797876391412,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "length",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "partial-late-overflow",
+      "chars": 21,
+      "usage": {
+        "input": 5995,
+        "output": 5,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 6000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "source": "session",
+      "at": 1797876391412,
+      "type": "turn_end"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876391412,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 21,
+      "source": "session",
+      "at": 1797876391413,
+      "type": "entry_appended",
+      "entry": {
+        "id": "cfe68d4e",
+        "parentId": "8fe41a73",
+        "type": "context_edit",
+        "timestamp": "2026-12-21T18:06:31.412Z",
+        "targetId": "8fe41a73"
+      }
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876391413,
+      "type": "compaction_start",
+      "reason": "overflow"
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876391418,
+      "type": "compaction_end",
+      "reason": "overflow",
+      "aborted": false,
+      "willRetry": true,
+      "result": {
+        "summary": "SUMMARY_LATE_OVERFLOW\n\n---\n\n**Turn Context (split turn):**\n\nSUMMARY_LATE_OVERFLOW",
+        "summaryChars": 81,
+        "firstKeptEntryId": "8fe41a73",
+        "tokensBefore": 688,
+        "estimatedTokensAfter": 507,
+        "usage": {
+          "input": 238,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 240,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        }
+      }
+    },
+    {
+      "seq": 24,
+      "source": "session",
+      "at": 1797876391418,
+      "type": "agent_start"
+    },
+    {
+      "seq": 25,
+      "source": "session",
+      "at": 1797876391418,
+      "type": "turn_start"
+    },
+    {
+      "seq": 26,
+      "source": "session",
+      "at": 1797876391420,
+      "type": "message_start"
+    },
+    {
+      "seq": 27,
+      "source": "session",
+      "at": 1797876391420,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-3",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 28,
+      "source": "session",
+      "at": 1797876391420,
+      "type": "turn_end"
+    },
+    {
+      "seq": 29,
+      "source": "session",
+      "at": 1797876391421,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 1
+    },
+    {
+      "seq": 30,
+      "source": "session",
+      "at": 1797876391421,
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ],
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62418
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62418
+      }
+    ],
+    "allowedOnly": true
+  }
+}

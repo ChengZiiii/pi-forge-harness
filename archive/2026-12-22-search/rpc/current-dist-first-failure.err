@@ -1,0 +1,17 @@
+{"cell":"default","message":"scope-matrix default/grep-binary main summary=No matches found","stack":"AssertionError [ERR_ASSERTION]: scope-matrix default/grep-binary main summary=No matches found\n    at runScopeMatrix (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:812:11)\n    at async file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:14:3"}
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: scope-matrix default/grep-binary main summary=No matches found
+    at runScopeMatrix (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:812:11)
+    at async file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:14:3 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.14.0

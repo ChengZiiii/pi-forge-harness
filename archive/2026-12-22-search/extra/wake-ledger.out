@@ -1,0 +1,10 @@
+✔ ack settles only its pending wake atomically and preserves claimed delivery (44.9899ms)
+✔ opening repairs historical consumed pending wakes scoped by run, not claimed or unconsumed (37.7348ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 88.492

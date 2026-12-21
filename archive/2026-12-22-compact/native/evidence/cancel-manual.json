@@ -1,0 +1,1013 @@
+{
+  "passed": true,
+  "duringCompaction": {
+    "isCompacting": true,
+    "contextUsage": {
+      "tokens": 100,
+      "contextWindow": 100000,
+      "percent": 0.1
+    },
+    "summaryRequestSeen": 1
+  },
+  "cancelled": {
+    "compactRejected": {
+      "rejected": true,
+      "message": "Compaction cancelled"
+    },
+    "isCompacting": false,
+    "entriesCountBefore": 7,
+    "entriesCountAfterCancel": 7,
+    "compactionEntries": 0,
+    "entriesAfterCancel": [
+      {
+        "id": "5e81e1f4",
+        "parentId": null,
+        "type": "model_change",
+        "timestamp": "2026-12-21T18:06:28.668Z",
+        "provider": "offline-script",
+        "modelId": "script"
+      },
+      {
+        "id": "60fd4f28",
+        "parentId": "5e81e1f4",
+        "type": "thinking_level_change",
+        "timestamp": "2026-12-21T18:06:28.668Z",
+        "thinkingLevel": "off"
+      },
+      {
+        "id": "62944566",
+        "parentId": "60fd4f28",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.669Z",
+        "message": {
+          "role": "system",
+          "chars": 0,
+          "text": ""
+        }
+      },
+      {
+        "id": "77f99079",
+        "parentId": "62944566",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.669Z",
+        "message": {
+          "role": "user",
+          "chars": 400,
+          "text": "CM1 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "id": "09f87937",
+        "parentId": "77f99079",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.672Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-1",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 99,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 100,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      },
+      {
+        "id": "1f0d75fd",
+        "parentId": "09f87937",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.674Z",
+        "message": {
+          "role": "user",
+          "chars": 400,
+          "text": "CM2 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "id": "29e97035",
+        "parentId": "1f0d75fd",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.677Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-2",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 99,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 100,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      }
+    ],
+    "timeline": [
+      {
+        "seq": 1,
+        "source": "harness",
+        "type": "extensions_loaded",
+        "at": 1797876388668,
+        "count": 1,
+        "paths": [
+          "<inline:1>"
+        ],
+        "errors": [],
+        "factories": 1
+      },
+      {
+        "seq": 2,
+        "source": "session",
+        "at": 1797876388669,
+        "type": "agent_start"
+      },
+      {
+        "seq": 3,
+        "source": "session",
+        "at": 1797876388669,
+        "type": "turn_start"
+      },
+      {
+        "seq": 4,
+        "source": "session",
+        "at": 1797876388669,
+        "type": "message_start"
+      },
+      {
+        "seq": 5,
+        "source": "session",
+        "at": 1797876388669,
+        "type": "message_end",
+        "role": "system",
+        "text": "",
+        "chars": 0
+      },
+      {
+        "seq": 6,
+        "source": "session",
+        "at": 1797876388669,
+        "type": "message_start"
+      },
+      {
+        "seq": 7,
+        "source": "session",
+        "at": 1797876388669,
+        "type": "message_end",
+        "role": "user",
+        "text": "CM1 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "chars": 400
+      },
+      {
+        "seq": 8,
+        "source": "provider",
+        "type": "main_request",
+        "at": 1797876388672,
+        "n": 1
+      },
+      {
+        "seq": 9,
+        "source": "session",
+        "at": 1797876388672,
+        "type": "message_start"
+      },
+      {
+        "seq": 10,
+        "source": "session",
+        "at": 1797876388672,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-1",
+        "chars": 7,
+        "usage": {
+          "input": 99,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 100,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 11,
+        "source": "session",
+        "at": 1797876388673,
+        "type": "turn_end"
+      },
+      {
+        "seq": 12,
+        "source": "session",
+        "at": 1797876388673,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 3
+      },
+      {
+        "seq": 13,
+        "source": "session",
+        "at": 1797876388673,
+        "type": "agent_settled",
+        "aborted": false
+      },
+      {
+        "seq": 14,
+        "source": "session",
+        "at": 1797876388674,
+        "type": "agent_start"
+      },
+      {
+        "seq": 15,
+        "source": "session",
+        "at": 1797876388674,
+        "type": "turn_start"
+      },
+      {
+        "seq": 16,
+        "source": "session",
+        "at": 1797876388674,
+        "type": "message_start"
+      },
+      {
+        "seq": 17,
+        "source": "session",
+        "at": 1797876388674,
+        "type": "message_end",
+        "role": "user",
+        "text": "CM2 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "chars": 400
+      },
+      {
+        "seq": 18,
+        "source": "provider",
+        "type": "main_request",
+        "at": 1797876388676,
+        "n": 2
+      },
+      {
+        "seq": 19,
+        "source": "session",
+        "at": 1797876388677,
+        "type": "message_start"
+      },
+      {
+        "seq": 20,
+        "source": "session",
+        "at": 1797876388677,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-2",
+        "chars": 7,
+        "usage": {
+          "input": 99,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 100,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 21,
+        "source": "session",
+        "at": 1797876388677,
+        "type": "turn_end"
+      },
+      {
+        "seq": 22,
+        "source": "session",
+        "at": 1797876388677,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 2
+      },
+      {
+        "seq": 23,
+        "source": "session",
+        "at": 1797876388677,
+        "type": "agent_settled",
+        "aborted": false
+      },
+      {
+        "seq": 24,
+        "source": "session",
+        "at": 1797876388678,
+        "type": "compaction_start",
+        "reason": "manual"
+      },
+      {
+        "seq": 25,
+        "source": "ext",
+        "type": "session_before_compact",
+        "at": 1797876388678,
+        "reason": "manual",
+        "willRetry": false,
+        "firstKeptEntryId": "1f0d75fd",
+        "tokensBefore": 100,
+        "settings": {
+          "enabled": true,
+          "reserveTokens": 16384,
+          "keepRecentTokens": 10
+        },
+        "signalAborted": false
+      },
+      {
+        "seq": 26,
+        "source": "provider",
+        "type": "summary_request_start",
+        "at": 1797876388679,
+        "n": 1
+      },
+      {
+        "seq": 27,
+        "source": "session",
+        "at": 1797876388681,
+        "type": "compaction_end",
+        "reason": "manual",
+        "aborted": true,
+        "willRetry": false
+      },
+      {
+        "seq": 28,
+        "source": "ext",
+        "type": "session_compact_failed",
+        "at": 1797876388681,
+        "reason": "manual",
+        "aborted": true,
+        "willRetry": false,
+        "fromExtension": false
+      },
+      {
+        "seq": 29,
+        "source": "session",
+        "at": 1797876388837,
+        "type": "agent_start"
+      },
+      {
+        "seq": 30,
+        "source": "session",
+        "at": 1797876388837,
+        "type": "turn_start"
+      },
+      {
+        "seq": 31,
+        "source": "session",
+        "at": 1797876388837,
+        "type": "message_start"
+      },
+      {
+        "seq": 32,
+        "source": "session",
+        "at": 1797876388837,
+        "type": "message_end",
+        "role": "user",
+        "text": "CM3 after cancel",
+        "chars": 16
+      },
+      {
+        "seq": 33,
+        "source": "provider",
+        "type": "main_request",
+        "at": 1797876388840,
+        "n": 3
+      },
+      {
+        "seq": 34,
+        "source": "session",
+        "at": 1797876388840,
+        "type": "message_start"
+      },
+      {
+        "seq": 35,
+        "source": "session",
+        "at": 1797876388840,
+        "type": "message_end",
+        "role": "assistant",
+        "stopReason": "stop",
+        "provider": "offline-script",
+        "model": "script",
+        "text": "reply-3",
+        "chars": 7,
+        "usage": {
+          "input": 99,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 100,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        }
+      },
+      {
+        "seq": 36,
+        "source": "session",
+        "at": 1797876388841,
+        "type": "turn_end"
+      },
+      {
+        "seq": 37,
+        "source": "session",
+        "at": 1797876388841,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 2
+      },
+      {
+        "seq": 38,
+        "source": "session",
+        "at": 1797876388841,
+        "type": "agent_settled",
+        "aborted": false
+      }
+    ]
+  },
+  "afterCancelPrompt": {
+    "compactionEntries": 0,
+    "lastRequest": {
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "starts": [
+        "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n(non",
+        "CM1 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "reply-1",
+        "CM2 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "reply-2",
+        "CM3 after cancel"
+      ],
+      "hasSummaryMarker": false
+    },
+    "finalEntries": [
+      {
+        "id": "5e81e1f4",
+        "parentId": null,
+        "type": "model_change",
+        "timestamp": "2026-12-21T18:06:28.668Z",
+        "provider": "offline-script",
+        "modelId": "script"
+      },
+      {
+        "id": "60fd4f28",
+        "parentId": "5e81e1f4",
+        "type": "thinking_level_change",
+        "timestamp": "2026-12-21T18:06:28.668Z",
+        "thinkingLevel": "off"
+      },
+      {
+        "id": "62944566",
+        "parentId": "60fd4f28",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.669Z",
+        "message": {
+          "role": "system",
+          "chars": 0,
+          "text": ""
+        }
+      },
+      {
+        "id": "77f99079",
+        "parentId": "62944566",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.669Z",
+        "message": {
+          "role": "user",
+          "chars": 400,
+          "text": "CM1 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "id": "09f87937",
+        "parentId": "77f99079",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.672Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-1",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 99,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 100,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      },
+      {
+        "id": "1f0d75fd",
+        "parentId": "09f87937",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.674Z",
+        "message": {
+          "role": "user",
+          "chars": 400,
+          "text": "CM2 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "id": "29e97035",
+        "parentId": "1f0d75fd",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.677Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-2",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 99,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 100,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      },
+      {
+        "id": "da027627",
+        "parentId": "29e97035",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.837Z",
+        "message": {
+          "role": "user",
+          "chars": 16,
+          "text": "CM3 after cancel"
+        }
+      },
+      {
+        "id": "06e46e63",
+        "parentId": "da027627",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:28.840Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-3",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 99,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 100,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      }
+    ]
+  },
+  "summaryAttempts": 1,
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62527
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62527
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62527
+      }
+    ],
+    "allowedOnly": true
+  },
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876388668,
+      "count": 1,
+      "paths": [
+        "<inline:1>"
+      ],
+      "errors": [],
+      "factories": 1
+    },
+    {
+      "seq": 2,
+      "source": "session",
+      "at": 1797876388669,
+      "type": "agent_start"
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876388669,
+      "type": "turn_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876388669,
+      "type": "message_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876388669,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876388669,
+      "type": "message_start"
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876388669,
+      "type": "message_end",
+      "role": "user",
+      "text": "CM1 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 8,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876388672,
+      "n": 1
+    },
+    {
+      "seq": 9,
+      "source": "session",
+      "at": 1797876388672,
+      "type": "message_start"
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876388672,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 99,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 100,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876388673,
+      "type": "turn_end"
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876388673,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876388673,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 14,
+      "source": "session",
+      "at": 1797876388674,
+      "type": "agent_start"
+    },
+    {
+      "seq": 15,
+      "source": "session",
+      "at": 1797876388674,
+      "type": "turn_start"
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876388674,
+      "type": "message_start"
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876388674,
+      "type": "message_end",
+      "role": "user",
+      "text": "CM2 user xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 400
+    },
+    {
+      "seq": 18,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876388676,
+      "n": 2
+    },
+    {
+      "seq": 19,
+      "source": "session",
+      "at": 1797876388677,
+      "type": "message_start"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876388677,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-2",
+      "chars": 7,
+      "usage": {
+        "input": 99,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 100,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "source": "session",
+      "at": 1797876388677,
+      "type": "turn_end"
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876388677,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876388677,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 24,
+      "source": "session",
+      "at": 1797876388678,
+      "type": "compaction_start",
+      "reason": "manual"
+    },
+    {
+      "seq": 25,
+      "source": "ext",
+      "type": "session_before_compact",
+      "at": 1797876388678,
+      "reason": "manual",
+      "willRetry": false,
+      "firstKeptEntryId": "1f0d75fd",
+      "tokensBefore": 100,
+      "settings": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 10
+      },
+      "signalAborted": false
+    },
+    {
+      "seq": 26,
+      "source": "provider",
+      "type": "summary_request_start",
+      "at": 1797876388679,
+      "n": 1
+    },
+    {
+      "seq": 27,
+      "source": "session",
+      "at": 1797876388681,
+      "type": "compaction_end",
+      "reason": "manual",
+      "aborted": true,
+      "willRetry": false
+    },
+    {
+      "seq": 28,
+      "source": "ext",
+      "type": "session_compact_failed",
+      "at": 1797876388681,
+      "reason": "manual",
+      "aborted": true,
+      "willRetry": false,
+      "fromExtension": false
+    },
+    {
+      "seq": 29,
+      "source": "session",
+      "at": 1797876388837,
+      "type": "agent_start"
+    },
+    {
+      "seq": 30,
+      "source": "session",
+      "at": 1797876388837,
+      "type": "turn_start"
+    },
+    {
+      "seq": 31,
+      "source": "session",
+      "at": 1797876388837,
+      "type": "message_start"
+    },
+    {
+      "seq": 32,
+      "source": "session",
+      "at": 1797876388837,
+      "type": "message_end",
+      "role": "user",
+      "text": "CM3 after cancel",
+      "chars": 16
+    },
+    {
+      "seq": 33,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876388840,
+      "n": 3
+    },
+    {
+      "seq": 34,
+      "source": "session",
+      "at": 1797876388840,
+      "type": "message_start"
+    },
+    {
+      "seq": 35,
+      "source": "session",
+      "at": 1797876388840,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-3",
+      "chars": 7,
+      "usage": {
+        "input": 99,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 100,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 36,
+      "source": "session",
+      "at": 1797876388841,
+      "type": "turn_end"
+    },
+    {
+      "seq": 37,
+      "source": "session",
+      "at": 1797876388841,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 38,
+      "source": "session",
+      "at": 1797876388841,
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ]
+}

@@ -1,0 +1,1397 @@
+{
+  "at": "2026-12-21T16:43:23.967Z",
+  "base": "C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER",
+  "cases": {
+    "ignore:auto:no-glob": {
+      "ok": true,
+      "paths": [
+        ".hidden-root.ts",
+        "nested\\.hidden.txt",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 7,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 9,
+        "scanned": 9,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/.gitignore",
+        "ignore-project/.hidden-root.ts",
+        "ignore-project/nested/.hidden.txt",
+        "ignore-project/nested/.hiddendir/.hidden.ts",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp",
+        "ignore-project/nested/other.md",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 144
+    },
+    "ignore:auto:all-glob": {
+      "ok": true,
+      "paths": [
+        ".hidden-root.ts",
+        "nested\\.hidden.txt",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 7,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 9,
+        "scanned": 9,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/.gitignore",
+        "ignore-project/.hidden-root.ts",
+        "ignore-project/nested/.hidden.txt",
+        "ignore-project/nested/.hiddendir/.hidden.ts",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp",
+        "ignore-project/nested/other.md",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 144
+    },
+    "ignore:auto:narrow-tmp": {
+      "ok": true,
+      "paths": [
+        "nested\\keep.tmp"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp"
+      ],
+      "bytesRead": 79
+    },
+    "ignore:auto:narrow-ts": {
+      "ok": true,
+      "paths": [
+        ".hidden-root.ts",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 4,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 4,
+        "scanned": 4,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/.hidden-root.ts",
+        "ignore-project/nested/.hiddendir/.hidden.ts",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 97
+    },
+    "ignore:auto:hidden-false": {
+      "ok": true,
+      "paths": [
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 4,
+        "complete": true,
+        "status": "completed",
+        "visited": 16,
+        "read": 4,
+        "scanned": 4,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp",
+        "ignore-project/nested/other.md",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 97
+    },
+    "ignore:auto:find-all": {
+      "ok": true,
+      "paths": [
+        ".gitignore",
+        ".hidden-root.ts",
+        "global.txt",
+        "ignored-dir\\hit.ts",
+        "nested\\.hidden.txt",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\.ignore",
+        "nested\\global.txt",
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\skip.tmp",
+        "nested\\visible.ts",
+        "skip.tmp",
+        "visible.ts"
+      ],
+      "metadata": {
+        "count": 14,
+        "complete": true,
+        "status": "completed",
+        "visited": 18,
+        "read": 0,
+        "scanned": 14,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0
+    },
+    "ignore:builtin-js:no-glob": {
+      "ok": true,
+      "paths": [
+        ".hidden-root.ts",
+        "nested\\.hidden.txt",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 7,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 9,
+        "scanned": 9,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/.gitignore",
+        "ignore-project/.hidden-root.ts",
+        "ignore-project/nested/.hidden.txt",
+        "ignore-project/nested/.hiddendir/.hidden.ts",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp",
+        "ignore-project/nested/other.md",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 144
+    },
+    "ignore:builtin-js:all-glob": {
+      "ok": true,
+      "paths": [
+        ".hidden-root.ts",
+        "nested\\.hidden.txt",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 7,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 9,
+        "scanned": 9,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/.gitignore",
+        "ignore-project/.hidden-root.ts",
+        "ignore-project/nested/.hidden.txt",
+        "ignore-project/nested/.hiddendir/.hidden.ts",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp",
+        "ignore-project/nested/other.md",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 144
+    },
+    "ignore:builtin-js:narrow-tmp": {
+      "ok": true,
+      "paths": [
+        "nested\\keep.tmp"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp"
+      ],
+      "bytesRead": 79
+    },
+    "ignore:builtin-js:narrow-ts": {
+      "ok": true,
+      "paths": [
+        ".hidden-root.ts",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 4,
+        "complete": true,
+        "status": "completed",
+        "visited": 17,
+        "read": 4,
+        "scanned": 4,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/.hidden-root.ts",
+        "ignore-project/nested/.hiddendir/.hidden.ts",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 97
+    },
+    "ignore:builtin-js:hidden-false": {
+      "ok": true,
+      "paths": [
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\visible.ts",
+        "visible.ts"
+      ],
+      "metadata": {
+        "matches": 4,
+        "complete": true,
+        "status": "completed",
+        "visited": 16,
+        "read": 4,
+        "scanned": 4,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-ignore\\excluded"
+      ],
+      "opened": [
+        "home-ignore/.gitconfig",
+        "home-ignore/excluded",
+        "ignore-project/.gitignore",
+        "ignore-project/nested/.ignore",
+        "ignore-project/nested/keep.tmp",
+        "ignore-project/nested/other.md",
+        "ignore-project/nested/visible.ts",
+        "ignore-project/visible.ts"
+      ],
+      "bytesRead": 97
+    },
+    "ignore:builtin-js:find-all": {
+      "ok": true,
+      "paths": [
+        ".gitignore",
+        ".hidden-root.ts",
+        "global.txt",
+        "ignored-dir\\hit.ts",
+        "nested\\.hidden.txt",
+        "nested\\.hiddendir\\.hidden.ts",
+        "nested\\.ignore",
+        "nested\\global.txt",
+        "nested\\keep.tmp",
+        "nested\\other.md",
+        "nested\\skip.tmp",
+        "nested\\visible.ts",
+        "skip.tmp",
+        "visible.ts"
+      ],
+      "metadata": {
+        "count": 14,
+        "complete": true,
+        "status": "completed",
+        "visited": 18,
+        "read": 0,
+        "scanned": 14,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0
+    },
+    "nested:auto:no-glob": {
+      "ok": true,
+      "paths": [
+        "global.txt",
+        "nestedrepo\\kept.log",
+        "nestedrepo\\kept.txt",
+        "nestedrepo\\sub\\kept2.txt",
+        "outer.txt"
+      ],
+      "metadata": {
+        "matches": 5,
+        "complete": true,
+        "status": "completed",
+        "visited": 12,
+        "read": 6,
+        "scanned": 6,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "opened": [
+        "home-nested/.gitconfig",
+        "home-nested/excluded",
+        "nested-project/global.txt",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/kept.log",
+        "nested-project/nestedrepo/kept.txt",
+        "nested-project/nestedrepo/sub/kept2.txt",
+        "nested-project/outer.txt"
+      ],
+      "bytesRead": 92
+    },
+    "nested:auto:all-glob": {
+      "ok": true,
+      "paths": [
+        "global.txt",
+        "nestedrepo\\kept.log",
+        "nestedrepo\\kept.txt",
+        "nestedrepo\\sub\\kept2.txt",
+        "outer.txt"
+      ],
+      "metadata": {
+        "matches": 5,
+        "complete": true,
+        "status": "completed",
+        "visited": 12,
+        "read": 6,
+        "scanned": 6,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "opened": [
+        "home-nested/.gitconfig",
+        "home-nested/excluded",
+        "nested-project/global.txt",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/kept.log",
+        "nested-project/nestedrepo/kept.txt",
+        "nested-project/nestedrepo/sub/kept2.txt",
+        "nested-project/outer.txt"
+      ],
+      "bytesRead": 92
+    },
+    "nested:auto:find": {
+      "ok": true,
+      "paths": [
+        "global.txt",
+        "nestedrepo\\.gitignore",
+        "nestedrepo\\global.txt",
+        "nestedrepo\\kept.log",
+        "nestedrepo\\kept.txt",
+        "nestedrepo\\skip.log",
+        "nestedrepo\\sub\\global.txt",
+        "nestedrepo\\sub\\kept2.txt",
+        "outer.txt"
+      ],
+      "metadata": {
+        "count": 9,
+        "complete": true,
+        "status": "completed",
+        "visited": 12,
+        "read": 0,
+        "scanned": 9,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0
+    },
+    "nested:builtin-js:no-glob": {
+      "ok": true,
+      "paths": [
+        "global.txt",
+        "nestedrepo\\kept.log",
+        "nestedrepo\\kept.txt",
+        "nestedrepo\\sub\\kept2.txt",
+        "outer.txt"
+      ],
+      "metadata": {
+        "matches": 5,
+        "complete": true,
+        "status": "completed",
+        "visited": 12,
+        "read": 6,
+        "scanned": 6,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "opened": [
+        "home-nested/.gitconfig",
+        "home-nested/excluded",
+        "nested-project/global.txt",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/kept.log",
+        "nested-project/nestedrepo/kept.txt",
+        "nested-project/nestedrepo/sub/kept2.txt",
+        "nested-project/outer.txt"
+      ],
+      "bytesRead": 92
+    },
+    "nested:builtin-js:all-glob": {
+      "ok": true,
+      "paths": [
+        "global.txt",
+        "nestedrepo\\kept.log",
+        "nestedrepo\\kept.txt",
+        "nestedrepo\\sub\\kept2.txt",
+        "outer.txt"
+      ],
+      "metadata": {
+        "matches": 5,
+        "complete": true,
+        "status": "completed",
+        "visited": 12,
+        "read": 6,
+        "scanned": 6,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "externalAsks": [
+        "git-config:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\.gitconfig",
+        "git-ignore:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\home-nested\\excluded"
+      ],
+      "opened": [
+        "home-nested/.gitconfig",
+        "home-nested/excluded",
+        "nested-project/global.txt",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/.gitignore",
+        "nested-project/nestedrepo/kept.log",
+        "nested-project/nestedrepo/kept.txt",
+        "nested-project/nestedrepo/sub/kept2.txt",
+        "nested-project/outer.txt"
+      ],
+      "bytesRead": 92
+    },
+    "nested:builtin-js:find": {
+      "ok": true,
+      "paths": [
+        "global.txt",
+        "nestedrepo\\.gitignore",
+        "nestedrepo\\global.txt",
+        "nestedrepo\\kept.log",
+        "nestedrepo\\kept.txt",
+        "nestedrepo\\skip.log",
+        "nestedrepo\\sub\\global.txt",
+        "nestedrepo\\sub\\kept2.txt",
+        "outer.txt"
+      ],
+      "metadata": {
+        "count": 9,
+        "complete": true,
+        "status": "completed",
+        "visited": 12,
+        "read": 0,
+        "scanned": 9,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0
+    },
+    "link:grep:auto:explicit-link-root-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 66 ms / 30000 ms; 0 entries visited in link, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:grep:auto:parent-link-segment-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 64 ms / 30000 ms; 0 entries visited in link\\sub, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:grep:auto:explicit-link-file-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 62 ms / 30000 ms; 0 entries visited in link\\secret.txt, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:grep:auto:explicit-link-root-follow": {
+      "ok": true,
+      "paths": [
+        "secret.txt",
+        "sub\\deep.txt"
+      ],
+      "metadata": {
+        "matches": 2,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 2,
+        "scanned": 2,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside",
+        "file:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub\\deep.txt"
+      ],
+      "opened": [
+        "outside/secret.txt",
+        "outside/sub/deep.txt"
+      ],
+      "bytesRead": 14,
+      "openedOutsideSecret": true
+    },
+    "link:grep:auto:parent-link-segment-follow": {
+      "ok": true,
+      "paths": [
+        "deep.txt"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 1,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 1
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub"
+      ],
+      "opened": [
+        "outside/sub/deep.txt"
+      ],
+      "bytesRead": 7,
+      "openedOutsideSecret": false
+    },
+    "link:grep:builtin-js:explicit-link-root-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 70 ms / 30000 ms; 0 entries visited in link, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:grep:builtin-js:parent-link-segment-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 63 ms / 30000 ms; 0 entries visited in link\\sub, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:grep:builtin-js:explicit-link-file-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 65 ms / 30000 ms; 0 entries visited in link\\secret.txt, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:grep:builtin-js:explicit-link-root-follow": {
+      "ok": true,
+      "paths": [
+        "secret.txt",
+        "sub\\deep.txt"
+      ],
+      "metadata": {
+        "matches": 2,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 2,
+        "scanned": 2,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside",
+        "file:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub\\deep.txt"
+      ],
+      "opened": [
+        "outside/secret.txt",
+        "outside/sub/deep.txt"
+      ],
+      "bytesRead": 14,
+      "openedOutsideSecret": true
+    },
+    "link:grep:builtin-js:parent-link-segment-follow": {
+      "ok": true,
+      "paths": [
+        "deep.txt"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 1,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 1
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub"
+      ],
+      "opened": [
+        "outside/sub/deep.txt"
+      ],
+      "bytesRead": 7,
+      "openedOutsideSecret": false
+    },
+    "link:glob:auto:explicit-link-root-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 1 ms / 30000 ms; 0 entries visited in link, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "count": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:auto:parent-link-segment-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 1 ms / 30000 ms; 0 entries visited in link\\sub, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "count": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:auto:explicit-link-file-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 1 ms / 30000 ms; 0 entries visited in link\\secret.txt, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "count": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:auto:explicit-link-root-follow": {
+      "ok": true,
+      "paths": [
+        "secret.txt",
+        "sub\\deep.txt"
+      ],
+      "metadata": {
+        "count": 2,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 0,
+        "scanned": 2,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside",
+        "file:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub\\deep.txt"
+      ],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:auto:parent-link-segment-follow": {
+      "ok": true,
+      "paths": [
+        "deep.txt"
+      ],
+      "metadata": {
+        "count": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 1,
+        "read": 0,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 1
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub"
+      ],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:builtin-js:explicit-link-root-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 1 ms / 30000 ms; 0 entries visited in link, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "count": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:builtin-js:parent-link-segment-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 1 ms / 30000 ms; 0 entries visited in link\\sub, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "count": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:builtin-js:explicit-link-file-nofollow": {
+      "ok": false,
+      "message": "failed: Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead; possibly incomplete. 1 ms / 30000 ms; 0 entries visited in link\\secret.txt, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "count": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search path contains a symbolic link or junction (C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\link-project\\link); use its real path instead",
+        "visited": 0,
+        "read": 0,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:builtin-js:explicit-link-root-follow": {
+      "ok": true,
+      "paths": [
+        "secret.txt",
+        "sub\\deep.txt"
+      ],
+      "metadata": {
+        "count": 2,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 0,
+        "scanned": 2,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 2
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside",
+        "file:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub\\deep.txt"
+      ],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "link:glob:builtin-js:parent-link-segment-follow": {
+      "ok": true,
+      "paths": [
+        "deep.txt"
+      ],
+      "metadata": {
+        "count": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 1,
+        "read": 0,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 1
+      },
+      "metadataAsks": [],
+      "externalAsks": [
+        "directory:C:\\Users\\Soren\\AppData\\Local\\Temp\\forge-walk-probe-NILFER\\outside\\sub"
+      ],
+      "opened": [],
+      "bytesRead": 0,
+      "openedOutsideSecret": false
+    },
+    "dedupe:grep": {
+      "ok": true,
+      "paths": [
+        "hard.txt"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 1,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [
+        "dedupe-project/hard.txt"
+      ],
+      "bytesRead": 16,
+      "fileSymlink": false
+    },
+    "dedupe:glob": {
+      "ok": true,
+      "paths": [
+        "hard.txt"
+      ],
+      "metadata": {
+        "count": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 0,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 1,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0,
+      "fileSymlink": false
+    },
+    "cycle:grep-follow": {
+      "ok": true,
+      "paths": [
+        "sub\\file.txt"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [
+        "cycle-project/sub/file.txt"
+      ],
+      "bytesRead": 7
+    },
+    "cycle:glob-follow": {
+      "ok": true,
+      "paths": [
+        "sub\\file.txt"
+      ],
+      "metadata": {
+        "count": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 3,
+        "read": 0,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0
+    },
+    "alias:grep-follow": {
+      "ok": true,
+      "paths": [
+        "alias\\file.txt"
+      ],
+      "metadata": {
+        "matches": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 4,
+        "read": 1,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 1,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [
+        "alias-project/sub/file.txt"
+      ],
+      "bytesRead": 7
+    },
+    "alias:glob-follow": {
+      "ok": true,
+      "paths": [
+        "alias\\file.txt"
+      ],
+      "metadata": {
+        "count": 1,
+        "complete": true,
+        "status": "completed",
+        "visited": 4,
+        "read": 0,
+        "scanned": 1,
+        "skipped": 0,
+        "duplicates": 1,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [],
+      "bytesRead": 0
+    },
+    "replace:before-open": {
+      "ok": false,
+      "message": "failed: Search target changed before read; possibly incomplete. 64 ms / 30000 ms; 2 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search target changed before read",
+        "visited": 2,
+        "read": 2,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [
+        "replace-project/other.txt",
+        "replace-project/target.txt"
+      ],
+      "bytesRead": 13,
+      "swapCount": 1
+    },
+    "replace:after-open-junction": {
+      "ok": false,
+      "message": "failed: Search target changed before read; possibly incomplete. 66 ms / 30000 ms; 3 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+      "metadata": {
+        "matches": 0,
+        "complete": false,
+        "status": "failed",
+        "reason": "Search target changed before read",
+        "visited": 3,
+        "read": 3,
+        "scanned": 0,
+        "skipped": 0,
+        "duplicates": 0,
+        "binary": 0,
+        "external": 0
+      },
+      "metadataAsks": [],
+      "externalAsks": [],
+      "opened": [
+        "replace-project/other.txt",
+        "replace-project/target.txt",
+        "replace-project/target.txt.old"
+      ],
+      "bytesRead": 29,
+      "swapCount": 1
+    }
+  }
+}

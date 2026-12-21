@@ -1,0 +1,20 @@
+(node:79980) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"error":"AssertionError [ERR_ASSERTION]: expected at least 3 executed SDK session calls","stack":"AssertionError [ERR_ASSERTION]: expected at least 3 executed SDK session calls\n    at checkExecutedSdk (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/version-check.mjs:44:3)\n    at file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/wake.mjs:153:23\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)","stderr":"","serverError":""}
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: expected at least 3 executed SDK session calls
+    at checkExecutedSdk (file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/version-check.mjs:44:3)
+    at file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/wake.mjs:153:23
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.14.0

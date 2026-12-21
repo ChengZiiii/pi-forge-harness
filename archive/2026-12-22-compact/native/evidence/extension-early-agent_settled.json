@@ -1,0 +1,817 @@
+{
+  "passed": true,
+  "boundary": "agent_settled",
+  "nativeThreshold": 83616,
+  "userEarlyThreshold": 30000,
+  "extCtxHasSettingsManager": false,
+  "prompt1": "resolved",
+  "prompt2": "resolved",
+  "triggered": true,
+  "triggerInfo": {
+    "hook": "agent_settled",
+    "usage": {
+      "tokens": 50000,
+      "contextWindow": 100000,
+      "percent": 50
+    },
+    "isIdle": true,
+    "hasPending": false
+  },
+  "waitIdle": "idle",
+  "after": {
+    "triggered": true,
+    "isIdle": true,
+    "isStreaming": false,
+    "isCompacting": false,
+    "pendingMessageCount": 0,
+    "followUp": "resolved",
+    "contextUsage": {
+      "tokens": 1000,
+      "contextWindow": 100000,
+      "percent": 1
+    },
+    "compactionCount": 1,
+    "compactionEntries": [
+      {
+        "id": "ad23daa4",
+        "parentId": "f8c57a39",
+        "type": "compaction",
+        "timestamp": "2026-12-21T18:06:30.745Z",
+        "summary": "SUMMARY_EARLY_agent_settled",
+        "summaryChars": 27,
+        "firstKeptEntryId": "5074668e",
+        "tokensBefore": 50000,
+        "fromHook": false,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        },
+        "hasSystemMessage": true,
+        "systemMessageKeys": [
+          "role",
+          "content",
+          "sections",
+          "timestamp"
+        ]
+      }
+    ],
+    "entries": [
+      {
+        "id": "4227f5e5",
+        "parentId": null,
+        "type": "model_change",
+        "timestamp": "2026-12-21T18:06:30.726Z",
+        "provider": "offline-script",
+        "modelId": "script"
+      },
+      {
+        "id": "3a312ad2",
+        "parentId": "4227f5e5",
+        "type": "thinking_level_change",
+        "timestamp": "2026-12-21T18:06:30.726Z",
+        "thinkingLevel": "off"
+      },
+      {
+        "id": "e63220ac",
+        "parentId": "3a312ad2",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.727Z",
+        "message": {
+          "role": "system",
+          "chars": 0,
+          "text": ""
+        }
+      },
+      {
+        "id": "905a53d8",
+        "parentId": "e63220ac",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.727Z",
+        "message": {
+          "role": "user",
+          "chars": 48000,
+          "text": "EARLY M1 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "id": "d0e3f406",
+        "parentId": "905a53d8",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.734Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-1",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 999,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 1000,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      },
+      {
+        "id": "5074668e",
+        "parentId": "d0e3f406",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.736Z",
+        "message": {
+          "role": "user",
+          "chars": 48000,
+          "text": "EARLY M2 trigger xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "id": "f8c57a39",
+        "parentId": "5074668e",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.742Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-2",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 49999,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 50000,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      },
+      {
+        "id": "ad23daa4",
+        "parentId": "f8c57a39",
+        "type": "compaction",
+        "timestamp": "2026-12-21T18:06:30.745Z",
+        "summary": "SUMMARY_EARLY_agent_settled",
+        "summaryChars": 27,
+        "firstKeptEntryId": "5074668e",
+        "tokensBefore": 50000,
+        "fromHook": false,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        },
+        "hasSystemMessage": true,
+        "systemMessageKeys": [
+          "role",
+          "content",
+          "sections",
+          "timestamp"
+        ]
+      },
+      {
+        "id": "87331b64",
+        "parentId": "ad23daa4",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.911Z",
+        "message": {
+          "role": "user",
+          "chars": 15,
+          "text": "EARLY follow-up"
+        }
+      },
+      {
+        "id": "26ee5971",
+        "parentId": "87331b64",
+        "type": "message",
+        "timestamp": "2026-12-21T18:06:30.914Z",
+        "message": {
+          "role": "assistant",
+          "chars": 7,
+          "text": "reply-3",
+          "stopReason": "stop",
+          "provider": "offline-script",
+          "model": "script",
+          "usage": {
+            "input": 999,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 1000,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          }
+        }
+      }
+    ],
+    "mainRequestCount": 3,
+    "summaryRequestCount": 1,
+    "requests": [
+      {
+        "index": 1,
+        "isSummary": false,
+        "roles": [
+          "system",
+          "user"
+        ],
+        "starts": [
+          "You are a coding assistant running inside pi, a coding agent",
+          "EARLY M1 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      {
+        "index": 2,
+        "isSummary": false,
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "user"
+        ],
+        "starts": [
+          "You are a coding assistant running inside pi, a coding agent",
+          "EARLY M1 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "reply-1",
+          "EARLY M2 trigger xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      {
+        "index": 3,
+        "isSummary": true,
+        "roles": [
+          "system",
+          "user"
+        ],
+        "starts": [
+          "You are a context summarization assistant. Your task is to r",
+          "<conversation>\n[User]: EARLY M1 prehistory xxxxxxxxxxxxxxxxx"
+        ]
+      },
+      {
+        "index": 4,
+        "isSummary": false,
+        "roles": [
+          "system",
+          "user",
+          "user",
+          "assistant",
+          "user"
+        ],
+        "starts": [
+          "You are a coding assistant running inside pi, a coding agent",
+          "The conversation history before this point was compacted int",
+          "EARLY M2 trigger xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "reply-2",
+          "EARLY follow-up"
+        ]
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876390726,
+      "count": 1,
+      "paths": [
+        "<inline:1>"
+      ],
+      "errors": [],
+      "factories": 1
+    },
+    {
+      "seq": 2,
+      "source": "ext",
+      "type": "session_start",
+      "at": 1797876390726,
+      "ctxKeys": [
+        "abort",
+        "compact",
+        "cwd",
+        "getContextUsage",
+        "getSystemPrompt",
+        "hasPendingMessages",
+        "hasUI",
+        "isIdle",
+        "isProjectTrusted",
+        "mode",
+        "model",
+        "modelRegistry",
+        "scopedModels",
+        "sessionManager",
+        "shutdown",
+        "signal",
+        "thinkingLevel",
+        "ui"
+      ]
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876390727,
+      "type": "agent_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876390727,
+      "type": "turn_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876390727,
+      "type": "message_start"
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876390727,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876390727,
+      "type": "message_start"
+    },
+    {
+      "seq": 8,
+      "source": "session",
+      "at": 1797876390727,
+      "type": "message_end",
+      "role": "user",
+      "text": "EARLY M1 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 48000
+    },
+    {
+      "seq": 9,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876390733,
+      "n": 1,
+      "usage": 1000,
+      "roles": [
+        "system",
+        "user"
+      ]
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876390733,
+      "type": "message_start"
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876390734,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876390735,
+      "type": "turn_end"
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876390735,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 14,
+      "source": "ext",
+      "type": "agent_settled.enter",
+      "at": 1797876390735,
+      "isIdle": true,
+      "hasPending": false,
+      "usage": {
+        "tokens": 1000,
+        "contextWindow": 100000,
+        "percent": 1
+      }
+    },
+    {
+      "seq": 15,
+      "source": "ext",
+      "type": "agent_settled.check",
+      "at": 1797876390735,
+      "usage": {
+        "tokens": 1000,
+        "contextWindow": 100000,
+        "percent": 1
+      },
+      "isIdle": true,
+      "hasPending": false
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876390735,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876390736,
+      "type": "agent_start"
+    },
+    {
+      "seq": 18,
+      "source": "session",
+      "at": 1797876390736,
+      "type": "turn_start"
+    },
+    {
+      "seq": 19,
+      "source": "session",
+      "at": 1797876390736,
+      "type": "message_start"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876390736,
+      "type": "message_end",
+      "role": "user",
+      "text": "EARLY M2 trigger xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 48000
+    },
+    {
+      "seq": 21,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876390741,
+      "n": 2,
+      "usage": 50000,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user"
+      ]
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876390741,
+      "type": "message_start"
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876390742,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-2",
+      "chars": 7,
+      "usage": {
+        "input": 49999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 50000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 24,
+      "source": "session",
+      "at": 1797876390742,
+      "type": "turn_end"
+    },
+    {
+      "seq": 25,
+      "source": "session",
+      "at": 1797876390742,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 26,
+      "source": "ext",
+      "type": "agent_settled.enter",
+      "at": 1797876390743,
+      "isIdle": true,
+      "hasPending": false,
+      "usage": {
+        "tokens": 50000,
+        "contextWindow": 100000,
+        "percent": 50
+      }
+    },
+    {
+      "seq": 27,
+      "source": "ext",
+      "type": "agent_settled.check",
+      "at": 1797876390743,
+      "usage": {
+        "tokens": 50000,
+        "contextWindow": 100000,
+        "percent": 50
+      },
+      "isIdle": true,
+      "hasPending": false
+    },
+    {
+      "seq": 28,
+      "source": "ext",
+      "type": "ctx.compact.call",
+      "at": 1797876390743,
+      "hook": "agent_settled",
+      "usage": {
+        "tokens": 50000,
+        "contextWindow": 100000,
+        "percent": 50
+      }
+    },
+    {
+      "seq": 29,
+      "source": "session",
+      "at": 1797876390743,
+      "type": "compaction_start",
+      "reason": "manual"
+    },
+    {
+      "seq": 30,
+      "source": "provider",
+      "type": "summary_request_start",
+      "at": 1797876390744,
+      "n": 1
+    },
+    {
+      "seq": 31,
+      "source": "session",
+      "at": 1797876390746,
+      "type": "compaction_end",
+      "reason": "manual",
+      "aborted": false,
+      "willRetry": false,
+      "result": {
+        "summary": "SUMMARY_EARLY_agent_settled",
+        "summaryChars": 27,
+        "firstKeptEntryId": "5074668e",
+        "tokensBefore": 50000,
+        "estimatedTokensAfter": 12497,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        }
+      }
+    },
+    {
+      "seq": 32,
+      "source": "ext",
+      "type": "ctx.compact.complete",
+      "at": 1797876390746,
+      "firstKeptEntryId": "5074668e",
+      "tokensBefore": 50000,
+      "summary": "SUMMARY_EARLY_agent_settled"
+    },
+    {
+      "seq": 33,
+      "source": "session",
+      "at": 1797876390746,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 34,
+      "source": "session",
+      "at": 1797876390911,
+      "type": "agent_start"
+    },
+    {
+      "seq": 35,
+      "source": "session",
+      "at": 1797876390911,
+      "type": "turn_start"
+    },
+    {
+      "seq": 36,
+      "source": "session",
+      "at": 1797876390911,
+      "type": "message_start"
+    },
+    {
+      "seq": 37,
+      "source": "session",
+      "at": 1797876390911,
+      "type": "message_end",
+      "role": "user",
+      "text": "EARLY follow-up",
+      "chars": 15
+    },
+    {
+      "seq": 38,
+      "source": "provider",
+      "type": "main_request",
+      "at": 1797876390913,
+      "n": 3,
+      "usage": 1000,
+      "roles": [
+        "system",
+        "user",
+        "user",
+        "assistant",
+        "user"
+      ]
+    },
+    {
+      "seq": 39,
+      "source": "session",
+      "at": 1797876390914,
+      "type": "message_start"
+    },
+    {
+      "seq": 40,
+      "source": "session",
+      "at": 1797876390914,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-3",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 41,
+      "source": "session",
+      "at": 1797876390915,
+      "type": "turn_end"
+    },
+    {
+      "seq": 42,
+      "source": "session",
+      "at": 1797876390915,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 43,
+      "source": "ext",
+      "type": "agent_settled.enter",
+      "at": 1797876390915,
+      "isIdle": true,
+      "hasPending": false,
+      "usage": {
+        "tokens": 1000,
+        "contextWindow": 100000,
+        "percent": 1
+      }
+    },
+    {
+      "seq": 44,
+      "source": "session",
+      "at": 1797876390915,
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ],
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62407
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62407
+      }
+    ],
+    "allowedOnly": true
+  }
+}

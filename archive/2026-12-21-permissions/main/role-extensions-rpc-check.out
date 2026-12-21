@@ -1,0 +1,25 @@
+{
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "flows": [
+    {
+      "id": "p1",
+      "purpose": "legacy bytes + picker/preview cancel + inherit save"
+    },
+    {
+      "id": "p2",
+      "purpose": "restart inherit + specify echo-ext + disable"
+    },
+    {
+      "id": "p3",
+      "purpose": "restart disabled persisted + cancel zero writes"
+    }
+  ],
+  "finalRole": "﻿---\r\n# keep legacy comment\r\ndescription: Legacy extension role\r\ntools: read, grep, forge_echo_ext\r\ncustom_keep:\r\n  nested: true\r\nextensions: false\r\n---\r\n\r\nLegacy extension body\r\n",
+  "extensionErrors": 0,
+  "providerTurns": 0,
+  "networkEvents": 0
+}

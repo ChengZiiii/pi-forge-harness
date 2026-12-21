@@ -1,0 +1,144 @@
+{
+  "at": "2026-12-21T17:26:58.405Z",
+  "versions": {
+    "hostVersion": "1.10.0",
+    "localSdkVersion": "1.10.0",
+    "localSdkPackage": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-check051\\node_modules\\@earendil-works\\pi-coding-agent\\package.json"
+  },
+  "pack": {
+    "source": "repo dist",
+    "filename": "pi-forge-harness-0.5.1.tgz",
+    "version": "0.5.1",
+    "sha256": "860de47ca14fbab24d937a7ccac4baad347adf6cb16956709b84ee36356e75de",
+    "integrity": "sha512-EXG6VAnH9RGNpaglyTdJj8Z6wYqv/qzYrz9EMOEIzr0wLvpIzxcYdUAXQDS3HaVbQMQwgbffvm0InzcvmFXorA==",
+    "fileCount": 648
+  },
+  "legA": {
+    "withKoffi": false,
+    "installed": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-bounded-package-xW5LOf\\packed\\pkgA\\package\\dist\\index.js",
+    "scenarios": {
+      "bg_refuse": {
+        "refused": true,
+        "refusalHead": "Background execution was not started: user rejected",
+        "confirms": 1
+      },
+      "bgApprovedNoKoffi": {
+        "approvedButRefused": true,
+        "starts": 0,
+        "refusalHead": "Cannot supervise Windows Bash: install the optional koffi dependency."
+      },
+      "workerRefuse": {
+        "refused": true,
+        "refusalHead": "(no output)\n\n[ordinary: failed; 0.3s / 120s. Starting cwd: . Windows Bash launch failed (spawn): Cannot supervise Windows Bash: install the optional koffi depen",
+        "ms": 435
+      },
+      "fgDegrade": {
+        "unconfirmed": true,
+        "degradedDisclosed": true,
+        "waitMs": 2743,
+        "ticksDuring": 19,
+        "ticksAfter": 19
+      }
+    },
+    "restart": {
+      "completed": true,
+      "degradedDisclosed": true
+    },
+    "confirms": [
+      {
+        "session": "bounded-package-A",
+        "policy": "deny",
+        "title": "Run build/test in background?"
+      },
+      {
+        "session": "bounded-package-A",
+        "policy": "allow",
+        "title": "Run build/test in background?"
+      }
+    ],
+    "removed": {
+      "commandsAbsent": true,
+      "settingsClean": true
+    }
+  },
+  "legB": {
+    "withKoffi": true,
+    "installed": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-bounded-package-xW5LOf\\packed\\pkgB\\package\\dist\\index.js",
+    "scenarios": {
+      "hello": {
+        "completed": true,
+        "summaryHead": "hello-from-fixture\n\n\n[ordinary: completed; 0.967s / 120s. Starting cwd: .]"
+      },
+      "bgReal": {
+        "mode": "started",
+        "startRows": 1,
+        "foregroundMs": 469
+      },
+      "fgKill": {
+        "timeoutConfirmed": true,
+        "waitMs": 2075,
+        "ticksAtSettle": 12,
+        "ticksAfter": 12
+      },
+      "fgOrphan": {
+        "timeoutConfirmed": true,
+        "waitMs": 3054,
+        "parentExitedFirst": true,
+        "ticksAtSettle": 20,
+        "ticksAfter": 20
+      },
+      "workerKill": {
+        "abortWaitMs": 46,
+        "ticksBefore": 3,
+        "ticksAfter": 3
+      }
+    },
+    "restart": {
+      "completed": true,
+      "degradedDisclosed": false
+    },
+    "koffiSeed": {
+      "koffi": "3.5.1",
+      "platform": "@koromix/koffi-win32-x64",
+      "platformVersion": "3.5.1",
+      "seededFrom": "workspace node_modules (offline stand-in for the registry fetch)"
+    },
+    "confirms": [
+      {
+        "session": "bounded-package-A",
+        "policy": "deny",
+        "title": "Run build/test in background?"
+      },
+      {
+        "session": "bounded-package-A",
+        "policy": "allow",
+        "title": "Run build/test in background?"
+      },
+      {
+        "session": "bounded-package-B",
+        "policy": "allow",
+        "title": "Run build/test in background?"
+      }
+    ]
+  },
+  "observe": [
+    {
+      "key": "A-bg-refusal-text",
+      "detail": "Background execution was not started: user rejected"
+    },
+    {
+      "key": "A-bg-approved-nokoffi",
+      "detail": "refusal=Cannot supervise Windows Bash: install the optional koffi dependency. starts=0 confirms=2 ms=389"
+    },
+    {
+      "key": "A-fg-degrade-ticks",
+      "detail": "during=19 after2.5s=19 (degraded: stop unconfirmed; leaf self-stops at its 30s hard cap, no PID cleanup)"
+    },
+    {
+      "key": "B-bg-real-started",
+      "detail": "startRows=1 pids=START:55156 foregroundMs=469 doneRows=1"
+    }
+  ],
+  "realInference": 0,
+  "outboundAttempts": 0
+}

@@ -1,0 +1,131 @@
+{
+  "schema": "pi-forge-native-project-bench/sample@1",
+  "id": "tree-10000",
+  "kind": "normal",
+  "generator": "native-project-bench/generator@1",
+  "seed": 20261222,
+  "createdAt": "2026-12-21T16:57:44.918Z",
+  "root": "C:\\Users\\Soren\\AppData\\Local\\Temp\\pi-forge-native-project-bench\\2026-12-22\\fixtures\\tree-10000",
+  "archiveRoot": null,
+  "fileCount": 10000,
+  "directoryCount": 101,
+  "bytesPerFile": 1024,
+  "totalBaseBytes": 10240000,
+  "treeDigest": "2b6a02bfc13874ada1715168602a77d1fe76fd91708f3c4cc894358b5e1e912a",
+  "layout": "tree/d{floor(index/100)}/file-{index padded 5}.txt",
+  "spec": {
+    "id": "tree-10000",
+    "kind": "normal",
+    "count": 10000,
+    "sparseEvery": 250,
+    "denseEvery": 10
+  },
+  "known": {
+    "noHitToken": "ZZZ_PI_FORGE_NPROJ_NO_HIT_TOKEN",
+    "noHitMatches": 0,
+    "sparseToken": "PI_FORGE_NPROJ_SPARSE_NEEDLE",
+    "sparse": {
+      "count": 40,
+      "pathCount": 40,
+      "pathDigest": "62df59d5997ca5cbeac9db03542d9bf63990d4456765e7d3325a1a327c9f3ca0",
+      "entryDigest": "e79488a4e78e7c43c9bfcedbc8406692bae53484d68e77459206a04115e84cdb",
+      "entryContentDigest": "8397062fbff8f09ee2433b65fe87940ebeffc2aa681fe5fab1f6e88c512d5023",
+      "firstFive": [
+        {
+          "path": "tree/d0/file-00000.txt",
+          "line": 1,
+          "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d10/file-01000.txt",
+          "line": 1,
+          "text": "index=001000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d12/file-01250.txt",
+          "line": 1,
+          "text": "index=001250 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d15/file-01500.txt",
+          "line": 1,
+          "text": "index=001500 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d17/file-01750.txt",
+          "line": 1,
+          "text": "index=001750 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        }
+      ],
+      "lastThree": [
+        {
+          "path": "tree/d92/file-09250.txt",
+          "line": 1,
+          "text": "index=009250 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d95/file-09500.txt",
+          "line": 1,
+          "text": "index=009500 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d97/file-09750.txt",
+          "line": 1,
+          "text": "index=009750 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        }
+      ]
+    },
+    "denseToken": "PI_FORGE_NPROJ_DENSE_NEEDLE",
+    "dense": {
+      "count": 1000,
+      "pathCount": 1000,
+      "pathDigest": "b109aaca9ef6469b481fc250238485eb6de00562d96afb9c8315aa9d9aecfead",
+      "entryDigest": "08364447bb37f10a3f98f078e12e8f8cc8e9b99e0a59e1b090367bb395704730",
+      "entryContentDigest": "b4160292bb2cfa6fcb93ecce4e462f797d96a53649db1f5a92176e82c152540c",
+      "firstFive": [
+        {
+          "path": "tree/d0/file-00000.txt",
+          "line": 1,
+          "text": "index=000000 PI_FORGE_NPROJ_SPARSE_NEEDLE PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00010.txt",
+          "line": 1,
+          "text": "index=000010 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00020.txt",
+          "line": 1,
+          "text": "index=000020 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00030.txt",
+          "line": 1,
+          "text": "index=000030 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d0/file-00040.txt",
+          "line": 1,
+          "text": "index=000040 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        }
+      ],
+      "lastThree": [
+        {
+          "path": "tree/d99/file-09970.txt",
+          "line": 1,
+          "text": "index=009970 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d99/file-09980.txt",
+          "line": 1,
+          "text": "index=009980 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        },
+        {
+          "path": "tree/d99/file-09990.txt",
+          "line": 1,
+          "text": "index=009990 PI_FORGE_NPROJ_DENSE_NEEDLE"
+        }
+      ]
+    }
+  }
+}

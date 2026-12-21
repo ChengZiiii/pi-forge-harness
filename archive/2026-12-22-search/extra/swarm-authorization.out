@@ -1,0 +1,12 @@
+✔ swarm validates before confirmation and rejection leaves no binding (6.9216ms)
+✔ crew validates before confirmation and rejection leaves no binding (0.8087ms)
+✔ existing unauthorized goal is retained and still blocks dispatch (1.2073ms)
+✔ concurrent creation during approval never overwrites binding (0.6625ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15.9924

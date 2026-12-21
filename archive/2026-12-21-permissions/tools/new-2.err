@@ -1,0 +1,78 @@
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+... Skipped lines
+
+  {
+    defaults: [
+      'bash',
+      'edit',
+      'find',
+...
+      'read',
++     'respond_to_coordinator',
+      'write'
+    ],
+    denied: [
+      'grep',
+      'read'
+...
+      'read',
++     'respond_to_coordinator',
+      'write'
+    ]
+  }
+
+    at file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:275:14 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: {
+    defaults: [
+      'bash',
+      'edit',
+      'find',
+      'grep',
+      'ls',
+      'read',
+      'respond_to_coordinator',
+      'write'
+    ],
+    wildcard: [
+      'bash',
+      'edit',
+      'find',
+      'grep',
+      'ls',
+      'read',
+      'respond_to_coordinator',
+      'write'
+    ],
+    explicit: [ 'bash', 'edit', 'grep', 'read', 'write' ],
+    none: [],
+    denied: [ 'grep', 'read' ]
+  },
+  expected: {
+    defaults: [
+      'bash',  'edit',
+      'find',  'grep',
+      'ls',    'read',
+      'write'
+    ],
+    wildcard: [
+      'bash',  'edit',
+      'find',  'grep',
+      'ls',    'read',
+      'write'
+    ],
+    explicit: [ 'bash', 'edit', 'grep', 'read', 'write' ],
+    none: [],
+    denied: [ 'grep', 'read' ]
+  },
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.14.0

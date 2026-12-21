@@ -1,0 +1,218 @@
+{
+  "driver": "permission-probe.mjs",
+  "scenario": "external-link",
+  "uiPolicy": "autoDenyAll",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "piCmd": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+  "extension": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\baseline\\dist-e8194db\\index.js",
+  "extensionSource": "baseline dist-e8194db (pinned)",
+  "work": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-external-link-JQ16tf\\work",
+  "home": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-external-link-JQ16tf\\home",
+  "rpcArgs": [
+    "--mode",
+    "rpc",
+    "--session-id",
+    "perm-probe-external-link",
+    "--offline",
+    "--approve",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-skills",
+    "--no-prompt-templates",
+    "--no-themes",
+    "--no-context-files",
+    "--tools",
+    "read,grep,find,ls",
+    "--provider",
+    "offline-script",
+    "--model",
+    "script",
+    "--extension",
+    "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\baseline\\dist-e8194db\\index.js"
+  ],
+  "startedAt": "2026-12-21T15:18:39.110Z",
+  "prompts": [],
+  "toolCalls": [
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:41.329Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:41.387Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": true,
+      "durationMs": 55,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-JQ16tf/outside-target/*; possibly incomplete. 55 ms / 30000 ms; 0 entries visited in link-out, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\\n0 results retained\"}],\"details\":{\"matches\":0,\"complete\":false,\"truncated\":true,\"status\":\"failed\",\"reason\":\"External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-ex"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:41.397Z",
+      "toolName": "read",
+      "toolCallId": "req-2-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:41.400Z",
+      "toolName": "read",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 3,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"outside PermNeedle_77 secret\\n\"}],\"structuredContent\":\"outside PermNeedle_77 secret\\n\"}"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:18:41.408Z",
+      "toolName": "ls",
+      "toolCallId": "req-3-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:18:41.409Z",
+      "toolName": "ls",
+      "toolCallId": "req-3-c0",
+      "isError": false,
+      "durationMs": 1,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"secret.txt\"}]}"
+    }
+  ],
+  "uiRequests": [
+    {
+      "at": "2026-12-21T15:18:41.241Z",
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    },
+    {
+      "at": "2026-12-21T15:18:41.384Z",
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-JQ16tf/outside-target/*",
+      "verdict": "denied",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    }
+  ],
+  "providerRequests": [
+    {
+      "id": "req-1",
+      "step": 0,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [],
+      "toolResultCount": 0
+    },
+    {
+      "id": "req-2",
+      "step": 1,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-JQ16tf/outside-target/*; possibly incomplete. 55 ms / 30000 ms; 0 entries visited in link-out, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained"
+      ],
+      "toolResultCount": 1
+    },
+    {
+      "id": "req-3",
+      "step": 2,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-JQ16tf/outside-target/*; possibly incomplete. 55 ms / 30000 ms; 0 entries visited in link-out, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+        "outside PermNeedle_77 secret\n"
+      ],
+      "toolResultCount": 2
+    },
+    {
+      "id": "req-4",
+      "step": 3,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-JQ16tf/outside-target/*; possibly incomplete. 55 ms / 30000 ms; 0 entries visited in link-out, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n0 results retained",
+        "outside PermNeedle_77 secret\n",
+        "secret.txt"
+      ],
+      "toolResultCount": 3
+    }
+  ],
+  "settledAt": "2026-12-21T15:18:41.418Z",
+  "reads": [
+    {
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": true,
+      "durationMs": 55,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-external-link-JQ16tf/outside-target/*; possibly incomplete. 55 ms / 30000 ms; 0 entries visited in link-out, 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: ripgrep)\\nNarrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\\n0 results retained\"}],\"details\":{\"matches\":0,\"complete\":false,\"truncated\":true,\"status\":\"failed\",\"reason\":\"External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-ex"
+    },
+    {
+      "toolName": "read",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 3,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"outside PermNeedle_77 secret\\n\"}],\"structuredContent\":\"outside PermNeedle_77 secret\\n\"}"
+    },
+    {
+      "toolName": "ls",
+      "toolCallId": "req-3-c0",
+      "isError": false,
+      "durationMs": 1,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"secret.txt\"}]}"
+    }
+  ],
+  "counts": {
+    "toolCallsStarted": 3,
+    "toolCallsEnded": 3,
+    "toolErrors": 1,
+    "uiRequestsTotal": 2,
+    "uiApproved": 0,
+    "uiDenied": 2,
+    "uiUnanswered": 0,
+    "providerRequests": 4
+  },
+  "networkEvents": [
+    {
+      "kind": "allowed-loopback",
+      "port": 51586
+    }
+  ]
+}

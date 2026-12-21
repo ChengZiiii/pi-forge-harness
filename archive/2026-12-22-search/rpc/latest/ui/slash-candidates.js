@@ -1,0 +1,98 @@
+import { coldSkillCatalog } from "./slash-skill-metadata.js";
+import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
+import { t } from "../i18n.js";
+/** Offsets are UTF-16 like Pi's cursor, never terminal display columns. */
+export function slashQuery(lines, line, col) {
+    const before = lines[line].slice(0, col);
+    if (line === 0 && /^\/[^\s/\\]*$/u.test(before)) {
+        return { start: 0, term: before.slice(1), initial: true };
+    }
+    const message = lines.slice(0, line).concat(before).join("\n").trimStart();
+    if (message.startsWith("!") || lines[0].startsWith("/") || /@"[^"]*$/u.test(before))
+        return;
+    if (message.startsWith("/") && /\s/u.test(message))
+        return;
+    const start = before.lastIndexOf("/");
+    if (start < 0)
+        return;
+    const left = before.slice(0, start);
+    const term = before.slice(start + 1);
+    if (left && !/[\s\p{Script=Han}，、。！？；：（【「]$/u.test(left))
+        return;
+    const token = left.split(/[\s，、。！？；：（【「]/u).at(-1) ?? "";
+    if (/(?:^|[=(\[{<])@|[/\\]/u.test(token))
+        return;
+    if (!/^[\p{L}\p{N}_:-]*$/u.test(term))
+        return;
+    return { start, term, initial: false };
+}
+export function mentionText(item) {
+    return item.kind === "skill" ? `@skill:${item.name}` : `@${item.name}`;
+}
+export function mentionDescription(item) {
+    const source = {
+        global: t("global", "全局"), project: t("project", "项目"), builtin: t("built-in", "内置"),
+    }[item.source];
+    return `${item.kind === "role" ? t("Role", "角色") : t("Skill", "技能")} · ${source}`;
+}
+/** Prefer the host's structured generation. Only the cold start may use
+ * bounded command-file metadata plus the canonical host-rendered suffix. */
+export function visibleSkills(pi, ctx, trusted, native, options) {
+    if (!native.length)
+        return [];
+    const active = pi.getActiveTools();
+    const reader = ["read", "bash"].find(tool => active.includes(tool));
+    if (!reader)
+        return [];
+    const commands = pi.getCommands();
+    const eligible = new Set();
+    for (const command of commands) {
+        if (command.source !== "skill" || !command.name.startsWith("skill:"))
+            continue;
+        const { scope, path } = command.sourceInfo;
+        if (!(scope === "user" || (trusted && scope === "project")) || !path)
+            continue;
+        const key = command.name.toLowerCase();
+        if (commands.filter(c => c.name.toLowerCase() === key).length !== 1)
+            continue;
+        const matches = native.filter(i => i.value.toLowerCase() === key);
+        if (matches.length !== 1 || matches[0].value !== command.name)
+            continue;
+        eligible.add(command);
+    }
+    if (!eligible.size)
+        return [];
+    let skills;
+    if (options) {
+        if (options.forceSystemPrompt !== undefined || options.sections.skills !== undefined ||
+            !options.selectedTools.includes(reader) || options.hiddenTools.includes(reader))
+            return [];
+        skills = options.skills;
+        const expected = formatSkillsForPrompt(skills, reader).trim();
+        if (!expected || !ctx.getSystemPrompt().includes(`<skills>
+${expected}
+</skills>`))
+            return [];
+    }
+    else {
+        skills = coldSkillCatalog(ctx, commands, eligible, reader);
+    }
+    const result = [];
+    for (const command of eligible) {
+        const { scope, path } = command.sourceInfo;
+        const name = command.name.slice(6);
+        const entries = skills.filter(row => row.name.toLowerCase() === name.toLowerCase());
+        const entry = entries[0];
+        if (entries.length !== 1 || entry.disableModelInvocation !== false || entry.name !== name ||
+            entry.filePath !== path || entry.sourceInfo.scope !== scope || entry.sourceInfo.path !== path)
+            continue;
+        result.push({ name, kind: "skill", source: scope === "user" ? "global" : "project", path });
+    }
+    return result;
+}
+export function matchesQuery(item, term) {
+    if (!item.name || /[\p{Cc}\p{Cf}]/u.test(item.name))
+        return false;
+    const query = term.toLowerCase();
+    return item.name.toLowerCase().startsWith(query) || mentionText(item).slice(1).toLowerCase().startsWith(query);
+}

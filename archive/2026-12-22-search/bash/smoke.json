@@ -1,0 +1,861 @@
+{
+  "schema": "pi-forge-bash-concurrency-probe@1",
+  "label": "smoke",
+  "environment": {
+    "generatedAt": "2026-12-21T16:38:40.257Z",
+    "node": "v24.14.0",
+    "platform": "win32",
+    "osRelease": "10.0.26200",
+    "arch": "x64",
+    "hostname": "ShenJi",
+    "cpuModel": "AMD Ryzen 7 5700X3D 8-Core Processor           ",
+    "cpuCount": 16,
+    "totalMemBytes": 68625215488,
+    "git": {
+      "command": "git",
+      "args": [
+        "--version"
+      ],
+      "status": 0,
+      "text": "git version 2.46.0.windows.1"
+    },
+    "gitShellPath": {
+      "command": "git",
+      "args": [
+        "var",
+        "GIT_SHELL_PATH"
+      ],
+      "status": 0,
+      "text": "C:/Program Files/Git/usr/bin/sh.exe"
+    },
+    "bash": {
+      "command": "bash",
+      "args": [
+        "--version"
+      ],
+      "status": 0,
+      "text": "GNU bash, version 5.2.26(1)-release (x86_64-pc-msys) | Copyright (C) 2022 Free Software Foundation, Inc. | License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html> | This is free software; you are free to change and redistribute it."
+    },
+    "msys": {
+      "uname": "MINGW64_NT-10.0-26200 ShenJi 3.4.10-2e2ef940.x86_64 2024-07-09 21:35 UTC x86_64 Msys",
+      "grep": {
+        "command": "grep",
+        "args": [
+          "--version"
+        ],
+        "status": 0,
+        "text": "grep (GNU grep) 3.0 | Copyright (C) 2017 Free Software Foundation, Inc. | License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>. | This is free software: you are free to change and redistribute it."
+      }
+    },
+    "piCodingAgentVersion": "1.10.0",
+    "forgeOrigin": {
+      "kind": "archived-0.5.0-dist",
+      "path": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-21-permissions\\workflow-check\\b-official-0.5.0\\unpacked\\package\\dist\\forge\\shell\\tool.js",
+      "sha256": "00da08023803ec15f84983d2ec64dc4a7321376d7a16c34d4c928039ed26bf33"
+    },
+    "envSerial": null,
+    "requestedEnvSerial": null,
+    "options": {
+      "engines": "native,forge",
+      "concurrency": "1,2,4",
+      "runs": 1,
+      "timeout": 15,
+      "sleepMs": 0,
+      "label": "smoke",
+      "forgeSource": "baseline",
+      "out": "archive/2026-12-22-search/bash/smoke.json"
+    }
+  },
+  "groups": [
+    {
+      "engine": "native",
+      "concurrency": 1,
+      "runs": 1,
+      "calls": 1,
+      "okCalls": 1,
+      "failedCalls": 0,
+      "exitCodes": {
+        "0": 1
+      },
+      "errorCount": 0,
+      "errorSamples": [],
+      "stderrObservedCount": 0,
+      "uniqueStartMarkers": 1,
+      "markerMismatches": [],
+      "wallMs": {
+        "count": 1,
+        "min": 101.101,
+        "median": 101.101,
+        "mean": 101.101,
+        "p95": 101.101,
+        "max": 101.101
+      },
+      "throughputPerSec": {
+        "count": 1,
+        "min": 9.891,
+        "median": 9.891,
+        "mean": 9.891,
+        "p95": 9.891,
+        "max": 9.891
+      },
+      "callElapsedMs": {
+        "count": 1,
+        "min": 101.052,
+        "median": 101.052,
+        "mean": 101.052,
+        "p95": 101.052,
+        "max": 101.052
+      }
+    },
+    {
+      "engine": "native",
+      "concurrency": 2,
+      "runs": 1,
+      "calls": 2,
+      "okCalls": 2,
+      "failedCalls": 0,
+      "exitCodes": {
+        "0": 2
+      },
+      "errorCount": 0,
+      "errorSamples": [],
+      "stderrObservedCount": 0,
+      "uniqueStartMarkers": 2,
+      "markerMismatches": [],
+      "wallMs": {
+        "count": 1,
+        "min": 99.219,
+        "median": 99.219,
+        "mean": 99.219,
+        "p95": 99.219,
+        "max": 99.219
+      },
+      "throughputPerSec": {
+        "count": 1,
+        "min": 20.157,
+        "median": 20.157,
+        "mean": 20.157,
+        "p95": 20.157,
+        "max": 20.157
+      },
+      "callElapsedMs": {
+        "count": 2,
+        "min": 97.622,
+        "median": 97.917,
+        "mean": 97.917,
+        "p95": 98.213,
+        "max": 98.213
+      }
+    },
+    {
+      "engine": "native",
+      "concurrency": 4,
+      "runs": 1,
+      "calls": 4,
+      "okCalls": 4,
+      "failedCalls": 0,
+      "exitCodes": {
+        "0": 4
+      },
+      "errorCount": 0,
+      "errorSamples": [],
+      "stderrObservedCount": 0,
+      "uniqueStartMarkers": 4,
+      "markerMismatches": [],
+      "wallMs": {
+        "count": 1,
+        "min": 136.826,
+        "median": 136.826,
+        "mean": 136.826,
+        "p95": 136.826,
+        "max": 136.826
+      },
+      "throughputPerSec": {
+        "count": 1,
+        "min": 29.234,
+        "median": 29.234,
+        "mean": 29.234,
+        "p95": 29.234,
+        "max": 29.234
+      },
+      "callElapsedMs": {
+        "count": 4,
+        "min": 116.237,
+        "median": 125.701,
+        "mean": 125.63,
+        "p95": 134.883,
+        "max": 134.883
+      }
+    },
+    {
+      "engine": "forge",
+      "concurrency": 1,
+      "runs": 1,
+      "calls": 1,
+      "okCalls": 1,
+      "failedCalls": 0,
+      "exitCodes": {
+        "0": 1
+      },
+      "errorCount": 0,
+      "errorSamples": [],
+      "stderrObservedCount": 0,
+      "uniqueStartMarkers": 1,
+      "markerMismatches": [],
+      "wallMs": {
+        "count": 1,
+        "min": 217.497,
+        "median": 217.497,
+        "mean": 217.497,
+        "p95": 217.497,
+        "max": 217.497
+      },
+      "throughputPerSec": {
+        "count": 1,
+        "min": 4.598,
+        "median": 4.598,
+        "mean": 4.598,
+        "p95": 4.598,
+        "max": 4.598
+      },
+      "callElapsedMs": {
+        "count": 1,
+        "min": 217.461,
+        "median": 217.461,
+        "mean": 217.461,
+        "p95": 217.461,
+        "max": 217.461
+      }
+    },
+    {
+      "engine": "forge",
+      "concurrency": 2,
+      "runs": 1,
+      "calls": 2,
+      "okCalls": 2,
+      "failedCalls": 0,
+      "exitCodes": {
+        "0": 2
+      },
+      "errorCount": 0,
+      "errorSamples": [],
+      "stderrObservedCount": 0,
+      "uniqueStartMarkers": 2,
+      "markerMismatches": [],
+      "wallMs": {
+        "count": 1,
+        "min": 250.004,
+        "median": 250.004,
+        "mean": 250.004,
+        "p95": 250.004,
+        "max": 250.004
+      },
+      "throughputPerSec": {
+        "count": 1,
+        "min": 8,
+        "median": 8,
+        "mean": 8,
+        "p95": 8,
+        "max": 8
+      },
+      "callElapsedMs": {
+        "count": 2,
+        "min": 215.262,
+        "median": 224.871,
+        "mean": 224.871,
+        "p95": 234.481,
+        "max": 234.481
+      }
+    },
+    {
+      "engine": "forge",
+      "concurrency": 4,
+      "runs": 1,
+      "calls": 4,
+      "okCalls": 4,
+      "failedCalls": 0,
+      "exitCodes": {
+        "0": 4
+      },
+      "errorCount": 0,
+      "errorSamples": [],
+      "stderrObservedCount": 0,
+      "uniqueStartMarkers": 4,
+      "markerMismatches": [],
+      "wallMs": {
+        "count": 1,
+        "min": 327.011,
+        "median": 327.011,
+        "mean": 327.011,
+        "p95": 327.011,
+        "max": 327.011
+      },
+      "throughputPerSec": {
+        "count": 1,
+        "min": 12.232,
+        "median": 12.232,
+        "mean": 12.232,
+        "p95": 12.232,
+        "max": 12.232
+      },
+      "callElapsedMs": {
+        "count": 4,
+        "min": 230.535,
+        "median": 246.584,
+        "mean": 243.017,
+        "p95": 248.364,
+        "max": 248.364
+      }
+    }
+  ],
+  "runs": [
+    {
+      "engine": "native",
+      "concurrency": 1,
+      "run": 999,
+      "wallMs": 105.94,
+      "throughputPerSec": 9.4393,
+      "calls": [
+        {
+          "marker": "BASHSTART-native-c1-r999-s0-25d6a0f0",
+          "callId": "probe-native-c1-r999-s0",
+          "ok": true,
+          "elapsedMs": 105.457,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c1-r999-s0-25d6a0f0",
+          "combinedOutput": "BASHSTART-native-c1-r999-s0-25d6a0f0",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        }
+      ],
+      "warmup": true
+    },
+    {
+      "engine": "native",
+      "concurrency": 1,
+      "run": 0,
+      "wallMs": 101.101,
+      "throughputPerSec": 9.8911,
+      "calls": [
+        {
+          "marker": "BASHSTART-native-c1-r00-s0-86b146ba",
+          "callId": "probe-native-c1-r0-s0",
+          "ok": true,
+          "elapsedMs": 101.052,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c1-r00-s0-86b146ba",
+          "combinedOutput": "BASHSTART-native-c1-r00-s0-86b146ba",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        }
+      ]
+    },
+    {
+      "engine": "native",
+      "concurrency": 2,
+      "run": 999,
+      "wallMs": 98.047,
+      "throughputPerSec": 20.3984,
+      "calls": [
+        {
+          "marker": "BASHSTART-native-c2-r999-s0-26c28dd9",
+          "callId": "probe-native-c2-r999-s0",
+          "ok": true,
+          "elapsedMs": 95.249,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c2-r999-s0-26c28dd9",
+          "combinedOutput": "BASHSTART-native-c2-r999-s0-26c28dd9",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c2-r999-s1-e106934a",
+          "callId": "probe-native-c2-r999-s1",
+          "ok": true,
+          "elapsedMs": 96.596,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c2-r999-s1-e106934a",
+          "combinedOutput": "BASHSTART-native-c2-r999-s1-e106934a",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        }
+      ],
+      "warmup": true
+    },
+    {
+      "engine": "native",
+      "concurrency": 2,
+      "run": 0,
+      "wallMs": 99.219,
+      "throughputPerSec": 20.1574,
+      "calls": [
+        {
+          "marker": "BASHSTART-native-c2-r00-s0-527b61e2",
+          "callId": "probe-native-c2-r0-s0",
+          "ok": true,
+          "elapsedMs": 97.622,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c2-r00-s0-527b61e2",
+          "combinedOutput": "BASHSTART-native-c2-r00-s0-527b61e2",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c2-r00-s1-318201b2",
+          "callId": "probe-native-c2-r0-s1",
+          "ok": true,
+          "elapsedMs": 98.213,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c2-r00-s1-318201b2",
+          "combinedOutput": "BASHSTART-native-c2-r00-s1-318201b2",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        }
+      ]
+    },
+    {
+      "engine": "native",
+      "concurrency": 4,
+      "run": 999,
+      "wallMs": 124.876,
+      "throughputPerSec": 32.0318,
+      "calls": [
+        {
+          "marker": "BASHSTART-native-c4-r999-s0-2e116706",
+          "callId": "probe-native-c4-r999-s0",
+          "ok": true,
+          "elapsedMs": 103.837,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r999-s0-2e116706",
+          "combinedOutput": "BASHSTART-native-c4-r999-s0-2e116706",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c4-r999-s1-8ee6d999",
+          "callId": "probe-native-c4-r999-s1",
+          "ok": true,
+          "elapsedMs": 108.337,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r999-s1-8ee6d999",
+          "combinedOutput": "BASHSTART-native-c4-r999-s1-8ee6d999",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c4-r999-s2-edfc826d",
+          "callId": "probe-native-c4-r999-s2",
+          "ok": true,
+          "elapsedMs": 114.176,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r999-s2-edfc826d",
+          "combinedOutput": "BASHSTART-native-c4-r999-s2-edfc826d",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c4-r999-s3-aed6137c",
+          "callId": "probe-native-c4-r999-s3",
+          "ok": true,
+          "elapsedMs": 122.17,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r999-s3-aed6137c",
+          "combinedOutput": "BASHSTART-native-c4-r999-s3-aed6137c",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        }
+      ],
+      "warmup": true
+    },
+    {
+      "engine": "native",
+      "concurrency": 4,
+      "run": 0,
+      "wallMs": 136.826,
+      "throughputPerSec": 29.2341,
+      "calls": [
+        {
+          "marker": "BASHSTART-native-c4-r00-s0-c22f26f5",
+          "callId": "probe-native-c4-r0-s0",
+          "ok": true,
+          "elapsedMs": 116.237,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r00-s0-c22f26f5",
+          "combinedOutput": "BASHSTART-native-c4-r00-s0-c22f26f5",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c4-r00-s1-86a481c5",
+          "callId": "probe-native-c4-r0-s1",
+          "ok": true,
+          "elapsedMs": 121.502,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r00-s1-86a481c5",
+          "combinedOutput": "BASHSTART-native-c4-r00-s1-86a481c5",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c4-r00-s2-066d4350",
+          "callId": "probe-native-c4-r0-s2",
+          "ok": true,
+          "elapsedMs": 129.899,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r00-s2-066d4350",
+          "combinedOutput": "BASHSTART-native-c4-r00-s2-066d4350",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        },
+        {
+          "marker": "BASHSTART-native-c4-r00-s3-3980a8bb",
+          "callId": "probe-native-c4-r0-s3",
+          "ok": true,
+          "elapsedMs": 134.883,
+          "exitCode": 0,
+          "output": "BASHSTART-native-c4-r00-s3-3980a8bb",
+          "combinedOutput": "BASHSTART-native-c4-r00-s3-3980a8bb",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true
+        }
+      ]
+    },
+    {
+      "engine": "forge",
+      "concurrency": 1,
+      "run": 999,
+      "wallMs": 237.553,
+      "throughputPerSec": 4.2096,
+      "calls": [
+        {
+          "marker": "BASHSTART-forge-c1-r999-s0-7d11925e",
+          "callId": "probe-forge-c1-r999-s0",
+          "ok": true,
+          "elapsedMs": 237.495,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c1-r999-s0-7d11925e",
+          "combinedOutput": "BASHSTART-forge-c1-r999-s0-7d11925e",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        }
+      ],
+      "warmup": true
+    },
+    {
+      "engine": "forge",
+      "concurrency": 1,
+      "run": 0,
+      "wallMs": 217.497,
+      "throughputPerSec": 4.5978,
+      "calls": [
+        {
+          "marker": "BASHSTART-forge-c1-r00-s0-c2da95da",
+          "callId": "probe-forge-c1-r0-s0",
+          "ok": true,
+          "elapsedMs": 217.461,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c1-r00-s0-c2da95da",
+          "combinedOutput": "BASHSTART-forge-c1-r00-s0-c2da95da",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        }
+      ]
+    },
+    {
+      "engine": "forge",
+      "concurrency": 2,
+      "run": 999,
+      "wallMs": 264.608,
+      "throughputPerSec": 7.5584,
+      "calls": [
+        {
+          "marker": "BASHSTART-forge-c2-r999-s0-7152339b",
+          "callId": "probe-forge-c2-r999-s0",
+          "ok": true,
+          "elapsedMs": 249.112,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c2-r999-s0-7152339b",
+          "combinedOutput": "BASHSTART-forge-c2-r999-s0-7152339b",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c2-r999-s1-bb41953c",
+          "callId": "probe-forge-c2-r999-s1",
+          "ok": true,
+          "elapsedMs": 232.388,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c2-r999-s1-bb41953c",
+          "combinedOutput": "BASHSTART-forge-c2-r999-s1-bb41953c",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        }
+      ],
+      "warmup": true
+    },
+    {
+      "engine": "forge",
+      "concurrency": 2,
+      "run": 0,
+      "wallMs": 250.004,
+      "throughputPerSec": 7.9999,
+      "calls": [
+        {
+          "marker": "BASHSTART-forge-c2-r00-s0-b33e9497",
+          "callId": "probe-forge-c2-r0-s0",
+          "ok": true,
+          "elapsedMs": 234.481,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c2-r00-s0-b33e9497",
+          "combinedOutput": "BASHSTART-forge-c2-r00-s0-b33e9497",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c2-r00-s1-c0c5ac2e",
+          "callId": "probe-forge-c2-r0-s1",
+          "ok": true,
+          "elapsedMs": 215.262,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c2-r00-s1-c0c5ac2e",
+          "combinedOutput": "BASHSTART-forge-c2-r00-s1-c0c5ac2e",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        }
+      ]
+    },
+    {
+      "engine": "forge",
+      "concurrency": 4,
+      "run": 999,
+      "wallMs": 327.21,
+      "throughputPerSec": 12.2246,
+      "calls": [
+        {
+          "marker": "BASHSTART-forge-c4-r999-s0-2c149061",
+          "callId": "probe-forge-c4-r999-s0",
+          "ok": true,
+          "elapsedMs": 260.694,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r999-s0-2c149061",
+          "combinedOutput": "BASHSTART-forge-c4-r999-s0-2c149061",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c4-r999-s1-643cd48e",
+          "callId": "probe-forge-c4-r999-s1",
+          "ok": true,
+          "elapsedMs": 258.111,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r999-s1-643cd48e",
+          "combinedOutput": "BASHSTART-forge-c4-r999-s1-643cd48e",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c4-r999-s2-18cfb281",
+          "callId": "probe-forge-c4-r999-s2",
+          "ok": true,
+          "elapsedMs": 245.154,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r999-s2-18cfb281",
+          "combinedOutput": "BASHSTART-forge-c4-r999-s2-18cfb281",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c4-r999-s3-31b8a041",
+          "callId": "probe-forge-c4-r999-s3",
+          "ok": true,
+          "elapsedMs": 229.015,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r999-s3-31b8a041",
+          "combinedOutput": "BASHSTART-forge-c4-r999-s3-31b8a041",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        }
+      ],
+      "warmup": true
+    },
+    {
+      "engine": "forge",
+      "concurrency": 4,
+      "run": 0,
+      "wallMs": 327.011,
+      "throughputPerSec": 12.232,
+      "calls": [
+        {
+          "marker": "BASHSTART-forge-c4-r00-s0-03cd526c",
+          "callId": "probe-forge-c4-r0-s0",
+          "ok": true,
+          "elapsedMs": 246.21,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r00-s0-03cd526c",
+          "combinedOutput": "BASHSTART-forge-c4-r00-s0-03cd526c",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c4-r00-s1-b692211c",
+          "callId": "probe-forge-c4-r0-s1",
+          "ok": true,
+          "elapsedMs": 246.959,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r00-s1-b692211c",
+          "combinedOutput": "BASHSTART-forge-c4-r00-s1-b692211c",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c4-r00-s2-8544dbc1",
+          "callId": "probe-forge-c4-r0-s2",
+          "ok": true,
+          "elapsedMs": 248.364,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r00-s2-8544dbc1",
+          "combinedOutput": "BASHSTART-forge-c4-r00-s2-8544dbc1",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        },
+        {
+          "marker": "BASHSTART-forge-c4-r00-s3-7788b27b",
+          "callId": "probe-forge-c4-r0-s3",
+          "ok": true,
+          "elapsedMs": 230.535,
+          "exitCode": 0,
+          "output": "BASHSTART-forge-c4-r00-s3-7788b27b",
+          "combinedOutput": "BASHSTART-forge-c4-r00-s3-7788b27b",
+          "stderrObserved": "",
+          "markerOccurrences": 1,
+          "markerMatchedOnce": true,
+          "shell": {
+            "status": "completed",
+            "reason": "completed",
+            "backend": "shell",
+            "unknown": false,
+            "degraded": false
+          }
+        }
+      ]
+    }
+  ]
+}

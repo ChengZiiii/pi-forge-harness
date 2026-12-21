@@ -1,0 +1,281 @@
+{
+  "at": "2026-12-21T16:38:28.938Z",
+  "node": "v24.14.0",
+  "platform": "win32",
+  "cases": {
+    "500:auto:no-hit": {
+      "wallMs": 348.3,
+      "totalMs": 402.5,
+      "metadata": {
+        "matches": 0,
+        "complete": true,
+        "visited": 506,
+        "read": 500,
+        "scanned": 500,
+        "skipped": 0,
+        "engine": "ripgrep"
+      },
+      "fs": {
+        "stat": {
+          "n": 554,
+          "ms": 172.51219999999887
+        },
+        "realpath": {
+          "n": 15,
+          "ms": 8.605299999999716
+        },
+        "list": {
+          "n": 7,
+          "ms": 322.23580000000015,
+          "entries": 506
+        },
+        "read": {
+          "n": 500,
+          "ms": 4323.735500000004,
+          "bytes": 512000
+        }
+      }
+    },
+    "500:auto:dense-limit-5": {
+      "wallMs": 40.3,
+      "totalMs": 99.1,
+      "metadata": {
+        "matches": 5,
+        "complete": false,
+        "visited": 70,
+        "read": 48,
+        "scanned": 40,
+        "skipped": 0,
+        "engine": "ripgrep"
+      },
+      "fs": {
+        "stat": {
+          "n": 98,
+          "ms": 20.9487999999983
+        },
+        "realpath": {
+          "n": 11,
+          "ms": 7.7729999999996835
+        },
+        "list": {
+          "n": 3,
+          "ms": 34.088199999999915,
+          "entries": 70
+        },
+        "read": {
+          "n": 48,
+          "ms": 414.4967000000006,
+          "bytes": 49152
+        }
+      }
+    },
+    "500:builtin-js:no-hit": {
+      "wallMs": 382.3,
+      "totalMs": 383.4,
+      "metadata": {
+        "matches": 0,
+        "complete": true,
+        "visited": 506,
+        "read": 500,
+        "scanned": 500,
+        "skipped": 0,
+        "engine": "builtin-js"
+      },
+      "fs": {
+        "stat": {
+          "n": 554,
+          "ms": 146.45569999999748
+        },
+        "realpath": {
+          "n": 15,
+          "ms": 10.251700000000255
+        },
+        "list": {
+          "n": 7,
+          "ms": 358.59180000000015,
+          "entries": 506
+        },
+        "read": {
+          "n": 500,
+          "ms": 4029.6533000000027,
+          "bytes": 512000
+        }
+      }
+    },
+    "500:builtin-js:dense-limit-5": {
+      "wallMs": 65.2,
+      "totalMs": 66.2,
+      "metadata": {
+        "matches": 5,
+        "complete": false,
+        "visited": 70,
+        "read": 48,
+        "scanned": 40,
+        "skipped": 0,
+        "engine": "builtin-js"
+      },
+      "fs": {
+        "stat": {
+          "n": 98,
+          "ms": 39.73000000000093
+        },
+        "realpath": {
+          "n": 11,
+          "ms": 6.992799999999761
+        },
+        "list": {
+          "n": 3,
+          "ms": 59.44380000000001,
+          "entries": 70
+        },
+        "read": {
+          "n": 48,
+          "ms": 373.9909,
+          "bytes": 49152
+        }
+      }
+    },
+    "10000:auto:no-hit": {
+      "wallMs": 7997.9,
+      "totalMs": 8052.8,
+      "metadata": {
+        "matches": 0,
+        "complete": true,
+        "visited": 10101,
+        "read": 10000,
+        "scanned": 10000,
+        "skipped": 0,
+        "engine": "ripgrep"
+      },
+      "fs": {
+        "stat": {
+          "n": 10624,
+          "ms": 4650.703700000104
+        },
+        "realpath": {
+          "n": 205,
+          "ms": 564.4240999999984
+        },
+        "list": {
+          "n": 102,
+          "ms": 15177.246100000002,
+          "entries": 10101
+        },
+        "read": {
+          "n": 10000,
+          "ms": 101190.42470000025,
+          "bytes": 10240000
+        }
+      }
+    },
+    "10000:auto:dense-limit-5": {
+      "wallMs": 68.4,
+      "totalMs": 132.4,
+      "metadata": {
+        "matches": 5,
+        "complete": false,
+        "visited": 97,
+        "read": 48,
+        "scanned": 40,
+        "skipped": 0,
+        "engine": "ripgrep"
+      },
+      "fs": {
+        "stat": {
+          "n": 125,
+          "ms": 52.14439999999013
+        },
+        "realpath": {
+          "n": 38,
+          "ms": 205.57550000000265
+        },
+        "list": {
+          "n": 3,
+          "ms": 111.75309999999808,
+          "entries": 97
+        },
+        "read": {
+          "n": 48,
+          "ms": 618.3603000000076,
+          "bytes": 49152
+        }
+      }
+    },
+    "10000:builtin-js:no-hit": {
+      "wallMs": 9625.3,
+      "totalMs": 9627,
+      "metadata": {
+        "matches": 0,
+        "complete": true,
+        "visited": 10101,
+        "read": 10000,
+        "scanned": 10000,
+        "skipped": 0,
+        "engine": "builtin-js"
+      },
+      "fs": {
+        "stat": {
+          "n": 10624,
+          "ms": 4660.279699999432
+        },
+        "realpath": {
+          "n": 205,
+          "ms": 649.7173999999577
+        },
+        "list": {
+          "n": 102,
+          "ms": 18271.09799999999,
+          "entries": 10101
+        },
+        "read": {
+          "n": 10000,
+          "ms": 114707.72310000037,
+          "bytes": 10240000
+        }
+      }
+    },
+    "10000:builtin-js:dense-limit-5": {
+      "wallMs": 114.8,
+      "totalMs": 116.3,
+      "metadata": {
+        "matches": 5,
+        "complete": false,
+        "visited": 97,
+        "read": 48,
+        "scanned": 40,
+        "skipped": 0,
+        "engine": "builtin-js"
+      },
+      "fs": {
+        "stat": {
+          "n": 125,
+          "ms": 62.14530000004743
+        },
+        "realpath": {
+          "n": 38,
+          "ms": 240.50890000001527
+        },
+        "list": {
+          "n": 3,
+          "ms": 197.54279999999562,
+          "entries": 97
+        },
+        "read": {
+          "n": 48,
+          "ms": 653.3257000000303,
+          "bytes": 49152
+        }
+      }
+    },
+    "500:rg-files": {
+      "wallMs": 57.7,
+      "status": 0,
+      "lines": 500
+    },
+    "10000:rg-files": {
+      "wallMs": 68.7,
+      "status": 0,
+      "lines": 10000
+    }
+  }
+}

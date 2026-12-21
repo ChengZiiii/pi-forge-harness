@@ -1,0 +1,28 @@
+{
+  "ok": true,
+  "problems": [],
+  "extensionPath": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+  "packageRoot": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness",
+  "packageName": "pi-forge-harness",
+  "packageVersion": "0.5.0",
+  "fileCount": 384,
+  "totalBytes": 3103893,
+  "aggregateSha256": "041cba87544ff299df278ccacbc9f1ea61c5336953bdc11301e37aee5ae8ac5b",
+  "frozenManifestPath": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\bench\\baseline-0.5.0.manifest.json",
+  "tarballCheck": {
+    "available": true,
+    "ok": true,
+    "tarball": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge\\archive\\2026-12-21-shell\\release\\pi-forge-harness-0.5.0.tgz",
+    "tarballSha256": "507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef",
+    "tgzDistFiles": 384,
+    "installedDistFiles": 384,
+    "tgzAggregateSha256": "041cba87544ff299df278ccacbc9f1ea61c5336953bdc11301e37aee5ae8ac5b",
+    "installedAggregateSha256": "041cba87544ff299df278ccacbc9f1ea61c5336953bdc11301e37aee5ae8ac5b",
+    "missing": [],
+    "extra": [],
+    "modified": [],
+    "missingCount": 0,
+    "extraCount": 0,
+    "modifiedCount": 0
+  }
+}

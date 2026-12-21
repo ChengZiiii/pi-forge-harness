@@ -1,0 +1,4 @@
+
+> pi-forge-harness@0.5.0 build
+> node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc
+

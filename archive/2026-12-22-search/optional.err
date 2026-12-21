@@ -1,0 +1,4 @@
+[observe] A-bg-refusal-text: Background execution was not started: user rejected
+[observe] A-bg-approved-nokoffi: refusal=Cannot supervise Windows Bash: install the optional koffi dependency. starts=0 confirms=2 ms=389
+[observe] A-fg-degrade-ticks: during=19 after2.5s=19 (degraded: stop unconfirmed; leaf self-stops at its 30s hard cap, no PID cleanup)
+[observe] B-bg-real-started: startRows=1 pids=START:55156 foregroundMs=469 doneRows=1

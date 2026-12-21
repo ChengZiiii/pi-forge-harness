@@ -1,0 +1,336 @@
+{
+  "passed": true,
+  "duringAutoCompaction": {
+    "isCompacting": true,
+    "isStreaming": true,
+    "isIdle": false,
+    "pendingMessageCount": 2,
+    "steering": [
+      "AQ steer queued during compaction"
+    ],
+    "followUp": [
+      "AQ followup queued during compaction"
+    ],
+    "steerResult": "resolved",
+    "followResult": "resolved",
+    "queueEvents": [
+      {
+        "seq": 26,
+        "source": "session",
+        "at": 1797876388884,
+        "type": "queue_update",
+        "steering": [
+          "AQ steer queued during compaction"
+        ],
+        "followUp": []
+      },
+      {
+        "seq": 27,
+        "source": "session",
+        "at": 1797876388884,
+        "type": "queue_update",
+        "steering": [
+          "AQ steer queued during compaction"
+        ],
+        "followUp": [
+          "AQ followup queued during compaction"
+        ]
+      }
+    ]
+  },
+  "afterRelease": {
+    "results": [
+      "undefined",
+      "resolved",
+      "resolved"
+    ],
+    "pendingMessageCount": 0,
+    "steering": [],
+    "followUp": [],
+    "userMessages": [
+      "AQ0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "AQ1 trigger compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "AQ steer queued during compaction",
+      "AQ followup queued during compaction"
+    ],
+    "mainRequestCount": 4,
+    "summaryRequestCount": 1,
+    "compactionEntries": [
+      {
+        "id": "d6386d2b",
+        "parentId": "d7e0ae05",
+        "type": "compaction",
+        "timestamp": "2026-12-21T18:06:28.993Z",
+        "summary": "SUMMARY_QUEUE",
+        "summaryChars": 13,
+        "firstKeptEntryId": "cb2cf1c8",
+        "tokensBefore": 6000,
+        "fromHook": false,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        },
+        "hasSystemMessage": true,
+        "systemMessageKeys": [
+          "role",
+          "content",
+          "sections",
+          "timestamp"
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "seq": 12,
+        "source": "session",
+        "at": 1797876388878,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 3
+      },
+      {
+        "seq": 13,
+        "source": "session",
+        "at": 1797876388878,
+        "type": "agent_settled",
+        "aborted": false
+      },
+      {
+        "seq": 22,
+        "source": "session",
+        "at": 1797876388883,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 2
+      },
+      {
+        "seq": 23,
+        "source": "session",
+        "at": 1797876388883,
+        "type": "compaction_start",
+        "reason": "threshold"
+      },
+      {
+        "seq": 24,
+        "source": "ext",
+        "type": "session_before_compact",
+        "at": 1797876388883,
+        "reason": "threshold",
+        "willRetry": false,
+        "tokensBefore": 6000,
+        "firstKeptEntryId": "cb2cf1c8"
+      },
+      {
+        "seq": 26,
+        "source": "session",
+        "at": 1797876388884,
+        "type": "queue_update",
+        "steering": [
+          "AQ steer queued during compaction"
+        ],
+        "followUp": []
+      },
+      {
+        "seq": 27,
+        "source": "session",
+        "at": 1797876388884,
+        "type": "queue_update",
+        "steering": [
+          "AQ steer queued during compaction"
+        ],
+        "followUp": [
+          "AQ followup queued during compaction"
+        ]
+      },
+      {
+        "seq": 28,
+        "source": "ext",
+        "type": "session_compact",
+        "at": 1797876388994,
+        "reason": "threshold",
+        "entryId": "d6386d2b",
+        "willRetry": false
+      },
+      {
+        "seq": 29,
+        "source": "session",
+        "at": 1797876388994,
+        "type": "compaction_end",
+        "reason": "threshold",
+        "aborted": false,
+        "willRetry": false,
+        "result": {
+          "summary": "SUMMARY_QUEUE",
+          "summaryChars": 13,
+          "firstKeptEntryId": "cb2cf1c8",
+          "tokensBefore": 6000,
+          "estimatedTokensAfter": 589,
+          "usage": {
+            "input": 119,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 120,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0,
+              "totalFromProvider": false
+            }
+          },
+          "details": {
+            "readFiles": [],
+            "modifiedFiles": []
+          }
+        }
+      },
+      {
+        "seq": 32,
+        "source": "session",
+        "at": 1797876388994,
+        "type": "queue_update",
+        "steering": [],
+        "followUp": [
+          "AQ followup queued during compaction"
+        ]
+      },
+      {
+        "seq": 40,
+        "source": "session",
+        "at": 1797876388999,
+        "type": "queue_update",
+        "steering": [],
+        "followUp": []
+      },
+      {
+        "seq": 47,
+        "source": "session",
+        "at": 1797876389006,
+        "type": "agent_end",
+        "willRetry": false,
+        "messageCount": 4
+      },
+      {
+        "seq": 48,
+        "source": "session",
+        "at": 1797876389006,
+        "type": "agent_settled",
+        "aborted": false
+      }
+    ]
+  },
+  "requests": [
+    {
+      "index": 1,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "starts": [
+        "You are a coding assistant running inside pi, a coding agent",
+        "AQ0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
+    {
+      "index": 2,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "starts": [
+        "You are a coding assistant running inside pi, a coding agent",
+        "AQ0 prehistory xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "reply-1",
+        "AQ1 trigger compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
+    {
+      "index": 3,
+      "isSummary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "starts": [
+        "You are a context summarization assistant. Your task is to r",
+        "<conversation>\n[User]: AQ0 prehistory xxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
+    {
+      "index": 4,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "starts": [
+        "You are a coding assistant running inside pi, a coding agent",
+        "The conversation history before this point was compacted int",
+        "AQ1 trigger compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "reply-2",
+        "AQ steer queued during compaction"
+      ]
+    },
+    {
+      "index": 5,
+      "isSummary": false,
+      "roles": [
+        "system",
+        "user",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "starts": [
+        "You are a coding assistant running inside pi, a coding agent",
+        "The conversation history before this point was compacted int",
+        "AQ1 trigger compact xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "reply-2",
+        "AQ steer queued during compaction",
+        "reply-3",
+        "AQ followup queued during compaction"
+      ]
+    }
+  ],
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62531
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62531
+      }
+    ],
+    "allowedOnly": true
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "defaults": {
+    "enabled": true,
+    "reserveTokens": 16384,
+    "keepRecentTokens": 20000
+  },
+  "strictBoundary": {
+    "critical": 111616,
+    "equal": false,
+    "aboveByOne": true,
+    "disabled": false
+  },
+  "endpoint": {
+    "sampleOrigin": "https://api.example.com",
+    "sampleOriginHasCredential": false,
+    "sampleHashLength": 64
+  },
+  "windows": [
+    {
+      "window": 32768,
+      "percent": 88,
+      "reserve": 3933,
+      "critical": 28835
+    },
+    {
+      "window": 131072,
+      "percent": 88,
+      "reserve": 15729,
+      "critical": 115343
+    },
+    {
+      "window": 262144,
+      "percent": 88,
+      "reserve": 31458,
+      "critical": 230686
+    },
+    {
+      "window": 1048576,
+      "percent": 88,
+      "reserve": 125830,
+      "critical": 922746
+    }
+  ],
+  "settings": {
+    "defaultEnabled": false,
+    "plain": {
+      "enabled": false,
+      "reserveTokens": 12000,
+      "keepRecentTokens": 20000
+    },
+    "overridden": {
+      "enabled": false,
+      "reserveTokens": 8000,
+      "keepRecentTokens": 9000
+    }
+  },
+  "thinking": {
+    "nonReasoning": [
+      "off"
+    ],
+    "reasoning": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ],
+    "reasoningWithMap": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  }
+}

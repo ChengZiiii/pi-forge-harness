@@ -1,0 +1,189 @@
+{
+  "at": "2026-12-21T16:38:37.546Z",
+  "rg": "C:/Users/Soren/AppData/Local/Microsoft/WinGet/Packages/BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe/ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe",
+  "batchesPerRound": 80,
+  "rounds": 8,
+  "fileCount": 16,
+  "fileBytes": [
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024,
+    1024
+  ],
+  "oldMsPerBatch": {
+    "mean": 0.554189687499998,
+    "median": 0.5401606250000015,
+    "p95": 0.6038425000000203,
+    "min": 0.5155949999999947,
+    "max": 0.6038425000000203
+  },
+  "batchMsPerBatch": {
+    "mean": 0.4742601562500025,
+    "median": 0.469736875000007,
+    "p95": 0.5309925000000035,
+    "min": 0.4238437499999975,
+    "max": 0.5309925000000035
+  },
+  "oldTotalMsPerRound": {
+    "mean": 49.18390000000003,
+    "median": 47.97370000000001,
+    "p95": 53.73670000000004,
+    "min": 45.55740000000003,
+    "max": 53.73670000000004
+  },
+  "batchTotalMsPerRound": {
+    "mean": 40.66943750000002,
+    "median": 40.405800000000056,
+    "p95": 45.091999999999985,
+    "min": 36.39499999999998,
+    "max": 45.091999999999985
+  },
+  "speedupMean": 1.1685352020334199,
+  "savingsPercent": 14.422774918559945,
+  "raw": {
+    "old": [
+      {
+        "round": 0,
+        "totalMs": 49.3725,
+        "sumBatchMs": 44.35290000000015,
+        "meanBatchMs": 0.5544112500000018,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 1,
+        "totalMs": 46.2475,
+        "sumBatchMs": 41.45890000000003,
+        "meanBatchMs": 0.5182362500000004,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 2,
+        "totalMs": 46.574900000000014,
+        "sumBatchMs": 42.072800000000086,
+        "meanBatchMs": 0.5259100000000011,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 3,
+        "totalMs": 46.077,
+        "sumBatchMs": 41.43999999999926,
+        "meanBatchMs": 0.5179999999999907,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 4,
+        "totalMs": 45.55740000000003,
+        "sumBatchMs": 41.24759999999958,
+        "meanBatchMs": 0.5155949999999947,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 5,
+        "totalMs": 52.87930000000006,
+        "sumBatchMs": 48.24949999999956,
+        "meanBatchMs": 0.6031187499999945,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 6,
+        "totalMs": 53.73670000000004,
+        "sumBatchMs": 48.30740000000162,
+        "meanBatchMs": 0.6038425000000203,
+        "matches": 640,
+        "markers": 1280
+      },
+      {
+        "round": 7,
+        "totalMs": 53.02590000000009,
+        "sumBatchMs": 47.55229999999847,
+        "meanBatchMs": 0.5944037499999808,
+        "matches": 640,
+        "markers": 1280
+      }
+    ],
+    "batch": [
+      {
+        "round": 0,
+        "totalMs": 39.388000000000034,
+        "sumBatchMs": 36.52800000000008,
+        "meanBatchMs": 0.45660000000000095,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 1,
+        "totalMs": 38.47930000000002,
+        "sumBatchMs": 35.849999999999625,
+        "meanBatchMs": 0.44812499999999533,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 2,
+        "totalMs": 38.12270000000001,
+        "sumBatchMs": 35.40769999999998,
+        "meanBatchMs": 0.4425962499999997,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 3,
+        "totalMs": 36.39499999999998,
+        "sumBatchMs": 33.9074999999998,
+        "meanBatchMs": 0.4238437499999975,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 4,
+        "totalMs": 42.585500000000025,
+        "sumBatchMs": 40.06919999999991,
+        "meanBatchMs": 0.5008649999999989,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 5,
+        "totalMs": 45.091999999999985,
+        "sumBatchMs": 42.47940000000028,
+        "meanBatchMs": 0.5309925000000035,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 6,
+        "totalMs": 41.42360000000008,
+        "sumBatchMs": 38.629900000001044,
+        "meanBatchMs": 0.48287375000001304,
+        "matches": 640,
+        "markers": 80
+      },
+      {
+        "round": 7,
+        "totalMs": 43.86940000000004,
+        "sumBatchMs": 40.65480000000093,
+        "meanBatchMs": 0.5081850000000117,
+        "matches": 640,
+        "markers": 80
+      }
+    ]
+  }
+}

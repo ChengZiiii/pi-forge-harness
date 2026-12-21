@@ -1,0 +1,433 @@
+{
+  "passed": true,
+  "resolvedScript": {
+    "enabled": true,
+    "reserveTokens": 5000,
+    "keepRecentTokens": 777
+  },
+  "thresholdScript": 95000,
+  "resolvedLarge": {
+    "enabled": true,
+    "reserveTokens": 12000,
+    "keepRecentTokens": 20000
+  },
+  "afterTurn1": {
+    "usage": 90000,
+    "compactionCount": 0
+  },
+  "afterTurn2": {
+    "usage": 95001,
+    "compactionCount": 1,
+    "entry": [
+      {
+        "id": "7a2c9038",
+        "parentId": "b9b9aa5b",
+        "type": "compaction",
+        "timestamp": "2026-12-21T18:06:28.504Z",
+        "summary": "SUMMARY_FILE",
+        "summaryChars": 12,
+        "firstKeptEntryId": "2a99531a",
+        "tokensBefore": 95001,
+        "fromHook": false,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        },
+        "hasSystemMessage": true,
+        "systemMessageKeys": [
+          "role",
+          "content",
+          "sections",
+          "timestamp"
+        ]
+      }
+    ]
+  },
+  "largeModel": {
+    "model": "offline-script/large",
+    "settings": {
+      "enabled": true,
+      "reserveTokens": 12000,
+      "keepRecentTokens": 20000
+    },
+    "threshold": 188000
+  },
+  "afterLargeTurn": {
+    "usage": 100000,
+    "compactionCount": 1
+  },
+  "settingsFile": {
+    "defaultProjectTrust": "always",
+    "compaction": {
+      "enabled": true,
+      "reserveTokens": 12000,
+      "keepRecentTokens": 20000,
+      "modelOverrides": {
+        "offline-script/script": {
+          "reserveTokens": 5000,
+          "keepRecentTokens": 777
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "seq": 1,
+      "source": "harness",
+      "type": "extensions_loaded",
+      "at": 1797876388478,
+      "count": 0,
+      "paths": [],
+      "errors": [],
+      "factories": 0
+    },
+    {
+      "seq": 2,
+      "source": "session",
+      "at": 1797876388492,
+      "type": "agent_start"
+    },
+    {
+      "seq": 3,
+      "source": "session",
+      "at": 1797876388492,
+      "type": "turn_start"
+    },
+    {
+      "seq": 4,
+      "source": "session",
+      "at": 1797876388492,
+      "type": "message_start"
+    },
+    {
+      "seq": 5,
+      "source": "session",
+      "at": 1797876388492,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 6,
+      "source": "session",
+      "at": 1797876388492,
+      "type": "message_start"
+    },
+    {
+      "seq": 7,
+      "source": "session",
+      "at": 1797876388492,
+      "type": "message_end",
+      "role": "user",
+      "text": "FILE-M1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 24000
+    },
+    {
+      "seq": 8,
+      "source": "session",
+      "at": 1797876388497,
+      "type": "message_start"
+    },
+    {
+      "seq": 9,
+      "source": "session",
+      "at": 1797876388497,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-1",
+      "chars": 7,
+      "usage": {
+        "input": 89999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 90000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "source": "session",
+      "at": 1797876388497,
+      "type": "turn_end"
+    },
+    {
+      "seq": 11,
+      "source": "session",
+      "at": 1797876388497,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 12,
+      "source": "session",
+      "at": 1797876388497,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 13,
+      "source": "session",
+      "at": 1797876388498,
+      "type": "agent_start"
+    },
+    {
+      "seq": 14,
+      "source": "session",
+      "at": 1797876388498,
+      "type": "turn_start"
+    },
+    {
+      "seq": 15,
+      "source": "session",
+      "at": 1797876388498,
+      "type": "message_start"
+    },
+    {
+      "seq": 16,
+      "source": "session",
+      "at": 1797876388498,
+      "type": "message_end",
+      "role": "user",
+      "text": "FILE-M2 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 24000
+    },
+    {
+      "seq": 17,
+      "source": "session",
+      "at": 1797876388502,
+      "type": "message_start"
+    },
+    {
+      "seq": 18,
+      "source": "session",
+      "at": 1797876388502,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "script",
+      "text": "reply-2",
+      "chars": 7,
+      "usage": {
+        "input": 95000,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 95001,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "source": "session",
+      "at": 1797876388502,
+      "type": "turn_end"
+    },
+    {
+      "seq": 20,
+      "source": "session",
+      "at": 1797876388502,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 2
+    },
+    {
+      "seq": 21,
+      "source": "session",
+      "at": 1797876388502,
+      "type": "compaction_start",
+      "reason": "threshold"
+    },
+    {
+      "seq": 22,
+      "source": "session",
+      "at": 1797876388505,
+      "type": "compaction_end",
+      "reason": "threshold",
+      "aborted": false,
+      "willRetry": false,
+      "result": {
+        "summary": "SUMMARY_FILE",
+        "summaryChars": 12,
+        "firstKeptEntryId": "2a99531a",
+        "tokensBefore": 95001,
+        "estimatedTokensAfter": 6491,
+        "usage": {
+          "input": 119,
+          "output": 1,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 120,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0,
+            "totalFromProvider": false
+          }
+        },
+        "details": {
+          "readFiles": [],
+          "modifiedFiles": []
+        }
+      }
+    },
+    {
+      "seq": 23,
+      "source": "session",
+      "at": 1797876388505,
+      "type": "agent_settled",
+      "aborted": false
+    },
+    {
+      "seq": 24,
+      "source": "session",
+      "at": 1797876388506,
+      "type": "agent_start"
+    },
+    {
+      "seq": 25,
+      "source": "session",
+      "at": 1797876388506,
+      "type": "turn_start"
+    },
+    {
+      "seq": 26,
+      "source": "session",
+      "at": 1797876388506,
+      "type": "message_start"
+    },
+    {
+      "seq": 27,
+      "source": "session",
+      "at": 1797876388506,
+      "type": "message_end",
+      "role": "system",
+      "text": "",
+      "chars": 0
+    },
+    {
+      "seq": 28,
+      "source": "session",
+      "at": 1797876388507,
+      "type": "message_start"
+    },
+    {
+      "seq": 29,
+      "source": "session",
+      "at": 1797876388507,
+      "type": "message_end",
+      "role": "user",
+      "text": "LARGE-M1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "chars": 24000
+    },
+    {
+      "seq": 30,
+      "source": "session",
+      "at": 1797876388509,
+      "type": "message_start"
+    },
+    {
+      "seq": 31,
+      "source": "session",
+      "at": 1797876388510,
+      "type": "message_end",
+      "role": "assistant",
+      "stopReason": "stop",
+      "provider": "offline-script",
+      "model": "large",
+      "text": "reply-3",
+      "chars": 7,
+      "usage": {
+        "input": 999,
+        "output": 1,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1000,
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0,
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "seq": 32,
+      "source": "session",
+      "at": 1797876388510,
+      "type": "turn_end"
+    },
+    {
+      "seq": 33,
+      "source": "session",
+      "at": 1797876388510,
+      "type": "agent_end",
+      "willRetry": false,
+      "messageCount": 3
+    },
+    {
+      "seq": 34,
+      "source": "session",
+      "at": 1797876388510,
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ],
+  "network": {
+    "entries": [
+      {
+        "kind": "allowed-loopback",
+        "port": 62521
+      },
+      {
+        "kind": "allowed-loopback",
+        "port": 62521
+      }
+    ],
+    "allowedOnly": true
+  }
+}

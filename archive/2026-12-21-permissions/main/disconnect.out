@@ -1,0 +1,1 @@
+[{"engine":"ripgrep","permissionMode":"standard","decision":"disconnect","prompts":1,"streams":1,"outboundAttempts":0},{"engine":"builtin-js","permissionMode":"standard","decision":"disconnect","prompts":1,"streams":1,"outboundAttempts":0}]

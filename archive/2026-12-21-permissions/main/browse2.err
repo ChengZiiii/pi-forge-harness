@@ -1,0 +1,22 @@
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /local2\.txt/. Input:
+
+'failed: External search denied: C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\tests\\offline\\.stage4-search-soliOp\\ripgrep\\denied-outside; possibly incomplete. 132 ms / 30000 ms; 10 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\n' +
+  'Narrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n' +
+  '0 results retained'
+
+    at file:///C:/Users/Soren/Desktop/AgentWorkCommon/opencode_plugin_dev/pi-forge-release/tests/offline/stage4-search.mjs:260:14 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 'failed: External search denied: C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\tests\\offline\\.stage4-search-soliOp\\ripgrep\\denied-outside; possibly incomplete. 132 ms / 30000 ms; 10 entries visited in ., 0 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\n' +
+    'Narrow the directory or file type, or locate filenames first. Do not retry unchanged with a longer timeout.\n' +
+    '0 results retained',
+  expected: /local2\.txt/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v24.14.0

@@ -1,0 +1,1164 @@
+diff --git a/README.md b/README.md
+index cdc511d..859b65b 100644
+--- a/README.md
++++ b/README.md
+@@ -12,6 +12,21 @@ To remove it, run `pi remove npm:pi-forge-harness@0.5.0`, restart Pi, and check
+ 
+ The Pi extension entry is `dist/index.js`. `/agents` opens the six-item overview (`Runs`, `Roles`, `Workflows`, `Settings & schedules`, `Health & diagnostics`, `Top widget`) with a bounded read-only snapshot and English as the default language; switch between English and 中文 in `/agents` → `Settings & schedules` → `Settings` → `Language` (global setting, applied immediately and persisted). `Runs` leads to the running/queued list and the interactive dashboard; `Roles` offers the unified Role Pool and the separate generated-agent-system entry. `/forge-pool` has been removed — open the Role Pool through `/agents` → `Roles` → `Role Pool (view, edit, create)`. The Role Pool lists Project, Global, and Built-in copies with search, source switching, refresh, and New role creation (manual configuration; generated agent systems stay under `Roles` → `Generate agent system…`); Enter opens the shared Role Configurator with grouped Identity, Model and reasoning, Permissions, Instructions, and Advanced fields, a Read-only preset, host-model/thinking capability checks, Summary/Diff/Full preview with confirmation binding, conflict recovery, and save receipts that separate file operation, reload, effective source, target status, and model status. Only models returned by the host's available-model registry are offered as available (full `provider/modelId` references, no all-catalog fallback); thinking choices come from the host's supported thinking levels and `off` means reasoning is disabled. Inherit uses the host/parent model or reasoning when no role or task pins one; conflicting or unavailable references block dispatch instead of falling back silently. Configuration makes zero model calls. Role templates and the `/agents templates` command were removed. Workflow commands are `/plan`, `/goal`, `/crew`, and `/swarm`; acceptance uses the mode-matched `/crew accept <object> <task>` or `/swarm accept <object> <task>`. `/plan` approval only authorizes — dispatch requires an explicit approve-run, `/crew` and `/swarm` support pause/resume/stop and show queue, wave/dependency and Goal state in a panel that mirrors the SQLite ledger. A top-level `todo` tool keeps a per-session task list rendered as the `pi-forge-todos` widget and `/todos` read-only viewer; a read-only `pi-forge-workers` widget projects the current session's Workers without leaking task descriptions. Role edits detect external file changes and never overwrite them silently; a failed role reload is reported as a warning, not success. Settings use `forgeharness.json` in the global Pi agent directory and `<cwd>/.pi/forgeharness.json` for trusted projects. On first load, a valid global legacy `subagents.json` is byte-copied to `forgeharness.json` without overwriting an existing canonical file; trusted project legacy files are read-only fallbacks until saved in the new format, and untrusted projects are not accessed. Corrupt canonical files fail closed instead of falling back to legacy. `computerUse`, `language`, and personal debug-capture paths are global-only and cannot be overridden by a project file. JOIN modes are `smart`, `async`, `group`, and `swarm` in Settings → Coordination; legacy `orchestrationMode` is read-only compatibility and is not written back. The package includes `skills/computer-use/SKILL.md`. Desktop tools are native: `computer_status` and `computer` are registered by default with no `/forge-desktop` enable command; `computer_status` is read-only, and the first qualified `computer` request prepares the user-installed driver on demand. Desktop actions are controlled by one global **Computer use** switch in `/agents -> Settings` (default: disabled, stored in the global settings file, not overridable by a project file): when enabled, desktop actions work in every session with no per-session grant or per-action approval dialogs; when disabled, `computer` actions are refused before probing or locking. `PI_FORGE_DESKTOP_ENABLED=0` hides `computer`. Role frontmatter `computer_use: false` removes desktop tools from that role (default true when the global switch is enabled, still subject to read-only/scope/denial limits), and Worker non-standard-path confirmations relay to the owning main session's UI. Skill discovery does not mean desktop input has been verified.
+ 
++### Role tools and search permissions (0.5.1 local milestone)
++
++For roles with omitted tools or `*`, the candidate set now includes `find` and `ls` alongside `read`, `bash`, `edit`, `write` and `grep`. Pin the old five explicitly to avoid that expansion. Explicit lists keep their existing names; `none` selects no built-ins. A wildcard does not grant third-party tools. For read-only exploration select `ls`, `find`, `grep`, `read`. Parent restrictions, denied tools, planning and file scopes still apply. Disabling external extensions does not disable the Worker harness.
++
++Under `/agents` → Settings & schedules → Settings, choose the search permission mode. This affects **all projects** and lives in the global `forgeharness.json` as `permissionMode`, not Pi's `settings.json`. Project files cannot override it.
++
++| Value | Forge-managed external search reads |
++| --- | --- |
++| `standard` (default, also for invalid settings) | Ask on each independent search. Reuse approval for the exact Git configuration and ignore files separately, never the whole home directory. |
++| `session` | Also reuse positive answers for the same project, session, actor, operation and target identity. Worker attempts do not inherit another attempt's grants. |
++| `readOnly` | Automatically approve recognized external search reads, including Git ignore metadata. This does not put the agent in a read-only role. |
++| `yolo` | Same coverage as `readOnly` in this version: no non-read action qualifies for automatic approval. |
++
++Automatic approval can expose external search results to the model. Neither mode answers Pi or Web client dialogs, arbitrary shell requests, background execution, workflow approvals, role deletion, overwrite conflicts or desktop settings. Without an interactive UI, requests requiring confirmation fail closed. To revoke reuse, clear session grants; to stop automatic approvals, switch back to `standard`. To roll back the local milestone, stop active work, remove the local package through Pi, and reinstall `npm:pi-forge-harness@0.5.0` as the only source. Keep session history and backups.
++
+ ### Bounded AI Bash, search acceleration, and background build/test (0.5.0)
+ 
+ 0.5.0 makes AI Bash calls bounded and cancellable, accelerates same-name `grep`/`find`, reports slow-call progress and terminal states, and adds explicitly confirmed background execution for long builds/tests. The default remains foreground; manual Shell input (`!`, `!!`, and the user's own terminal) and Pi itself are unchanged, and existing tool names and parameters stay compatible.
+diff --git a/openspec/changes/unify-tools-and-permission-modes/tasks.md b/openspec/changes/unify-tools-and-permission-modes/tasks.md
+index cee4ad9..2ad5c37 100644
+--- a/openspec/changes/unify-tools-and-permission-modes/tasks.md
++++ b/openspec/changes/unify-tools-and-permission-modes/tasks.md
+@@ -1,27 +1,38 @@
+ ## 1. 固定基线与审批来源
+ 
+ - [ ] 1.1 核对 Git 在途改动、已安装 0.5.0、宿主公开工具定义与主子实际工具表，留存默认/显式/通配/none 对照。
+-- [ ] 1.2 隔离 HOME 复现项目内连续 grep、find、read、ls，含 Git 配置、有无外链两组；记录请求来源、确认次数、目标及实际读取次数，区分 Forge、Pi 和 Web 客户端，无法复现不臆断。
+-- [ ] 1.3 清点所有 Forge 确认和父子转发入口，在本任务附可代批及不可代批清单、模式差异和依据；无非只读代批点则明确记录，不新增权限点。
++- [x] 1.2 隔离 HOME 复现项目内连续 grep、find、read、ls，含 Git 配置、有无外链两组；记录请求来源、确认次数、目标及实际读取次数，区分 Forge、Pi 和 Web 客户端，无法复现不臆断。
++  - 隔离 Pi 1.10.0 RPC：archive/2026-12-21-permissions/baseline/RECORD.md（e8194db 为第一项候选，并非正式 0.5.0）。项目内七次操作零确认；外链 grep 一次，原生 read/ls 零次。Web 未验，见 4.2。
++- [x] 1.3 清点所有 Forge 确认和父子转发入口，在本任务附可代批及不可代批清单、模式差异和依据；无非只读代批点则明确记录，不新增权限点。
++  - `src/forge/tools/index.ts` 和 `agent-runner.ts → agent-manager.ts` 只把受管 grep/find 的外部目录、文件及精确 Git 配置/忽略文件读取交给 `permission-policy.ts`。standard 按次询问（同会话同主体的 Git 元数据肯定答复可复用），session 另复用同键搜索批准，readOnly 和 yolo 仅代批以上读操作；未发现可代批的非只读操作，两者覆盖相同。原生 read/ls 和客户端自有弹窗不接管。
++  - `agent-manager.ts` 的桌面转发及 `forge/desktop/index.ts`、`forge/shell/background.ts` 当次执行、`forge/workflows/{commands,accept-review}.ts` 审批、`extension-main.ts` 恢复确认、`ui/{agent-wizards,schedule-menu}.ts` 覆盖与定时取消均独立；角色删除、冲突、设置及桌面开关仍须用户操作。`forge/scoped-files.ts` 的 confirm 是文件身份复核，不是 UI。未知动作不代批，不改写宿主 confirm。
+ 
+ ## 2. 七项工具配置
+ 
+-- [ ] 2.1 合并内置目录与默认、通配展开，测试七项无重复，未知扩展名和旧显式列表原样保留。
++- [x] 2.1 合并内置目录与默认、通配展开，测试七项无重复，未知扩展名和旧显式列表原样保留。
++  - role-resolution.ts 唯一目录，agent-types 导出副本；原生 Node 20/20，Vitest 角色目录及禁止项通过。
+ - [ ] 2.2 接通双语面板、预览、向导与保存；逐项选择后重开核实，覆盖取消、none、默认、通配及显式全选。
+ - [ ] 2.3 核对真实 Worker 最终声明和执行；仅四项只读工具完成目录到文件内容的检索，精确 reader、禁止列表、严格范围、Plan 和搜索开关不得扩权。
++  - main/browse3.json：双引擎真实派遣 ls → find → grep → read，全程仅四项声明；严格 reader 仅 read。首轮夹具漏配 ls，次轮 find 跟随外链被拒，修订为 follow:false，外链允许和拒绝继续独立验证。
+ 
+ ## 3. 权限模式与重复确认
+ 
+-- [ ] 3.1 增加全局设置和双语选择、影响说明、清除会话授权入口，验证即时切换、重启、非法值、项目覆盖、保存失败及未知字段保留。
+-- [ ] 3.2 主子接入同一策略，按清单逐项测四模式、无 UI、伪造输入及未知动作；原本不提示的项目内正常访问不增加询问。
+-- [ ] 3.3 独立处理全局 Git 元数据，验证标准模式连续和并发搜索每个相同文件至多一次确认，提示精确路径，不放行同目录其他文件或新外部忽略源。
+-- [ ] 3.4 实现会话授权复用与撤销，测跨项目、会话、角色、重试、路径别名、目标替换、模式切换、迟到批准及并发取消，拒绝目标正文零读取。
++- [x] 3.1 增加全局设置和双语选择、影响说明、清除会话授权入口，验证即时切换、重启、非法值、项目覆盖、保存失败及未知字段保留。
++  - test/permission-settings.test.ts 与 tests/offline/permission-settings-rpc.mjs：真实 Pi RPC 五轮启动，standard → session → readOnly → yolo → standard，清除会话授权不改文件，未知字段保留，模型请求与外联均为零。证据 main/settings1.out。
++- [x] 3.2 主子接入同一策略，按清单逐项测四模式、无 UI、伪造输入及未知动作；原本不提示的项目内正常访问不增加询问。
++  - archive/2026-12-21-permissions/main/{search-matrix,stage4-search}-{standard,session,readOnly,yolo}.json：Pi 1.10.0 双引擎共 20 格，前两模式两项不同请求各确认一次，后两模式零确认，外联零；test/permission-policy.test.ts 覆盖无 UI、非法动作及伪造模式。
++- [x] 3.3 独立处理全局 Git 元数据，验证标准模式连续和并发搜索每个相同文件至多一次确认，提示精确路径，不放行同目录其他文件或新外部忽略源。
++  - 同目录 repeat-probe.mjs、runs/repeat-{old,new}/summary.json：实装 0.5.0 与候选源码各 grep 两次再 find，确认从 4 次目录通配降至 2 次精确文件，两次 grep 各检查 5 文件，工具错误均为 0。test/permission-policy.test.ts 双引擎并发、拒绝及独立忽略源通过。
++- [x] 3.4 实现会话授权复用与撤销，测跨项目、会话、角色、重试、路径别名、目标替换、模式切换、迟到批准及并发取消，拒绝目标正文零读取。
++  - test/permission-policy.test.ts 14/14，含真实 junction 改向、文件替换、撤销、代次隔离、并发独立取消、超时迟到答复、模式切回；拒绝时正文读取为零。
+ - [ ] 3.5 两种搜索引擎复验全局忽略、链接、慢盘和授权等待；30 秒总预算不延长，未完成结果有原因，不泄漏配置内容。
+ - [ ] 3.6 全模式回归后台当次批准、工作流审批、角色删除和冲突处理、Computer Use 开关，模拟拒绝及重放均无未批准副作用。
+ 
+ ## 4. 实机与交付
+ 
+ - [ ] 4.1 用真实 Windows Terminal 和隔离 Pi 验证七项勾选、保存、重启、派遣和权限模式切换，保留中英文截图及工具记录。
++  - 英文隔离窗口 ForgePermissionsEN 启动成功，但 Computer Use 无法原子确认前台焦点，Return 未发送，终端验收仍未完成。
+ - [ ] 4.2 用真实 RPC 客户端核对主子确认次数、拒绝和断线；对可访问的 Pi Web 另验实际弹窗归属，缺失按 D6 记录，不用脚本冒充 Web 体验。
+ - [ ] 4.3 更新 README 与 0.5.1 说明，列出模式边界、默认扩展及回退；运行 typecheck、build、全量测试、相关离线链路和 openspec validate --all --strict，附首败和复跑证据。
++  - 恢复后 main/full2.log：179 文件，2850 通过、6 跳过。随后调整模式切换前文案和 RPC，定向 33 项通过；交付前需再跑全量。
+ - [ ] 4.4 验证权限入口已接入第一项核心，禁用扩展 Worker 的读权限与主会话同规则但许可不串用；复核授权范围后本地提交本项，进入搜索。0.5.1 集成包由第三项验证，本项不单独发布、不等待用户确认。
+diff --git a/src/agent-manager.ts b/src/agent-manager.ts
+index 80680a3..e489066 100644
+--- a/src/agent-manager.ts
++++ b/src/agent-manager.ts
+@@ -17,6 +17,7 @@ export const activeAgentStorage = new AsyncLocalStorage<string>();
+ import type { Model } from "@earendil-works/pi-ai";
+ import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+ import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
++import { searchPrompt } from "./forge/permission-policy.js";
+ import { getAllTypes, getAgentConfig, getConfig, isValidType } from "./agent-types.js";
+ import {
+   revalidateRoleSnapshot,
+@@ -1927,12 +1928,12 @@ export class AgentManager {
+         isolated: options.isolated,
+         scopedFiles,
+         desktopToolsFor: (input) => this.createWorkerDesktopTools(id, record, ctx, input),
+-        searchApproval: async (resources, signal) => {
++        searchApproval: async (resources, signal, purpose) => {
+           if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
+           try {
+             // Pass the abort signal through so the dialog is withdrawn as soon
+             // as the call is cancelled or times out (Pi ExtensionUIDialogOptions).
+-            return await ctx.ui.confirm("Allow external search?", `Read external target: ${resources.join(", ")}`, { signal });
++            return await ctx.ui.confirm("Allow external search?", searchPrompt(resources, purpose), { signal });
+           } catch { return false; }
+         },
+         inheritContext: options.inheritContext,
+diff --git a/src/agent-runner.ts b/src/agent-runner.ts
+index 3c7116c..e53ad7d 100644
+--- a/src/agent-runner.ts
++++ b/src/agent-runner.ts
+@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
+ import type { Api, Model } from "@earendil-works/pi-ai";
+ import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
+ import { Type } from "@sinclair/typebox";
++import { searchPermission, type SearchPurpose } from "./forge/permission-policy.js";
+ import { forgeSearchEnabled, runForgeSearch } from "./forge/tools/index.js";
+ import { boundedBash } from "./forge/shell/tool.js";
+ import { startProgress } from "./forge/shell/progress.js";
+@@ -456,7 +457,7 @@ export interface RunOptions {
+   isolated?: boolean;
+   scopedFiles?: ReturnType<typeof prepareScopedFiles>;
+   /** Trusted host approval seam for external search roots; absent means deny. */
+-  searchApproval?: (resources: string[], signal?: AbortSignal) => Promise<boolean>;
++  searchApproval?: (resources: string[], signal?: AbortSignal, purpose?: SearchPurpose) => Promise<boolean>;
+   inheritContext?: boolean;
+   thinkingLevel?: ThinkingLevel;
+   cwd?: string;
+@@ -1106,15 +1107,17 @@ export async function runAgent(
+       description: (name === "grep"
+         ? 'Search file contents by regex or literal. Narrow by path and file type, e.g. path="src", glob="*.ts".'
+         : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts".') +
+-        " Links followed by default. External targets require explicit parent approval. 30s maximum; partial results may not exhaust the tree.",
++        " Links followed by default. External targets are subject to the parent search permission policy. 30s maximum; partial results may not exhaust the tree.",
+       parameters: searchSchema,
+       async execute(id: string, params: any, signal?: AbortSignal) {
+-        const assert = async (raw: unknown, searchSignal?: AbortSignal) => {
+-          const request = raw as { action: string; resources: string[] };
+-          if (request.action !== "external_directory") return;
+-          const approved = options.searchApproval ? await options.searchApproval([...request.resources], searchSignal ?? signal) : false;
+-          if (!approved) throw new Error(`External search denied: ${request.resources.join(", ")}`);
+-        };
++        const attempt = workerRuntime.currentAttempt(harnessKey);
++        if (!attempt) throw new Error("Worker search attempt expired");
++        const access = searchPermission({
++          project: effectiveCwd, sessionId: lease.ctx.sessionManager?.getSessionId?.() ?? "",
++          principal: JSON.stringify([type, workerRuntime.id, attempt.generation]),
++          action: name === "grep" ? "grep" : "glob", ask: options.searchApproval,
++          owner: signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal,
++        });
+         const timeoutMs = Math.min(30_000, remainingMs());
+         if (!(timeoutMs > 0)) throw new Error("Worker search budget exhausted");
+         const progress = startProgress(lease.ctx, { id, kind: "search", seconds: timeoutMs / 1000, worker: lease.id, scope: params.path ?? "." });
+@@ -1129,7 +1132,7 @@ export async function runAgent(
+               caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit,
+               ...(name === "grep" && params.context !== undefined ? { context: params.context } : {}),
+             },
+-            effectiveCwd, id, assert, signal, { timeoutMs },
++            effectiveCwd, id, access.assert, access.signal, { timeoutMs },
+           ));
+         } catch (error) {
+           const result = (error as { result?: Parameters<typeof format>[0] }).result;
+diff --git a/src/agent-types.ts b/src/agent-types.ts
+index 103140d..8004810 100644
+--- a/src/agent-types.ts
++++ b/src/agent-types.ts
+@@ -6,6 +6,7 @@
+  */
+ 
+ import { isContextModeAvailable } from "./context-mode-bridge.js";
++import { BUILTIN_TOOL_NAMES as BUILTIN_TOOL_CATALOG } from "./forge/role-resolution.js";
+ // `CTX_TOOL_NAMES` is intentionally imported (and re-exported below) from its
+ // canonical home `./ctx-tool-names.ts` — NOT defined locally here. That breaks
+ // the historical agent-types.ts ↔ context-mode-bridge.ts circular import:
+@@ -76,11 +77,13 @@ export function filterByPartitions(config: AgentConfig, partitions?: readonly st
+ /**
+  * All known built-in tool names.
+  *
+- * Subset of the official opencode/pi tool list. `find` and `ls` were
+- * removed in audit B8 — they are Claude Code carry-over, not real pi
+- * tools, and would never be invoked successfully by this extension.
++ * The single authoritative catalog lives on `forge/role-resolution.ts` (the
++ * only zero-runtime-import module, so the isolated `node --test` engine and
++ * this registry share one definition); this re-export keeps the historical
++ * import path stable for every picker/validation/expansion site. Never
++ * inline a copy of the list.
+  */
+-export const BUILTIN_TOOL_NAMES: string[] = ["read", "bash", "edit", "write", "grep"];
++export const BUILTIN_TOOL_NAMES: string[] = [...BUILTIN_TOOL_CATALOG];
+ 
+ /**
+  * Minimal-safe tool allowlist for the general-purpose / unknown-type
+diff --git a/src/extension-main.ts b/src/extension-main.ts
+index b7beea4..49927e5 100644
+--- a/src/extension-main.ts
++++ b/src/extension-main.ts
+@@ -18,6 +18,7 @@ import { mkdirSync } from "node:fs";
+ import { homedir } from "node:os";
+ import path from "node:path";
+ import { ForgeLedger, canonicalClaimPath, runIdFor, type Claim } from "./forge/ledger.js";
++import { clearSessionGrants } from "./forge/permission-policy.js";
+ import { ForgeRuntime } from "./forge/runtime.js";
+ import {
+   HARNESS_COMPACTION_HOOK,
+@@ -1024,6 +1025,8 @@ export default async function (pi: ExtensionAPI) {
+     runtime.beginStopping();
+     // Main harness lifecycle: quit destroys the core; replacement reasons
+     // only retire the current generation until the next session_start.
++    const closingSession = runtime.status().sessionId;
++    if (closingSession) clearSessionGrants(closingSession);
+     mainHarness.onSessionShutdown(event.reason);
+     stopObservation();
+     manager.stopDispatch();
+diff --git a/src/forge/role-resolution.ts b/src/forge/role-resolution.ts
+index 774fe2a..738284e 100644
+--- a/src/forge/role-resolution.ts
++++ b/src/forge/role-resolution.ts
+@@ -23,8 +23,21 @@ import type { AgentConfig, IsolationMode, MemoryScope } from "../types.js";
+ 
+ // ---- Constants mirroring existing role/tool semantics ----
+ 
+-/** Same built-in tool list as `BUILTIN_TOOL_NAMES` in agent-types.ts. */
+-export const BUILTIN_TOOL_NAMES: readonly string[] = ["read", "bash", "edit", "write", "grep"];
++/**
++ * The single authoritative built-in tool catalog (unify-tools-and-permission-modes
++ * 2.1): the seven tools Pi 1.10.0 actually ships and registers on every session
++ * (`createAllToolDefinitions` in dist/core/tools: read, bash, edit, write, grep,
++ * find, ls — probe-verified by executing find/ls offline). `find`/`ls` were
++ * restored by 2.1; audit B8 had dropped them when the host did not yet provide
++ * them. `powershell` stays out: Windows-only host variant, not part of the
++ * cross-platform Forge tool surface.
++ *
++ * This constant lives HERE — the only zero-runtime-import module in `src/` — so
++ * both the isolated `node --test` resolution engine and `agent-types.ts` (which
++ * re-exports it as `BUILTIN_TOOL_NAMES`) consume one definition. No other file
++ * may inline a copy of this list.
++ */
++export const BUILTIN_TOOL_NAMES: readonly string[] = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+ 
+ /** Tools that may remain under a read-only/planning floor (includes search aliases). */
+ export const READ_ONLY_TOOL_NAMES: readonly string[] = ["read", "grep", "find", "ls"];
+@@ -1103,6 +1116,9 @@ function computeTools(
+     ...host.deniedTools,
+     ...task.deniedTools,
+   ]);
++  // A bare "*" deny is the documented all-tools denial (same semantics as
++  // agent-runner's permitted/denied intersections and the /agent projection).
++  if (denied.has("*")) return { tools: [], deniedTools: sortUnique([...denied]) };
+   for (const name of denied) allow.delete(name);
+   for (const name of EXCLUDED_CHILD_TOOL_NAMES) allow.delete(name);
+ 
+diff --git a/src/forge/tools/index.ts b/src/forge/tools/index.ts
+index 866e65f..d8a2f9e 100644
+--- a/src/forge/tools/index.ts
++++ b/src/forge/tools/index.ts
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ // Adapted from opencode-forge/plugin.ts search wiring (MIT).
++import { searchPermission, searchPrompt } from "../permission-policy.js"
+ import { lstat, opendir, realpath, open } from "node:fs/promises"
+ import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
+ import { Type } from "@sinclair/typebox"
+@@ -147,16 +148,16 @@ export function registerForgeTools(pi: ExtensionAPI): void {
+         : 'Locate filenames by glob before reading contents, e.g. path="src", pattern="**/*.ts". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.',
+       parameters: schema,
+       async execute(id, params, signal, _update, ctx: ExtensionToolContext) {
+-        const assert = async (raw: unknown, searchSignal?: AbortSignal) => {
+-          const request = raw as { action: string; resources: string[] }
+-          if (request.action !== "external_directory") return
+-          if (!ctx.hasUI || !await ctx.ui.confirm("Allow external search?", `Read external target: ${request.resources.join(", ")}`, { signal: searchSignal })) throw new Error(`External search denied: ${request.resources.join(", ")}`)
+-        }
++        const access = searchPermission({
++          project: ctx.cwd, sessionId: ctx.sessionManager?.getSessionId?.() ?? "", principal: "main",
++          action: kind === "grep" ? "grep" : "glob", owner: signal,
++          ask: ctx.hasUI ? (resources, signal, purpose) => ctx.ui.confirm("Allow external search?", searchPrompt(resources, purpose), { signal }) : undefined,
++        })
+         const format = (result: Awaited<ReturnType<typeof runForgeSearch>>) => ({
+           content: [{ type: "text" as const, text: result.content }], details: { ...result.metadata, output: result.output },
+         })
+         try {
+-          return format(await runForgeSearch(kind === "grep" ? "grep" : "glob", { pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal, caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit, ...(kind === "grep" && params.context !== undefined ? { context: params.context } : {}) }, ctx.cwd, id, assert, signal))
++          return format(await runForgeSearch(kind === "grep" ? "grep" : "glob", { pattern: params.pattern, path: params.path, include: params.glob, literal: params.literal, caseSensitive: !params.ignoreCase, hidden: params.hidden, follow: params.follow, limit: params.limit, ...(kind === "grep" && params.context !== undefined ? { context: params.context } : {}) }, ctx.cwd, id, access.assert, access.signal))
+         } catch (error) {
+           const result = (error as { result?: Parameters<typeof format>[0] }).result
+           if (!result) throw error
+diff --git a/src/forge/tools/search-authorized.ts b/src/forge/tools/search-authorized.ts
+index cdb1c8f..f2db1ba 100644
+--- a/src/forge/tools/search-authorized.ts
++++ b/src/forge/tools/search-authorized.ts
+@@ -109,19 +109,27 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
+   if (input.context !== undefined && (!Number.isSafeInteger(input.context) || input.context < 0)) throw new Error("Invalid search context")
+   if ((input.context ?? 0) > 50) throw new Error("Invalid search context")
+   const filter = kind === "glob" ? strictGlobToRegExp(input.pattern) : input.include ? strictGlobToRegExp(input.include) : undefined
+-  const checked = new Set<string>(), seen = new Set<string>(), ancestors = new Set<string>()
++  const checked = new Map<string, Info>(), seen = new Set<string>(), ancestors = new Set<string>()
+   const root = resolve(directory, path ?? ".")
+   const internal = (p: string) => contains(directory, p) || (project !== parse(project).root && contains(project, p))
+-  async function authorize(p: string, dir: boolean) {
++  async function authorize(p: string, info: Info, metadata?: "git-config" | "git-ignore") {
+     checkStopped()
+-    if (internal(p)) return true
+-    const boundary = dir ? p : dirname(p)
+-    const resource = slash(join(boundary, "*"))
+-    if (checked.has(resource)) return true
+-    await seams.assert({ ...permission, action: "external_directory", resources: [resource], save: [resource] }, signal)
++    if (!metadata && internal(p)) return true
++    const purpose = metadata ?? (info.isDirectory() ? "directory" : "file")
++    const key = `${purpose}:${p}`
++    const previous = checked.get(key)
++    if (previous?.ino && previous.ino === info.ino && previous.dev === info.dev) return true
++    const parent = !metadata && checked.get(`directory:${dirname(p)}`)
++    if (parent && parent.ino) {
++      const now = await seams.stat(dirname(p))
++      checkStopped()
++      if (!now.isDirectory() || now.ino !== parent.ino || now.dev !== parent.dev) throw new Error("Authorized directory changed")
++      return true
++    }
++    await seams.assert({ ...permission, action: "external_directory", purpose, resources: [p], save: [] }, signal)
+     checkStopped()
+-    checked.add(resource)
+-    results.external++; results.notice("outside-workspace target authorized: " + resource)
++    checked.set(key, info)
++    results.external++; results.notice("outside-workspace target authorized: " + p)
+     return true
+   }
+   const hidden = input.hidden !== false
+@@ -192,7 +200,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
+   }
+   async function verify(t: Target) {
+     const { logical, real, info } = t
+-    await authorize(real, info.isDirectory())
++    await authorize(real, info)
+     checkStopped()
+     const now = await seams.stat(real)
+     if (await seams.realpath(logical) !== real || now.ino !== info.ino || now.dev !== info.dev || now.isDirectory() !== info.isDirectory()) {
+@@ -292,7 +300,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
+   if (!target) throw new Error("Search root excluded")
+   const rootDir = target.info.isDirectory()
+   if (path !== undefined && rootDir) results.root = root
+-  await authorize(root, rootDir)
++  await authorize(target.real, target.info)
+   checkStopped()
+   await seams.assert({ ...permission, action: kind, resources: [input.pattern], save: ["*"], metadata: { ...input, root: path ?? "." } }, signal)
+   checkStopped()
+@@ -313,15 +321,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
+         if (await optionalStat(join(p, ".git"))) { anyGit = true; break }
+         if (p === dirname(p)) break
+       }
+-      async function readOptional(path: string): Promise<Buffer | undefined> {
++      async function readOptional(path: string, purpose: "git-config" | "git-ignore"): Promise<Buffer | undefined> {
+         if (!await optionalStat(path)) return undefined
+         // An abort delivered while discovery was pending must stop the
+         // discovery reads right here.
+         checkStopped()
+         const real = await seams.realpath(path)
+         const st = await seams.stat(real)
+-        await authorize(path, false)
+-        await authorize(real, false)
++        await authorize(real, st, purpose)
+         if (!st.isFile() || (st.size ?? 0) > MAX_FILE_BYTES || !equal(await seams.realpath(path), real)) throw new Error("Global ignore source unavailable")
+         // The abort check sits between the LAST realpath identity check and
+         // the read (review round 3): an abort delivered during identity
+@@ -337,14 +344,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
+         const configDir = source.xdg || join(source.home, ".config")
+         let excludes: string | undefined
+         for (const config of [join(source.home, ".gitconfig"), join(configDir, "git", "config")]) {
+-          const bytes = await readOptional(config)
++          const bytes = await readOptional(config, "git-config")
+           checkStopped()
+           if (bytes !== undefined) excludes = parseGlobalExcludes(bytes)
+           if (excludes !== undefined) break
+         }
+         const file = excludes === undefined ? join(configDir, "git", "ignore") : excludes.startsWith("~/") ? resolve(source.home, excludes.slice(2)) : resolve(cwd, excludes)
+         if (excludes !== undefined && (!excludes || ambiguousSearchPath(excludes) && !excludes.startsWith("~/"))) throw new Error("Unknown global ignore path")
+-        const bytes = await readOptional(file)
++        const bytes = await readOptional(file, "git-ignore")
+         if (bytes !== undefined) { await parseIgnoreRules(bytes, cwd, inherited); for (const rule of inherited) rule.global = true }
+       }
+     }
+diff --git a/src/role-targets.ts b/src/role-targets.ts
+index 75b6e86..885840e 100644
+--- a/src/role-targets.ts
++++ b/src/role-targets.ts
+@@ -12,6 +12,7 @@
+ import { createHash } from "node:crypto";
+ import { join } from "node:path";
+ import { getAgentDir } from "@earendil-works/pi-coding-agent";
++import { BUILTIN_TOOL_NAMES } from "./agent-types.js";
+ import type { AgentSourceCopies, AgentSourceCopy } from "./custom-agents.js";
+ import { resolveRole, RoleResolutionError, type RoleResolutionErrorCode, type RolePermission, type RoleSourceName } from "./forge/role-resolution.js";
+ import { evaluateExternalExtensions } from "./forge/pool/role-effective.js";
+@@ -74,11 +75,14 @@ function sha256(value: string): string {
+ 
+ function basicTools(copy: AgentSourceCopy): string[] {
+   const raw = copy.config.builtinToolNames;
+-  if (raw === undefined) return ["read", "bash", "edit", "write", "grep"];
+-  const expanded = raw.includes("*")
+-    ? [...new Set(["read", "bash", "edit", "write", "grep", ...raw.filter(t => t !== "*")])]
++  // Wildcard expands to the full catalog unioned with any concrete names;
++  // an omitted tools key means the full catalog. Denials (including a bare
++  // "*") always subtract — the early-return path must not skip them.
++  const expanded = raw === undefined || raw.includes("*")
++    ? [...new Set([...BUILTIN_TOOL_NAMES, ...(raw?.filter(t => t !== "*") ?? [])])]
+     : [...raw];
+   const denied = new Set(copy.config.disallowedTools ?? []);
++  if (denied.has("*")) return [];
+   return [...new Set(expanded)].filter(t => !denied.has(t)).sort();
+ }
+ 
+diff --git a/src/settings.ts b/src/settings.ts
+index efac47c..b90164f 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -78,6 +78,12 @@ export interface SubagentsSettings {
+   computerUse?: boolean;
+   /** Global management UI language (default en). */
+   language?: Language;
++  /**
++   * Global Forge permission mode (default "standard"). Global-only: project
++   * files and model input can never override it; invalid values are dropped
++   * here and read back as standard (see forge/permission-mode.ts).
++   */
++  permissionMode?: "standard" | "session" | "readOnly" | "yolo";
+ }
+ 
+ export interface SettingsAppliers {
+@@ -127,10 +133,15 @@ export interface SettingsSetters {
+ }
+ 
+ export type SettingsEmit = (event: string, payload: unknown) => void;
+-export type GlobalSettingKey = "computerUse" | "language";
++export type GlobalSettingKey = "computerUse" | "language" | "permissionMode";
+ 
+ const VALID_JOIN_MODES = ["async", "group", "smart", "swarm"] as const;
+ const VALID_ORCHESTRATION_MODES = ["auto", "single", "swarm", "crew"] as const;
++const VALID_PERMISSION_MODES = ["standard", "session", "readOnly", "yolo"] as const;
++
++function isPermissionModeValue(value: unknown): value is "standard" | "session" | "readOnly" | "yolo" {
++  return typeof value === "string" && (VALID_PERMISSION_MODES as readonly string[]).includes(value);
++}
+ export const VALID_ANIMATION_STYLES = [
+   "orchestrator",
+   "signals",
+@@ -155,7 +166,7 @@ const DEPRECATED_SESSION_LIMIT_ALIASES = ["sessionMaxSpawns", "sessionMaxTurns"]
+ 
+ const GLOBAL_FILE_NAME = "forgeharness.json";
+ const LEGACY_FILE_NAME = "subagents.json";
+-const GLOBAL_ONLY_KEYS = ["computerUse", "language"] as const;
++const GLOBAL_ONLY_KEYS = ["computerUse", "language", "permissionMode"] as const;
+ const EDITABLE_KEYS = [
+   "maxConcurrent",
+   "perAgentTokenLimit",
+@@ -176,6 +187,7 @@ const EDITABLE_KEYS = [
+   "promptCompressionLevel",
+   "computerUse",
+   "language",
++  "permissionMode",
+ ] as const;
+ 
+ export type SettingsScope = "global" | "project";
+@@ -289,6 +301,15 @@ function sanitize(raw: unknown): SubagentsSettings {
+     settings.language = source.language;
+   }
+ 
++  if (
++    source.permissionMode === "standard" ||
++    source.permissionMode === "session" ||
++    source.permissionMode === "readOnly" ||
++    source.permissionMode === "yolo"
++  ) {
++    settings.permissionMode = source.permissionMode;
++  }
++
+   const rawPaths = source.debugCapturePaths;
+   if (rawPaths && typeof rawPaths === "object" && !Array.isArray(rawPaths)) {
+     const pathSource = rawPaths as Record<string, unknown>;
+@@ -729,12 +750,20 @@ function saveScopePatch(
+ }
+ 
+ /** Persist one setting in the global settings file without touching project files. */
+-export function saveGlobalSetting(key: GlobalSettingKey, value: boolean | Language): boolean {
++export function saveGlobalSetting(
++  key: GlobalSettingKey,
++  value: boolean | Language | "standard" | "session" | "readOnly" | "yolo",
++): boolean {
+   if (key === "computerUse" && typeof value !== "boolean") return false;
+   if (key === "language" && value !== "en" && value !== "zh") return false;
++  if (key === "permissionMode" && value !== "standard" && value !== "session" && value !== "readOnly" && value !== "yolo") {
++    return false;
++  }
+   const patch: SubagentsSettings = key === "computerUse"
+     ? { computerUse: value as boolean }
+-    : { language: value as Language };
++    : key === "permissionMode"
++      ? { permissionMode: value as "standard" | "session" | "readOnly" | "yolo" }
++      : { language: value as Language };
+   return saveScopePatch("global", process.cwd(), patch, { replaceEditable: false }).ok;
+ }
+ 
+@@ -940,7 +969,9 @@ export function saveAndEmitChanged(
+   options: SaveAndEmitOptions = {},
+ ): { message: string; level: "info" | "warning" } {
+   const scope: SettingsScope = options.scope
+-    ?? (options.settingId === "computerUse" || options.settingId === "language" ? "global" : "project");
++    ?? (options.settingId === "computerUse" || options.settingId === "language" || options.settingId === "permissionMode"
++      ? "global"
++      : "project");
+ 
+   if (scope === "global") {
+     const patch: SubagentsSettings = {};
+@@ -948,12 +979,16 @@ export function saveAndEmitChanged(
+       ? (["computerUse"] as const)
+       : options.settingId === "language"
+         ? (["language"] as const)
+-        : GLOBAL_ONLY_KEYS.filter((key) => snapshot[key] !== undefined);
++        : options.settingId === "permissionMode"
++          ? (["permissionMode"] as const)
++          : GLOBAL_ONLY_KEYS.filter((key) => snapshot[key] !== undefined);
+     for (const key of keys) {
+       if (key === "computerUse" && typeof snapshot.computerUse === "boolean") {
+         patch.computerUse = snapshot.computerUse;
+       } else if (key === "language" && (snapshot.language === "en" || snapshot.language === "zh")) {
+         patch.language = snapshot.language;
++      } else if (key === "permissionMode" && isPermissionModeValue(snapshot.permissionMode)) {
++        patch.permissionMode = snapshot.permissionMode;
+       }
+     }
+     let persisted = false;
+diff --git a/src/ui/settings-menu.ts b/src/ui/settings-menu.ts
+index 78b8425..064366a 100644
+--- a/src/ui/settings-menu.ts
++++ b/src/ui/settings-menu.ts
+@@ -5,6 +5,7 @@ import {
+   setPromptCompressionLevel,
+ } from "../agent-registry.js";
+ import { t } from "../i18n.js";
++import { showPermissionModeMenu } from "../forge/permission-settings.js";
+ import { resolveProjectTrust } from "../project-trust.js";
+ import type { SubagentScheduler } from "../schedule.js";
+ import type { SettingsGetters, SettingsSetters } from "../settings.js";
+@@ -34,6 +35,7 @@ export async function showSettings(
+   const entries = buildSettingEntries({
+     openCoordination: (c, d) => showCoordinationMenu(c, d.pi, d.manager, d.getters, d.setters),
+     openCompression: (c, d) => showPromptCompressionMenu(c, d.pi, d.manager, d.getters),
++    openPermissionMode: (c) => showPermissionModeMenu(c),
+   });
+ 
+   const labels = entries.map((e) => e.label(deps));
+diff --git a/src/ui/settings-schema.ts b/src/ui/settings-schema.ts
+index 3d46f8c..f3cfdc5 100644
+--- a/src/ui/settings-schema.ts
++++ b/src/ui/settings-schema.ts
+@@ -28,6 +28,7 @@ import {
+   setUiStyle,
+ } from "../agent-registry.js";
+ import { format, getLanguage, languageMenuLabel, t, type Language } from "../i18n.js";
++import { readPermissionMode } from "../forge/permission-settings.js";
+ import type { SubagentScheduler } from "../schedule.js";
+ import type { SettingsGetters, SettingsSetters } from "../settings.js";
+ import { setSpinnerStyle } from "./animation.js";
+@@ -206,6 +207,7 @@ const UI_STYLE_OPTIONS = [
+ export function buildSettingEntries(submenus: {
+   openCoordination: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
+   openCompression: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
++  openPermissionMode: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
+ }): ReadonlyArray<SettingEntry> {
+   return [
+     {
+@@ -248,6 +250,14 @@ export function buildSettingEntries(submenus: {
+         );
+       },
+     },
++    {
++      id: "permissionMode",
++      label: () => t(
++        `Permission mode (current: ${readPermissionMode()})`,
++        `权限模式（当前：${readPermissionMode()}）`,
++      ),
++      edit: (ctx, deps) => submenus.openPermissionMode(ctx, deps),
++    },
+     toggleEntry({
+       id: "computerUse",
+       name: () => t("Computer use", "Computer use"),
+diff --git a/test/agent-types.test.ts b/test/agent-types.test.ts
+index e1b6834..cf39eec 100644
+--- a/test/agent-types.test.ts
++++ b/test/agent-types.test.ts
+@@ -121,25 +121,25 @@ describe("agent type registry", () => {
+       expect(names).toContain("Plan");
+     });
+ 
+-    it("BUILTIN_TOOL_NAMES includes all built-in tools", () => {
++    it("BUILTIN_TOOL_NAMES includes all seven pi built-in tools", () => {
+       expect(BUILTIN_TOOL_NAMES).toContain("read");
+       expect(BUILTIN_TOOL_NAMES).toContain("bash");
+       expect(BUILTIN_TOOL_NAMES).toContain("edit");
+       expect(BUILTIN_TOOL_NAMES).toContain("write");
+       expect(BUILTIN_TOOL_NAMES).toContain("grep");
+-      expect(BUILTIN_TOOL_NAMES).not.toContain("find");
+-      expect(BUILTIN_TOOL_NAMES).not.toContain("ls");
+-      expect(BUILTIN_TOOL_NAMES).toEqual(["read", "bash", "edit", "write", "grep"]);
+-    });
+-
+-    // Audit B8: `find` and `ls` were never real pi tools — they were Claude
+-    // Code carry-over. This test pins the post-fix BUILTIN_TOOL_NAMES list
+-    // explicitly so a future regression that re-adds them is caught.
+-    it("BUILTIN_TOOL_NAMES excludes non-pi tools (audit B8)", () => {
+-      expect(BUILTIN_TOOL_NAMES).not.toContain("find");
+-      expect(BUILTIN_TOOL_NAMES).not.toContain("ls");
+-      expect(new Set(BUILTIN_TOOL_NAMES)).toEqual(
+-        new Set(["read", "bash", "edit", "write", "grep"]),
++      expect(BUILTIN_TOOL_NAMES).toContain("find");
++      expect(BUILTIN_TOOL_NAMES).toContain("ls");
++      expect(BUILTIN_TOOL_NAMES).toEqual(["read", "bash", "edit", "write", "grep", "find", "ls"]);
++    });
++
++    // unify-tools-and-permission-modes 2.1: Pi 1.10.0 really ships find/ls
++    // (dist/core/tools createAllToolDefinitions, probe-executed offline), so
++    // the catalog is the seven-tool directory; wildcard and default access
++    // expand to exactly these names, deduplicated.
++    it("BUILTIN_TOOL_NAMES is the seven-tool pi directory without duplicates", () => {
++      expect(new Set(BUILTIN_TOOL_NAMES).size).toBe(BUILTIN_TOOL_NAMES.length);
++      expect([...BUILTIN_TOOL_NAMES].sort()).toEqual(
++        ["bash", "edit", "find", "grep", "ls", "read", "write"].sort(),
+       );
+     });
+   });
+@@ -820,43 +820,102 @@ describe("agent type registry", () => {
+     });
+   });
+ 
+-  // Audit B8: BUILTIN_TOOL_NAMES previously listed `find` and `ls`, which
+-  // are not real pi tools (they are Claude Code carry-over and would
+-  // never be invoked successfully by this extension). These tests pin
+-  // the post-fix BUILTIN_TOOL_NAMES list explicitly.
+-  describe("audit B8: BUILTIN_TOOL_NAMES is the correct pi subset", () => {
+-    it("BUILTIN_TOOL_NAMES excludes find and ls", () => {
+-      expect(BUILTIN_TOOL_NAMES).not.toContain("find");
+-      expect(BUILTIN_TOOL_NAMES).not.toContain("ls");
++  // Audit B8 pinned BUILTIN_TOOL_NAMES to five tools because find/ls looked
++  // like Claude Code carry-over. Pi 1.10.0 ships both as real built-ins
++  // (dist/core/tools: createFindTool/createLsTool), so unify-tools-and-
++  // permission-modes 2.1 restores them; read-only preset floors keep
++  // Explore/Plan/Analysis bounded to READ_ONLY_TOOLS.
++  describe("BUILTIN_TOOL_NAMES is the seven-tool pi directory (2.1)", () => {
++    it("find and ls are real pi built-ins and back in the catalog", () => {
++      expect(BUILTIN_TOOL_NAMES).toContain("find");
++      expect(BUILTIN_TOOL_NAMES).toContain("ls");
+     });
+ 
+     it("BUILTIN_TOOL_NAMES contains exactly the official pi builtin tools", () => {
+       // The full expected list. A future regression that drops a tool
+       // or adds a non-pi tool will fail this test.
+       expect([...BUILTIN_TOOL_NAMES].sort()).toEqual(
+-        ["bash", "edit", "grep", "read", "write"].sort(),
++        ["bash", "edit", "find", "grep", "ls", "read", "write"].sort(),
+       );
+     });
+ 
+-    it("default read-only agents (Explore, Plan, Analysis) do not list find/ls", () => {
++    it("default read-only agents (Explore, Plan, Analysis) stay bounded to read/grep", () => {
+       // The Explore / Plan / Analysis defaults inherit from
+-      // READ_ONLY_TOOLS in default-agents.ts, which after B8 must not
+-      // include find/ls.
++      // READ_ONLY_TOOLS in default-agents.ts; the read-only preset floor
++      // must not widen even though the catalog grew to seven tools.
+       for (const name of ["Explore", "Plan", "Analysis"]) {
+         const config = getConfig(name);
+-        expect(config.builtinToolNames, `${name}`).not.toContain("find");
+-        expect(config.builtinToolNames, `${name}`).not.toContain("ls");
++        expect(config.builtinToolNames, `${name}`).toEqual(["read", "grep"]);
+       }
+     });
+ 
+-    it("normalizeBuiltinToolNames wildcard expansion no longer carries find/ls", () => {
+-      // The wildcard `*` expands to a copy of BUILTIN_TOOL_NAMES. If
+-      // BUILTIN_TOOL_NAMES were to regress and re-include find/ls,
+-      // wildcard expansion would propagate the regression.
++    it("normalizeBuiltinToolNames wildcard expansion covers find/ls without duplicates", () => {
++      // The wildcard `*` expands to a copy of BUILTIN_TOOL_NAMES; mixed
++      // explicit entries are deduplicated against it.
+       const result = normalizeBuiltinToolNames(["*"]);
+-      expect(result).not.toContain("find");
+-      expect(result).not.toContain("ls");
+       expect(result).toEqual(BUILTIN_TOOL_NAMES);
++      expect(new Set(result).size).toBe(result.length);
++      const mixed = normalizeBuiltinToolNames(["*", "find", "custom_ext_tool"]);
++      expect(mixed).toEqual([...BUILTIN_TOOL_NAMES, "custom_ext_tool"]);
++    });
++
++    // unify-tools-and-permission-modes spec: "旧角色和拒绝项" scenario —
++    // omitted tools key, wildcard, none, explicit lists, denials and exact
++    // readers must resolve against the seven-tool directory without widening
++    // legacy explicit lists or dropping custom entries.
++    describe("role resolution matrix over the seven-tool directory", () => {
++      function withAgent(name: string, names: readonly string[] | undefined) {
++        registerAgents(new Map([["matrix-role", {
++          ...makeAgentConfig({ name: "matrix-role" }),
++          ...(names === undefined ? { builtinToolNames: undefined } : { builtinToolNames: [...names] }),
++        } as AgentConfig]]));
++        return name;
++      }
++
++      it("omitted tools resolves to the full seven-tool directory", () => {
++        withAgent("matrix-role", undefined);
++        expect(getConfig("matrix-role").builtinToolNames).toEqual([
++          "read", "bash", "edit", "write", "grep", "find", "ls",
++        ]);
++        expect(getToolNamesForType("matrix-role")).toEqual([
++          "read", "bash", "edit", "write", "grep", "find", "ls",
++        ]);
++      });
++
++      it("wildcard expands to seven tools plus preserved custom names, never duplicated", () => {
++        withAgent("matrix-role", ["*", "my_custom_tool"]);
++        const tools = getConfig("matrix-role").builtinToolNames;
++        expect(tools).toEqual([...BUILTIN_TOOL_NAMES, "my_custom_tool"]);
++        expect(new Set(tools).size).toBe(tools.length);
++      });
++
++      it("legacy explicit lists are preserved verbatim — not widened, not reordered", () => {
++        withAgent("matrix-role", ["read"]);
++        expect(getConfig("matrix-role").builtinToolNames).toEqual(["read"]);
++        withAgent("matrix-role", ["grep", "read"]);
++        expect(getConfig("matrix-role").builtinToolNames).toEqual(["grep", "read"]);
++        // A pre-0.5.1 five-tool explicit list gains nothing.
++        withAgent("matrix-role", ["read", "bash", "edit", "write", "grep"]);
++        const tools = getConfig("matrix-role").builtinToolNames;
++        expect(tools).toEqual(["read", "bash", "edit", "write", "grep"]);
++        expect(tools).not.toContain("find");
++        expect(tools).not.toContain("ls");
++        // A custom (unknown-to-the-catalog) tool name survives unchanged.
++        withAgent("matrix-role", ["read", "my_ext_tool"]);
++        expect(getConfig("matrix-role").builtinToolNames).toEqual(["read", "my_ext_tool"]);
++      });
++
++      it("deny lists and read-only preset floors stay subtractive over seven tools", () => {
++        // Exact reader: explicit read-only list minus everything else.
++        withAgent("matrix-role", ["read"]);
++        const agents = new Map([["matrix-role", makeAgentConfig({
++          name: "matrix-role",
++          builtinToolNames: ["read"],
++          disallowedTools: ["write", "edit", "bash", "grep", "find", "ls"],
++        })]]);
++        registerAgents(agents);
++        expect(getConfig("matrix-role").builtinToolNames).toEqual(["read"]);
++      });
+     });
+   });
+ });
+diff --git a/test/role-multiselect.test.ts b/test/role-multiselect.test.ts
+index d91c66f..8082d85 100644
+--- a/test/role-multiselect.test.ts
++++ b/test/role-multiselect.test.ts
+@@ -1,4 +1,5 @@
+ import { describe, expect, it } from "vitest";
++import { getLanguage, setLanguage } from "../src/i18n.js";
+ import {
+   ChecklistComponent,
+   createChecklistState,
+@@ -293,6 +294,102 @@ describe("Tools picker", () => {
+       t.cleanup();
+     }
+   });
++
++  // unify-tools-and-permission-modes 2.2: the picker exposes the full
++  // seven-tool directory in both languages, selections round-trip through
++  // draft tools (save → reopen shows the same state), and the cancel,
++  // none, default, wildcard and explicit paths keep their semantics.
++  describe("seven-tool picker and save round-trip (2.2)", () => {
++    const SEVEN = ["bash", "edit", "find", "grep", "ls", "read", "write"];
++
++    it("lists exactly the seven built-in tool rows in English and Chinese", () => {
++      const previous = getLanguage();
++      try {
++        setLanguage("en");
++        const en = toolsPickerRows(createToolsPickerState({ mode: "default", names: [] }));
++        const enTools = en.filter((row) => row.key.startsWith("tool:")).map((row) => row.key.slice("tool:".length)).sort();
++        expect(enTools).toEqual(SEVEN);
++        expect(new Set(enTools).size).toBe(7);
++        expect(en.some((row) => row.label.includes("Default — all built-in tools"))).toBe(true);
++
++        setLanguage("zh");
++        const zh = toolsPickerRows(createToolsPickerState({ mode: "default", names: [] }));
++        const zhTools = zh.filter((row) => row.key.startsWith("tool:")).map((row) => row.key.slice("tool:".length)).sort();
++        expect(zhTools).toEqual(SEVEN);
++        expect(zh.some((row) => row.label.includes("默认 — 所有内置工具"))).toBe(true);
++        expect(zh.some((row) => row.label.includes("无 — 不使用内置工具"))).toBe(true);
++        expect(zh.some((row) => row.label.includes("通配 — 所有内置工具"))).toBe(true);
++        for (const tool of SEVEN) {
++          expect(zh.some((row) => row.key === `tool:${tool}` && row.label === tool)).toBe(true);
++        }
++      } finally {
++        setLanguage(previous);
++      }
++    });
++
++    it("round-trips each selection mode through draft tools (reopen shows same state)", () => {
++      // default → default
++      expect(toDraftTools(createToolsPickerState({ mode: "default", names: [] }))).toEqual({ mode: "default", names: [] });
++      expect(createToolsPickerState({ mode: "default", names: [] }).mode).toBe("default");
++      // none → none
++      expect(toDraftTools(createToolsPickerState({ mode: "none", names: [] }))).toEqual({ mode: "none", names: [] });
++      expect(createToolsPickerState({ mode: "none", names: [] }).mode).toBe("none");
++      // wildcard stored as tools: '*' → reopened as wildcard
++      const wildcard = toDraftTools(createToolsPickerState({ mode: "wildcard", names: ["*"] }));
++      expect(wildcard).toEqual({ mode: "selected", names: ["*"] });
++      expect(createToolsPickerState(wildcard)).toMatchObject({ mode: "wildcard", names: ["*"] });
++      // explicit four-tool read-only set → reopened with identical sorted names
++      const explicit = { mode: "selected" as const, names: ["ls", "read", "find", "grep"] };
++      const saved = toDraftTools(createToolsPickerState(explicit));
++      expect(saved).toEqual({ mode: "selected", names: ["find", "grep", "ls", "read"] });
++      const reopened = createToolsPickerState(saved);
++      expect(reopened.mode).toBe("selected");
++      expect(reopened.names).toEqual(["find", "grep", "ls", "read"]);
++      // wildcard + explicit extension tool: any '*' entry collapses the
++      // picker to wildcard mode, so saving through the picker writes the
++      // canonical `tools: '*'` (documents keep explicit entries byte-for-
++      // byte via the untouched-frontmatter save path).
++      const wildcardPlus = toDraftTools(createToolsPickerState({ mode: "wildcard", names: ["*", "my_ext_tool"] }));
++      expect(wildcardPlus).toEqual({ mode: "selected", names: ["*"] });
++      expect(createToolsPickerState(wildcardPlus)).toMatchObject({ mode: "wildcard", names: ["*"] });
++      // legacy explicit five-tool list reopens unchanged (no widening);
++      // picker keeps insertion order, the saved draft is sorted.
++      const legacyNames = ["read", "bash", "edit", "write", "grep"];
++      const legacy = createToolsPickerState({ mode: "selected", names: legacyNames });
++      expect(legacy.mode).toBe("selected");
++      expect(legacy.names).toEqual(legacyNames);
++      expect(toDraftTools(legacy)).toEqual({ mode: "selected", names: ["bash", "edit", "grep", "read", "write"] });
++    });
++
++    it("explicit all-select toggling every tool row yields the full directory once", () => {
++      let state = createToolsPickerState({ mode: "none", names: [] });
++      const rows = toolsPickerRows(state);
++      for (let index = 0; index < rows.length; index++) {
++        if (rows[index].key.startsWith("tool:")) state = toggleToolPickerRow(state, index);
++      }
++      expect(state.mode).toBe("selected");
++      expect(state.names.slice().sort()).toEqual(SEVEN);
++      expect(new Set(state.names).size).toBe(7);
++    });
++
++    it("cancel keeps the draft untouched in both scripted and custom pickers", async () => {
++      const t = makeRoleTestEnv();
++      try {
++        const scripted = createScriptedCtx({ env: t.env });
++        scripted.answer("select", "Cancel");
++        expect(await runToolsPicker(scripted as any, { mode: "selected", names: ["read"] })).toBeUndefined();
++
++        const custom = createScriptedCtx({ env: t.env });
++        driveCustom(custom as any, (component) => {
++          component.handleInput("space"); // toggles a row
++          component.handleInput("escape"); // then cancels
++        });
++        expect(await runToolsPicker(custom as any, { mode: "selected", names: ["read"] })).toBeUndefined();
++      } finally {
++        t.cleanup();
++      }
++    });
++  });
+ });
+ 
+ describe("Permission picker", () => {
+diff --git a/tests/offline/search-matrix.mjs b/tests/offline/search-matrix.mjs
+index 432cc05..acec1a2 100644
+--- a/tests/offline/search-matrix.mjs
++++ b/tests/offline/search-matrix.mjs
+@@ -15,9 +15,13 @@ try {
+   assert.equal(where.status, 0, 'ripgrep required for rg matrix');
+   const rg = where.stdout.split(/\r?\n/).find(Boolean);
+   const results = [];
+-  for (const engine of ['ripgrep', 'builtin-js']) for (const decision of [true, false]) {
++  const permissionMode = process.env.FORGE_TEST_PERMISSION_MODE ?? 'standard';
++  assert(['standard', 'session', 'readOnly', 'yolo'].includes(permissionMode));
++  const automatic = permissionMode === 'readOnly' || permissionMode === 'yolo';
++  for (const engine of ['ripgrep', 'builtin-js']) for (const decision of (automatic ? [true] : [true, false])) {
+     const cell = path.join(root, `${engine}-${decision}`), agent = path.join(cell, 'agent'), work = path.join(cell, 'work'), outside = path.join(cell, 'outside'), bin = path.join(cell, 'bin');
+     for (const dir of [cell, agent, work, outside, bin]) mkdirSync(dir);
++    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ permissionMode }));
+     writeFileSync(path.join(work, '.hidden.txt'), 'matrix-needle local\n');
+     writeFileSync(path.join(outside, 'secret.txt'), 'matrix-needle external\n');
+     symlinkSync(outside, path.join(work, 'external'), 'junction');
+@@ -51,18 +55,18 @@ try {
+       assert(!/failed to load extension|extension path does not exist|extension.*error|extensions? failed/i.test(stderr), stderr);
+       assert(records.find(e => e.type === 'response' && e.id === 'prompt')?.success);
+       const prompts = records.filter(e => e.type === 'extension_ui_request' && e.method === 'confirm');
+-      assert.equal(prompts.length, 2); for (const p of prompts) { assert.match(p.title, /external/i); assert(p.message.replaceAll('\\', '/').toLowerCase().includes(outside.replaceAll('\\', '/').toLowerCase()), JSON.stringify(p)); }
++      assert.equal(prompts.length, automatic ? 0 : 2); for (const p of prompts) { assert.match(p.title, /external/i); assert(p.message.replaceAll('\\', '/').toLowerCase().includes(outside.replaceAll('\\', '/').toLowerCase()), JSON.stringify(p)); }
+       const calls = records.filter(e => e.type === 'tool_execution_end');
+       assert.deepEqual(calls.map(e => e.toolName), ['grep', 'find']);
+       for (const call of calls) {
+         const text = JSON.stringify(call.result);
+-        if (decision) { assert.equal(call.isError, false); assert.match(text, /secret\.txt/); assert.match(text, /\.hidden\.txt/); assert(text.includes(`forge search: ${engine}`), text); }
++        if (decision) { assert.equal(call.isError, false); assert.match(text, /secret\.txt/); assert.match(text, /\.hidden\.txt/); assert(text.includes(`forge search: ${call.toolName === 'find' ? 'builtin-js' : engine}`), text); }
+         else { assert.equal(call.isError, true); assert.match(text, /external search denied/i); assert(!text.includes('matrix-needle external')); }
+       }
+       const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);
+       assert(messages.length); for (const m of messages) { assert.equal(m.provider, 'offline-script'); assert.equal(m.usage.totalTokens, 0); }
+       assert.equal(logs(provider).length, 3); assert.deepEqual(logs(network), []);
+-      results.push({ engine, decision: decision ? 'allow' : 'deny', prompts: prompts.length, calls: calls.map(c => ({ tool: c.toolName, error: c.isError })), streams: 3, outboundAttempts: 0, tokens: 0, versions });
++      results.push({ engine, permissionMode, decision: decision ? 'allow' : 'deny', prompts: prompts.length, calls: calls.map(c => ({ tool: c.toolName, error: c.isError })), streams: 3, outboundAttempts: 0, tokens: 0, versions });
+     } catch (error) { console.error(JSON.stringify({ engine, decision, records, stderr, network: logs(network), provider: logs(provider) })); throw error; }
+   }
+   console.log(JSON.stringify(results));
+diff --git a/tests/offline/stage4-search.mjs b/tests/offline/stage4-search.mjs
+index 4eeef21..d057ca5 100644
+--- a/tests/offline/stage4-search.mjs
++++ b/tests/offline/stage4-search.mjs
+@@ -86,7 +86,7 @@ const server = createServer(async (req, res) => {
+     const parent = tools.includes('Agent');
+     const input = JSON.stringify(messages);
+     const parentTag = /TAG:([A-Za-z0-9_:-]+)/.exec(input)?.[1] || 'unknown';
+-    const cellMatch = /CELL:([A-Za-z0-9_:-]+):(strict|allow|deny|dedup)/.exec(input);
++    const cellMatch = /CELL:([A-Za-z0-9_:-]+):(strict|allow|deny|dedup|browse)/.exec(input);
+     const childKind = cellMatch?.[2];
+     const tag = parent ? parentTag : `${cellMatch?.[1] || 'unknown'}:${childKind || 'unknown'}`;
+     const record = { tag, parent, tools, input };
+@@ -99,6 +99,7 @@ const server = createServer(async (req, res) => {
+         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:allow`, description: 'explore allow', subagent_type: 'p04-explore', model: 'offline-script/script' } },
+         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:deny`, description: 'explore deny', subagent_type: 'p04-explore', model: 'offline-script/script' } },
+         { tool: 'Agent', args: { prompt: `CELL:${parentTag}:dedup`, description: 'explore dedup', subagent_type: 'p04-explore', model: 'offline-script/script' } },
++        { tool: 'Agent', args: { prompt: `CELL:${parentTag}:browse`, description: 'read-only discovery', subagent_type: 'p04-explore', model: 'offline-script/script' } },
+       ];
+       response = script[assistantCount] ? { tool: script[assistantCount].tool, args: script[assistantCount].args } : { text: 'p04-parent-complete' };
+     } else {
+@@ -109,7 +110,17 @@ const server = createServer(async (req, res) => {
+       const cell = cells[tag] || (cells[tag] = { childRequests: [], childToolTexts: [], strictTools: [], exploreTools: [] });
+       const childTools = [...tools].sort();
+       if (childKind === 'strict') cell.strictTools.push(childTools); else cell.exploreTools.push(childTools);
+-      if (assistantCount === 0) {
++      if (childKind === 'browse') {
++        if (lastTool) cell.childToolTexts.push({ text: textOfTool(lastTool) });
++        const steps = [
++          { tool: 'ls', args: { path: '.' } },
++          { tool: 'find', args: { pattern: 'local*.txt', follow: false } },
++          { tool: 'grep', args: { pattern: 'local-content', path: 'local.txt' } },
++          { tool: 'read', args: { path: 'local.txt' } },
++        ];
++        response = steps[assistantCount] ?? { text: 'browse complete' };
++        if (response.tool) cell.childRequests.push(response.tool);
++      } else if (assistantCount === 0) {
+         if (childKind === 'strict') response = { tool: 'read', args: { path: 'local.txt' } };
+         else if (childKind === 'allow') response = { tool: 'grep', args: { pattern: 'p04-needle', path: 'external-ok' } };
+         else if (childKind === 'deny') response = { tool: 'grep', args: { pattern: 'p04-needle', path: 'external-deny' } };
+@@ -157,6 +168,9 @@ async function close(state) {
+ }
+ const results = [];
+ try {
++  const permissionMode = process.env.FORGE_TEST_PERMISSION_MODE ?? 'standard';
++  assert(['standard', 'session', 'readOnly', 'yolo'].includes(permissionMode));
++  const automatic = permissionMode === 'readOnly' || permissionMode === 'yolo';
+   for (const engine of ['ripgrep', 'builtin-js']) {
+     const cellRoot = path.join(root, engine);
+     const work = path.join(cellRoot, 'work'), outsideOk = path.join(cellRoot, 'allowed-outside'), outsideDeny = path.join(cellRoot, 'denied-outside'), bin = path.join(cellRoot, 'bin');
+@@ -170,10 +184,10 @@ try {
+       OFFLINE_LOCAL_PORT: String(port),
+     };
+     writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
+-    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4 }));
++    writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ subagentModel: 'offline-script/script', maxConcurrent: 4, permissionMode }));
+     mkdirSync(path.join(agent, 'agents'));
+     writeFileSync(path.join(agent, 'agents', 'p04-strict.md'), '---\nname: p04-strict\ndescription: P04 strict reader\ntools: read\nextensions: false\nskills: false\n---\nRead local.txt and return the scripted result.\n');
+-    writeFileSync(path.join(agent, 'agents', 'p04-explore.md'), '---\nname: p04-explore\ndescription: P04 exploration role\ntools: read,grep,find\nextensions: false\nskills: false\n---\nUse grep/find on the requested path and return the scripted result.\n');
++    writeFileSync(path.join(agent, 'agents', 'p04-explore.md'), '---\nname: p04-explore\ndescription: P04 exploration role\ntools: read,grep,find,ls\nextensions: false\nskills: false\n---\nUse grep/find on the requested path and return the scripted result.\n');
+     writeFileSync(path.join(work, 'local.txt'), 'p04-needle local-content\n');
+     writeFileSync(path.join(work, 'local2.txt'), 'p04-needle second-line\n');
+     writeFileSync(path.join(work, '.hidden.txt'), 'p04-needle hidden\n');
+@@ -238,7 +252,14 @@ try {
+     assert(exploreTools.includes('grep') && exploreTools.includes('find') && exploreTools.includes('read'), `exploration child missing grep/find/read: ${exploreTools}`);
+     assert(!exploreTools.some(name => ['bash', 'write', 'edit', 'Agent'].includes(name)), `exploration child exposed prohibited tools: ${exploreTools}`);
+     const agentCalls = state.records.filter(e => e.type === 'tool_execution_end' && e.toolName === 'Agent');
+-    assert.equal(agentCalls.length, 4, JSON.stringify(agentCalls));
++    const browse = allCells[`${tag}:browse`];
++    assert.deepEqual(browse?.childRequests, ['ls', 'find', 'grep', 'read']);
++    for (const names of browse.exploreTools) assert.deepEqual(names, ['find', 'grep', 'ls', 'read']);
++    assert.equal(browse.childToolTexts.length, 4);
++    for (const [i, result] of browse.childToolTexts.entries()) {
++      assert.match(result.text, i < 2 ? /local2\.txt/ : /p04-needle local-content/);
++    }
++    assert.equal(agentCalls.length, 5, JSON.stringify(agentCalls));
+     assert(agentCalls.every(e => !e.isError), JSON.stringify(agentCalls));
+     const strictText = strict.childToolTexts.at(-1)?.text || '';
+     assert.match(strictText, /local-content/);
+@@ -247,12 +268,17 @@ try {
+     assert.match(allowToolText, /allowed-external/);
+     assert.match(allowToolText, new RegExp(`forge search: ${engine}`));
+     assert.match(allowToolText, /secret-allowed\.txt/);
+-    assert(confirms.some(c => String(c.message).includes('allowed-outside')), 'missing external allow confirmation');
++    assert.equal(confirms.length, automatic ? 0 : 2);
++    if (!automatic) assert(confirms.some(c => String(c.message).includes('allowed-outside')), 'missing external allow confirmation');
+     const denyToolText = deny.childToolTexts.at(-1)?.text || '';
+-    assert.match(denyToolText, /external search denied/i);
+-    assert(!JSON.stringify(state.records).includes('denied-secret'), 'denied external target content leaked');
+-    assert(!JSON.stringify(requests.filter(r => r.tag === `${tag}:deny`)).includes('denied-secret'));
+-    assert(confirms.some(c => String(c.message).includes('denied-outside')), 'missing external deny confirmation');
++    if (automatic) {
++      assert.match(denyToolText, /denied-secret/);
++    } else {
++      assert.match(denyToolText, /external search denied/i);
++      assert(!JSON.stringify(state.records).includes('denied-secret'), 'denied external target content leaked');
++      assert(!JSON.stringify(requests.filter(r => r.tag === `${tag}:deny`)).includes('denied-secret'));
++      assert(confirms.some(c => String(c.message).includes('denied-outside')), 'missing external deny confirmation');
++    }
+     const dedupText = dedup.childToolTexts.at(-1)?.text || '';
+     assert.match(dedupText, new RegExp(`forge search: ${engine}`));
+     assert.match(dedupText, /once\.txt/);
+@@ -274,11 +300,11 @@ try {
+     assert.equal(entryPaths[0], path.resolve(extension).toLowerCase(),
+       `loaded entry mismatch: expected ${path.resolve(extension)} got ${entryPaths[0]}`);
+     results.push({
+-      engine, versions,
++      engine, permissionMode, versions,
+       mode: candidateDir ? 'candidate-install' : 'src',
+       realEntry: entryPaths[0],
+       extensionCommands: extensionCommands.map(c => c.name).sort(),
+-      strictTools: strict.strictTools[0], exploreTools,
++      strictTools: strict.strictTools[0], exploreTools, browseCalls: browse.childRequests,
+       confirms: confirms.length,
+       confirmTitles: confirms.map(c => String(c.title || c.message || '').slice(0, 120)),
+       allow: allowToolText.match(/forge search: [a-z-]+/)?.[0],
+diff --git a/tests/offline/stage5-f02-budget.mjs b/tests/offline/stage5-f02-budget.mjs
+index c0c3461..7803f73 100644
+--- a/tests/offline/stage5-f02-budget.mjs
++++ b/tests/offline/stage5-f02-budget.mjs
+@@ -233,7 +233,8 @@ try {
+       setTimeout(() => { if (!done) { done = true; spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); resolve(null); } }, 8000).unref?.();
+     });
+     assert.equal(exitCode, 0, `child did not exit cleanly (code ${exitCode}); stderr=${stderr.slice(-800)}`);
+-    const executedSdk = checkExecutedSdk(coverage);
++    // One main session and exactly one dispatched Worker; a second dispatch is forbidden.
++    const executedSdk = checkExecutedSdk(coverage, 1 + fresh.length);
+     console.log(JSON.stringify({
+       f02Budget: { outcome: receipt.outcome, status: receipt.status, stopped: attempt.stopped, observation: attempt.observation_state, refusedManualAccept: true, taskState: afterReject.swarm.tasks[0].state, attempts: fresh.length, stopUnknownReworkBlocked: true, reworkDecision: reworkTask.decision },
+       workerRequests, confirms: confirmations, localConnections: network.length, outboundAttempts: 0, tokens: 0,
+diff --git a/tests/offline/stage6-g03-zero.mjs b/tests/offline/stage6-g03-zero.mjs
+index a3cc5c5..243c0c3 100644
+--- a/tests/offline/stage6-g03-zero.mjs
++++ b/tests/offline/stage6-g03-zero.mjs
+@@ -93,10 +93,10 @@ async function scenario(name, extraEnv, fn) {
+       if (e.type === 'agent_settled') mark('agent-settled', { aborted: e.aborted });
+       if (e.type === 'message_end' && e.message?.role === 'assistant') mark('assistant', { text: JSON.stringify(e.message.content).slice(0, 80) });
+     } catch (error) { serverError = error; } } });
+-    const requestCount = () => requests.filter(r => r.scenario === name).length;
++    const requestCount = () => requests.filter(r => r.scenario === name && r.tools.includes('Agent')).length;
+     const settleCount = () => timeline.filter(e => e.type === 'agent-settled').length;
+     const wakeCount = () => timeline.filter(e => e.type === 'forge-wake').length;
+-    const extra = {}; if (name === 'plan-mode') extra.minSdkCalls = 1;
++    const extra = {};
+     try { await fn({ rpc, wait, snapshot, timeline, requestCount, settleCount, wakeCount, mark, records, extra }); }
+     finally {
+       if (child.exitCode === null) { try { child.stdin.end(); } catch {} await sleep(200); if (child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); }
+@@ -107,7 +107,11 @@ async function scenario(name, extraEnv, fn) {
+     assertLoopbackOnly(network, port);
+     outbound += network.filter(e => e.kind !== 'allowed-loopback').length;
+     for (const e of records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant')) { assert.equal(e.message.provider, 'offline-script'); assert.equal(e.message.usage.totalTokens, 0); }
+-    const sdk = checkExecutedSdk(coverage, extra.minSdkCalls ?? 3);
++    const workerRequests = requests.filter(r => r.scenario === name && !r.tools.includes('Agent')).length;
++    assert.equal(workerRequests, name === 'plan-mode' ? 0 : 1);
++    const sdk = checkExecutedSdk(coverage, 1 + workerRequests);
++    extra.sdkCalls = sdk.reduce((total, item) => total + item.calls, 0);
++    extra.workerRequests = workerRequests;
+     const result = { scenario: name, passed: true, ...extra, timeline, localConnections: network.length, outboundAttempts: 0, tokens: 0 };
+     outcomes.push(result); console.log(JSON.stringify({ scenario: name, passed: true, ...extra }));
+   } finally {
+@@ -122,8 +126,8 @@ try {
+     let before = settleCount();
+     await rpc('spawn', 'SPAWN-NO-GOAL');
+     await wait(() => timeline.some(e => e.type === 'assistant' && e.text.includes('no-goal-parent-settled')), 'no-goal parent settled');
+-    await wait(() => timeline.some(e => e.type === 'assistant' && e.text.includes('no-goal-parent-settled')));
+-    await sleep(200);
++    await wait(() => settleCount() > before, 'no-goal agent settled');
++    assert.equal(requestCount(), 2, 'expected dispatch and parent final response only');
+     const settledRequests = requestCount();
+     release('no-goal');
+     await wait(() => snapshot().receipts.length === 1, 'no-goal receipt persisted');
+@@ -167,7 +171,7 @@ try {
+     const s = snapshot().states.find(x => x.object === 'g03-plan');
+     assert(s.goal.continuationEvents.some(id => id.startsWith('resume:g03-plan:')), 'resume continuation event missing');
+     assert(snapshot().wakes.length === 0, 'plan mode queued goal wake');
+-    extra.mainRequests = requestCount(); extra.wakes = wakeCount(); extra.continuationQueued = true; extra.minSdkCalls = 1;
++    extra.mainRequests = requestCount(); extra.wakes = wakeCount(); extra.continuationQueued = true;
+   });
+ 
+   await scenario('paused', {}, async ({ rpc, wait, snapshot, timeline, requestCount, settleCount, wakeCount, extra }) => {
+diff --git a/tests/offline/stage6-g04-exceptions.mjs b/tests/offline/stage6-g04-exceptions.mjs
+index 7e8db1e..777601f 100644
+--- a/tests/offline/stage6-g04-exceptions.mjs
++++ b/tests/offline/stage6-g04-exceptions.mjs
+@@ -300,7 +300,13 @@ async function runCell(hasPlan, mode, hasGoal) {
+       const approval = await piRun.waitFor(() => piRun.events.slice(from).find(e => e.type === 'response' && e.id === 'approver'), 'approve-run response');
+       assert(approval.success, `approve-run failed: ${JSON.stringify(approval)}`);
+       await piRun.waitFor(() => { const s = readStates()[0]; return s?.plan && /^status:\s*approved$/m.test(s.plan) && s.executionAuthorization; }, 'approved+authorized');
+-      if (hasGoal) await piRun.promptAndSettle('attach', `GOALATTACH-${name}`);
++      if (hasGoal) {
++        // A receipt changes the workflow snapshot. Start confirmation only after
++        // the scheduled Worker reports; never bypass the stale-approval guard.
++        if (mode !== 'solo') await piRun.waitFor(() => readStates()[0]?.swarm?.tasks?.some(t => t.state === 'reported'), 'receipt before attachment', 20000);
++        await piRun.promptAndSettle('attach', `GOALATTACH-${name}`);
++        assert(readStates()[0]?.goal, 'goal attachment did not persist');
++      }
+     }
+     if (mode !== 'solo') await piRun.waitFor(() => { const s = readStates()[0]; return s?.swarm?.tasks?.some(t => t.state === 'reported'); }, 'worker task reported', 20000);
+     await piRun.waitQuiet();
+diff --git a/tests/offline/write-dispatch.mjs b/tests/offline/write-dispatch.mjs
+index 174040a..e660ab8 100644
+--- a/tests/offline/write-dispatch.mjs
++++ b/tests/offline/write-dispatch.mjs
+@@ -47,8 +47,7 @@ const server = createServer(async (req, res) => {
+       } else if (background && results.length === 3) response = wait(results[2]);
+       else {
+         assert.equal(results.length, 2);
+-        if (shell) assert.match(JSON.stringify(results.at(-1)), /conflict/i);
+-        else assert(JSON.stringify(results.at(-1)).includes('worker-result-two'));
++        assert(JSON.stringify(results.at(-1)).includes('worker-result-two'));
+         response = { text: 'parent-consumed-both' };
+       }
+     } else {
+@@ -103,7 +102,7 @@ try {
+   assert(records.some(r => r.type === 'response' && r.id === 'commands' && r.success && r.data.commands.some(c => c.name === 'agents' && path.resolve(c.sourceInfo?.path || '').toLowerCase() === extension.toLowerCase())));
+   assert(records.some(r => r.type === 'response' && r.id === 'prompt' && r.success));
+   const calls = records.filter(r => r.type === 'tool_execution_end' && r.toolName === 'Agent');
+-  assert.equal(calls.length, 2); assert(!calls[0].isError); if (shell) assert.match(JSON.stringify(calls[1]), /conflict/i); else assert(!calls[1].isError);
++  assert.equal(calls.length, 2); assert(!calls[0].isError); assert(!calls[1].isError);
+   const resultCalls = background ? records.filter(r => r.type === 'tool_execution_end' && r.toolName === 'get_subagent_result') : calls;
+   assert.equal(resultCalls.length, 2);
+   assert(JSON.stringify(resultCalls[0]).includes('worker-result-one'));
+@@ -111,7 +110,7 @@ try {
+   assert(records.some(r => r.type === 'message_end' && r.message?.role === 'assistant' && r.message.content?.some(c => c.text === 'parent-consumed-both')));
+   const messages = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').map(r => r.message);
+   assert(messages.every(m => m.provider === 'offline-script' && m.usage.totalTokens === 0));
+-  assert.equal(requests.length, shell ? 5 : 7);
++  assert.equal(requests.length, 7);
+   const network = readFileSync(networkLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+   assert(network.every(e => e.kind === 'allowed-loopback' && e.port === port));
+   const db = new DatabaseSync(path.join(root, 'forge', 'ledger.sqlite'), { readOnly: true });
+@@ -123,8 +122,8 @@ try {
+     const claims = db.prepare('SELECT * FROM claims ORDER BY rowid').all();
+     // Stage 2+ zero-claim semantics: ad-hoc ordinary Agent writes reserve with
+     // unknown_write=1 and no synthetic claims rows (contract A02: claims=0);
+-    // conflicts are checked against the real physical cwd instead.
+-    assert.equal(runs.length, 1); assert.equal(attempts.length, shell ? 1 : 2); assert.equal(receipts.length, attempts.length); assert.equal(claims.length, 0);
++    // Observation of Bash does not create an implicit project lock.
++    assert.equal(runs.length, 1); assert.equal(attempts.length, 2); assert.equal(receipts.length, attempts.length); assert.equal(claims.length, 0);
+     assert.equal(new Set(attempts.map(a => a.dispatch_id)).size, attempts.length);
+     assert.equal(new Set(attempts.map(a => a.child_id)).size, attempts.length);
+     for (const [i, a] of attempts.entries()) {
+@@ -140,7 +139,7 @@ try {
+       assert.equal(result.result.trim(), `worker-result-${i ? 'two' : 'one'}`);
+       // Ordinary writable dispatches record the unknown-write reservation with
+       // the real physical scope root instead of a synthetic exclusive claim.
+-      assert.equal(a.unknown_write, 1);
++      assert.equal(a.unknown_write, 1); assert.equal(a.auto_task, 0);
+       assert.match(a.scope_root, /dispatch-/i);
+     }
+     ledger = attempts.map(a => ({ dispatch: a.dispatch_id, child: a.child_id, state: a.state, stopped: a.stopped, accepted: a.accepted, consumed: receipts.find(r => r.dispatch_id === a.dispatch_id).consumed, result: JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result }));
+diff --git a/tests/role-resolution.test.mjs b/tests/role-resolution.test.mjs
+index d84ca78..eb018db 100644
+--- a/tests/role-resolution.test.mjs
++++ b/tests/role-resolution.test.mjs
+@@ -51,7 +51,7 @@ test("defaults to general-purpose and resolves project > global > builtin with s
+   assert.equal(projectSnapshot.source, "project");
+   assert.equal(projectSnapshot.prompt, "project worker");
+   assert.deepEqual(projectSnapshot.shadowedSources, ["global", "builtin"]);
+-  assert.deepEqual(projectSnapshot.tools, ["bash", "edit", "grep", "read", "write"]);
++  assert.deepEqual(projectSnapshot.tools, ["bash", "edit", "find", "grep", "ls", "read", "write"]);
+   assert.equal(projectSnapshot.extensions, true);
+ 
+   // Untrusted/unknown project trust must not apply project overrides.

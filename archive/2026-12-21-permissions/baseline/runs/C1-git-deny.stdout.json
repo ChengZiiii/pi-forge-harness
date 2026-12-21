@@ -1,0 +1,50 @@
+{
+  "scenario": "git-excludes",
+  "uiPolicy": "autoDenyAll",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "counts": {
+    "toolCallsStarted": 2,
+    "toolCallsEnded": 2,
+    "toolErrors": 1,
+    "uiRequestsTotal": 2,
+    "uiApproved": 0,
+    "uiDenied": 2,
+    "uiUnanswered": 0,
+    "providerRequests": 3
+  },
+  "toolCalls": [
+    {
+      "tool": "grep",
+      "isError": true,
+      "ms": 78,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"failed: External search denied: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*; possibly incomplete. 78 ms / 30000 ms; 0 entries visited in ., 0 files checked, "
+    },
+    {
+      "tool": "find",
+      "isError": false,
+      "ms": 56,
+      "preview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 57 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 8 files\\n.git"
+    }
+  ],
+  "ui": [
+    {
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied"
+    },
+    {
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Ufj3gD/home/*",
+      "verdict": "denied"
+    }
+  ],
+  "evidence": {
+    "outDir": "runs/C1-git-deny",
+    "eventsFile": "runs\\C1-git-deny\\events.jsonl"
+  }
+}

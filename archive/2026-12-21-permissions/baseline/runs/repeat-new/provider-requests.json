@@ -1,0 +1,181 @@
+[
+  {
+    "id": "req-1",
+    "step": 0,
+    "tools": [
+      "read",
+      "grep",
+      "find",
+      "ls"
+    ],
+    "descriptions": {
+      "read": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "grep": "Search file contents by regex or literal. Prefer a narrow path and file type, e.g. path=\"src\", glob=\"*.ts\", literal=true. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "find": "Locate filenames by glob before reading contents, e.g. path=\"src\", pattern=\"**/*.ts\". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "ls": "List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to 500 entries or 50KB (whichever is hit first)."
+    },
+    "toolResultTexts": [],
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n- ls: List directory contents\n\nAdditional tools may be available.\n</tools>\n\n<rules>\n- Use read to examine files instead of cat or sed.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\nPi d"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "PROBE git-excludes: call the scripted tools exactly as planned, then stop."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "req-2",
+    "step": 1,
+    "tools": [
+      "read",
+      "grep",
+      "find",
+      "ls"
+    ],
+    "descriptions": {
+      "read": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "grep": "Search file contents by regex or literal. Prefer a narrow path and file type, e.g. path=\"src\", glob=\"*.ts\", literal=true. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "find": "Locate filenames by glob before reading contents, e.g. path=\"src\", pattern=\"**/*.ts\". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "ls": "List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to 500 entries or 50KB (whichever is hit first)."
+    },
+    "toolResultTexts": [
+      "completed: scope exhausted. 173 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.gitconfig\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.config\\git\\ignore"
+    ],
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n- ls: List directory contents\n\nAdditional tools may be available.\n</tools>\n\n<rules>\n- Use read to examine files instead of cat or sed.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\nPi d"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "PROBE git-excludes: call the scripted tools exactly as planned, then stop."
+          }
+        ]
+      },
+      {
+        "role": "assistant"
+      },
+      {
+        "role": "tool",
+        "content": "completed: scope exhausted. 173 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\S"
+      }
+    ]
+  },
+  {
+    "id": "req-3",
+    "step": 2,
+    "tools": [
+      "read",
+      "grep",
+      "find",
+      "ls"
+    ],
+    "descriptions": {
+      "read": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "grep": "Search file contents by regex or literal. Prefer a narrow path and file type, e.g. path=\"src\", glob=\"*.ts\", literal=true. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "find": "Locate filenames by glob before reading contents, e.g. path=\"src\", pattern=\"**/*.ts\". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "ls": "List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to 500 entries or 50KB (whichever is hit first)."
+    },
+    "toolResultTexts": [
+      "completed: scope exhausted. 173 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.gitconfig\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.config\\git\\ignore",
+      "completed: scope exhausted. 131 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.gitconfig\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.config\\git\\ignore"
+    ],
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n- ls: List directory contents\n\nAdditional tools may be available.\n</tools>\n\n<rules>\n- Use read to examine files instead of cat or sed.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\nPi d"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "PROBE git-excludes: call the scripted tools exactly as planned, then stop."
+          }
+        ]
+      },
+      {
+        "role": "assistant"
+      },
+      {
+        "role": "tool",
+        "content": "completed: scope exhausted. 173 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\S"
+      },
+      {
+        "role": "assistant"
+      },
+      {
+        "role": "tool",
+        "content": "completed: scope exhausted. 131 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\S"
+      }
+    ]
+  },
+  {
+    "id": "req-4",
+    "step": 3,
+    "tools": [
+      "read",
+      "grep",
+      "find",
+      "ls"
+    ],
+    "descriptions": {
+      "read": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "grep": "Search file contents by regex or literal. Prefer a narrow path and file type, e.g. path=\"src\", glob=\"*.ts\", literal=true. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "find": "Locate filenames by glob before reading contents, e.g. path=\"src\", pattern=\"**/*.ts\". Narrow the directory first. Links followed by default; external targets require approval. 30s total; partial results may not exhaust the tree.",
+      "ls": "List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to 500 entries or 50KB (whichever is hit first)."
+    },
+    "toolResultTexts": [
+      "completed: scope exhausted. 173 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.gitconfig\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.config\\git\\ignore",
+      "completed: scope exhausted. 131 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.gitconfig\noutside-workspace target authorized: C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-uRICxS\\home\\.config\\git\\ignore",
+      "completed: scope exhausted. 63 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 8 files\n.gitignore\n.perm-global-ignore\\deep.txt\nignored-dir\\needle-ignored.txt\nkeep.txt\nnoise.ignored\nsrc\\alpha.txt\nsrc\\beta.txt\nsrc\\note.md"
+    ],
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n- ls: List directory contents\n\nAdditional tools may be available.\n</tools>\n\n<rules>\n- Use read to examine files instead of cat or sed.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\nPi d"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "PROBE git-excludes: call the scripted tools exactly as planned, then stop."
+          }
+        ]
+      },
+      {
+        "role": "assistant"
+      },
+      {
+        "role": "tool",
+        "content": "completed: scope exhausted. 173 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\S"
+      },
+      {
+        "role": "assistant"
+      },
+      {
+        "role": "tool",
+        "content": "completed: scope exhausted. 131 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:\\Users\\S"
+      },
+      {
+        "role": "assistant"
+      },
+      {
+        "role": "tool",
+        "content": "completed: scope exhausted. 63 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 8 files\n.gitignore\n.perm-global-ignore\\deep.txt\nignored-dir\\needle-ignored.txt\nkeep.txt\nnoise.ignored\nsrc\\alpha.txt\nsrc\\beta.txt\nsrc\\note.md"
+      }
+    ]
+  }
+]

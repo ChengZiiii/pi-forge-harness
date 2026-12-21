@@ -1,0 +1,242 @@
+{
+  "driver": "permission-probe.mjs",
+  "scenario": "git-excludes",
+  "uiPolicy": "autoApproveExternal",
+  "versions": {
+    "host": "1.10.0",
+    "localSdk": "1.10.0",
+    "expected": "1.10.0"
+  },
+  "piCmd": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+  "extension": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+  "extensionSource": "custom PI_FORGE_DIST",
+  "work": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-Frd41I\\work",
+  "home": "C:\\Users\\Soren\\AppData\\Local\\Temp\\perm-probe-git-excludes-Frd41I\\home",
+  "rpcArgs": [
+    "--mode",
+    "rpc",
+    "--session-id",
+    "perm-probe-git-excludes",
+    "--offline",
+    "--approve",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-skills",
+    "--no-prompt-templates",
+    "--no-themes",
+    "--no-context-files",
+    "--tools",
+    "read,grep,find,ls",
+    "--provider",
+    "offline-script",
+    "--model",
+    "script",
+    "--extension",
+    "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js"
+  ],
+  "startedAt": "2026-12-21T15:21:32.916Z",
+  "prompts": [],
+  "toolCalls": [
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:21:36.107Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:21:36.297Z",
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": false,
+      "durationMs": 186,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 186 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\\nFound 4 matches\\nkeep.txt:\\n  Line 1: PermNeedle_77 keep\\nsrc\\\\alpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nsrc\\\\beta.txt:\\n  Line 2: PermNeedle_77 beta\\nsrc\\\\note.md:\\n  Line 1: # no PermNeedle_77 here\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-exc"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:21:36.311Z",
+      "toolName": "grep",
+      "toolCallId": "req-2-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:21:36.477Z",
+      "toolName": "grep",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 165,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 166 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\\nFound 4 matches\\nkeep.txt:\\n  Line 1: PermNeedle_77 keep\\nsrc\\\\alpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nsrc\\\\beta.txt:\\n  Line 2: PermNeedle_77 beta\\nsrc\\\\note.md:\\n  Line 1: # no PermNeedle_77 here\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-exc"
+    },
+    {
+      "phase": "start",
+      "at": "2026-12-21T15:21:36.490Z",
+      "toolName": "find",
+      "toolCallId": "req-3-c0"
+    },
+    {
+      "phase": "end",
+      "at": "2026-12-21T15:21:36.557Z",
+      "toolName": "find",
+      "toolCallId": "req-3-c0",
+      "isError": false,
+      "durationMs": 67,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 67 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 8 files\\n.gitignore\\n.perm-global-ignore\\\\deep.txt\\nignored-dir\\\\needle-ignored.txt\\nkeep.txt\\nnoise.ignored\\nsrc\\\\alpha.txt\\nsrc\\\\beta.txt\\nsrc\\\\note.md\"}],\"details\":{\"count\":8,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"builtin-js\",\"scope\":\".\",\"elapsedMs\":67,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.067,\"backend\":\"builtin-js\",\"unknown\":false,\"visited\":12,\"read\":0,\"sc"
+    }
+  ],
+  "uiRequests": [
+    {
+      "at": "2026-12-21T15:21:36.006Z",
+      "method": "notify",
+      "message": "Todo entry conflict: the Forge todo tool is missing after registration; Forge todo is disabled. Choose one provider and reload.",
+      "verdict": "denied",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    },
+    {
+      "at": "2026-12-21T15:21:36.179Z",
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*",
+      "verdict": "approved",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    },
+    {
+      "at": "2026-12-21T15:21:36.184Z",
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*",
+      "verdict": "approved",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    },
+    {
+      "at": "2026-12-21T15:21:36.369Z",
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*",
+      "verdict": "approved",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    },
+    {
+      "at": "2026-12-21T15:21:36.374Z",
+      "method": "confirm",
+      "title": "Allow external search?",
+      "message": "Read external target: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*",
+      "verdict": "approved",
+      "source": "extension_ui_request (Forge extension dialogs surface through the host RPC ui bridge)"
+    }
+  ],
+  "providerRequests": [
+    {
+      "id": "req-1",
+      "step": 0,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [],
+      "toolResultCount": 0
+    },
+    {
+      "id": "req-2",
+      "step": 1,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 186 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*"
+      ],
+      "toolResultCount": 1
+    },
+    {
+      "id": "req-3",
+      "step": 2,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 186 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*",
+        "completed: scope exhausted. 166 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*"
+      ],
+      "toolResultCount": 2
+    },
+    {
+      "id": "req-4",
+      "step": 3,
+      "tools": [
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ],
+      "grepDeclared": true,
+      "findDeclared": true,
+      "readDeclared": true,
+      "lsDeclared": true,
+      "toolResultTexts": [
+        "completed: scope exhausted. 186 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*",
+        "completed: scope exhausted. 166 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\nFound 4 matches\nkeep.txt:\n  Line 1: PermNeedle_77 keep\nsrc\\alpha.txt:\n  Line 2: PermNeedle_77 alpha\nsrc\\beta.txt:\n  Line 2: PermNeedle_77 beta\nsrc\\note.md:\n  Line 1: # no PermNeedle_77 here\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/.config/git/*",
+        "completed: scope exhausted. 67 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\nFound 8 files\n.gitignore\n.perm-global-ignore\\deep.txt\nignored-dir\\needle-ignored.txt\nkeep.txt\nnoise.ignored\nsrc\\alpha.txt\nsrc\\beta.txt\nsrc\\note.md"
+      ],
+      "toolResultCount": 3
+    }
+  ],
+  "settledAt": "2026-12-21T15:21:36.569Z",
+  "reads": [
+    {
+      "toolName": "grep",
+      "toolCallId": "req-1-c0",
+      "isError": false,
+      "durationMs": 186,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 186 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\\nFound 4 matches\\nkeep.txt:\\n  Line 1: PermNeedle_77 keep\\nsrc\\\\alpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nsrc\\\\beta.txt:\\n  Line 2: PermNeedle_77 beta\\nsrc\\\\note.md:\\n  Line 1: # no PermNeedle_77 here\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-exc"
+    },
+    {
+      "toolName": "grep",
+      "toolCallId": "req-2-c0",
+      "isError": false,
+      "durationMs": 165,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 166 ms / 30000 ms; 10 entries visited in ., 5 files checked, 0 skipped, 0 binary excluded, 2 external targets. (forge search: ripgrep)\\nFound 4 matches\\nkeep.txt:\\n  Line 1: PermNeedle_77 keep\\nsrc\\\\alpha.txt:\\n  Line 2: PermNeedle_77 alpha\\nsrc\\\\beta.txt:\\n  Line 2: PermNeedle_77 beta\\nsrc\\\\note.md:\\n  Line 1: # no PermNeedle_77 here\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-excludes-Frd41I/home/*\\noutside-workspace target authorized: C:/Users/Soren/AppData/Local/Temp/perm-probe-git-exc"
+    },
+    {
+      "toolName": "find",
+      "toolCallId": "req-3-c0",
+      "isError": false,
+      "durationMs": 67,
+      "resultPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"completed: scope exhausted. 67 ms / 30000 ms; 12 entries visited in ., 8 files checked, 0 skipped, 0 binary excluded, 0 external targets. (forge search: builtin-js)\\nFound 8 files\\n.gitignore\\n.perm-global-ignore\\\\deep.txt\\nignored-dir\\\\needle-ignored.txt\\nkeep.txt\\nnoise.ignored\\nsrc\\\\alpha.txt\\nsrc\\\\beta.txt\\nsrc\\\\note.md\"}],\"details\":{\"count\":8,\"complete\":true,\"truncated\":false,\"status\":\"completed\",\"engine\":\"builtin-js\",\"scope\":\".\",\"elapsedMs\":67,\"timeoutMs\":30000,\"seconds\":30,\"elapsed\":0.067,\"backend\":\"builtin-js\",\"unknown\":false,\"visited\":12,\"read\":0,\"sc"
+    }
+  ],
+  "counts": {
+    "toolCallsStarted": 3,
+    "toolCallsEnded": 3,
+    "toolErrors": 0,
+    "uiRequestsTotal": 5,
+    "uiApproved": 4,
+    "uiDenied": 1,
+    "uiUnanswered": 0,
+    "providerRequests": 4
+  },
+  "networkEvents": [
+    {
+      "kind": "allowed-loopback",
+      "port": 55700
+    }
+  ]
+}

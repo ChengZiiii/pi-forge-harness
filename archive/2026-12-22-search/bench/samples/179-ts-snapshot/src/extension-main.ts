@@ -1,0 +1,1386 @@
+import { setLanguage } from "./i18n.js";
+import { logger } from "./logger.js";
+/**
+ * pi-agents — A pi extension providing Claude Code-style autonomous sub-agents.
+ *
+ * Tools:
+ *   Agent             — LLM-callable: spawn a sub-agent
+ *   get_subagent_result  — LLM-callable: check background agent status/result
+ *   steer_subagent       — LLM-callable: send a steering message to a running agent
+ *
+ * Commands:
+ *   /agents                 — Interactive agent management menu
+ */
+
+
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { ForgeLedger, canonicalClaimPath, runIdFor, type Claim } from "./forge/ledger.js";
+import { ForgeRuntime } from "./forge/runtime.js";
+import { clearTrustedProjectRoot, resolveProjectTrust, setTrustedProjectRoot } from "./project-trust.js";
+import { WakeCoordinator } from "./forge/reconcile-wake.js";
+import { WorkflowReconciler } from "./forge/reconcile.js";
+import { registerWorkflows } from "./forge/workflows/index.js";
+import { registerWorkflowCommands } from "./forge/workflows/commands.js";
+import { createAcceptReviewer } from "./forge/workflows/accept-review.js";
+import { registerDesktop } from "./forge/desktop/index.js";
+import { registerForgeTools } from "./forge/tools/index.js";
+import type { AgentsOverviewSnapshot, AgentsOverviewSource } from "./agents-overview.js";
+
+import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { AgentManager } from "./agent-manager.js";
+import {
+  getDebugCapturePaths,
+  isComputerUseEnabled,
+  isDebugCaptureEnabled,
+  isSchedulingEnabled,
+  reloadCustomAgents,
+  setAnimationStyle,
+  setComputerUseEnabled,
+  setDashboardKeybindings,
+  setDashboardRefreshInterval,
+  setDebugCapture,
+  setDebugCapturePaths,
+  setDefaultJoinMode,
+  setFooterStatusConfig,
+  setOrchestrationMode,
+  setPromptCompressionLevel,
+  setSchedulingEnabled,
+  setShowActivityStream,
+  setShowAgentTopWidget,
+  setShowTokenUsage,
+  setShowTurnProgress,
+  setUiStyle,
+} from "./agent-registry.js";
+import { getDefaultMaxTurns, globalCircuitBreaker, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "./agent-runner.js";
+import { BatchOrchestrator } from "./batch-orchestrator.js";
+import { registerAgentsCommand } from "./commands/agents.js";
+import { registerAgentCommand } from "./commands/agent.js";
+import { registerHooksCommand } from "./commands/hooks.js";
+import {
+  createTokenAuthProvider,
+  PROTOCOL_VERSION,
+  registerRpcHandlers,
+} from "./cross-extension-rpc.js";
+import {
+  appendAgentEvent,
+  appendError,
+  appendRpcAudit,
+  appendScheduleEvent,
+  disable as disableDebugCapture,
+  enable as enableDebugCapture,
+  isDebugCaptureEnabled as isDebugCaptureSinkOn,
+} from "./debug-capture.js";
+import { GroupJoinManager } from "./group-join.js";
+import { HookRegistry } from "./hooks.js";
+import { NotificationHub } from "./notification-hub.js";
+import { formatPartialFinalizationLabel } from "./orchestration-dispatch.js";
+import { clearSubagentsApi, registerSubagentsApi } from "./public-api.js";
+import type { ScheduleChangeEvent } from "./schedule.js";
+import { SubagentScheduler } from "./schedule.js";
+import { resolveStorePath, ScheduleStore } from "./schedule-store.js";
+import {
+  applyAndEmitLoaded,
+  createCapturedLimitNoticeTracker,
+  type SettingsAppliers,
+} from "./settings.js";
+import {
+  sessionBudgetWarningMessage,
+  spendBudgetWarningMessage,
+  utilization,
+  utilizationLabel,
+} from "./spend.js";
+import { SwarmCoordinator, setActiveSwarmCoordinator } from "./swarm-join.js";
+import { onTelemetry } from "./telemetry.js";
+import { buildNotificationDetails, formatTaskNotification } from "./tool-result-helpers.js";
+import { createAgentTool } from "./tools/agent.js";
+import { bindAgentCatalog } from "./tools/agent-catalog.js";
+import { createGetResultTool } from "./tools/get-result.js";
+import { createSendMessageTool } from "./tools/send-message.js";
+import { createSteerTool } from "./tools/steer.js";
+import { registerTodoFeature } from "./todo/host.js";
+import { CoordinatorMessaging } from "./messaging/service.js";
+import { type AgentRecord, type NotificationDetails } from "./types.js";
+import { AgentTopWidget } from "./ui/agent-top-widget.js";
+import type { AgentActivity } from "./ui/agent-ui-types.js";
+import { AgentWidget } from "./ui/agent-widget.js";
+import { WorkersWidget } from "./ui/workers-widget.js";
+import { setSpinnerStyle } from "./ui/animation.js";
+import { createContextualSlashMenu } from "./ui/contextual-slash.js";
+import { clearWidgetMetrics, setWidgetMetrics } from "./ui/global-registry.js";
+import { LiveWidgets } from "./ui/live-widgets.js";
+import { createNotificationRenderer } from "./ui/notification-renderer.js";
+
+export default async function (pi: ExtensionAPI) {
+  if (!ForgeRuntime.enabled()) return;
+  const runtime = new ForgeRuntime();
+  const autoWakeEnabled = () => process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0";
+  const workflows = registerWorkflows(pi, {
+    verifyDecision: decision => typeof decision.id === "string" && decision.id.length > 0 &&
+      decision.source === "trusted-ui" &&
+      typeof decision.digest === "string" && decision.digest.length > 0 &&
+      typeof decision.shownVersion === "string" && decision.shownVersion.length > 0 &&
+      typeof decision.expiresAt === "number" && Number.isFinite(decision.expiresAt) && decision.expiresAt > Date.now(),
+  });
+  let backgroundTaskIds: () => string[] = () => [];
+  const reviewAccept = createAcceptReviewer({
+    workflows,
+    getReconciler: () => workflowReconciler,
+    queueGoalWake,
+    autoWakeEnabled,
+  });
+  registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds(),
+    (object, taskId, ctx) => reviewAccept(object, taskId, ctx));
+  const desktop = registerDesktop(pi, { getSessionMode: sessionId => workflows.getMode(sessionId).mode, isEnabled: isComputerUseEnabled });
+  registerForgeTools(pi);
+  // ---- Register custom notification renderer ----
+  pi.registerMessageRenderer<NotificationDetails>(
+    "subagent-notification",
+    (message, opts, theme) => createNotificationRenderer(theme)(message, opts),
+  );
+
+  // Initial load: project trust is unknown until session_start; global-only
+  // roles are safe to load here.
+  await reloadCustomAgents(process.cwd(), { projectTrusted: false });
+
+  let wake: WakeCoordinator | undefined;
+  let workflowReconciler: WorkflowReconciler | undefined;
+  // ---- Agent activity tracking + live widgets ----
+  const agentActivity = new Map<string, AgentActivity>();
+  // Assigned after AgentManager construction (widgets need the manager).
+  // Closures below capture the binding; they only run after init completes.
+  let liveWidgets!: LiveWidgets;
+
+  // ---- Completion notifications (debounced, cancellable) ----
+  // Extracted to notification-hub.ts: pending-nudge hold, individual nudge
+  // emission, and lifetime usage → event payload mapping.
+  const notifications = new NotificationHub({ pi, agentActivity, getWidgets: () => liveWidgets });
+
+  // ---- Group join manager ----
+  const groupJoin = new GroupJoinManager(
+    (records, partial, meta) => {
+      for (const r of records) {
+        agentActivity.delete(r.id);
+        liveWidgets.markFinished(r.id);
+      }
+
+      const groupKey = `group:${records.map(r => r.id).join(",")}`;
+      notifications.schedule(groupKey, () => {
+        // Re-check at send time
+        const unconsumed = records.filter(r => !r.resultConsumed);
+        if (unconsumed.length === 0) { liveWidgets.update(); return; }
+
+        const notifications = unconsumed.map(r => formatTaskNotification(r, 300)).join('\n\n');
+        // R5: a group whose fan-out failed mid-spawn finalizes with an
+        // explicit partial status naming spawned/missing counts — never as
+        // an unqualified success while a member is missing.
+        const label = meta?.missingMembers
+          ? formatPartialFinalizationLabel(unconsumed.length, meta.completedAgents, meta.missingMembers)
+          : partial
+            ? `${unconsumed.length} agent(s) finished (partial — others still running)`
+            : `${unconsumed.length} agent(s) finished`;
+
+        const [first, ...rest] = unconsumed;
+        const details = buildNotificationDetails(first, 300, agentActivity.get(first.id));
+        if (rest.length > 0) {
+          details.others = rest.map(r => buildNotificationDetails(r, 300, agentActivity.get(r.id)));
+        }
+
+        pi.sendMessage<NotificationDetails>({
+          customType: "subagent-notification",
+          content: `Background agent group completed: ${label}\n\n${notifications}\n\nUse get_subagent_result for full output.`,
+          display: true,
+          details,
+        }, { deliverAs: "followUp" });
+      });
+      liveWidgets.update();
+    },
+    30_000,
+  );
+
+  // ---- Swarm coordinator (dynamic collaborative groups) ----
+  // Supports runtime join (the "swarm mode" feature) and provides query APIs
+  // for the rich AgentDashboard.
+  const swarmJoin = new SwarmCoordinator(
+    (records, partial, swarmId, meta) => {
+      for (const r of records) {
+        agentActivity.delete(r.id);
+        liveWidgets.markFinished(r.id);
+      }
+
+      const swarmKey = `swarm:${swarmId}`;
+      notifications.schedule(swarmKey, () => {
+        const unconsumed = records.filter(r => !r.resultConsumed);
+        if (unconsumed.length === 0) { liveWidgets.update(); return; }
+
+        const notifications = unconsumed.map(r => formatTaskNotification(r, 300)).join('\n\n');
+        // R5: same explicit partial status as groups — a swarm whose fan-out
+        // failed mid-spawn names spawned/missing counts instead of success.
+        const label = meta?.missingMembers
+          ? formatPartialFinalizationLabel(unconsumed.length, meta.contributorCount, meta.missingMembers, "swarm agent(s)")
+          : partial
+            ? `${unconsumed.length} swarm agent(s) finished (partial — swarm still active)`
+            : `Swarm ${swarmId} wave completed`;
+
+        const [first, ...rest] = unconsumed;
+        const details = buildNotificationDetails(first, 300, agentActivity.get(first.id));
+        if (rest.length > 0) {
+          details.others = rest.map(r => buildNotificationDetails(r, 300, agentActivity.get(r.id)));
+        }
+
+        pi.sendMessage<NotificationDetails>({
+          customType: "subagent-notification",
+          content: `Swarm update: ${label}\n\n${notifications}\n\nUse get_subagent_result for full output.`,
+          display: true,
+          details,
+        }, { deliverAs: "followUp" });
+      });
+      liveWidgets.update();
+    },
+    30_000,
+  );
+
+  // Make the real coordinator available to the dashboard / output-handler layer
+  // so 'w' hotkey actions can actually create and join swarms at runtime.
+  setActiveSwarmCoordinator(swarmJoin);
+
+  // Background completion: route through group join or send individual nudge
+  const hookRegistry = new HookRegistry();
+  const messaging = new CoordinatorMessaging();
+  messaging.setEventSink((event, payload) => pi.events.emit(event, payload));
+  const manager = new AgentManager((record) => {
+    if (!wake?.isPaused) {
+      try { workflowReconciler?.completed(record); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
+    }
+    const sid = runtime.status().sessionId;
+    // An independent top-level background agent receipt is an attributed
+    // progress event for the active Goal head. Workflow-owned workers already
+    // receive their receipt event from the workflow reconciler above.
+    if (sid && !record.parentId && record.status === "completed" && record.outcome === "executed" && !record.error) {
+      try {
+        const states = workflows.snapshot(sid);
+        const workflowOwned = states.some(state => state.swarm?.tasks?.some(task => task.attempts?.some(attempt => attempt.callId === record.id)));
+        if (!workflowOwned) {
+          const decision = workflows.goalDecision(sid);
+          if (decision.action === "continue" && decision.object) {
+            workflows.recordProgress(sid, decision.object, `receipt:${decision.object}:background:${record.id}`, { continuation: true });
+          }
+        }
+      } catch (error) { logger.warn("Goal background receipt accounting failed", { error: String(error) }); }
+    }
+    if (autoWakeEnabled()) {
+      if (sid) queueGoalWake(sid);
+      else wake?.request();
+    }
+    // Emit lifecycle event based on terminal status
+    const isError = record.status === "error" || record.status === "stopped" || record.status === "aborted";
+    const eventData = notifications.buildEventData(record);
+    if (isError) {
+      pi.events.emit("subagents:failed", eventData);
+    } else {
+      pi.events.emit("subagents:completed", eventData);
+    }
+
+    // Persist final record for cross-extension history reconstruction.
+    // outcome/outcomeReason carry the R4 outcome contract so history readers
+    // can tell a budget cut or a silent run from a successful completion.
+    pi.appendEntry("subagents:record", {
+      id: record.id, type: record.type, description: record.description,
+      status: record.status, result: record.result, error: record.error,
+      outcome: record.outcome, outcomeReason: record.outcomeReason,
+      startedAt: record.startedAt, completedAt: record.completedAt,
+    });
+
+    // Skip notification if result was already consumed via get_subagent_result
+    if (record.resultConsumed) {
+      agentActivity.delete(record.id);
+      liveWidgets.markFinished(record.id);
+      liveWidgets.update();
+      return;
+    }
+
+    // If this agent is pending batch finalization (debounce window still open),
+    // don't send an individual nudge — batch orchestrator will pick it up retroactively.
+    if (batchOrchestrator.isPendingBatchFinalization(record.id)) {
+      liveWidgets.update();
+      return;
+    }
+
+    const groupResult = groupJoin.onAgentComplete(record);
+    const swarmResult = swarmJoin.onAgentComplete(record);
+
+    if (groupResult === 'pass' && swarmResult === 'pass') {
+      notifications.sendIndividual(record);
+    }
+    // 'held' or 'delivered' for either → notification handled by the respective coordinator
+    liveWidgets.update();
+  }, undefined, (record) => {
+    // Emit started event when agent transitions to running (including from queue)
+    pi.events.emit("subagents:started", {
+      id: record.id,
+      type: record.type,
+      description: record.description,
+    });
+  }, (record, info) => {
+    // Emit compacted event when agent's session compacts (preserves count on record).
+    pi.events.emit("subagents:compacted", {
+      id: record.id,
+      type: record.type,
+      description: record.description,
+      reason: info.reason,
+      tokensBefore: info.tokensBefore,
+      compactionCount: record.compactionCount,
+    });
+  });
+
+  manager.setMessaging(messaging);
+  manager.setDesktopController(desktop, { getSessionMode: sessionId => workflows.getMode(sessionId).mode });
+  backgroundTaskIds = () => manager.listAgents().filter(record => record.status === "running" || record.status === "queued").map(record => record.id);
+  // Forge is fail-closed: no dispatch before durable control is ready, and
+  // any persistence failure degrades the runtime instead of faking success.
+  manager.stopDispatch();
+  manager.setPersistenceRequired(true);
+  manager.setDispatchGuard(() => runtime.canDispatch());
+  manager.setSpawnPolicy(({ ctx, options, parentRecord, verifiedReadOnly }) => {
+    const sid = ctx?.sessionManager?.getSessionId?.() ?? runtime.status().sessionId;
+    if (!sid) return { ok: true };
+    const mode = workflows.getMode(sid);
+    if (mode.mode === "normal") return { ok: true };
+    if (mode.mode === "corrupt") return { ok: false, reason: "Explicit session mode record is corrupt; only read-only operations are allowed until the trusted user explicitly chooses a mode." };
+    const origin = options.origin ?? "unknown";
+    // Existing independently authorized workflow work keeps its old authorization scope.
+    if (origin === "workflow" && options.authorizedWorkflow === true) return { ok: true };
+    if (origin !== "agent") return { ok: false, reason: `Plan Mode blocks new ${origin} subagent dispatch; no side-effect task may bypass planning.` };
+    if (parentRecord) return { ok: false, reason: "Plan Mode blocks recursive agent dispatch." };
+    if (options.isolation === "worktree" || options.resumeSessionFile) return { ok: false, reason: "Plan Mode blocks worktree isolation and writer resume." };
+    if (!verifiedReadOnly) return { ok: false, reason: "Plan Mode only allows verified read-only investigation subagents (effective capability check failed)." };
+    return { ok: true };
+  });
+  manager.setPersistenceFailureHandler((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    runtime.degrade(`durable persistence failed: ${message}`);
+  });
+
+  // Wire up agentActivity cleanup: when records are removed from the
+  // manager (cleanup cycle, clearCompleted), purge corresponding activity entries.
+  manager.onRecordRemoved = (id: string) => {
+    agentActivity.delete(id);
+  };
+
+  // Attach the global hook registry to the agent manager
+  manager.hooks = hookRegistry;
+
+  // ---- Debug-capture wiring ----
+  // Always-on hook/telemetry/pi-event handlers that forward payloads to the
+  // optional local capture sink. Each handler is a no-op when the sink is
+  // disabled so there's no observable runtime cost in the default path.
+  // The sink itself is a pure module (`debug-capture.ts`) — wiring stays
+  // here so the sink stays dependency-free and trivially testable.
+  const HOOK_EVENTS_TO_CAPTURE = [
+    "subagent:start",
+    "subagent:end",
+    "subagent:error",
+    "subagent:spawn",
+    "subagent:steer",
+    "tool:call",
+    "tool:result",
+    "compaction:start",
+    "compaction:end",
+    "turn:start",
+    "turn:end",
+    "swarm:join",
+    "swarm:leave",
+    "validation:start",
+    "validation:end",
+  ] as const;
+  // Always-on hook handlers at background priority. They never block or
+  // modify (would freeze agent syscalls) and gate on `isDebugCaptureSinkOn()`
+  // so the no-op cost is one bool read per event. The handler list is
+  // process-scoped — registered once at extension load, never unregistered.
+  for (const event of HOOK_EVENTS_TO_CAPTURE) {
+    hookRegistry.register(
+      event,
+      (payload) => {
+        if (!isDebugCaptureSinkOn()) return "allow";
+        appendAgentEvent(payload.agentId, payload.event, payload.data);
+        if (payload.event === "subagent:error" && payload.data) {
+          const data = payload.data as { error?: unknown };
+          if (data.error !== undefined) {
+            appendError(payload.agentId, data.error, { hookEvent: payload.event });
+          }
+        }
+        return "allow";
+      },
+      { priority: "background", id: `debug-capture-${event}` },
+    );
+  }
+
+  // Telemetry-driven captures: agent completion metrics + RPC audit mirror.
+  const debugTelemetryUnsubs: Array<() => void> = [];
+  debugTelemetryUnsubs.push(
+    onTelemetry("agent:completed", (payload) => {
+      if (!isDebugCaptureSinkOn()) return;
+      // Use a synthetic agent-id so different runs don't collide under one
+      // `metrics.json` snapshot — the `type` field already disambiguates.
+      const syntheticId = `${payload.type}@${new Date().toISOString().slice(0, 19)}`;
+      appendAgentEvent(syntheticId, "agent:completed", payload);
+    }),
+  );
+  debugTelemetryUnsubs.push(
+    onTelemetry("rpc:audit", (payload) => {
+      if (!isDebugCaptureSinkOn()) return;
+      appendRpcAudit(payload as Record<string, unknown>);
+    }),
+  );
+
+  // Schedule firings + errors arrive on the cross-extension event bus.
+  const scheduleUnsub = pi.events.on("subagents:scheduled", (payload) => {
+    if (!isDebugCaptureSinkOn()) return;
+    const evt = payload as ScheduleChangeEvent;
+    // Discriminated-union narrowing via switch: TS verifies exhaustiveness.
+    let jobId: string;
+    let jobName: string;
+    switch (evt.type) {
+      case "added":
+      case "updated":
+        jobId = evt.job.id;
+        jobName = evt.job.name;
+        break;
+      case "fired":
+        jobId = evt.jobId;
+        jobName = evt.name;
+        break;
+      case "error":
+      case "removed":
+        jobId = evt.jobId;
+        jobName = evt.jobId;
+        break;
+    }
+    appendScheduleEvent(jobId, jobName, evt.type, evt);
+  });
+
+  // Budget warnings: session-limit thresholds (once per threshold) + per-subagent
+  // spend (50/80/100% of the token cap). Emitted as pi.events so the dashboard
+  // can show them, and as a single non-blocking notification message. Message
+  // text (R1 utilization SSOT + R3 operator-action hint) is built by the pure
+  // helpers in spend.ts so every warning names a concrete action.
+  manager.setBudgetWarningHandler((type, usage, limits) => {
+    if (type.startsWith("spend_")) {
+      // The crossed threshold is a utilization level of the per-agent cap; the
+      // builder routes it through the shared helper so every warning percentage
+      // comes from the same math SSOT (R1 — never computed independently of
+      // the counter).
+      const spendPct = type === "spend_50" ? 50 : type === "spend_80" ? 80 : 100;
+      const message = spendBudgetWarningMessage({
+        thresholdPct: spendPct,
+        perAgentTokenLimit: manager.getPerAgentTokenLimit(),
+        agentCount: usage.spawnedAgents,
+      });
+      const pct = utilization(spendPct, 100);
+      pi.events.emit("subagents:budget_warning", { type, usage, limits, threshold: `spend_${pct}`, message });
+      pi.sendMessage({ customType: "subagent-notification", content: message, display: true });
+      return;
+    }
+    const isCritical = type === "agents_at_90" || type === "turns_at_90";
+    const isAgents = type === "agents_at_80" || type === "agents_at_90";
+    // R1/AE1: percentage and counter render from the SAME used/cap pair —
+    // above the cap the true ratio shows (e.g. "120% used (30/25)"), never a
+    // threshold label detached from the counter.
+    const used = isAgents ? usage.spawnedAgents : usage.totalTurns;
+    const cap = isAgents ? limits.maxAgents : limits.maxTurns;
+    const threshold = `${isAgents ? "agent" : "turn"} budget ${utilizationLabel(used, cap)}`;
+    // R3: the message names the operator actions (raise the limit, restart,
+    // or deny further work); raising a limit re-arms the threshold in the
+    // manager so a later crossing warns again.
+    const message = sessionBudgetWarningMessage({
+      kind: isAgents ? "agents" : "turns",
+      used,
+      cap,
+      critical: isCritical,
+    });
+    pi.events.emit("subagents:budget_warning", { type, usage, limits, threshold, message });
+    pi.sendMessage({ customType: "subagent-notification", content: message, display: true });
+  });
+
+  // Host-issued RPC capability token. Peers must present this via
+  // authContext.authToken; trust-on-claim extensionId alone is rejected.
+  const rpcAuthToken = randomUUID();
+
+  // Publish the typed public API on `globalThis` so peer extensions and tests
+  // can discover and consume it. See `src/public-api.ts` for the contract.
+  // Hands out the real HookRegistry, a token-wired RPC client, typed event
+  // helpers, and a read-only SubagentManagerHandle (`pi-subagents:manager`).
+  registerSubagentsApi(pi.events, hookRegistry, manager, {
+    extensionId: "pi-agent-orchestrator",
+    authToken: rpcAuthToken,
+  });
+
+  // Expose widget render metrics via Symbol.for() global registry for dashboard access.
+  // The dashboard reads this lazily via getWidgetMetrics() from global-registry.ts.
+
+  // --- Cross-extension RPC via pi.events ---
+  let currentCtx: ExtensionContext | undefined;
+
+  // ---- Subagent scheduler ----
+  // Session-scoped: store is constructed inside session_start once sessionId
+  // is available. Mirrors pi-chonky-tasks's session-scoped task store —
+  // schedules reset on /new, restore on /resume.
+  const scheduler = new SubagentScheduler();
+
+  async function startScheduler(ctx: ExtensionContext) {
+    try {
+      const sessionId = ctx.sessionManager?.getSessionId?.();
+      if (!sessionId) return;  // sessionId not yet available — try again on next event
+      const path = resolveStorePath(ctx.cwd, sessionId);
+      const store = await ScheduleStore.create(path);
+      await scheduler.start(pi, ctx, manager, store);
+      pi.events.emit("subagents:scheduler_ready", { sessionId, jobCount: store.list().length });
+    } catch (err) {
+      // Scheduling is non-essential — log and move on so the rest of the
+      // extension keeps working if e.g. .pi/ is unwritable.
+      logger.warn("Failed to start scheduler:", { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  let forgeLedger: ForgeLedger | undefined;
+  let control: { runId: string; owner: string; generation: number } | undefined;
+  let observationTimer: ReturnType<typeof setTimeout> | undefined;
+  const observedAttempts = new Set<string>();
+  const pendingObservations = new Set<string>();
+  function stopObservation() {
+    if (observationTimer) clearTimeout(observationTimer);
+    observationTimer = undefined;
+    observedAttempts.clear();
+    pendingObservations.clear();
+  }
+  function onExecutionChanged(session: string) {
+    try {
+      // Stopping an owning object prevents refill and requests stop of its
+      // active workers; late receipts still reconcile as stopped, never revived.
+      if (control && workflowReconciler) {
+        for (const state of workflows.snapshot(session)) {
+          if (!state.swarm || state.swarm.state !== "stopped") continue;
+          for (const task of state.swarm.tasks) {
+            const attempt = task.attempts.at(-1);
+            if (attempt && (task.state === "reserved" || task.state === "running")) {
+              try { manager.abort(attempt.callId); } catch { /* receipt/stop confirmation still converges through reconciliation */ }
+            }
+          }
+        }
+      }
+      workflowReconciler?.reconcile();
+      if (autoWakeEnabled()) {
+        queueGoalWake(session);
+      }
+    } catch (error) { logger.warn("Workflow execution trigger failed", { error: error instanceof Error ? error.message : String(error) }); }
+  }
+  function goalEventActive(object: string, eventId: string): boolean {
+    // Receipt continuation events stop being actionable once the main model
+    // has consumed the corresponding receipt (e.g. retrieved it during an
+    // overlapping turn); non-receipt progress events remain actionable.
+    if (!eventId.startsWith(`receipt:${object}:`)) return true;
+    try {
+      const runId = control?.runId;
+      if (!runId || !forgeLedger) return true;
+      return forgeLedger.pending(runId).some(item => eventId.endsWith(`:${item.receipt_id}`));
+    } catch { return true; }
+  }
+  function queueGoalWake(session: string) {
+    if (!autoWakeEnabled() || !runtime.isReady() || !control || !forgeLedger || !wake) return;
+    if (runtime.status().sessionId !== session) return;
+    if (workflows.getMode(session).mode !== "normal") return;
+    const decision = workflows.goalDecision(session);
+    if (decision.action !== "continue" || !decision.object) return;
+    // Queue every durable continuation event for the current head. Stable event
+    // IDs make duplicate notifications, compaction, retries and restarts
+    // idempotent; settled wakes are never reopened by INSERT OR IGNORE.
+    for (const eventId of workflows.goalContinuations(session, decision.object)) {
+      if (!goalEventActive(decision.object, eventId)) continue;
+      forgeLedger.queueWake(control.runId, control.generation, `goal:${decision.object}:${eventId}`);
+    }
+    wake.request();
+  }
+  // Capture ctx from session_start for RPC spawn handler + start the scheduler.
+  let lastNotifyReason: string | undefined;
+  function notifyDegraded(message: string, ctx?: ExtensionContext) {
+    if (lastNotifyReason === message) return;
+    lastNotifyReason = message;
+    try { ctx?.ui?.notify?.(`Forge runtime degraded: ${message}`, "error"); } catch { /* UI is optional in RPC/headless hosts */ }
+  }
+  pi.on("session_start", async (_event, ctx) => {
+    currentCtx = ctx;
+    const sessionId = ctx.sessionManager?.getSessionId?.();
+    if (!sessionId) {
+      runtime.degrade("parent session identity unavailable");
+      notifyDegraded("parent session identity unavailable", ctx);
+      manager.stopDispatch();
+      return;
+    }
+    const project = canonicalClaimPath(ctx.cwd);
+    const dataRoot = process.env.PI_FORGE_DATA_DIR || path.join(homedir(), ".pi", "forge", "v1");
+    const trustedProject = resolveProjectTrust(ctx);
+    setTrustedProjectRoot(trustedProject ? ctx.cwd : undefined);
+    const epoch = runtime.begin(sessionId, project, dataRoot);
+    try {
+      // Apply settings with the host's trust verdict (global-only when untrusted).
+      applySettingsFor(ctx.cwd, trustedProject);
+      await reloadCustomAgents(ctx.cwd, { projectTrusted: trustedProject });
+      mkdirSync(dataRoot, { recursive: true });
+      forgeLedger ??= new ForgeLedger(path.join(dataRoot, "ledger.sqlite"));
+      const ledger = forgeLedger;
+      const runId = runIdFor(project, sessionId);
+      ledger.openRun({ runId, project, parentSession: sessionId });
+      const owner = randomUUID();
+      const generation = ledger.acquireControl(runId, owner);
+      control = { runId, owner, generation };
+      runtime.bind(epoch, { runId, owner, generation, ledgerOpen: true });
+      workflows.attach(ledger, runId, generation, sessionId);
+      if (workflows.getMode(sessionId).mode === "corrupt") {
+        try { ctx.ui?.notify?.("Forge explicit session mode record is corrupt; dangerous actions are blocked until the trusted user explicitly chooses a mode via /plan exit.", "warning"); } catch { /* optional UI */ }
+      }
+      manager.setPersistence(ledger, runId, generation);
+      messaging.attach({
+        pi,
+        ctx,
+        sessionId,
+        projectRoot: project,
+        trustedProject,
+        runId,
+        generation,
+        epoch,
+        ledger,
+        manager,
+        isCurrent: () => runtime.isCurrent(epoch),
+        isReady: () => runtime.isReady(),
+        isDispatchAllowed: () => runtime.canDispatch().ok,
+        getMode: () => workflows.getMode(sessionId).mode,
+      });
+      if (!runtime.markReady(epoch)) throw new Error("runtime could not enter ready state");
+      stopObservation();
+      const pollObservations = () => {
+        if (!runtime.isCurrent(epoch)) return;
+        try {
+          for (const id of ledger.pendingObservationIds(runId)) if (!observedAttempts.has(id)) pendingObservations.add(id);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          logger.warn("Worker observation enumeration failed", { error: message });
+          runtime.degrade(`worker observation failed: ${message}`, epoch);
+          manager.stopDispatch();
+          notifyDegraded(`worker observation failed: ${message}`, ctx);
+          return;
+        }
+        const busyWorkers = manager.listAgents().some(record => !["completed", "failed", "cancelled", "aborted"].includes(record.status));
+        for (const record of manager.listAgents()) pendingObservations.add(record.id);
+        for (const id of pendingObservations) {
+          if (!runtime.isCurrent(epoch)) return;
+          try {
+            // Queued or cancelled-before-dequeue agents have no attempt row yet
+            // (attempts are reserved only at dequeue); that is waiting, not an
+            // observation failure. Drop terminal records and keep waiting ones
+            // for the next tick instead of failing the whole runtime.
+            const record = manager.getRecord(id);
+            if (["queued", "completed", "stopped", "aborted", "error"].includes(record?.status ?? "")) { if (record?.status !== "queued") pendingObservations.delete(id); continue; }
+            let attempt: Readonly<Record<string, unknown>>;
+            try { attempt = ledger.getAttempt(id); }
+            catch (missing) {
+              if (/unknown dispatch/i.test(missing instanceof Error ? missing.message : String(missing))) continue;
+              throw missing;
+            }
+            if (attempt.run_id !== runId || attempt.stopped || observedAttempts.has(id)) { pendingObservations.delete(id); continue; }
+            if (attempt.unknown_since == null) continue;
+            const observation = ledger.observation(id);
+            if (observation.state === "blocked") {
+              observedAttempts.add(id);
+              pendingObservations.delete(id);
+              logger.warn("Worker write observation blocked", { dispatchId: id, ...observation });
+              pi.events.emit("forge:observation_blocked", { dispatchId: id, ...observation });
+            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            logger.warn("Worker observation failed", { dispatchId: id, error: message });
+            runtime.degrade(`worker observation failed: ${message}`, epoch);
+            manager.stopDispatch();
+            notifyDegraded(`worker observation failed: ${message}`, ctx);
+            return;
+          }
+        }
+        // Adaptive polling: only poll at 1s while work is active; idle sessions
+        // fall back to a low-frequency check and host events drive work.
+        if (!runtime.isCurrent(epoch) || !runtime.isReady()) return;
+        let active = busyWorkers || pendingObservations.size > 0;
+        try { active = active || ledger.pendingObservationIds(runId).length > 0; } catch { /* diagnostic below on next tick */ }
+        if (observationTimer) clearTimeout(observationTimer);
+        observationTimer = setTimeout(pollObservations, active ? 1000 : 5000);
+        observationTimer.unref?.();
+      };
+      pollObservations();
+      if (!runtime.isReady()) return;
+      const eligibleGoalWake = (wakeId: string) => {
+        if (!autoWakeEnabled() || !runtime.isReady() || !runtime.isCurrent(epoch)) return undefined;
+        if (!control || control.runId !== runId || control.generation !== generation) return undefined;
+        if (workflows.getMode(sessionId).mode !== "normal") return undefined;
+        if (!currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return undefined;
+        const decision = workflows.goalDecision(sessionId);
+        if (decision.action !== "continue" || !decision.object) return undefined;
+        const state = workflows.getState(sessionId, decision.object);
+        const prefix = `goal:${state.object}:`;
+        if (!wakeId.startsWith(prefix)) return undefined;
+        const eventId = wakeId.slice(prefix.length);
+        if (!state.goal || state.goal.completed || state.goal.supervisionPaused || !(state.goal.continuationEvents ?? []).includes(eventId)) return undefined;
+        if (!goalEventActive(state.object, eventId)) return undefined;
+        return { state, eventId };
+      };
+      wake = new WakeCoordinator(ledger, runId, generation, wakeId => {
+        // Re-check every eligibility condition at the actual submission point.
+        const match = eligibleGoalWake(wakeId);
+        if (!match || !match.state.goal) return false;
+        const receipts = ledger.pending(runId).filter(item => {
+          try { return JSON.parse(item.result).background === true; } catch { return false; }
+        }).map(item => item.receipt_id);
+        const instructions = [
+          `Continue the authorized goal ${match.state.object}: ${match.state.goal.description}. Respect its frozen checks and budget.`,
+          `Continuation event: ${match.eventId}.`,
+          receipts.length ? `Background worker results are ready: ${receipts.join(", ")}. Retrieve and review each result before proceeding; a report is not acceptance.` : "",
+        ].filter(Boolean).join("\n");
+        pi.sendMessage({ customType: "forge-wake", content: instructions, details: { wakeId }, display: false }, { deliverAs: "followUp", triggerTurn: true });
+        return true;
+      }, id => Boolean(eligibleGoalWake(id)));
+      workflowReconciler = new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
+      workflowReconciler.reconcileReadOnly();
+      manager.enableDispatch();
+      workflowReconciler.admitReady();
+      if (autoWakeEnabled()) {
+        queueGoalWake(sessionId);
+        wake.request();
+      }
+      manager.clearCompleted();
+      manager.resetSessionUsage();
+      if (isSchedulingEnabled() && !scheduler.isActive()) await startScheduler(ctx);
+
+      // Activate the debug-capture sink if the persisted setting is on.
+      if (isDebugCaptureEnabled()) {
+        try {
+          const resolved = getDebugCapturePaths();
+          enableDebugCapture(
+            { projectPath: resolved.project, personalPath: resolved.personal },
+            ctx.sessionManager?.getSessionId?.(),
+          );
+        } catch (err) {
+          logger.debug(`debug-capture init failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.error("Forge runtime initialization failed", { error: message });
+      manager.stopDispatch();
+      messaging.detach("runtime initialization failed");
+      manager.clearPersistence();
+      stopObservation();
+      if (wake) { try { wake.dispose(); } catch { /* ignore */ } }
+      wake = undefined;
+      workflowReconciler = undefined;
+      if (control && forgeLedger) {
+        try {
+          forgeLedger.releaseControl(control.runId, control.owner, control.generation);
+          control = undefined;
+        } catch { /* never release another owner's control */ }
+      }
+      runtime.degrade(message, epoch);
+      notifyDegraded(message, ctx);
+    }
+  });
+  // Token-bound auth: authProvider overrides spoofed payload identifiers unless the
+  // host-issued rpcAuthToken is present (see docs/api-reference.md security constraints).
+  const { unsubPing: unsubPingRpc, unsubSpawn: unsubSpawnRpc, unsubStop: unsubStopRpc, unsubSessionUsage: unsubSessionUsageRpc, unsubSwarmHealth: unsubSwarmHealthRpc } = registerRpcHandlers({
+    events: pi.events,
+    pi,
+    getCtx: () => currentCtx,
+    manager,
+    sessionManager: manager,
+    swarmCoordinator: swarmJoin,
+    authProvider: createTokenAuthProvider(rpcAuthToken),
+  });
+
+  // Broadcast readiness so extensions loaded after us can discover us (includes RPC token).
+  pi.events.emit("subagents:ready", { rpcAuthToken, protocolVersion: PROTOCOL_VERSION });
+
+  // Runtime shutdown is not a user's workflow stop. Fence dispatch first and
+  // retain unresolved durable attempts for recovery before stopping children.
+  pi.on("session_shutdown", async (event) => {
+    runtime.beginStopping();
+    stopObservation();
+    manager.stopDispatch();
+    messaging.detach("session shutdown");
+    workflowReconciler = undefined;
+    wake?.dispose();
+    wake = undefined;
+    logger.debug(`Session runtime shutdown: ${event.reason}`);
+    unsubSpawnRpc();
+    unsubStopRpc();
+    unsubPingRpc();
+    unsubSessionUsageRpc?.();
+    unsubSwarmHealthRpc?.();
+    currentCtx = undefined;
+    clearSubagentsApi();
+    clearWidgetMetrics();
+    liveWidgets.dispose();
+    scheduler.stop();
+    const pending = manager.pendingCompletions();
+    manager.abortAll();
+    notifications.dispose();
+    await batchOrchestrator.dispose();
+    // Never hold shutdown indefinitely; an unobserved child retains its control
+    // and claims rather than being mistaken for a stopped writer.
+    let settled = pending.length === 0;
+    if (!settled) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      settled = await Promise.race([
+        Promise.allSettled(pending).then(results => results.every(result => result.status === "fulfilled")),
+        new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 1000); }),
+      ]);
+      if (timer) clearTimeout(timer);
+    }
+    if (settled && control && forgeLedger) {
+      try {
+        forgeLedger.releaseControl(control.runId, control.owner, control.generation);
+        control = undefined;
+      } catch (error) {
+        logger.warn("Forge control release failed during shutdown; leaving for reconciliation", { error: String(error) });
+      }
+    }
+    manager.clearPersistence();
+    manager.dispose();
+    try { await desktop.shutdown(); } catch { /* desktop shutdown is best-effort */ }
+    clearTrustedProjectRoot();
+    runtime.markStopped();
+    // Tear down debug-capture last so any final events from the dispose
+    // chain above still land in the sink. Best-effort: enable() failures
+    // already swallow errors, and disable() is idempotent.
+    disableDebugCapture(true);
+    for (const unsub of debugTelemetryUnsubs) unsub();
+    if (scheduleUnsub) scheduleUnsub();
+    unsubLimitNotices?.();
+  });
+
+  // Live widgets above the editor: agent tree + persistent AGENT TOP strip
+  // + RPC-only plain-text worker summary.
+  const widget = new AgentWidget(manager, agentActivity);
+  const topWidget = new AgentTopWidget(manager, agentActivity);
+  const workersWidget = new WorkersWidget({ manager, log: (message, meta) => logger.warn(message, meta) });
+  liveWidgets = new LiveWidgets(widget, topWidget, workersWidget);
+
+  function bindWidgetUiCtx(ctx: ExtensionContext | undefined) {
+    liveWidgets.bindWithContext(ctx);
+  }
+
+  setWidgetMetrics({
+    getSnapshot: () => widget.getRenderMetrics(),
+  });
+
+  // Footer status bar + editor widget bind on session start (no tool call required after reload).
+  pi.on("session_start", async (_event, ctx) => {
+    bindWidgetUiCtx(ctx);
+  });
+
+  // ---- Batch orchestrator for smart/group/swarm join modes ----
+  const batchOrchestrator = new BatchOrchestrator({
+    manager,
+    groupJoin,
+    swarmJoin,
+    onAgentHandled: (r) => notifications.sendIndividual(r),
+    onWidgetUpdate: () => liveWidgets.update(),
+  });
+
+  // Track tool calls per turn so we only age the widget once per turn boundary,
+  // avoiding premature agent aging during validator retries within a turn.
+  let currentTurnToolCount = 0;
+
+  // Grab UI context from tool execution + clear lingering widget on new turn
+  pi.on("tool_execution_start", async (_event, ctx) => {
+    bindWidgetUiCtx(ctx);
+    currentTurnToolCount++;
+    if (currentTurnToolCount === 1) {
+      liveWidgets.onTurnStart();
+    }
+  });
+
+  // Only new, host-attributed user input resumes autonomous work after an abort.
+  pi.on("input", event => {
+    if (runtime.isReady() && wake?.isPaused && (event.source === "interactive" || event.source === "rpc")) wake.resume();
+    return { action: "continue" };
+  });
+  pi.on("agent_before_settle", (event, ctx) => {
+    if (!autoWakeEnabled() || !runtime.isReady() || event.outcome !== "completed" || !event.context.canContinue || event.context.pendingMessages.length) return;
+    const session = ctx.sessionManager?.getSessionId?.() ?? runtime.status().sessionId;
+    if (session) queueGoalWake(session);
+    wake?.request();
+  });
+  pi.on("agent_settled", async (event, ctx) => {
+    if (!runtime.isReady()) return;
+    if (event.aborted) wake?.pause();
+    if (!event.aborted && !wake?.isPaused) {
+      try { workflowReconciler?.reconcile(); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
+      const session = ctx.sessionManager.getSessionId();
+      for (const state of workflows.snapshot(session)) {
+        if (!state.goal?.completionRequested || state.paused || state.stopped || state.goal.supervisionPaused) continue;
+        try { await workflows.completeGoal(session, state.object); }
+        catch (error) {
+          logger.warn("Goal settlement failed", { error: String(error) });
+          try { workflows.failGoalCompletion(session, state.object, String(error)); } catch (failure) { logger.warn("Goal settlement could not be fenced", { error: String(failure) }); }
+        }
+      }
+      if (autoWakeEnabled()) { queueGoalWake(session); wake?.request(); }
+    }
+  });
+  // Manual compaction ends the turn without emitting agent_settled. Pending worker
+  // receipts or workflow transitions still need one reconcile/wake pass; retried
+  // compactions resume the turn themselves, so leave those to agent_settled.
+  const wakeAfterCompaction = (ctx: ExtensionContext) => {
+    // session_compact fires before the host clears its manual-compaction state, so
+    // ctx is not idle yet; submit on the next tick once the host is ready.
+    const sessionId = ctx.sessionManager?.getSessionId?.();
+    setImmediate(() => {
+      try {
+        if (!autoWakeEnabled() || !runtime.isReady() || wake?.isPaused) return;
+        if (!sessionId || runtime.status().sessionId !== sessionId) return;
+        workflowReconciler?.reconcile();
+        queueGoalWake(sessionId);
+        wake?.request();
+      } catch (error) {
+        logger.warn("Post-compaction wake failed", { error: error instanceof Error ? error.message : String(error) });
+      }
+    });
+  };
+  pi.on("session_compact", (event, ctx) => {
+    if (!event.willRetry) wakeAfterCompaction(ctx);
+  });
+  pi.on("session_compact_failed", (event, ctx) => {
+    if (!event.aborted && !event.willRetry) wakeAfterCompaction(ctx);
+  });
+  pi.on("message_end", event => {
+    const message = event.message as { role: string; customType?: string; details?: { wakeId?: unknown } };
+    if (message.role === "custom" && message.customType === "forge-wake" && typeof message.details?.wakeId === "string") wake?.observed(message.details.wakeId);
+    if (message.role === "custom" && message.customType === "forge-subagent-reply") messaging.observeParentMessage(event.message);
+  });
+
+  // A tool return is only delivered once the parent session observes its result.
+  pi.on("message_end", (event) => {
+    if (event.message.role === "toolResult") manager.observeDelivery(event.message);
+  });
+  pi.on("turn_end", (event) => {
+    for (const result of event.toolResults) manager.observeDelivery(result);
+    currentTurnToolCount = 0;
+  });
+
+
+  // Apply persisted settings on startup and emit `subagents:settings_loaded`.
+  // At extension load only global defaults are safe; project settings are
+  // applied at session_start when the host provides a trusted project verdict.
+  const settingsAppliers: SettingsAppliers = {
+      setMaxConcurrent: (n) => manager.setMaxConcurrent(n),
+      setPerAgentTokenLimit: (n) => manager.setPerAgentTokenLimit(n),
+      setSessionLimits: (limits) => manager.setSessionLimits(limits),
+      setDefaultMaxTurns,
+      setGraceTurns,
+      setMaxEndHookRevisions,
+      setDefaultJoinMode,
+      setSchedulingEnabled,
+      setAnimationStyle: (style) => {
+        setAnimationStyle(style);
+        setSpinnerStyle(style);
+      },
+      setUiStyle,
+      setShowActivityStream,
+      setShowTokenUsage,
+      setShowTurnProgress,
+      setShowAgentTopWidget: (enabled) => {
+        setShowAgentTopWidget(enabled);
+        topWidget.forceRefresh();
+      },
+      setOrchestrationMode,
+      setDashboardRefreshInterval,
+      setPromptCompressionLevel,
+      setDebugCapture,
+      setDebugCapturePaths,
+      setDashboardKeybindings,
+      setFooterStatusConfig,
+      setComputerUseEnabled,
+      setLanguage,
+  };
+  const emitSettingsEvent = (event: string, payload: unknown) => pi.events.emit(event, payload);
+  const limitNoticeTracker = createCapturedLimitNoticeTracker({
+    emitEvent: emitSettingsEvent,
+    sendMessage: (message) => pi.sendMessage({ customType: "subagent-notification", content: message, display: true }),
+  });
+  const applySettingsFor = (cwd: string, projectTrusted: boolean) => {
+    const applied = applyAndEmitLoaded(settingsAppliers, emitSettingsEvent, cwd, { projectTrusted });
+    // Reloads/session switches sync the notice baseline to the effective runtime
+    // value (including the built-in 30-turn default when the file omits it)
+    // without treating the load itself as a user edit. Otherwise a later
+    // unrelated project save that writes the runtime snapshot would emit a
+    // false "unlimited -> 30" turn-limit notice.
+    limitNoticeTracker.syncBaseline({
+      ...applied,
+      defaultMaxTurns: getDefaultMaxTurns() ?? 0,
+    });
+    return applied;
+  };
+  applySettingsFor(process.cwd(), false);
+
+  // R2 captured-value notices: dispatch-captured limits (the effective
+  // per-agent max turns baked into every spawn by tools/agent.ts) reach only
+  // the NEXT dispatch when changed mid-session. `subagents:settings_changed`
+  // fires exactly once per accepted settings change (saveAndEmitChanged), so
+  // diffing the captured limits here emits at most one notice per change —
+  // never per turn. A payload without defaultMaxTurns does not change the
+  // baseline (e.g. a global language/computer-use edit).
+  const unsubLimitNotices = pi.events.on("subagents:settings_changed", (payload) => {
+    limitNoticeTracker.onSettingsChanged(payload);
+  });
+
+  // ---- Tool context — shared dependency bag for extracted tool modules ----
+  const toolCtx = {
+    pi, manager, liveWidgets, agentActivity, batchOrchestrator, scheduler, swarmJoin, hookRegistry, messaging,
+    sendIndividualNudge: (r: AgentRecord) => notifications.sendIndividual(r),
+    cancelNudge: (k: string) => notifications.cancel(k),
+    scheduleNudge: (k: string, s: () => void, d?: number) => notifications.schedule(k, s, d),
+  };
+
+  // ---- Tools ----
+  const agentTool = createAgentTool(toolCtx);
+  const agentCatalog = bindAgentCatalog(pi, agentTool, () => runtime.isReady());
+  pi.registerTool(agentTool);
+  pi.registerTool(createGetResultTool(toolCtx));
+  pi.registerTool(createSendMessageTool(toolCtx));
+  pi.registerTool(createSteerTool(toolCtx));
+
+  // Pi awaits session_start handlers in order: initialize the runtime and the
+  // catalog first. A cancellable before-switch event must not tear down the UI.
+  const slashMenu = createContextualSlashMenu(pi);
+  pi.on("session_start", (_event, ctx) => {
+    if (ctx !== currentCtx || !runtime.isReady() || ctx.mode !== "tui" || !ctx.hasUI) return;
+    const unsubscribe = runtime.onChange(() => {
+      if (runtime.isReady()) return;
+      unsubscribe();
+      slashMenu.dispose();
+    });
+    slashMenu.install(ctx, {
+      enabled: () => runtime.isReady() && agentCatalog.enabled(ctx),
+      roles: () => agentCatalog.roles(ctx),
+    });
+  });
+
+  // Lazy, conflict-checked registration of `todo` + `/todos` and the
+  // session-scoped `pi-forge-todos` widget. Registered last so its
+  // session_start handler runs after runtime initialization and widget bind.
+  registerTodoFeature({
+    pi,
+    status: () => runtime.status(),
+    isReady: () => runtime.isReady(),
+    isCurrent: epoch => runtime.isCurrent(epoch),
+    getMode: sessionId => workflows.getMode(sessionId),
+    log: (message, meta) => logger.debug(message, meta),
+  });
+
+  let buildForgeStatusFn: ((ctx: any) => unknown) | undefined;
+  const overviewFenceFor = (sessionId: string | undefined, status: ReturnType<typeof runtime.status>): string =>
+    JSON.stringify([
+      sessionId ?? null,
+      status.state,
+      status.epoch,
+      status.sessionId ?? null,
+      status.runId ?? null,
+      status.generation ?? null,
+      status.ledgerOpen,
+      status.reason ?? null,
+      status.updatedAt,
+    ]);
+  const overviewLiveSession = (ctx: any): string | undefined => {
+    try {
+      const id = ctx?.sessionManager?.getSessionId?.();
+      return typeof id === "string" && id.length > 0 ? id : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const overviewSource: AgentsOverviewSource = {
+    read(ctx: any): AgentsOverviewSnapshot {
+      const sessionId = overviewLiveSession(ctx);
+      const beforeStatus = runtime.status();
+      const beforeFence = overviewFenceFor(sessionId, beforeStatus);
+      const sessionMatches = Boolean(sessionId && beforeStatus.sessionId === sessionId);
+      const makeError = <T>(reason: string): { ok: false; reason: string } & { value?: T } => ({ ok: false, reason });
+
+      let agents: AgentsOverviewSnapshot["agents"];
+      if (!sessionMatches) agents = makeError("runtime not bound to current session");
+      else {
+        try { agents = { ok: true, value: manager.listAgents() }; }
+        catch (error) { agents = makeError(error instanceof Error ? error.message : String(error)); }
+      }
+
+      let workflowResult: AgentsOverviewSnapshot["workflows"];
+      if (!sessionMatches) workflowResult = makeError("current session mismatch");
+      else if (!beforeStatus.state || beforeStatus.state !== "ready" || !beforeStatus.ledgerOpen) workflowResult = makeError(`runtime not ready (${beforeStatus.state}${beforeStatus.reason ? `: ${beforeStatus.reason}` : ""})`);
+      else if (!control || !forgeLedger || beforeStatus.runId !== control.runId || beforeStatus.generation !== control.generation) workflowResult = makeError("workflow control fence unavailable");
+      else {
+        try {
+          const raw = forgeLedger.workflowSnapshotBounded(control.runId, control.generation, sessionId!, { maxObjects: 64, maxBytes: 256 * 1024 });
+          const states = raw.map(text => JSON.parse(text) as import("./forge/workflows/index.js").WorkflowState);
+          workflowResult = { ok: true, value: states };
+        } catch (error) {
+          workflowResult = makeError(error instanceof Error ? error.message : String(error));
+        }
+      }
+
+      let schedulingEnabled: AgentsOverviewSnapshot["schedulingEnabled"];
+      try { schedulingEnabled = { ok: true, value: isSchedulingEnabled() }; }
+      catch (error) { schedulingEnabled = makeError(error instanceof Error ? error.message : String(error)); }
+
+      let schedule: AgentsOverviewSnapshot["schedule"];
+      try {
+        const active = scheduler.isActive();
+        let boundSessionId: string | undefined;
+        try { boundSessionId = active ? scheduler.getBoundSessionId?.() : undefined; } catch { boundSessionId = undefined; }
+        schedule = {
+          ok: true,
+          value: {
+            active,
+            ...(boundSessionId ? { boundSessionId } : {}),
+            ...(scheduler.getStoreLoadStatus?.() ? { load: scheduler.getStoreLoadStatus() } : {}),
+            jobs: active ? scheduler.list() : [],
+          },
+        };
+      } catch (error) {
+        schedule = makeError(error instanceof Error ? error.message : String(error));
+      }
+
+      let circuit: AgentsOverviewSnapshot["circuit"];
+      try { circuit = { ok: true, value: globalCircuitBreaker.getState().state }; }
+      catch (error) { circuit = makeError(error instanceof Error ? error.message : String(error)); }
+
+      const afterSession = overviewLiveSession(ctx);
+      const afterStatus = runtime.status();
+      const afterFence = overviewFenceFor(afterSession, afterStatus);
+      const stable = beforeFence === afterFence && sessionId === afterSession;
+      const fence = stable ? afterFence : `stale:${beforeFence}->${afterFence}`;
+      const snapshot: AgentsOverviewSnapshot = {
+        ...(sessionId ? { sessionId } : {}),
+        ...(typeof ctx?.cwd === "string" ? { projectName: ctx.cwd } : {}),
+        fence,
+        agents,
+        workflows: workflowResult,
+        schedule,
+        schedulingEnabled,
+        circuit,
+      };
+      const stillCurrent = (): boolean => {
+        if (!stable) return false;
+        const liveSession = overviewLiveSession(ctx);
+        return liveSession === sessionId && overviewFenceFor(liveSession, runtime.status()) === fence;
+      };
+      const workflowDetail = (): { ok: true; value: readonly import("./forge/workflows/index.js").WorkflowState[] } | { ok: false; reason: string } => {
+        try {
+          if (!stillCurrent()) return { ok: false, reason: "session or runtime changed" };
+          if (!sessionId) return { ok: false, reason: "session identity unavailable" };
+          const status = runtime.status();
+          if (status.sessionId !== sessionId) return { ok: false, reason: "current session mismatch" };
+          if (status.state !== "ready" || !status.ledgerOpen) return { ok: false, reason: `runtime not ready (${status.state}${status.reason ? `: ${status.reason}` : ""})` };
+          if (!control || !forgeLedger || status.runId !== control.runId || status.generation !== control.generation) return { ok: false, reason: "workflow control fence unavailable" };
+          const states = workflows.snapshot(sessionId);
+          if (!stillCurrent()) return { ok: false, reason: "session or runtime changed" };
+          return { ok: true, value: states };
+        } catch (error) {
+          return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+        }
+      };
+      snapshot.readForgeStatus = () => {
+        if (!stillCurrent()) throw new Error("session or runtime changed while reading Forge status");
+        if (!buildForgeStatusFn) throw new Error("Forge status reader not initialized");
+        return buildForgeStatusFn(ctx);
+      };
+      snapshot.readWorkflowStates = workflowDetail;
+      return snapshot;
+    },
+    isCurrent(ctx: any, snapshot: AgentsOverviewSnapshot): boolean {
+      const sessionId = overviewLiveSession(ctx);
+      return snapshot.sessionId === sessionId && snapshot.fence === overviewFenceFor(sessionId, runtime.status());
+    },
+    readWorkflowStates(_ctx: any, snapshot: AgentsOverviewSnapshot) {
+      if (typeof snapshot.readWorkflowStates !== "function") return { ok: false, reason: "workflow detail reader unavailable" };
+      return snapshot.readWorkflowStates();
+    },
+  };
+  registerAgentsCommand(pi, manager, scheduler, agentActivity, swarmJoin, () => topWidget.forceRefresh(), messaging, overviewSource);
+  registerAgentCommand(pi, {
+    pi,
+    manager,
+    liveWidgets,
+    agentActivity,
+    batchOrchestrator,
+    reloadRoles: (cwd, options) => reloadCustomAgents(cwd, options),
+    getSessionMode: sessionId => workflows.getMode(sessionId).mode,
+  });
+  registerHooksCommand(pi, hookRegistry);
+
+  // ---- Forge diagnostics and recovery (read-only by default) ----
+  const forgeDataRoot = () => process.env.PI_FORGE_DATA_DIR || path.join(homedir(), ".pi", "forge", "v1");
+  const forgeLedgerPath = () => path.join(forgeDataRoot(), "ledger.sqlite");
+  const currentRunId = (ctx: any) => {
+    const sid = ctx?.sessionManager?.getSessionId?.();
+    if (!sid) return undefined;
+    try { return runIdFor(canonicalClaimPath(ctx.cwd), sid); } catch { return undefined; }
+  };
+  const buildForgeStatus = (ctx: any) => {
+    const sessionId = ctx?.sessionManager?.getSessionId?.();
+    const runId = control?.runId ?? currentRunId(ctx);
+    let ledgerView: Record<string, unknown> = { path: forgeLedgerPath(), open: Boolean(forgeLedger) };
+    if (forgeLedger && runId) {
+      try {
+        ledgerView = {
+          ...ledgerView,
+          run: forgeLedger.runInfo(runId) ?? null,
+          attempts: forgeLedger.attemptsForRun(runId),
+          receipts: forgeLedger.receiptsForRun(runId),
+          controlRecoveries: forgeLedger.controlRecoveries(runId),
+          pendingWakes: forgeLedger.pendingWakes(runId),
+          wakes: forgeLedger.wakeDiagnostics(runId),
+          pendingVerification: forgeLedger.wakeDiagnostics(runId)
+            .filter(item => item.state === "claimed")
+            .map(item => ({ wakeId: item.wakeId, reason: item.reason ?? "claimed; awaiting delivery observation" })),
+          stats: forgeLedger.stats(),
+        };
+      } catch (error) { ledgerView.error = error instanceof Error ? error.message : String(error); }
+    }
+    let workflowsView: unknown[] = [];
+    if (sessionId) {
+      try { workflowsView = workflows.snapshot(sessionId); } catch { workflowsView = []; }
+    }
+    return {
+      readOnly: true,
+      runtime: runtime.status(),
+      sessionId: sessionId ?? null,
+      runId: runId ?? null,
+      control: control ?? null,
+      ledger: ledgerView,
+      workers: manager.listAgents().map(record => ({
+        id: record.id, type: record.type, status: record.status,
+        error: record.error,
+      })),
+      workflows: workflowsView,
+      desktop: desktop.status(sessionId ?? undefined),
+      switches: {
+        forge: ForgeRuntime.enabled(),
+        schedule: isSchedulingEnabled(),
+        autoWake: autoWakeEnabled(),
+        desktop: process.env.PI_FORGE_DESKTOP_ENABLED !== "0",
+        computerUse: isComputerUseEnabled(),
+      },
+      compatibility: {
+        node: process.version,
+        platform: process.platform,
+        hasUI: Boolean(ctx?.hasUI),
+        trustSignal: typeof ctx?.isProjectTrusted === "function",
+        projectTrusted: typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() === true : false,
+        verifiedHost: "runtime checks Pi 1.10.0 host/SDK at test time; no version is asserted from model input",
+      },
+      note: "Read-only diagnostics. No model calls, driver actions, control changes or lock releases were performed.",
+    };
+  };
+  buildForgeStatusFn = buildForgeStatus;
+  pi.registerCommand("forge", {
+    description: "Forge diagnostics and recovery: /forge status | /forge recovery [plan|writer <dispatchId> <evidence>|control <oldOwner> <oldGeneration> <evidence>]",
+    handler: async (args, ctx) => {
+      const tokens = (args || "").trim().split(/\s+/).filter(Boolean);
+      const action = tokens[0] || "status";
+      const reply = (value: unknown, level: "info" | "warning" | "error" = "info") => {
+        try { ctx.ui?.notify?.(typeof value === "string" ? value : JSON.stringify(value, null, 2), level); } catch { /* headless */ }
+      };
+      try {
+        if (action === "status") { reply(buildForgeStatus(ctx)); return; }
+        if (action !== "recovery") throw new Error("Usage: /forge status | /forge recovery ...");
+        const sub = tokens[1] || "plan";
+        if (sub === "plan") {
+          const status = buildForgeStatus(ctx);
+          reply({
+            ...status,
+            recovery: {
+              note: "Recovery never uses elapsed time alone as proof that an owner/writer stopped. Provide independent evidence and confirm interactively.",
+              control: "Requires expected owner + generation; CAS prevents racing takeovers. Desktop locks are never released by ledger recovery.",
+              writer: "confirmStopped only; does not auto-accept or redispatch the task.",
+            },
+          });
+          return;
+        }
+        if (!ctx?.hasUI || typeof (ctx as any).isProjectTrusted !== "function" || (ctx as any).isProjectTrusted() !== true) {
+          throw new Error("Recovery requires a trusted interactive session");
+        }
+        const sessionId = ctx.sessionManager?.getSessionId?.();
+        const runId = currentRunId(ctx);
+        if (!sessionId || !runId) throw new Error("Session/run identity unavailable");
+        if (!forgeLedger) {
+          mkdirSync(forgeDataRoot(), { recursive: true });
+          forgeLedger = new ForgeLedger(forgeLedgerPath());
+        }
+        const ledger = forgeLedger;
+        if (sub === "writer") {
+          const dispatchId = tokens[2], evidence = tokens.slice(3).join(" ");
+          if (!dispatchId || !evidence) throw new Error("Usage: /forge recovery writer <dispatchId> <independent stop evidence>");
+          if (!control || control.runId !== runId) throw new Error("Current controller must be active to confirm writer stop; recover control first");
+          const row = ledger.getAttempt(dispatchId);
+          if (row.run_id !== runId) throw new Error("Attempt does not belong to this session run");
+          if (row.stopped === 1) throw new Error("Writer stop is already confirmed; recovery never auto-accepts or replays");
+          const yes = await ctx.ui.confirm(
+            `Forge writer recovery: ${dispatchId}`,
+            `Run: ${runId}\nDispatch: ${dispatchId}\nTask: ${String(row.task_id)}\nState: ${String(row.state)}\n\nConfirm you independently verified this writer and all descendants/external processes stopped writing. This records stopped=1 with your evidence only; the task remains unaccepted and is not redispatched.`,
+          );
+          if (!yes) { reply({ cancelled: true }); return; }
+          if (ctx.sessionManager?.getSessionId?.() !== sessionId) throw new Error("Session changed during confirmation");
+          ledger.confirmStopped(dispatchId, evidence);
+          reply({ recovered: "writer-stop-confirmed", dispatchId, accepted: false, stopEvidence: evidence, note: "Not auto-accepted; reconcile and accept separately." });
+          return;
+        }
+        if (sub === "control") {
+          const oldOwner = tokens[2], oldGen = Number(tokens[3]), evidence = tokens.slice(4).join(" ");
+          if (!oldOwner || !Number.isSafeInteger(oldGen) || !evidence) throw new Error("Usage: /forge recovery control <oldOwner> <oldGeneration> <independent evidence>");
+          const info = ledger.runInfo(runId);
+          if (!info) throw new Error("Run is not present in the ledger");
+          if (info.owner !== oldOwner || Number(info.generation) !== oldGen) throw new Error("Stale owner or generation; refresh /forge status before recovery");
+          const yes = await ctx.ui.confirm(
+            `Forge control recovery: ${runId}`,
+            `Run: ${runId}\nSession: ${sessionId}\nOld owner: ${oldOwner}\nOld generation: ${oldGen}\n\nEvidence required: ${evidence}\n\nConfirm you independently verified the old owner process is gone and cannot act. This uses compare-and-swap and fences old writers as unknown; desktop locks are untouched.`,
+          );
+          if (!yes) { reply({ cancelled: true }); return; }
+          if (ctx.sessionManager?.getSessionId?.() !== sessionId) throw new Error("Session changed during confirmation");
+          const newOwner = randomUUID();
+          const generation = ledger.recoverControl(runId, oldOwner, oldGen, newOwner, evidence);
+          // Bind this live runtime to the recovered control without stealing if
+          // another process already advanced/acquired the run.
+          const project = canonicalClaimPath(ctx.cwd);
+          const epoch = runtime.begin(sessionId, project, forgeDataRoot());
+          ledger.openRun({ runId, project, parentSession: sessionId });
+          control = { runId, owner: newOwner, generation };
+          runtime.bind(epoch, { runId, owner: newOwner, generation, ledgerOpen: true });
+          workflows.attach(ledger, runId, generation, sessionId);
+          manager.clearPersistence();
+          manager.setPersistence(ledger, runId, generation);
+          if (!runtime.markReady(epoch)) throw new Error("Runtime could not become ready after recovery");
+          workflowReconciler ??= new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
+          workflowReconciler.reconcileReadOnly();
+          manager.enableDispatch();
+          workflowReconciler.admitReady();
+          reply({
+            recovered: "control", runId, owner: newOwner, generation, evidence,
+            runtime: runtime.status(),
+            automation: "Dispatch re-enabled. Observation polling and automatic wake were intentionally not restarted by this command; use /forge status and restart Pi after stopping writers for full supervision.",
+          });
+          return;
+        }
+        throw new Error("Unknown recovery action: use plan | writer | control");
+      } catch (error) {
+        reply(error instanceof Error ? error.message : String(error), "error");
+      }
+    },
+  });
+}

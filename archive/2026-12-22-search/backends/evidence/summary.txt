@@ -1,0 +1,52 @@
+# Task 1.2 backend probe summary (raw evidence: results.json)
+fixture regular paths (raw): 507
+find_noignore oracle=503
+  direct-native: equal=true actual=503 dupRec=0 missing=0 extra=0 extraSample=[]
+  authorized-batch: equal=true actual=503 dupRec=0 missing=0 extra=0 extraSample=[]
+  fd: equal=false actual=504 dupRec=0 missing=0 extra=1 extraSample=["src/hardlink.ts"]
+  rg --files: equal=false actual=504 dupRec=0 missing=0 extra=1 extraSample=["src/hardlink.ts"]
+find_glob_ts oracle=125
+  direct-native: equal=true actual=125 missing=0 extra=0 extraSample=[]
+  authorized-batch: equal=true actual=125 missing=0 extra=0 extraSample=[]
+  fd: equal=false actual=126 missing=0 extra=1 extraSample=["src/hardlink.ts"]
+  rg --files: equal=false actual=126 missing=0 extra=1 extraSample=["src/hardlink.ts"]
+find_ignore_local oracle=497
+  direct-native: equal=true actual=497 missing=0 extra=0 missingSample=[] extraSample=[]
+  authorized-batch: equal=true actual=497 missing=0 extra=0 missingSample=[] extraSample=[]
+  fd: equal=false actual=498 missing=1 extra=2 missingSample=["fdonly.txt"] extraSample=["rgonly.txt","src/hardlink.ts"]
+  fd-aligned-ignore: equal=false actual=497 missing=1 extra=1 missingSample=["fdonly.txt"] extraSample=["src/hardlink.ts"]
+  rg --files: equal=false actual=498 missing=0 extra=1 missingSample=[] extraSample=["src/hardlink.ts"]
+grep_full_noignore oracle=495
+  direct-native: equal=true actual=495 missing=0 extra=0 opens=503 maxActive=1
+  authorized-batch: equal=true actual=495 missing=0 extra=0 opens=503 maxActive=16
+  handle-auth-stream: equal=true actual=495 missing=0 extra=0 opens=503 maxActive=1
+grep_dense_limit5:
+  direct-native: status=limit records=5 opens=10 readCalls=10 bytes=342 scanned=9 maxActive=1
+  authorized-batch: status=limit records=5 opens=24 readCalls=24 bytes=1064 scanned=9 maxActive=16
+  handle-auth-stream: status=limit records=5 opens=10 readCalls=10 bytes=342 scanned=9 maxActive=1
+follow_true_external_deny:
+  direct-native: status=completed authCalls=0 extOpens=1 extBytesRead=42 extReadPaths=["outside-secret/secret.txt"] extDirListings=1
+  authorized-batch: status=auth_denied authCalls=1 extOpens=0 extBytesRead=0 extReadPaths=[] extDirListings=0
+  handle-auth-stream: status=auth_denied authCalls=1 extOpens=0 extBytesRead=0 extReadPaths=[] extDirListings=0
+follow_true_file_deny_synthetic:
+  direct-native: status=completed authCalls=0 extOpens=1 opensBeforeAuth=["outside-secret/secret.txt"] extBytesRead=42 extDirListings=1
+  authorized-batch: status=auth_denied authCalls=2 extOpens=0 opensBeforeAuth=[] extBytesRead=0 extDirListings=1
+  handle-auth-stream: status=auth_denied authCalls=2 extOpens=1 opensBeforeAuth=["outside-secret/secret.txt"] extBytesRead=0 extDirListings=1
+follow_true_native_listing:
+  fd: containsExternal=true count=767
+  rg --files: containsExternal=true count=767
+find_limit5:
+  direct-native: status=limit records=5 visited=7 opens=0 elapsedMs=1.135
+  authorized-batch: status=limit records=5 visited=22 opens=0 elapsedMs=10.199
+  fd --max-results=5: count=5 elapsedMs=60.005 aliveAfterClose=false
+  rg killAfter5Lines: linesAtKill=61 pathCount=121 elapsedMs=64.476 killLatencyMs=1.906 aliveAfterClose=false
+cancel_midrun:
+  direct-native: statuses=["aborted"] abortToSettleMedianMs=0.204 p95=0.278 opensStartedAfterAbort=0 opensCompletedAfterAbort=0 inFlightAtAbort=0 readsStartedAfterAbort=0 readsCompletedAfterAbort=0 unclosedTotal=0
+  authorized-batch: statuses=["aborted"] abortToSettleMedianMs=6.195 p95=6.891 opensStartedAfterAbort=0 opensCompletedAfterAbort=50 inFlightAtAbort=50 readsStartedAfterAbort=0 readsCompletedAfterAbort=0 unclosedTotal=0
+  handle-auth-stream: statuses=["aborted"] abortToSettleMedianMs=0.699 p95=0.754 opensStartedAfterAbort=0 opensCompletedAfterAbort=0 inFlightAtAbort=0 readsStartedAfterAbort=0 readsCompletedAfterAbort=0 unclosedTotal=0
+  fd: killLatencyMedianMs=1.746 p95=4.488 anyAliveAfterClose=false bytesAfterKill=0
+  rg --files: killLatencyMedianMs=2.281 p95=3.858 anyAliveAfterClose=false bytesAfterKill=0
+locked_canary:
+  available=true lockedNodeOpen=EBUSY unlockedControlOpen=success jsLockedGrepStatus=error rgLockedCode=2 rgUnlockedCode=0 fdLists=true rgLists=true
+existing_safe_stream_stdin:
+  status=completed code=0 lastArgDash=true pathArg=false sawMatch=true processRecord="C:\\Users\\Soren\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BurntSushi.ripgrep.MSVC_Microsoft.Winget.Source_8wekyb3d8bbwe\\ripgrep-15.2.0-x86_64-pc-windows-msvc\\rg.exe --no-config --text --encoding none --json --line-buffered -e needle -e probe9f3cmarker -- -"

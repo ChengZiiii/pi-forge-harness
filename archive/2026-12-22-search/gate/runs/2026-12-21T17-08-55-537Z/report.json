@@ -1,0 +1,2073 @@
+{
+  "schemaVersion": 1,
+  "startedAt": "2026-12-21T17:08:57.005Z",
+  "finishedAt": "2026-12-21T17:29:06.971Z",
+  "durationMs": 1209961,
+  "profile": "full",
+  "selection": {
+    "categories": null,
+    "caseIds": [
+      "runtime-core-e2e",
+      "empty-session",
+      "plan-rpc",
+      "goal-rpc",
+      "swarm-rpc-swarm",
+      "swarm-rpc-crew",
+      "dispatch-reader",
+      "dispatch-explore",
+      "write-dispatch",
+      "stage2-recovery",
+      "restart",
+      "runtime-faults",
+      "messaging-e2e",
+      "messaging-lifecycle-e2e",
+      "native-desktop-rpc",
+      "bounded-shell-bg-runs",
+      "surface",
+      "agents-overview-rpc",
+      "scoped-rpc-swarm",
+      "scoped-rpc-crew",
+      "six-task-rpc-swarm",
+      "six-task-rpc-crew",
+      "stage3-integration",
+      "dispatch-resolution",
+      "dispatch-background",
+      "write-dispatch-shell",
+      "bounded-shell-rpc",
+      "bounded-shell-worker",
+      "role-config-rpc",
+      "settings-migration-rpc",
+      "plan-stage4-p01",
+      "plan-stage4-p02",
+      "plan-stage4-p03",
+      "matrix-rpc",
+      "matrix-isolation",
+      "completion-matrix",
+      "stage5-f01-swarm",
+      "stage5-f01-crew",
+      "stage5-f01-rework",
+      "stage5-f02",
+      "stage5-f02-budget",
+      "stage5-controls",
+      "stage6-g01-queue",
+      "stage6-g02-progress",
+      "stage6-g03-zero",
+      "stage6-g04-exceptions"
+    ],
+    "notSelectedCaseIds": [
+      "desktop-real",
+      "desktop-worker"
+    ]
+  },
+  "extension": {
+    "path": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\candidate\\index.js",
+    "sourceKind": "explicit",
+    "size": 199,
+    "mtimeMs": 1797872934677.091,
+    "sha256": "f6587e3070d78da380b99d808dfb6cc02277c9c7e2feb3e1d846f3e9bb72254d",
+    "rewrittenRelativeFromStage": "../../archive/2026-12-22-search/gate/candidate/index.js",
+    "stagedFilesRewritten": 61,
+    "stagedLiteralReplacements": 64
+  },
+  "pi": {
+    "path": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+    "version": "1.10.0",
+    "localSdkVersion": "1.10.0"
+  },
+  "node": "v24.14.0",
+  "platform": "win32",
+  "timeoutScale": 1,
+  "outDir": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z",
+  "stageRoot": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\.pi-forge-runtime-gate-stage-tkhKpg",
+  "stageKept": true,
+  "requirements": [
+    {
+      "requirement": "cua-driver",
+      "ok": true,
+      "detail": "C:\\Users\\Soren\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin\\cua-driver.exe"
+    },
+    {
+      "requirement": "npm",
+      "ok": true,
+      "detail": "C:\\Program Files\\nodejs\\npm.cmd"
+    }
+  ],
+  "isolation": {
+    "mode": "whitelist child env + Node network-guard preload on fixture process + loopback-only scripted providers + zero real token assertions",
+    "parentGuardPreflight": true,
+    "parentNetworkGuardLogs": true,
+    "localAppDataKeptForDriverCopyLookup": true,
+    "userConfigBefore": {
+      "C:\\Users\\Soren\\.pi\\agent\\settings.json": {
+        "exists": true,
+        "size": 156,
+        "mtimeMs": 1797853105772.6487,
+        "sha256": "f79ac7a77ae955cfe80aa4ce514d3a47f46076ef0ee4180de6f8282753fd0d7c"
+      },
+      "C:\\Users\\Soren\\.pi\\agent\\forgeharness.json": {
+        "exists": true,
+        "size": 45,
+        "mtimeMs": 1797785259746.8396,
+        "sha256": "34e0d0c29d0cc554eec64619c0ec8b3e589c3b1add2ca619b541c1e61d3b6ab6"
+      }
+    },
+    "userConfigAfter": {
+      "C:\\Users\\Soren\\.pi\\agent\\settings.json": {
+        "exists": true,
+        "size": 156,
+        "mtimeMs": 1797853105772.6487,
+        "sha256": "f79ac7a77ae955cfe80aa4ce514d3a47f46076ef0ee4180de6f8282753fd0d7c"
+      },
+      "C:\\Users\\Soren\\.pi\\agent\\forgeharness.json": {
+        "exists": true,
+        "size": 45,
+        "mtimeMs": 1797785259746.8396,
+        "sha256": "34e0d0c29d0cc554eec64619c0ec8b3e589c3b1add2ca619b541c1e61d3b6ab6"
+      }
+    },
+    "userConfigUnchanged": true,
+    "limitation": "Node preload guard is best-effort; native/PowerShell/npm child processes are outside the preload."
+  },
+  "cases": [
+    {
+      "id": "runtime-core-e2e",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 23212,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\runtime-core-e2e.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\runtime-core-e2e.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\runtime-core-e2e.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "requestCounts": {
+          "total": 13,
+          "main": 5,
+          "reader": 2,
+          "worker": 4,
+          "summary": 2,
+          "unknown": 0
+        },
+        "realInference": 0,
+        "passed": true
+      },
+      "lastJsonKeys": [
+        "scenario",
+        "mode",
+        "extension",
+        "versions",
+        "passed",
+        "scenarios",
+        "requestCounts",
+        "toolDeclarations",
+        "toolBoundaries",
+        "compaction",
+        "hooks",
+        "sessionManagers",
+        "workerRegistration",
+        "sdk",
+        "network",
+        "realInference"
+      ],
+      "coverage": "共享核心注入主子会话；禁用外部扩展时压缩钩子主/Worker 各一次；主/只读/普通 Worker 工具声明与重复项为零；Bash 限时与 grep 边界；扩展命令唯一；零真实推理、仅回环。",
+      "categories": [
+        "runtime-core",
+        "normal-readonly",
+        "controller-registration"
+      ]
+    },
+    {
+      "id": "empty-session",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 8334,
+      "timeoutMs": 90000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\empty-session.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\empty-session.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\empty-session.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "provider",
+        "messages",
+        "tokens",
+        "outbound",
+        "realSettingsUnchanged",
+        "networkGuard"
+      ],
+      "coverage": "隔离空会话冒烟：真实 ~/.pi/agent/settings.json 哈希不变、零外联、零真实 token、无扩展错误。",
+      "categories": [
+        "isolation"
+      ]
+    },
+    {
+      "id": "plan-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 7975,
+      "timeoutMs": 120000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "streams": 7,
+        "blockedOutboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "calls",
+        "confirms",
+        "streams",
+        "blockedOutboundAttempts",
+        "tokens"
+      ],
+      "coverage": "真实 Pi RPC Plan：draft/edit/approve/run/exit/show/tick/close、未批准 bash 拦截、工具调用顺序、请求数。",
+      "categories": [
+        "plan"
+      ]
+    },
+    {
+      "id": "goal-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 7977,
+      "timeoutMs": 90000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\goal-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\goal-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\goal-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "streams": 5,
+        "blockedOutboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "calls",
+        "streams",
+        "blockedOutboundAttempts",
+        "tokens"
+      ],
+      "coverage": "真实 Pi RPC Goal：goal_write/approve/show/complete 到 complete 状态、请求数、零外联。",
+      "categories": [
+        "goal"
+      ]
+    },
+    {
+      "id": "swarm-rpc-swarm",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 11605,
+      "timeoutMs": 90000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\swarm-rpc-swarm.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\swarm-rpc-swarm.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\swarm-rpc-swarm.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "children": 2,
+        "localConnections": 1,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "confirmations",
+        "children",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "真实 Pi RPC Swarm：begin/confirm/只读探索 Worker、attempt/receipt/claim/workflow、依赖接受与证据哈希。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "swarm-rpc-crew",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 12847,
+      "timeoutMs": 90000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\swarm-rpc-crew.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\swarm-rpc-crew.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\swarm-rpc-crew.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "children": 2,
+        "localConnections": 1,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "confirmations",
+        "children",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "同上，Crew 模式。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "dispatch-reader",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 10678,
+      "timeoutMs": 90000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-reader.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-reader.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-reader.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 2,
+        "parentRequests": 3,
+        "dispatches": 2,
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0,
+        "reportedParentTokens": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "extension",
+        "role",
+        "background",
+        "parentRequests",
+        "childRequests",
+        "dispatches",
+        "ledger",
+        "parentConsumed",
+        "childTools",
+        "localConnections",
+        "blockedOutboundAttempts",
+        "reportedParentTokens",
+        "realInference"
+      ],
+      "coverage": "真实 Pi RPC 普通/只读派工：两任务、只读 fixture-reader、父消费结果、ledger、真实 SDK 执行、请求数。",
+      "categories": [
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "dispatch-explore",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 10079,
+      "timeoutMs": 90000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-explore.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-explore.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-explore.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 2,
+        "parentRequests": 3,
+        "dispatches": 2,
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0,
+        "reportedParentTokens": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "extension",
+        "role",
+        "background",
+        "parentRequests",
+        "childRequests",
+        "dispatches",
+        "ledger",
+        "parentConsumed",
+        "childTools",
+        "localConnections",
+        "blockedOutboundAttempts",
+        "reportedParentTokens",
+        "realInference"
+      ],
+      "coverage": "同上，内置 Explore 只读路径。",
+      "categories": [
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "write-dispatch",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 10762,
+      "timeoutMs": 120000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\write-dispatch.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\write-dispatch.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\write-dispatch.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 2,
+        "parentRequests": 3,
+        "dispatches": 2,
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0,
+        "reportedParentTokens": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "extension",
+        "role",
+        "background",
+        "parentRequests",
+        "childRequests",
+        "dispatches",
+        "ledger",
+        "parentConsumed",
+        "childTools",
+        "localConnections",
+        "blockedOutboundAttempts",
+        "reportedParentTokens",
+        "realInference"
+      ],
+      "coverage": "真实 Pi RPC 可写普通 Worker：写文件、冲突/观察、SDK 执行与 ledger。",
+      "categories": [
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "stage2-recovery",
+      "status": "fail",
+      "exitCode": 1,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 31549,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage2-recovery.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage2-recovery.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage2-recovery.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {},
+      "lastJsonKeys": [
+        "error",
+        "evidence"
+      ],
+      "coverage": "真实 Pi 持久化恢复：R01 就绪任务一次派工/回执/校验；R02 重启不重复 attempt/receipt/request、锁定启动零派工；R03 handoff 采用历史 attempt 且拒绝过期来源。",
+      "categories": [
+        "resume"
+      ]
+    },
+    {
+      "id": "restart",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 28264,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\restart.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\restart.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\restart.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "loopbackConnections": 5,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "session",
+        "receipt",
+        "staleOwnerBlocked",
+        "duplicateDispatches",
+        "normalReload",
+        "dispatchExcluded",
+        "loopbackConnections",
+        "realInference"
+      ],
+      "coverage": "真实 Pi 持久化重启：取消 new_session、未消费后台回执、崩溃/旧主控阻止、手动恢复被拒、正常重载、排除 Agent 工具拒绝伪造派工。",
+      "categories": [
+        "resume",
+        "background"
+      ]
+    },
+    {
+      "id": "runtime-faults",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 57437,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\runtime-faults.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\runtime-faults.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\runtime-faults.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "scenarios",
+        "realInference"
+      ],
+      "coverage": "真实 Pi 总开关/故障关闭：关闭时零命令/零 ledger/零网络；桌面禁用零探测/锁；存储不可用降级且拒绝派工；旧 owner 不抢占；正常启动单 owner 并释放。",
+      "categories": [
+        "controller-registration",
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "messaging-e2e",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 9655,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\messaging-e2e.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\messaging-e2e.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\messaging-e2e.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 3,
+        "parentRequests": 7,
+        "providerRequests": 10,
+        "outboundNonLoopback": 0,
+        "tokens": 0,
+        "realModelRequests": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "agentId",
+        "parentTools",
+        "childTools",
+        "toolSequence",
+        "down",
+        "up",
+        "providerRequests",
+        "parentRequests",
+        "childRequests",
+        "realModelRequests",
+        "tokens",
+        "outboundNonLoopback"
+      ],
+      "coverage": "真实 Pi 消息 E2E：父子 send_subagent_message/respond_to_coordinator、steer 队列、自定义回复探针、消息 ledger 不存正文、wait/query、仅回环。",
+      "categories": [
+        "messaging"
+      ]
+    },
+    {
+      "id": "messaging-lifecycle-e2e",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 10682,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\messaging-lifecycle-e2e.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\messaging-lifecycle-e2e.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\messaging-lifecycle-e2e.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 4,
+        "parentRequests": 14,
+        "providerRequests": 18,
+        "outboundNonLoopback": 0,
+        "tokens": 0,
+        "realModelRequests": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "agentId",
+        "toolSequence",
+        "queued",
+        "resume",
+        "stop",
+        "providerRequests",
+        "parentRequests",
+        "childRequests",
+        "realModelRequests",
+        "tokens",
+        "outboundNonLoopback"
+      ],
+      "coverage": "真实 Pi 消息生命周期：容量排队交付、resume_if_ended 后台延续 successor fork/resumed_background、停止对账 submitted/steered -> unknown 不重投、ledger 脱敏。",
+      "categories": [
+        "messaging",
+        "resume"
+      ]
+    },
+    {
+      "id": "native-desktop-rpc",
+      "status": "fail",
+      "exitCode": 1,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 6648,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\native-desktop-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\native-desktop-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\native-desktop-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {},
+      "lastJsonKeys": [
+        "error"
+      ],
+      "coverage": "真实 Pi 原生桌面 RPC：默认声明、/skill:computer-use 展开、默认禁用零探测/锁/对话框、危险键阻止、环境禁用隐藏 computer、显式 --tools 排除保持。",
+      "categories": [
+        "desktop"
+      ]
+    },
+    {
+      "id": "bounded-shell-bg-runs",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 25551,
+      "timeoutMs": 300000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-bg-runs.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-bg-runs.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-bg-runs.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "outboundAttempts": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "task",
+        "confirm",
+        "menus",
+        "view",
+        "stop",
+        "ticks",
+        "notifications",
+        "requests",
+        "network",
+        "observe",
+        "realInference",
+        "outboundAttempts"
+      ],
+      "coverage": "真实 Pi RPC 后台命令管理：npm run build 后台启动一次 START、TICK 推进、/agents -> Runs -> Background commands 查看输出/停止、停止后冻结、单次完成通知、无额外模型请求。",
+      "categories": [
+        "background",
+        "controller-registration"
+      ]
+    },
+    {
+      "id": "surface",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 8388,
+      "timeoutMs": 120000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\surface.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\surface.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\surface.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "streams": 5,
+        "blockedOutboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "navigation",
+        "calls",
+        "streams",
+        "blockedOutboundAttempts",
+        "tokens"
+      ],
+      "coverage": "真实 Pi 主控注册与表面：恰好 9 个扩展命令无重复/无旧命令、/agents Roles/Role Pool 菜单零模型调用、业务提示与搜索/桌面表面、5 次 provider 流、零外联。",
+      "categories": [
+        "controller-registration",
+        "plan"
+      ]
+    },
+    {
+      "id": "agents-overview-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 26590,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\agents-overview-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\agents-overview-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\agents-overview-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {},
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "phase",
+        "commands",
+        "prep",
+        "overviewTitle",
+        "runs",
+        "roles",
+        "workflows",
+        "settings",
+        "diagnostics",
+        "topWidget",
+        "menuPhase",
+        "hosts",
+        "exists"
+      ],
+      "coverage": "真实 Pi /agents 总览与菜单：精确 9 命令/来源、严格 select 载荷与取消/超时/重复/单待答守卫、Runs/后台任务、Roles、workflows、设置/调度、诊断、top widget；菜单阶段零推理/网络/状态写。",
+      "categories": [
+        "controller-registration",
+        "background"
+      ]
+    },
+    {
+      "id": "scoped-rpc-swarm",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 13437,
+      "timeoutMs": 120000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\scoped-rpc-swarm.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\scoped-rpc-swarm.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\scoped-rpc-swarm.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "children": 8,
+        "localConnections": 3,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "confirmations",
+        "children",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "真实 Pi Scoped Swarm：两写任务、范围外文件不动、scoped 文件包装、写声明/接受回执、8 个子请求。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "scoped-rpc-crew",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 14905,
+      "timeoutMs": 120000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\scoped-rpc-crew.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\scoped-rpc-crew.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\scoped-rpc-crew.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "children": 8,
+        "localConnections": 2,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "confirmations",
+        "children",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "同上，Crew 模式。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "six-task-rpc-swarm",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 15167,
+      "timeoutMs": 150000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\six-task-rpc-swarm.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\six-task-rpc-swarm.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\six-task-rpc-swarm.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "children": 7,
+        "localConnections": 2,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "confirmations",
+        "children",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "真实 Pi 六任务依赖/波次/失败重试：7 个子请求、6 个接受、只读 Worker、启动顺序与依赖校验。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "six-task-rpc-crew",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 16155,
+      "timeoutMs": 150000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\six-task-rpc-crew.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\six-task-rpc-crew.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\six-task-rpc-crew.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "children": 7,
+        "localConnections": 2,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "confirmations",
+        "children",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "同上，Crew 模式。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "stage3-integration",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 38677,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage3-integration.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage3-integration.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage3-integration.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "loopbackConnections": 21,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "a01",
+        "a02",
+        "a05",
+        "a06",
+        "versions",
+        "loopbackConnections",
+        "realInference"
+      ],
+      "coverage": "真实 Pi 持久化集成：A01 五种旧编排模式单次派工/配置不变；A02 两可写+一只读并发边界；A05 容量3排队第4峰值3；A06 种子 workflow 自定义角色与有界提示/角色快照。",
+      "categories": [
+        "normal-readonly",
+        "resume",
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "dispatch-resolution",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 19077,
+      "timeoutMs": 150000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-resolution.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-resolution.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-resolution.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 3,
+        "parentRequests": 6,
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "extension",
+        "scenarios",
+        "prompts",
+        "providerTurns",
+        "parentRequests",
+        "childRequests",
+        "localConnections",
+        "realTokens",
+        "blockedOutboundAttempts",
+        "exitCode"
+      ],
+      "coverage": "真实 Pi 派工模型/推理强度解析：父模型、subagentModel 设置/继承、/agent 预览、ledger 角色快照与子请求一致、不可用模型阻止零子请求。",
+      "categories": [
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "dispatch-background",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 13433,
+      "timeoutMs": 120000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-background.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-background.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\dispatch-background.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 2,
+        "parentRequests": 5,
+        "dispatches": 2,
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0,
+        "reportedParentTokens": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "extension",
+        "role",
+        "background",
+        "parentRequests",
+        "childRequests",
+        "dispatches",
+        "ledger",
+        "parentConsumed",
+        "childTools",
+        "localConnections",
+        "blockedOutboundAttempts",
+        "reportedParentTokens",
+        "realInference"
+      ],
+      "coverage": "真实 Pi 后台只读派工：Agent run_in_background、等待结果、请求数 5。",
+      "categories": [
+        "normal-readonly",
+        "background"
+      ]
+    },
+    {
+      "id": "write-dispatch-shell",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 13011,
+      "timeoutMs": 150000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\write-dispatch-shell.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\write-dispatch-shell.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\write-dispatch-shell.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 2,
+        "parentRequests": 3,
+        "dispatches": 2,
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0,
+        "reportedParentTokens": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "executedSdk",
+        "extension",
+        "role",
+        "background",
+        "parentRequests",
+        "childRequests",
+        "dispatches",
+        "ledger",
+        "parentConsumed",
+        "childTools",
+        "localConnections",
+        "blockedOutboundAttempts",
+        "reportedParentTokens",
+        "realInference"
+      ],
+      "coverage": "真实 Pi 可写 Worker 含 shell 边界、冲突/观察、SDK 与 ledger。",
+      "categories": [
+        "normal-readonly",
+        "background"
+      ]
+    },
+    {
+      "id": "bounded-shell-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 34216,
+      "timeoutMs": 360000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "loopbackRequests": 2,
+        "outboundAttempts": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "scenarios",
+        "widget",
+        "declarations",
+        "observe",
+        "loopbackRequests",
+        "realInference",
+        "outboundAttempts"
+      ],
+      "coverage": "真实 Pi 主会话 Bash 限时/中止/进度 widget/工具描述/手动 bash/grep/观察字段与工具声明。",
+      "categories": [
+        "background",
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "bounded-shell-worker",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 160917,
+      "timeoutMs": 360000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-worker.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-worker.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\bounded-shell-worker.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "loopbackRequests": 8,
+        "outboundAttempts": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "scenarios",
+        "declarations",
+        "background",
+        "widget",
+        "confirms",
+        "observe",
+        "loopbackRequests",
+        "realInference",
+        "outboundAttempts"
+      ],
+      "coverage": "真实 Pi Worker Bash 限时/静默预算/父中止终止叶子、拒绝面（reader/探索角色/Plan Mode）、后台授权确认与单次启动。",
+      "categories": [
+        "background",
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "role-config-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 20592,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\role-config-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\role-config-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\role-config-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {},
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "modelsConfig",
+        "before",
+        "flows",
+        "commands",
+        "inspected",
+        "roleWrites",
+        "projectRoleFilesCreated",
+        "dispatchCount",
+        "providerTurns",
+        "networkEvents",
+        "globalSettingsAfter",
+        "exitCode"
+      ],
+      "coverage": "真实 Pi 角色配置菜单：本地化 /agents Roles、9 命令/来源、Role Pool 新建/编辑/模型/thinking 选择器、菜单阶段零推理/网络。",
+      "categories": [
+        "controller-registration"
+      ]
+    },
+    {
+      "id": "settings-migration-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 29523,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\settings-migration-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\settings-migration-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\settings-migration-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {},
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "trust",
+        "before",
+        "processes",
+        "commands",
+        "afterStartup",
+        "afterLanguage",
+        "afterComputerUse",
+        "afterJoin",
+        "afterProcess1",
+        "restartOverview",
+        "afterEnglish",
+        "networkEvents",
+        "providerTurns",
+        "limitNoticeEvents"
+      ],
+      "coverage": "真实 Pi 设置迁移：旧 subagents.json 字节迁移到 forgeharness.json、双语设置/编辑、重启持久化。",
+      "categories": [
+        "controller-registration"
+      ]
+    },
+    {
+      "id": "plan-stage4-p01",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 19115,
+      "timeoutMs": 300000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p01.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p01.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p01.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "requests": 21,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "drafts",
+        "unrelatedWrites",
+        "aDenied",
+        "bAuthorized",
+        "reloadNormal",
+        "oldDraftStatus",
+        "approvedBStatus",
+        "decisions",
+        "attempts",
+        "requests",
+        "outboundAttempts",
+        "tokens"
+      ],
+      "coverage": "真实 Pi Plan 会话隔离与恢复：草稿独立、未批准/跨会话拒绝、批准运行/关闭、重载后普通行为恢复。",
+      "categories": [
+        "plan",
+        "resume"
+      ]
+    },
+    {
+      "id": "plan-stage4-p02",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 22992,
+      "timeoutMs": 360000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p02.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p02.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p02.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "requests": 30,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "draftModeNormal",
+        "enterConfirmed",
+        "independentBackgroundInFlight",
+        "backgroundCompletedWithoutWake",
+        "blocked",
+        "allowed",
+        "rpcError",
+        "restartRestoredPlanMode",
+        "revokedEditNotRestored",
+        "otherSessionNormal",
+        "draftStatusAfterExit",
+        "attempts",
+        "receipts",
+        "allowedReadonlyAttempt",
+        "requests",
+        "outboundAttempts",
+        "tokens"
+      ],
+      "coverage": "真实 Pi Plan Mode 只读约束：草稿/退出/重启后 bash/write/Agent/rpc/调度子代理全部阻断，保留只读调查与只读状态。",
+      "categories": [
+        "plan",
+        "normal-readonly"
+      ]
+    },
+    {
+      "id": "plan-stage4-p03",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 13858,
+      "timeoutMs": 360000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p03.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p03.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\plan-stage4-p03.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "requests": 32,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "approveOnlyNoDispatch",
+        "tickNoReapproval",
+        "earlyRunBlocked",
+        "explicitRunOnce",
+        "combinedApproveRunOnce",
+        "combinedIdempotent",
+        "scopeChangeReapprovalRequired",
+        "confirms",
+        "decisions",
+        "attempts",
+        "receipts",
+        "childRequests",
+        "requests",
+        "outboundAttempts",
+        "tokens"
+      ],
+      "coverage": "真实 Pi Plan 审批语义：批准/授权/范围再批准分离，与 swarm 对象绑定。",
+      "categories": [
+        "plan",
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "matrix-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 45451,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\matrix-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\matrix-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\matrix-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {},
+      "lastJsonKeys": [
+        "summary"
+      ],
+      "coverage": "真实 Pi 12 组合（Plan×Solo/Crew/Swarm×Goal）工具调用顺序、确认次数、零错误、零真实 token、零出站（setup-only 性质见缺口说明）。",
+      "categories": [
+        "plan",
+        "crew-swarm",
+        "goal"
+      ]
+    },
+    {
+      "id": "matrix-isolation",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 6496,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\matrix-isolation.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\matrix-isolation.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\matrix-isolation.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "blockedOutboundAttempts": 0,
+        "realModelTokens": 0
+      },
+      "lastJsonKeys": [
+        "failures",
+        "blockedOutboundAttempts",
+        "realModelTokens"
+      ],
+      "coverage": "真实 Pi 多会话隔离：外部 skill 共存、Plan 不跨会话/伪造批准/只读边界、可信批准、持久 handoff 与旧会话 fencing、旧 .opencode 材料忽略。",
+      "categories": [
+        "plan",
+        "isolation",
+        "controller-registration"
+      ]
+    },
+    {
+      "id": "completion-matrix",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 52253,
+      "timeoutMs": 480000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\completion-matrix.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\completion-matrix.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\completion-matrix.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 2,
+        "blockedOutboundAttempts": 0,
+        "realModelTokens": 0
+      },
+      "lastJsonKeys": [
+        "summary"
+      ],
+      "coverage": "真实 Pi 12 组合完成矩阵：计划 tick/关闭、swarm/crew 关闭、goal 完成、校验与接受状态、零真实 token/出站。",
+      "categories": [
+        "plan",
+        "crew-swarm",
+        "goal"
+      ]
+    },
+    {
+      "id": "stage5-f01-swarm",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 10088,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-swarm.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-swarm.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-swarm.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 2,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "mode",
+        "startOrder",
+        "peakConcurrentWorkers",
+        "peakLedgerActive",
+        "dependencyEvidence",
+        "BAcceptedManually",
+        "BEvidence",
+        "AAttempts",
+        "attempts",
+        "confirms",
+        "inputs",
+        "localConnections",
+        "outboundAttempts",
+        "tokens",
+        "versions",
+        "executedSdk"
+      ],
+      "coverage": "真实 Pi 六任务依赖矩阵（Swarm）：A/B 起始、依赖接受后启动、波次与同波依赖等待、两席位并发上限、完整接受状态。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "stage5-f01-crew",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 12183,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-crew.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-crew.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-crew.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 2,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "mode",
+        "startOrder",
+        "peakConcurrentWorkers",
+        "peakLedgerActive",
+        "dependencyEvidence",
+        "BAcceptedManually",
+        "BEvidence",
+        "AAttempts",
+        "attempts",
+        "confirms",
+        "inputs",
+        "localConnections",
+        "outboundAttempts",
+        "tokens",
+        "versions",
+        "executedSdk"
+      ],
+      "coverage": "同上，Crew 模式。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "stage5-f01-rework",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 12538,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-rework.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-rework.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f01-rework.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 4,
+        "localConnections": 2,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "rework",
+        "confirms",
+        "childRequests",
+        "prompts",
+        "localConnections",
+        "outboundAttempts",
+        "tokens",
+        "versions",
+        "executedSdk"
+      ],
+      "coverage": "真实 Pi 返工分支：已接受任务不重跑、失败报告不自动接受、受信 /swarm rework 有界尝试、预算耗尽阻止、最新证据接受、旧失败保留。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "stage5-f02",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 14263,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f02.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f02.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f02.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 3,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "f02",
+        "receipts",
+        "confirms",
+        "inputs",
+        "localConnections",
+        "outboundAttempts",
+        "tokens",
+        "versions",
+        "executedSdk"
+      ],
+      "coverage": "真实 Pi 统一接受：空执行/预存文本/失败冻结检查/预算中止拒绝；有界自动重试；/swarm accept 受信无修改接受。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "stage5-f02-budget",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 16245,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f02-budget.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f02-budget.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-f02-budget.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 1,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "f02Budget",
+        "workerRequests",
+        "confirms",
+        "localConnections",
+        "outboundAttempts",
+        "tokens",
+        "versions",
+        "executedSdk"
+      ],
+      "coverage": "真实 Pi 预算中止：静默 Worker 被回合上限截断，回执 blocked_budget、reconcile 标失败、接受被拒。",
+      "categories": [
+        "crew-swarm"
+      ]
+    },
+    {
+      "id": "stage5-controls",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 12126,
+      "timeoutMs": 300000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-controls.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-controls.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage5-controls.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "childRequests": 5,
+        "localConnections": 3,
+        "outboundAttempts": 0,
+        "tokens": 0
+      },
+      "lastJsonKeys": [
+        "scenarioA",
+        "scenarioB",
+        "scenarioC",
+        "confirms",
+        "childRequests",
+        "prompts",
+        "localConnections",
+        "outboundAttempts",
+        "tokens",
+        "versions",
+        "executedSdk"
+      ],
+      "coverage": "真实 Pi 控制命令：/swarm pause|resume|stop 与 /crew pause 归属拒绝、暂停不派新/不自动接受、恢复不重跑、停止撤销授权并阻止迟到批准、错误关闭报告缺口的合法顺序。",
+      "categories": [
+        "crew-swarm",
+        "model-controls"
+      ]
+    },
+    {
+      "id": "stage6-g01-queue",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 22487,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g01-queue.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g01-queue.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g01-queue.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 3,
+        "tokens": 0,
+        "passed": true
+      },
+      "lastJsonKeys": [
+        "scenario",
+        "passed",
+        "versions",
+        "sdk",
+        "timeline",
+        "titles",
+        "elapsedBeforeRestart",
+        "elapsedAfterRestart",
+        "budgets",
+        "turns",
+        "attempts",
+        "localConnections",
+        "outbound",
+        "tokens"
+      ],
+      "coverage": "真实 Pi Goal 队列/重启：Goal 监督队列、预算/回合保留、执行暂停优先、重启后 head 与暂停状态持久、独立执行恢复。",
+      "categories": [
+        "goal",
+        "resume"
+      ]
+    },
+    {
+      "id": "stage6-g02-progress",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 13655,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g02-progress.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g02-progress.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g02-progress.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 2,
+        "tokens": 0,
+        "passed": true
+      },
+      "lastJsonKeys": [
+        "scenario",
+        "passed",
+        "versions",
+        "sdk",
+        "timeline",
+        "receiptEvents",
+        "noProgressAfterStall",
+        "receipts",
+        "wakes",
+        "budget",
+        "localConnections",
+        "tokens"
+      ],
+      "coverage": "真实 Pi Goal 进度/唤醒：回执持久、无进展计数、预算耗尽不排队 resume wake、显式恢复保留预算。",
+      "categories": [
+        "goal",
+        "resume"
+      ]
+    },
+    {
+      "id": "stage6-g03-zero",
+      "status": "fail",
+      "exitCode": 1,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 28412,
+      "timeoutMs": 240000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g03-zero.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g03-zero.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g03-zero.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "passed": true
+      },
+      "lastJsonKeys": [
+        "error",
+        "stack",
+        "serverError",
+        "outcomes"
+      ],
+      "coverage": "真实 Pi 零推理/唤醒关闭边界：Goal 回执与自动唤醒开关、暂停时不唤醒、合法 resume 事件、零真实 token/出站。",
+      "categories": [
+        "plan",
+        "goal",
+        "resume"
+      ]
+    },
+    {
+      "id": "stage6-g04-exceptions",
+      "status": "fail",
+      "exitCode": 1,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 210183,
+      "timeoutMs": 600000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g04-exceptions.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g04-exceptions.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\2026-12-21T17-08-55-537Z\\stage6-g04-exceptions.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "localConnections": 4,
+        "outboundAttempts": 0,
+        "realModelTokens": 0
+      },
+      "lastJsonKeys": [
+        "summary"
+      ],
+      "coverage": "真实 Pi 12 组合异常矩阵：提前关闭拒绝、持久中断/重启恢复、恢复后合法关闭顺序；仅回环、零真实 token。",
+      "categories": [
+        "plan",
+        "crew-swarm",
+        "goal",
+        "resume"
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "category": "runtime-core",
+      "description": "共享核心注入与核事件单次执行（3.1 新增重点）",
+      "selectedCases": [
+        "runtime-core-e2e"
+      ],
+      "passedCases": [
+        "runtime-core-e2e"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "isolation",
+      "description": "隔离与真实用户配置不污染",
+      "selectedCases": [
+        "empty-session",
+        "matrix-isolation"
+      ],
+      "passedCases": [
+        "empty-session",
+        "matrix-isolation"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "plan",
+      "description": "Plan 模式/审批/隔离/只读",
+      "selectedCases": [
+        "plan-rpc",
+        "surface",
+        "plan-stage4-p01",
+        "plan-stage4-p02",
+        "plan-stage4-p03",
+        "matrix-rpc",
+        "matrix-isolation",
+        "completion-matrix",
+        "stage6-g03-zero",
+        "stage6-g04-exceptions"
+      ],
+      "passedCases": [
+        "plan-rpc",
+        "surface",
+        "plan-stage4-p01",
+        "plan-stage4-p02",
+        "plan-stage4-p03",
+        "matrix-rpc",
+        "matrix-isolation",
+        "completion-matrix"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "goal",
+      "description": "Goal 监督/完成/预算/唤醒",
+      "selectedCases": [
+        "goal-rpc",
+        "matrix-rpc",
+        "completion-matrix",
+        "stage6-g01-queue",
+        "stage6-g02-progress",
+        "stage6-g03-zero",
+        "stage6-g04-exceptions"
+      ],
+      "passedCases": [
+        "goal-rpc",
+        "matrix-rpc",
+        "completion-matrix",
+        "stage6-g01-queue",
+        "stage6-g02-progress"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "crew-swarm",
+      "description": "Crew 与 Swarm 派工、依赖、写声明、接受、返工、控制",
+      "selectedCases": [
+        "swarm-rpc-swarm",
+        "swarm-rpc-crew",
+        "scoped-rpc-swarm",
+        "scoped-rpc-crew",
+        "six-task-rpc-swarm",
+        "six-task-rpc-crew",
+        "stage3-integration",
+        "plan-stage4-p03",
+        "matrix-rpc",
+        "completion-matrix",
+        "stage5-f01-swarm",
+        "stage5-f01-crew",
+        "stage5-f01-rework",
+        "stage5-f02",
+        "stage5-f02-budget",
+        "stage5-controls",
+        "stage6-g04-exceptions"
+      ],
+      "passedCases": [
+        "swarm-rpc-swarm",
+        "swarm-rpc-crew",
+        "scoped-rpc-swarm",
+        "scoped-rpc-crew",
+        "six-task-rpc-swarm",
+        "six-task-rpc-crew",
+        "stage3-integration",
+        "plan-stage4-p03",
+        "matrix-rpc",
+        "completion-matrix",
+        "stage5-f01-swarm",
+        "stage5-f01-crew",
+        "stage5-f01-rework",
+        "stage5-f02",
+        "stage5-f02-budget",
+        "stage5-controls"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "normal-readonly",
+      "description": "普通/只读 Worker、工具边界与 Bounded Bash",
+      "selectedCases": [
+        "runtime-core-e2e",
+        "dispatch-reader",
+        "dispatch-explore",
+        "write-dispatch",
+        "runtime-faults",
+        "stage3-integration",
+        "dispatch-resolution",
+        "dispatch-background",
+        "write-dispatch-shell",
+        "bounded-shell-rpc",
+        "bounded-shell-worker",
+        "plan-stage4-p02"
+      ],
+      "passedCases": [
+        "runtime-core-e2e",
+        "dispatch-reader",
+        "dispatch-explore",
+        "write-dispatch",
+        "runtime-faults",
+        "stage3-integration",
+        "dispatch-resolution",
+        "dispatch-background",
+        "write-dispatch-shell",
+        "bounded-shell-rpc",
+        "bounded-shell-worker",
+        "plan-stage4-p02"
+      ],
+      "notSelectedCases": [
+        "desktop-worker"
+      ]
+    },
+    {
+      "category": "resume",
+      "description": "持久化、崩溃/重启、handoff、fork/恢复",
+      "selectedCases": [
+        "stage2-recovery",
+        "restart",
+        "messaging-lifecycle-e2e",
+        "stage3-integration",
+        "plan-stage4-p01",
+        "stage6-g01-queue",
+        "stage6-g02-progress",
+        "stage6-g03-zero",
+        "stage6-g04-exceptions"
+      ],
+      "passedCases": [
+        "restart",
+        "messaging-lifecycle-e2e",
+        "stage3-integration",
+        "plan-stage4-p01",
+        "stage6-g01-queue",
+        "stage6-g02-progress"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "messaging",
+      "description": "父子消息、steer、生命周期与续行",
+      "selectedCases": [
+        "messaging-e2e",
+        "messaging-lifecycle-e2e"
+      ],
+      "passedCases": [
+        "messaging-e2e",
+        "messaging-lifecycle-e2e"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "desktop",
+      "description": "原生桌面权限、全局开关、真实 cua-driver 动作",
+      "selectedCases": [
+        "native-desktop-rpc"
+      ],
+      "passedCases": [],
+      "notSelectedCases": [
+        "desktop-real",
+        "desktop-worker"
+      ]
+    },
+    {
+      "category": "background",
+      "description": "后台命令/任务、持久回执、后台管理 UI 与注册",
+      "selectedCases": [
+        "restart",
+        "bounded-shell-bg-runs",
+        "agents-overview-rpc",
+        "dispatch-background",
+        "write-dispatch-shell",
+        "bounded-shell-rpc",
+        "bounded-shell-worker"
+      ],
+      "passedCases": [
+        "restart",
+        "bounded-shell-bg-runs",
+        "agents-overview-rpc",
+        "dispatch-background",
+        "write-dispatch-shell",
+        "bounded-shell-rpc",
+        "bounded-shell-worker"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "controller-registration",
+      "description": "主控命令/菜单/设置注册与去重",
+      "selectedCases": [
+        "runtime-core-e2e",
+        "runtime-faults",
+        "bounded-shell-bg-runs",
+        "surface",
+        "agents-overview-rpc",
+        "role-config-rpc",
+        "settings-migration-rpc",
+        "matrix-isolation"
+      ],
+      "passedCases": [
+        "runtime-core-e2e",
+        "runtime-faults",
+        "bounded-shell-bg-runs",
+        "surface",
+        "agents-overview-rpc",
+        "role-config-rpc",
+        "settings-migration-rpc",
+        "matrix-isolation"
+      ],
+      "notSelectedCases": []
+    },
+    {
+      "category": "model-controls",
+      "description": "执行控制命令与 ownership",
+      "selectedCases": [
+        "stage5-controls"
+      ],
+      "passedCases": [
+        "stage5-controls"
+      ],
+      "notSelectedCases": []
+    }
+  ],
+  "gaps": [
+    "截图交付缺口：现有真实 Pi RPC 夹具不落盘截图文件。desktop-real/desktop-worker 在内存中校验真实 capture/vision/zoom 图像尺寸、内容与脱敏但不保存 PNG/JPEG；tui-* 是终端文本/模型模拟而非 OS 截图。3.1 的“记录截图”仍需另取真实 Windows Terminal 截图或补充专门截屏探针。",
+    "只读 inMemory / 普通持久化 / fork 存储语义未直接断言：现有夹具覆盖只读角色工具边界、--no-session 主会话、stage2/restart 持久化工作流恢复、messaging-lifecycle 的 successor fork；但没有夹具直接检查 PI_FORGE_DATA_DIR/sessions 下只读 Worker 无 JSONL、普通 Worker 有 JSONL、恢复会话从既有 session 文件 fork。需要补充会话落盘/不落盘探针。",
+    "Worker 不重复加载主控界面/命令/派工器/调度器缺少直接探针：runtime-core-e2e 验证了共享压缩钩子主/Worker 各一次、工具声明精确、扩展命令唯一；Worker 夹具也验证无 Agent/治理/桌面工具；但没有直接枚举 Worker 侧 UI/命令/调度器注册数。若要求逐项“零重复注册”证据，需要新增 Worker 注册 introspection 探针。",
+    "无重复后台注册为间接覆盖：surface/agents-overview 断言主会话恰好 9 个扩展命令且无重复，runtime-core-e2e 断言命令与每请求工具声明唯一，restart/stage2 断言无重复 dispatch/attempt/receipt；但没有直接的后台 hook/scheduler 注册计数（尤其重载/resume 后）。",
+    "零外网是 Node 层最佳努力而非 OS 防火墙：夹具使用白名单环境、回环脚本 provider、零真实 token 断言与 network-guard.cjs（Node TCP/DNS preload）；gate 额外给夹具父进程加 preload 并记录父进程网络日志。cua-driver/PowerShell/npm 等非 Node 子进程不经过该 preload，不能据此宣称 OS 级网络隔离。",
+    "桌面夹具环境要求：native-desktop-rpc/desktop-real/desktop-worker 需要 cua-driver 0.28.2 位于 %LOCALAPPDATA%\\Programs\\Cua\\cua-driver\\bin 以及可交互 Windows 桌面会话；缺失时 gate 将 blocked/fail，不伪造通过。",
+    "矩阵与阶段夹具语义边界：matrix-rpc 是 setup-only（验证调用顺序/确认/零错误），完整完成与异常矩阵由 completion-matrix、stage6-g04 覆盖；swarm-authorization.mjs 是 node:test 单元测试而非真实 Pi，未纳入本 gate。",
+    "本 gate 只覆盖 3.1 列出的相关真实 Pi RPC 回归，不替代 3.3 的 typecheck/build/全量单测/严格校验/安装验证；tasks.md 中 2.1、2.3–2.6 的运行时/外部扩展信任契约也未由本 gate 完整覆盖。core profile 会省略 full 中的 stage/matrix 扩展用例（--list 可查看）。"
+  ],
+  "passed": false
+}
