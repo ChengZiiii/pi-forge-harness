@@ -2,7 +2,7 @@
 
 - [ ] 1.1 核实前两项与已发布 0.5.0 基线，冻结 179 TS、427/8643 替代样本、500/万/十万树，记录生成器、已知答案、机器及工具版本。
   - 2026-12-22：openspec instructions apply 核实 pi-forge-release、ready。第一项 7d78b34、第二项到 638b4bd；cafab03 记录用户批准仅终端实机后移至发布前。sha256sum ../pi-forge/archive/2026-12-21-shell/release/pi-forge-harness-0.5.0.tgz = 507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef。第二项 dist 快照只用于回归定位，不作正式性能基线。
-- [ ] 1.2 先比较直接递归、受控批量、授权流和 find 原生候选；验证实际开文件行为、取消成本和同语义差分，记录采用和拒绝理由。
+- [x] 1.2 先比较直接递归、受控批量、授权流和 find 原生候选；验证实际开文件行为、取消成本和同语义差分，记录采用和拒绝理由。
 - [x] 1.3 固定无 glob、全匹配、窄 glob、显式链接根和返回文案首败，对照权限请求与真实文件访问。
   - archive/2026-12-22-search/semantics/{evidence.json,first-failure-candidate-638b4bd.log}：冻结候选 dist 运行 vitest run test/native-project-semantics.test.ts --retry=0，7 败 2 过。全匹配与窄 glob 均打开本应忽略的文件且漏元数据询问；grep/find 显式根及父段 junction 未拒绝；二进制无命中文案不清。无 glob 与部分结果对照通过。提交的测试已恢复默认源码入口。
 
@@ -18,7 +18,7 @@
 - [ ] 2.5 复测队列、授权等待、慢盘、无输出、取消、并发及下游背压，证明早停、无迟到读取、无遗留槽位与隐式重跑。
   - c09293f：framing/bench-session.json 实际 SearchSession 每批单回执耗时减 13.8%，分帧测试 8/8，含 >4MiB 背压及取消，非端到端倍率。
   - framing/probe-framing.json：每批16×1KiB，80批×8轮。按文件回执与按批回执中位 0.540/0.470ms，仅分帧局部探针；不是三方完整性能结果。
-- [ ] 2.6 对照 Windows 原生及 Forge 并发 1/2/4，落实可逆串行兼容与失败诊断，核对排队预算、启动标记、后台审批及已知错误复现状态。
+- [x] 2.6 对照 Windows 原生及 Forge 并发 1/2/4，落实可逆串行兼容与失败诊断，核对排队预算、启动标记、后台审批及已知错误复现状态。
   - bash/baseline-concurrency.json：Pi 原生与 Forge 分别并发1/2/4，各20轮，每侧20+40+80次调用均成功且启动标记唯一。未重现 add_item，不能据此判断原机根因。
 
 ## 3. 0.5.1 集成交付
@@ -26,3 +26,6 @@
 - [ ] 3.1 按 design 实跑三方基准，提交逐轮数据摘要、完整性、读数、中位/P95、原生倍率及硬门槛判定，异常首次失败单列。
 - [ ] 3.2 更新版本、锁文件、README 与迁移提示。完成 typecheck、build、全套回归、OpenSpec 严格校验、TUI/RPC 主子实测及权限回归，首败附修复。
 - [ ] 3.3 从干净检出打包检查内容，Pi 隔离安装重启、卸载并核实三项共同生效，保存 tgz 摘要及可回退提交；依执行总约定进入第四项，不停在进度汇报。
+
+- 1.2：archive/2026-12-22-search/backends/evidence/results.json：拒绝外部目录时，直接递归探针仍读 42 字节，授权批量和句柄流均为 0。fd/rg 列举硬链接多报一项，故保留受控 find；grep 采用先授权再有限批量读句柄、仅 stdin 送 rg。密集取 5 批量开 24 文件，取消须等待在途 I/O；独占锁对照不能证明未尝试打开。
+- 2.6：同归档 bash/probe-concurrency.mjs 和四份 concurrency JSON，正式 0.5.0、默认、startup、host 各含 Pi 原生与 Forge 并发 1/2/4 各 20 组。排除热身复核 1120 个唯一标记、退出均 0、未观察到 stderr。原机 add_item errno 1 未复现，注入验证不重放；vitest run test/shell-windows-serial.test.ts --retry=0 15/15，tsc --noEmit 复核通过。

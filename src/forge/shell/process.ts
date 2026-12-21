@@ -11,7 +11,7 @@ const { spawn } = require('node:child_process');
 process.once('message', ({ shell, args, env, input }) => {
   const child = spawn(shell, args, { env, windowsHide: true,
     stdio: [input === undefined ? 'ignore' : 'pipe', 'inherit', 'inherit'] });
-  child.once('error', e => { process.send({ error: e.message }); process.exitCode = 1; });
+  child.once('error', e => { process.send({ error: e.message, code: e.code, syscall: e.syscall, errno: e.errno }); process.exitCode = 1; });
   child.once('spawn', () => {
     process.send({ started: true });
     if (child.stdin) { child.stdin.on('error', () => {}); child.stdin.end(input); }
@@ -53,8 +53,13 @@ export function spawnShell(command: string, cwd: string, env: NodeJS.ProcessEnv,
         const started = new Promise<void>((resolve, reject) => {
           host.once("error", reject);
           host.once("close", () => reject(new Error("Windows launcher closed before shell start")));
-          host.once("message", (msg: { started?: boolean; error?: string }) => {
-            if (msg.started) resolve(); else reject(new Error(msg.error || "Shell failed to start"));
+          host.once("message", (msg: { started?: boolean; error?: string; code?: string; syscall?: string; errno?: number }) => {
+            if (msg.started) { resolve(); return; }
+            const error = new Error(msg.error || "Shell failed to start") as NodeJS.ErrnoException & { syscall?: string };
+            if (msg.code) error.code = msg.code;
+            if (msg.syscall) error.syscall = msg.syscall;
+            if (typeof msg.errno === "number") error.errno = msg.errno;
+            reject(error);
           });
           host.send(payload, error => { if (error) reject(error); });
         });

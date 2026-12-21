@@ -7,6 +7,7 @@ import { requestBackground } from "./background.js";
 import { launchShell, type ShellOutcome } from "./execution.js";
 import { shellPolicy } from "./policy.js";
 import { startProgress } from "./progress.js";
+import { WINDOWS_BASH_SERIAL_ENV } from "./win-serial.js";
 
 // Filesystem checks may stall before a shell exists (remote volumes). The
 // planner cannot launch a command; only its on-time result is ever consumed.
@@ -157,11 +158,39 @@ export function boundedBash(cwd: string, owner: BashOwner = {}): ToolDefinition<
             ? "Search incomplete; narrow the directory or file type, or locate filenames first. Do not retry unchanged."
             : "Inspect partial output before deciding next steps.",
         ].filter(Boolean).join(" ");
+        // Windows-only compatibility and diagnostics must never relabel or
+        // alter POSIX shell output.
+        const windows = process.platform === "win32";
+        const serial = windows ? outcome?.serial : undefined;
+        const launchFailure = windows ? outcome?.launchFailure : undefined;
+        const serialText = serial ? ` Serial ${serial.mode} compatibility queued ${serial.queueWaitMs}ms.` : "";
+        const failureTags = launchFailure
+          ? [launchFailure.phase, launchFailure.code, launchFailure.syscall,
+              launchFailure.errno !== undefined ? `errno ${launchFailure.errno}` : undefined].filter(Boolean).join(" ")
+          : "";
+        const failureText = launchFailure
+          ? ` Windows Bash launch failed (${failureTags}): ${launchFailure.message}. No automatic retry;` +
+            ` set ${WINDOWS_BASH_SERIAL_ENV}=startup or host for Windows compatibility if needed.`
+          : "";
         const summary = `[${kind}: ${status}${unknown ? ` (${reason}); stopping not confirmed` : ""}; ${elapsed}s / ${seconds}s.${clamp}` +
           ` Starting cwd: ${scope}` + (kind === "search" ? "; traversal coverage unknown." : "") +
+          serialText +
           (outcome?.degraded ? " Degraded Windows supervision: descendants cannot be verified." : "") +
+          failureText +
           (guidance ? ` ${guidance}` : "") + "]";
-        const info = { status, reason, kind, seconds, elapsed, backend, unknown, scope, complete, guidance, clamped: policy.clamped, degraded: !!outcome?.degraded };
+        const serialInfo = serial ? { mode: serial.mode, queueWaitMs: serial.queueWaitMs } : undefined;
+        const launchFailureInfo = launchFailure ? {
+          phase: launchFailure.phase,
+          ...(launchFailure.code !== undefined ? { code: launchFailure.code } : {}),
+          ...(launchFailure.errno !== undefined ? { errno: launchFailure.errno } : {}),
+          ...(launchFailure.syscall !== undefined ? { syscall: launchFailure.syscall } : {}),
+          message: launchFailure.message,
+        } : undefined;
+        const info = {
+          status, reason, kind, seconds, elapsed, backend, unknown, scope, complete, guidance, clamped: policy.clamped, degraded: !!outcome?.degraded,
+          ...(serialInfo ? { serial: serialInfo } : {}),
+          ...(launchFailureInfo ? { launchFailure: launchFailureInfo } : {}),
+        };
         return {
           ...result,
           content: result.content.map(item => item.type === "text" ? { ...item, text: `${item.text}\n\n${summary}` } : item),
