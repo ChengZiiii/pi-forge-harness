@@ -92,7 +92,8 @@ const ROLE_EXTENSIONS = {
   inherit: 'extensions: true',
   'allowed': `extensions: ${EXTENSION_NAME}`,
 };
-const ROLE_ORDER = ['no-registry', 'project-only', 'legacy-list', 'role-not-listed', 'disabled', 'replaced', 'nested', 'inherit', 'allowed'];
+const recallCases = ['recall-reader', 'recall-parent-deny', 'recall-explicit'];
+const ROLE_ORDER = process.argv.includes('--recall') ? recallCases : ['no-registry', 'project-only', 'legacy-list', 'role-not-listed', 'disabled', 'replaced', 'nested', 'inherit', 'allowed'];
 
 mkdirSync(path.join(EXTENSION_PATH, '..'), { recursive: true });
 writeFileSync(EXTENSION_PATH, EXTENSION_SOURCE, 'utf8');
@@ -134,8 +135,8 @@ function roleFrontmatter(scenario) {
   return `---
 name: ${ROLE_NAME}
 description: Trusted external extension dispatch fixture role
-tools: read,${EXTENSION_TOOL}
-${ROLE_EXTENSIONS[scenario]}
+tools: ${scenario === 'recall-reader' ? 'read' : recallCases.includes(scenario) ? 'read,session_search' : 'read,' + EXTENSION_TOOL}
+${ROLE_EXTENSIONS[scenario] ?? 'extensions: none'}
 skills: false
 computer_use: false
 model: offline-script/script
@@ -208,6 +209,8 @@ const server = createServer(async (req, res) => {
       } else {
         response = { text: 'parent fixture complete' };
       }
+    } else if (tools.includes('session_search') && !activeResults.length) {
+      response = { tool: 'session_search', args: { query: 'TRUST_EXT_TASK', role: 'user' } };
     } else if (tools.includes(EXTENSION_TOOL)) {
       // allowed role: call the extension tool once, then finish.
       if (activeResults.length === 0) {
@@ -317,7 +320,7 @@ async function runScenario(scenario) {
       args: [
         '--mode', 'rpc', '--session-id', `trust-ext-${scenario}`, '--offline', '--approve',
         '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files',
-        '--tools', 'read,Agent,get_subagent_result,steer_subagent,send_subagent_message',
+        '--tools', (recallCases.includes(scenario) && scenario !== 'recall-parent-deny' ? 'session_search,' : '') + 'read,Agent,get_subagent_result,steer_subagent,send_subagent_message',
         '--provider', 'offline-script', '--model', 'script',
         '--extension', extension,
       ],
@@ -335,7 +338,7 @@ async function runScenario(scenario) {
     })();
 
     const start = proc.records.length;
-    proc.send({ id: 'prompt', type: 'prompt', message: 'Run the predefined trusted extension fixture.' });
+    proc.send({ id: 'prompt', type: 'prompt', message: 'Run the predefined trusted extension fixture. PARENT_ONLY_MARKER' });
     const response = await proc.waitRecordFrom(start, event => event.type === 'response' && event.id === 'prompt', 'prompt response', { timeout: 120000 });
     assert.equal(response.success, true, `prompt failed: ${JSON.stringify(response)}`);
     await proc.waitRecordFrom(start, event => event.type === 'agent_settled', 'agent_settled', { timeout: 120000 });
@@ -364,6 +367,8 @@ async function runScenario(scenario) {
     // Provider-side ground truth for this scenario (reset per scenario).
     scenarioResult.providerRequests = providerRequests.splice(0).map(request => ({
       kind: request.kind,
+      recall: request.toolResultTexts.some(text => text.includes('TRUST_EXT_TASK') && text.includes('entryId')),
+      parentLeak: request.toolResultTexts.some(text => text.includes('PARENT_ONLY_MARKER')),
       tools: request.tools,
       toolResultMarkers: request.toolResultTexts
         .filter(text => text.includes('TRUST_ECHO:'))
@@ -404,6 +409,14 @@ try {
   for (const scenario of ROLE_ORDER) {
     const result = await runScenario(scenario);
     summary.scenarios[scenario] = result;
+    if (recallCases.includes(scenario)) {
+      const workers = result.providerRequests.filter(r => r.kind === 'worker');
+      assert(workers.length, result.dispatch);
+      const granted = scenario === 'recall-explicit';
+      assert.deepEqual(workers[0].tools.sort(), granted ? ['read', 'session_search'] : ['read']);
+      assert.equal(workers.some(r => r.recall), granted, JSON.stringify(workers));
+      assert(!workers.some(r => r.parentLeak));
+    }
     if (baseline) {
       // Baseline (0.5.0): the trust pipeline does not exist; observe-only facts.
       result.expectation = 'baseline: observe actual init/tool facts; strict assertions skipped';

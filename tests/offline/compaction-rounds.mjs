@@ -41,18 +41,41 @@ const model = modelRuntime.getModel('fixture', 'local'), other = modelRuntime.ge
 const hash = createHash('sha256').update(JSON.stringify([other.provider, other.id, other.api, other.baseUrl])).digest('hex')
 const independent = { summaryModel: 'secondary/local', summaryEndpointHash: hash, crossProviderConsent: { provider: 'secondary', modelRef: 'secondary/local', endpointHash: hash } }
 function save(compaction) { writeFileSync(path.join(agentDir, 'forgeharness.json'), JSON.stringify({ compaction })) }
-async function open(sm, enabled) {
-  const settingsManager = sdk.SettingsManager.inMemory({ compaction: { reserveTokens: 16384, keepRecentTokens: 1 } })
+async function open(sm, enabled, selected = model, automatic = true) {
+  const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: automatic, reserveTokens: 16384, keepRecentTokens: 1 } })
   const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: enabled ? [{ name: 'forge', factory: main }] : [] })
   await loader.reload()
   assert.deepEqual(loader.getExtensions().errors, [])
-  const { session } = await sdk.createAgentSession({ cwd, agentDir, modelRuntime, model, resourceLoader: loader, settingsManager, sessionManager: sm })
+  const { session } = await sdk.createAgentSession({ cwd, agentDir, modelRuntime, model: selected, resourceLoader: loader, settingsManager, sessionManager: sm })
   await session.bindExtensions({ mode: 'print' })
   return session
 }
 async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
-for (const mode of ['native', 'prefix', 'independent']) {
+if (process.argv.includes('--threshold')) {
+  for (const window of [32768, 131072, 262144, 1048576]) for (const automatic of [true, false]) {
+    save({ strategy: 'percent', percent: 88, keepRecentTokens: 1, reuseCache: false })
+    const sm = sdk.SessionManager.inMemory(cwd)
+    const session = await open(sm, true, { ...model, contextWindow: window }, automatic)
+    const events = []
+    session.subscribe(e => { if (e.type === 'compaction_end') events.push([e.reason, e.aborted]) })
+    try {
+      const threshold = window - Math.ceil(window * 12 / 100)
+      const start = requests.length
+      for (const offset of [-1, 0, 1]) {
+        usage = threshold + offset
+        await session.prompt('critical point ' + offset)
+        await new Promise(resolve => setTimeout(resolve, 80))
+        const saved = sm.getBranch().filter(e => e.type === 'compaction').length
+        console.log(JSON.stringify({ window, automatic, offset, saved, events, actual: session.getContextUsage(), calls: requests.length - start }))
+        assert.equal(saved, Number(automatic && offset === 1))
+      }
+      assert.equal(requests.length - start, automatic ? 4 : 3)
+      if (!automatic) await session.compact()
+      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 1)
+    } finally { await close(session) }
+  }
+} else for (const mode of ['native', 'prefix', 'independent']) {
   save(mode === 'independent' ? independent : { reuseCache: true })
   const sm = sdk.SessionManager.create(cwd, path.join(root, mode))
   const session = await open(sm, mode !== 'native')

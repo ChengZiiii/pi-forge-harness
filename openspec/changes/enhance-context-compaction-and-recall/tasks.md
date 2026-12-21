@@ -16,7 +16,7 @@
 ## 3. 原文回查
 
 - [x] 3.1 实现 session_search 标准工具，测试关键词、角色、ID、邻近条目、UTF-8 上限、取消、超时和无模型调用。
-- [ ] 3.2 验证分支、会话、父子、兄弟、敏感记录、撤权和仅 read 角色隔离，缺失和截断诚实披露，内存会话不新增持久化。
+- [x] 3.2 验证分支、会话、父子、兄弟、敏感记录、撤权和仅 read 角色隔离，缺失和截断诚实披露，内存会话不新增持久化。
 - [ ] 3.3 对同一合成历史连续三次压缩，核验原始约束、变更决定、数字、错误和下一步，按锚点恢复原话；单列脚本与真实质量证据。
 
 ## 4. 最终验收与交付
@@ -33,3 +33,7 @@
 - 2.1：test/compaction-settings.test.ts 29/29，双语菜单、目标地址绑定、重置、权限、模型与窗口策略；未替代终端实测。接线首轮 first.log 111/112，Worker 重复解析 agentDir，复用已解析值后五文件 112/112。设置写入另补 UTF-8 严格解析、BOM/换行保留与并发变化拒绝。typecheck 通过。
 - 3.1：recall/probe-session-api.json 实测 getBranch、context_edit、内存及压缩历史，test/session-search.test.ts 16/16，工具接线后补分支切换与撤权复核。3.2 Worker 实际派遣待补。
 - 2.3–2.6 / 3.3：node tests/offline/compaction-rounds.mjs，rounds1.log 首败误把 Pi 分割回合视为一次请求；rounds2.log 真实 Pi SDK 原生每轮两次，增强每轮一次，连续各三轮。跟随前缀 4/6/6 条逐项相等，独立仅 secondary，原聊天 fixture 未变。损坏 JSON 一次取消不写入，关闭扩展重开续聊通过。脚本提供者固定答案与用量，不证明真实质量或节省。
+
+- 3.2：PI_FORGE_DIST=dist/index.js node tests/offline/worker-extension-dispatch.mjs --recall，dispatch1.log 三个真实 Pi RPC 派遣通过。仅 read 及父级拒绝均只有 read；显式 read,session_search 且父级允许才返回 Worker 自己的原话，未返回父级标记。未新增内存会话历史文件。
+- 2.2：node tests/offline/compaction-rounds.mjs --threshold，threshold1.log 四窗口×启停×临界 -1/0/+1 共 24 次真实 SDK 对话。关闭时三次零摘要、手动仍成功；开启时只在 +1 保存一次。32/128Ki 的宿主提前事件按取消返回（无摘要请求），256Ki/1Mi 经 settled 后 ctx.compact，宿主 reason=manual，不伪造 threshold。
+- 4.3：full1.log 首轮 2979 passed / 2 failed / 6 skipped，preloadSkills 5/10 个磁盘技能并发耗时超限；不改阈值，单文件 --retry=0 25/25，1.3776/3.4720ms。
