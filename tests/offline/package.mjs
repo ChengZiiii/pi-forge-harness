@@ -28,7 +28,7 @@ function command(executable, args, cwd = work) {
   assert.equal(result.status, 0, `${line}: ${result.stdout}\n${result.stderr}\n${result.error || ''}`);
   return result.stdout;
 }
-async function inspect(label, installed, extensionPath) {
+async function inspect(label, installed, extensionPath, packageRoot = path.join(packed, 'package')) {
   const args = ['--mode', 'rpc', '--no-session', '--offline', '--no-mcp', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', path.join(here, 'provider.js')];
   const line = [pi, ...args].map(quote).join(' ');
   const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { cwd: work, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -51,7 +51,7 @@ async function inspect(label, installed, extensionPath) {
   }
   const skills = commands.filter(c => c.name === 'skill:computer-use' && c.source === 'skill');
   assert.equal(skills.length, installed ? 1 : 0, `${label}: ${JSON.stringify(skills)}`);
-  if (installed) assert.equal(path.resolve(skills[0].sourceInfo?.path || '').toLowerCase(), path.join(packed, 'package', 'skills', 'computer-use', 'SKILL.md').toLowerCase());
+  if (installed) assert.equal(path.resolve(skills[0].sourceInfo?.path || '').toLowerCase(), path.join(packageRoot, 'skills', 'computer-use', 'SKILL.md').toLowerCase());
   const messages = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').map(r => r.message);
   assert(messages.length && messages.every(m => m.provider === 'offline-script' && m.usage.totalTokens === 0));
   assert(records.some(r => r.type === 'tool_execution_end' && r.toolName === 'offline_probe' && !r.isError));
@@ -74,6 +74,25 @@ try {
   const results = [await inspect('installed', true, extension), await inspect('restarted', true, extension)];
   command(pi, ['remove', source]);
   results.push(await inspect('removed-restarted', false, extension));
+  // Exercise restoration from a retained local release, not a registry alias.
+  if (process.env.PI_FORGE_ROLLBACK_TGZ) {
+    const prior = path.resolve(process.env.PI_FORGE_ROLLBACK_TGZ);
+    const priorHash = createHash('sha256').update(readFileSync(prior)).digest('hex');
+    assert.equal(priorHash, process.env.PI_FORGE_ROLLBACK_SHA256, 'unexpected rollback archive');
+    const rollback = path.join(root, 'rollback');
+    mkdirSync(rollback);
+    command(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xzf', prior, '-C', rollback]);
+    const previous = path.join(rollback, 'package');
+    const oldManifest = JSON.parse(readFileSync(path.join(previous, 'package.json'), 'utf8'));
+    assert.equal(oldManifest.name, manifest.name);
+    assert.equal(oldManifest.version, process.env.PI_FORGE_ROLLBACK_VERSION);
+    const oldEntry = path.join(previous, 'dist', 'index.js');
+    command(pi, ['install', previous]);
+    results.push(await inspect('rollback-' + oldManifest.version, true, oldEntry, previous));
+    command(pi, ['remove', previous]);
+    results.push(await inspect('rollback-removed', false, oldEntry, previous));
+    assert.deepEqual(JSON.parse(readFileSync(path.join(agent, 'settings.json'), 'utf8')).packages ?? [], []);
+  }
   const settings = JSON.parse(readFileSync(path.join(agent, 'settings.json'), 'utf8'));
   assert(!JSON.stringify(settings).includes(source.replaceAll('\\', '\\\\')), 'source remains in settings');
   let outgoing = ''; try { outgoing = readFileSync(network, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
