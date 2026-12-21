@@ -267,6 +267,31 @@ try {
   // Role registry init (same path extension-main uses; project untrusted).
   registerAgents(await loadCustomAgents(work, { projectTrusted: false, agentDir }));
 
+  if (enhanced) {
+    const reader = ROLE_NAME + '-reader';
+    writeFileSync(path.join(agentDir, 'agents', reader + '.md'), ['---', 'name: ' + reader, 'description: Read only fixture', 'tools: read', 'extensions: false', 'skills: false', '---', 'Only read the fixture.'].join(String.fromCharCode(10)));
+    registerAgents(await loadCustomAgents(work, { projectTrusted: false, agentDir }));
+    const pair = await Promise.all(['compact', 'worker'].map(async id => {
+      const events = [];
+      const result = await runAgent(host.ctx, reader, 'RESUME_RUN_PROMPT_FIXTURE read the fixture file', {
+        pi: { getThinkingLevel: () => undefined }, model: host.registry.find('offline-resume', id), agentId: 'reader-' + id,
+        signal: new AbortController().signal, maxTurns: 6, isolated: true,
+        quotas: { maxDurationMs: 60000, maxTokens: 500000, maxToolCalls: 20 }, onCompaction: info => events.push(info),
+      });
+      assert(!result.error && result.session, String(result.error));
+      assert.deepEqual(result.session.getActiveToolNames(), ['read']);
+      assert.equal(result.session.sessionFile, undefined);
+      const settings = result.session.settingsManager.getCompactionSettings(result.session.model);
+      assert.equal(settings.reserveTokens, id === 'compact' ? 3933 : 12000);
+      assert.equal(events.length, id === 'compact' ? 1 : 0);
+      result.session.dispose();
+      return { id, reserve: settings.reserveTokens, summaries: events.length };
+    }));
+    summary.concurrent = pair;
+    assert.equal(requests.length, 5);
+    assert.equal(requests.filter(r => r.kind === 'summary').length, 1);
+    requests.length = 0; runtimeEvents.length = 0;
+  }
   const hooks = new HookRegistry();
   const hookEvents = [];
   for (const event of ['compaction:start', 'compaction:end', 'subagent:start', 'subagent:end', 'subagent:error']) {

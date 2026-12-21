@@ -31,7 +31,7 @@ function hasSummaryOwner(pi: ExtensionAPI, ctx: ExtensionContext) {
     try {
       const info = lstatSync(dir)
       if (!info.isDirectory() || info.isSymbolicLink()) return true
-      if (readdirSync(dir, { withFileTypes: true }).some(e => e.isDirectory() || /.[cm]?[jt]s$/i.test(e.name))) return true
+      if (readdirSync(dir, { withFileTypes: true }).some(e => e.isDirectory() || /[.][cm]?[jt]s$/i.test(e.name))) return true
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true }
   }
   if (!candidates.length) return false

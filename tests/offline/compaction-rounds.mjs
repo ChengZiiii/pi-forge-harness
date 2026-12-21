@@ -22,27 +22,27 @@ let failure = '', usage = 100, delaySummary = false, overflow = false
 const facts = { goal: 'deliver 39', constraints: 'limit 32', decisions: 'green replaces red', completed: 'probe', inProgress: 'test', blockers: 'E_FAIL', evidence: 'E_FAIL 503', files: 'a.ts', next: 'verify 39', unanswered: 'deadline?' }
 for (const provider of ['fixture', 'secondary']) modelRuntime.registerProvider(provider, {
   baseUrl: 'http://127.0.0.1:1', apiKey: 'synthetic', api: `${provider}-script`,
-  models: [{ id: 'local', name: 'Fixture', reasoning: false, input: ['text'], contextWindow: 262144, maxTokens: 4096,
+  models: [{ id: 'local', name: 'Fixture', reasoning: provider === 'secondary', input: ['text'], contextWindow: 262144, maxTokens: 4096,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
   streamSimple(model, context, options) {
     const messages = context.messages
     const structured = JSON.stringify(messages.at(-1)).includes('Return ONLY a JSON object')
     const summary = structured || JSON.stringify(messages[0]).includes('summarization assistant')
-    requests.push({ provider, summary, structured, messages: structuredClone(messages), choice: options.toolChoice, cache: options.cacheRetention })
+    requests.push({ provider, summary, structured, messages: structuredClone(messages), reasoning: options.reasoning, choice: options.toolChoice, cache: options.cacheRetention })
     const stream = createAssistantMessageEventStream()
     const text = summary ? failure || (structured ? JSON.stringify(facts) : Object.values(facts).join('; ')) : 'ok'
     const message = { role: 'assistant', content: [{ type: 'text', text }], api: model.api, provider, model: model.id,
-      usage: { input: usage - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: usage, cost: { ...model.cost, total: 0 } }, stopReason: 'stop', timestamp: Date.now() }
+      usage: { input: usage - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: usage, cost: { ...model.cost, total: provider === 'secondary' ? 0.00178 : 0.00655 } }, stopReason: 'stop', timestamp: Date.now() }
     if (overflow && !summary) { message.stopReason = 'length'; overflow = false }
     const finish = () => { stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: message.stopReason, message }); stream.end(message) }
-    if (delaySummary && summary) setTimeout(finish, 350)
+    if (delaySummary && summary) setTimeout(finish, delaySummary === 'timeout' ? 120500 : 350)
     else finish()
     return stream
   },
 })
 const model = modelRuntime.getModel('fixture', 'local'), other = modelRuntime.getModel('secondary', 'local')
 const hash = createHash('sha256').update(JSON.stringify([other.provider, other.id, other.api, other.baseUrl])).digest('hex')
-const independent = { summaryModel: 'secondary/local', summaryEndpointHash: hash, crossProviderConsent: { provider: 'secondary', modelRef: 'secondary/local', endpointHash: hash } }
+const independent = { thinking: 'high', summaryModel: 'secondary/local', summaryEndpointHash: hash, crossProviderConsent: { provider: 'secondary', modelRef: 'secondary/local', endpointHash: hash } }
 function save(compaction) { writeFileSync(path.join(agentDir, 'forgeharness.json'), JSON.stringify({ compaction })) }
 async function open(sm, enabled, selected = model, automatic = true, extra = []) {
   const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: automatic, reserveTokens: 16384, keepRecentTokens: 1 } })
@@ -55,7 +55,39 @@ async function open(sm, enabled, selected = model, automatic = true, extra = [])
   return session
 }
 async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
-if (process.argv.includes('--conflict')) {
+if (process.argv.includes('--timeout')) {
+  save({ reuseCache: false })
+  const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
+  try {
+    await session.prompt('one'); await session.prompt('two')
+    delaySummary = 'timeout'
+    const start = performance.now()
+    await assert.rejects(session.compact(), /cancel/i)
+    const elapsed = performance.now() - start
+    assert(elapsed >= 119900)
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    assert.equal(requests.length, 3)
+    assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 0)
+    await session.prompt('continue')
+    assert.equal(requests.length, 4)
+    console.log(JSON.stringify({ elapsed, lateCommit: false }))
+  } finally { await close(session) }
+} else if (process.argv.includes('--switch')) {
+  save({ strategy: 'percent', percent: 88, reuseCache: false })
+  const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
+  try {
+    usage = 30000
+    await session.prompt('large window')
+    assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 0)
+    await session.setModel({ ...other, contextWindow: 32768 })
+    usage = 100 // isolate the pre-turn check from the next response's threshold
+    await session.prompt('small window')
+    await session.waitForIdle()
+    assert.equal(session.getContextUsage().contextWindow, 32768)
+    assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 1)
+    assert.deepEqual(requests.filter(r => r.structured).map(r => r.provider), ['secondary'])
+  } finally { await close(session) }
+} else if (process.argv.includes('--conflict')) {
   save({ reuseCache: true })
   let calls = 0
   const owner = { name: 'summary-owner', factory: pi => {
@@ -141,13 +173,19 @@ if (process.argv.includes('--conflict')) {
   for (const [name, settings] of Object.entries({
     unapproved: { ...independent, crossProviderConsent: undefined },
     changed: { ...independent, summaryEndpointHash: '0'.repeat(64), crossProviderConsent: { ...independent.crossProviderConsent, endpointHash: '0'.repeat(64) } },
-    unsupported: { ...independent, thinking: 'high' },
+    unsupported: { ...independent, thinking: 'max' },
     unavailable: { ...independent, summaryModel: 'fixture/missing' },
     small: independent,
+    auth: independent,
   })) {
     save(settings)
     const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
     try {
+      if (name === 'auth') {
+        const registry = session.extensionRunner.getModelRegistry()
+        const resolve = registry.getApiKeyAndHeaders.bind(registry)
+        registry.getApiKeyAndHeaders = m => m.provider === 'secondary' ? Promise.resolve({ ok: false, error: 'expired' }) : resolve(m)
+      }
       await session.prompt(name === 'small' ? 'X'.repeat(265000) : 'fixture history')
       await session.prompt('keep recent')
       const start = requests.length
@@ -198,6 +236,13 @@ if (process.argv.includes('--conflict')) {
       console.log(JSON.stringify({ mode, i, ms: Math.round(performance.now() - before), requests: requests.length - start, provider: request.provider, structured: request.structured, prefix: result.details?.prefixMessages, reason: result.details?.cacheFallback, usage: result.usage?.totalTokens }))
       assert.equal(requests.length, start + (mode === 'native' ? 2 : 1))
       assert.equal(request.provider, mode === 'independent' ? 'secondary' : 'fixture')
+      if (mode === 'independent') {
+        assert.equal(request.reasoning, 'high')
+        assert.equal(result.details.cost, 0.00178)
+        assert.equal(result.details.provider, 'secondary')
+        assert.equal(result.usage.cost.total, 0.00178)
+        assert.equal(session.thinkingLevel, 'off')
+      }
       assert.equal(request.structured, mode !== 'native')
       assert.match(result.summary, /E_FAIL 503/)
       assert.match(result.summary, /green replaces red/)
