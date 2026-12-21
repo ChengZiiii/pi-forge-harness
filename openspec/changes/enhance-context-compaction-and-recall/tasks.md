@@ -62,3 +62,5 @@
 - 2.6：caa8f00 独立构建 PI_FORGE_DIST 下 compaction-rounds.mjs 默认、--races、--switch、--fallback、--conflict、--retention、--threshold，packedrounds4.log 7/7；核对手动指令确实进入请求、三轮逐条 usage 及费用累计、事件和原话；结合 wake3、timeout1，未将脚本费用当作账单。
 - 4.4：caa8f00 独立检出 npm ci --offline --ignore-scripts --no-audit --fund=false、build、package.mjs，clean4.log；SHA256 10d1d6fc4c6a4fc43a8a4657bd174f60c7d5347aa6b40c58257916378d1d29a8 同包 compaction-install.mjs 安装/卸载/重装 3/4/6 累计请求，原配置不变，零外联。尚未发布。
 - 4.1：Windows Terminal 独立窗口无操作关联，官方拒绝输入，未绕过，待恢复关联补测。Pi Web 与 FrostPi 分别未在 PATH、工作区顶层或本地 Programs 中定位到可隔离测试入口，未核实客户端加载或调用，不能据此断言未安装。各自补测需在独立配置启动客户端，核实相同扩展路径、原生 compact 请求和会话重开回查；未连接生产 Paseo。
+
+- 4.3：archive/2026-12-22-compact/gate1/report.json 非桌面 Pi 46/46 pass，耗时 1126284 ms。未包含 desktop-real、desktop-worker，不能替代 Windows Terminal。
