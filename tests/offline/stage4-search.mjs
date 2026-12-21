@@ -850,7 +850,13 @@ async function runScopeMatrix() {
             assert(typeof stats.statCalls === 'number' && typeof stats.readBatches === 'number', `scope-matrix ${mode.id}/${name}: fastPathStats counters missing ${JSON.stringify(stats)}`);
             if (name === 'grep-fast-active' && mode.id !== 'fast-disabled') {
               assert.equal(details.fastPath, 'active', `scope-matrix ${mode.id}/${name}: fastPath must activate on 100-file dir, got ${details.fastPath} reason=${details.fastPathReason}`);
-              assert(!details.fastPathReason, `scope-matrix ${mode.id}/${name}: active fastPath must not carry a reason, got ${details.fastPathReason}`);
+              if (process.argv.includes('--scope-without-koffi')) {
+                assert.equal(details.fastPathReader, 'js');
+                assert.equal(details.fastPathReason, 'init-failed: koffi module not found');
+              } else {
+                assert.equal(details.fastPathReader, 'windows-native');
+                assert(!details.fastPathReason, 'native reader must not carry a fallback reason');
+              }
               assert(stats.readFiles >= 100, `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles ${stats.readFiles} < 100`);
               assert(stats.readBytes > 0, `scope-matrix ${mode.id}/${name}: fastPathStats.readBytes ${stats.readBytes} must be positive`);
             } else {

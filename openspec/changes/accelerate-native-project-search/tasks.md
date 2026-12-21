@@ -40,3 +40,6 @@
 
 - 2.3/2.5：guard/verify.mjs 指向 packed-oU1ga9/package/dist/forge/tools/index.js，guard/results-packed.json 138/138，默认与关闭加速均过；含独占锁正反对照、junction、硬链接、rg 参数和 stdin、无输出、排队、取消、迟到授权、密集早停、故障不重放、工作线程读取探针自检。配合 search-session-batch 大流背压与 search-win-read 真实文件替换。非系统全盘审计，不推断从未尝试打开。
 - 3.3 包复验：packed-{resume,dispatch,settings}.out，受管恢复/可信扩展派遣/四模式切换和清除，零真实推理。stage4-search.mjs --scope-matrix --scope-install 从官方安装源加载并移除四次，installed2.json 四格主子均过，外部拒绝目标访问 0。首次 installed-matrix.err 为 Pi 存相对路径而夹具误要求绝对路径，改为从 agent 设置目录解析并精确对照。
+
+- 2f5a8d8 干净检出 tests/offline/package.mjs 指定 PI_FORGE_ROLLBACK_TGZ、PI_FORGE_ROLLBACK_VERSION=0.5.0、PI_FORGE_ROLLBACK_SHA256=507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef；rollback.json 复包 SHA256 与 9087ee5 一致，安装/重启/移除重启/回装正式 0.5.0/再次移除全过。
+- 同一 tgz 在仓库外无 koffi 依赖时，--scope-install --scope-without-koffi 四格通过（without-koffi.json，主子 js 且明确 init-failed: koffi module not found）。bounded-package.mjs 可选依赖有/无两腿通过，optional/last-run.json。基准 selftest 26 项，含旧版十万超时不能掩盖其他轮次错误。

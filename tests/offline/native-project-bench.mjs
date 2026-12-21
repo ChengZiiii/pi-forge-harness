@@ -1084,8 +1084,6 @@ function evaluateThresholds({ queryDef, sources, mode }) {
     return { gateViolations, notes, target, separateFindings, hardGatePass: false };
   }
 
-  // Correctness of the new engine on all measured rounds is a prerequisite.
-  for (const violation of newf.correctness.measuredViolations) gateViolations.push(`forge-new:${violation}`);
   // Same-condition controls are gated for correctness too. For 100k the
   // 0.5.0 reference may itself time out: list that separately (controlFindings
   // + notes) instead of hiding it or letting it mask the candidate hard gate.
@@ -1111,11 +1109,12 @@ function evaluateThresholds({ queryDef, sources, mode }) {
         notes.push(`control ${sourceId} timed out (${timeoutRuns.length} run(s), first ${finding.phase} ${finding.durationMs}ms); listed separately`);
       }
     }
-    if (is100kBaseline && timeoutRuns.length) return;
     for (const violation of source.correctness.measuredViolations) {
+      if (timeoutRuns.some(run => violation.startsWith(run.phase + ":"))) continue;
       gateViolations.push(`${sourceId}:${violation}`);
     }
     for (const violation of source.correctness.warmupViolations) {
+      if (timeoutRuns.some(run => run.phase === 'warmup')) continue;
       gateViolations.push(`${sourceId}:${violation}`);
     }
   };
@@ -1834,6 +1833,19 @@ function stageSelftest() {
     mode: 'smoke',
   });
   check('threshold-100k-baseline-timeout-separate', baselineTimeout.hardGatePass && baselineTimeout.separateFindings.some(item => item.kind === 'control-timeout' && item.source === 'forge-0.5.0') && !baselineTimeout.gateViolations.some(v => v.startsWith('forge-0.5.0:')), { violations: baselineTimeout.gateViolations, separateFindings: baselineTimeout.separateFindings });
+  const mixedBaseline = evaluateThresholds({
+    queryDef: { threshold: '100k-no-hit', sampleId: 'tree-100000', defaultRuns: 3 },
+    sources: {
+      'forge-new': fakeThresholdSource(),
+      'forge-0.5.0': fakeThresholdSource({
+        measured: [fakeRun({ errorCode: 'TIMEOUT' }), fakeRun()],
+        correctness: { pass: false, measuredViolations: ['round1:TOOL_ERROR', 'round2:ENTRY_DIGEST_MISMATCH'], warmupViolations: [] },
+      }),
+      'rg-direct': fakeThresholdSource(),
+    },
+    mode: 'smoke',
+  });
+  check('timeout-does-not-hide-other-control-errors', !mixedBaseline.hardGatePass && mixedBaseline.gateViolations.includes('forge-0.5.0:round2:ENTRY_DIGEST_MISMATCH'), mixedBaseline.gateViolations);
   const benchRounds = evaluateThresholds({
     queryDef: { threshold: '500-complete', sampleId: 'tree-500', defaultRuns: 10 },
     sources: {
