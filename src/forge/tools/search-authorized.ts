@@ -158,6 +158,43 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     }
   }
 
+  const linkedPathError = (p: string) => new Error(`Search path contains a symbolic link or junction (${p}); use its real path instead`)
+  // follow:false must reject every user-supplied path segment and the root
+  // before metadata authorization or content access — never follow the link,
+  // never ask for outside permission, and never turn the refusal into zero hits.
+  async function rejectLinkedScope() {
+    if (follow) return
+    const prefixes: string[] = []
+    const separator = sep === "\\" ? /[\\/]+/ : /\/+/
+    if (!path) {
+      prefixes.push(root)
+    } else {
+      const base = isAbsolute(path) ? parse(path).root : directory
+      const tail = isAbsolute(path) ? path.slice(base.length) : path
+      let current = resolve(base)
+      prefixes.push(current)
+      for (const part of tail.split(separator).filter(Boolean)) {
+        current = resolve(current, part)
+        prefixes.push(current)
+      }
+      if (!prefixes.some(p => equal(p, root))) prefixes.push(root)
+    }
+    const seenPrefix = new Set<string>()
+    for (const p of prefixes) {
+      const key = normalize(p)
+      if (seenPrefix.has(key)) continue
+      seenPrefix.add(key)
+      checkStopped()
+      let info: Info
+      try { info = await seams.stat(p) } catch (e) {
+        // A missing lexical segment must not mask a later segment: resolve()
+        // may have collapsed it (missing/../link) to a real path below a link.
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue
+        throw e
+      }
+      if (info.isSymbolicLink()) throw linkedPathError(p)
+    }
+  }
   async function optionalStat(p: string) {
     checkStopped()
     try { return await seams.stat(p) } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e }
@@ -179,7 +216,10 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     if (git(logical) || git(candidate)) return
     try {
       const lexical = await seams.stat(candidate)
-      if (lexical.isSymbolicLink() && !follow && !explicit) return
+      if (lexical.isSymbolicLink() && !follow) {
+        if (explicit) throw linkedPathError(candidate)
+        return
+      }
       // The parent is canonical. Plain grep files are opened by that path
       // and their lstat identity is bound to the handle before any bytes
       // are read; readBounded also checks realpath before AND after I/O.
@@ -187,6 +227,10 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         return { logical, real: candidate, info: lexical }
       }
       const real = await seams.realpath(candidate)
+      // Re-check the resolved chain at access time: a parent segment swapped
+      // to a link after the initial scope check must not reach authorization
+      // (or trigger an external permission prompt) under follow:false.
+      if (!follow && explicit && !equal(candidate, real)) throw linkedPathError(candidate)
       if (git(real)) return
       const info = lexical.isSymbolicLink() ? await seams.stat(real) : lexical
       if (!lexical.isSymbolicLink() && !equal(candidate, real) && !explicit) {
@@ -275,7 +319,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     ancestors.add(real)
     try {
       const rules = [...inherited]
-      if (kind === "grep" && !input.include) {
+      if (kind === "grep") {
         anyGit ||= !!await optionalStat(join(real, ".git"))
         await loadIgnoreRules(logical, real, rules)
       }
@@ -296,6 +340,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       if (names.length) await flush()
     } finally { ancestors.delete(real) }
   }
+  await rejectLinkedScope()
   const target = await inspect(root, root, true)
   if (!target) throw new Error("Search root excluded")
   const rootDir = target.info.isDirectory()
@@ -308,7 +353,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   if (kind === "glob" && !rootDir) throw new Error("Search path is not a directory")
   const inherited: IgnoreRule[] = []
   let anyGit = false
-  if (kind === "grep" && !input.include) {
+  if (kind === "grep") {
     // Discover global ignore sources from the local environment; all bytes,
     // including config bytes, are read only after host authorization.
     if (seams.globalIgnore) {

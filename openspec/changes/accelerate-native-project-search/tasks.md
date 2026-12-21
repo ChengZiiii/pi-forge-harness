@@ -9,11 +9,14 @@
 ## 2. 搜索与执行
 
 - [ ] 2.1 实现同名受控快速路径与可撤销降级，真实主子会话捕获后端、有效工具、缺失后端和接管关闭时行为。
-- [ ] 2.2 统一忽略与 glob 交集，测嵌套仓库、隐藏、否定、外部配置及四种权限模式，无重复同用途元数据审批。
+- [x] 2.2 统一忽略与 glob 交集，测嵌套仓库、隐藏、否定、外部配置及四种权限模式，无重复同用途元数据审批。
+  - walk/probe-before.json、probe-after.json、tests.log：vitest run test/{search-walk-semantics,native-project-semantics,search-bounded,permission-policy}.test.ts 60/60，含原 7 项首败；grep 的 include 不再绕开本地和全局忽略，find 不新增 Git 读取。
 - [ ] 2.3 处理链接根、父路径、junction、硬链接、环和读前替换，跟踪进程与文件访问证明拒绝目标零正文读取，不能只监控 JS。
+  - 显式根在授权前检查原始段（含 missing/../link/sub、link/../local）及真实路径；walk/tests.log 覆盖读前替换、环和两种硬链接创建顺序。进程与实际访问另验。
 - [ ] 2.4 验证两引擎的 Unicode、正则、上下文、行号、巨行、二进制、字节和数量上限；完整结果与已知答案一致，部分状态在文本、结构化与 Worker 一致。
   - 8e29082：二进制排除后改为合格文本无命中，保留旧前缀。coverage/test-search-coverage.log 双引擎覆盖与 bounded 26/26；独立 forge-tools-check 首轮 durationMs < 5000 失败，首轮 6080ms，coverage/check-retry.log 未改断言独立/整文件/整配置复跑分别 1035/1197/1064ms，整配置 21/21。实际 Pi Worker 另验。
 - [ ] 2.5 复测队列、授权等待、慢盘、无输出、取消、并发及下游背压，证明早停、无迟到读取、无遗留槽位与隐式重跑。
+  - c09293f：framing/bench-session.json 实际 SearchSession 每批单回执耗时减 13.8%，分帧测试 8/8，含 >4MiB 背压及取消，非端到端倍率。
   - framing/probe-framing.json：每批16×1KiB，80批×8轮。按文件回执与按批回执中位 0.540/0.470ms，仅分帧局部探针；不是三方完整性能结果。
 - [ ] 2.6 对照 Windows 原生及 Forge 并发 1/2/4，落实可逆串行兼容与失败诊断，核对排队预算、启动标记、后台审批及已知错误复现状态。
   - bash/baseline-concurrency.json：Pi 原生与 Forge 分别并发1/2/4，各20轮，每侧20+40+80次调用均成功且启动标记唯一。未重现 add_item，不能据此判断原机根因。
