@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "startedAt": "2026-12-21T20:44:29.176Z",
+  "finishedAt": "2026-12-21T20:44:56.810Z",
+  "durationMs": 27633,
+  "profile": "full",
+  "selection": {
+    "categories": null,
+    "caseIds": [
+      "native-desktop-rpc"
+    ],
+    "notSelectedCaseIds": [
+      "runtime-core-e2e",
+      "empty-session",
+      "plan-rpc",
+      "goal-rpc",
+      "swarm-rpc-swarm",
+      "swarm-rpc-crew",
+      "dispatch-reader",
+      "dispatch-explore",
+      "write-dispatch",
+      "stage2-recovery",
+      "restart",
+      "runtime-faults",
+      "messaging-e2e",
+      "messaging-lifecycle-e2e",
+      "desktop-real",
+      "desktop-worker",
+      "bounded-shell-bg-runs",
+      "surface",
+      "agents-overview-rpc",
+      "scoped-rpc-swarm",
+      "scoped-rpc-crew",
+      "six-task-rpc-swarm",
+      "six-task-rpc-crew",
+      "stage3-integration",
+      "dispatch-resolution",
+      "dispatch-background",
+      "write-dispatch-shell",
+      "bounded-shell-rpc",
+      "bounded-shell-worker",
+      "role-config-rpc",
+      "settings-migration-rpc",
+      "plan-stage4-p01",
+      "plan-stage4-p02",
+      "plan-stage4-p03",
+      "matrix-rpc",
+      "matrix-isolation",
+      "completion-matrix",
+      "stage5-f01-swarm",
+      "stage5-f01-crew",
+      "stage5-f01-rework",
+      "stage5-f02",
+      "stage5-f02-budget",
+      "stage5-controls",
+      "stage6-g01-queue",
+      "stage6-g02-progress",
+      "stage6-g03-zero",
+      "stage6-g04-exceptions"
+    ]
+  },
+  "extension": {
+    "path": "C:\\Users\\Soren\\.pi\\agent\\npm\\node_modules\\pi-forge-harness\\dist\\index.js",
+    "sourceKind": "explicit",
+    "size": 199,
+    "mtimeMs": 1797885303304.296,
+    "sha256": "f6587e3070d78da380b99d808dfb6cc02277c9c7e2feb3e1d846f3e9bb72254d",
+    "rewrittenRelativeFromStage": "../../../../../../.pi/agent/npm/node_modules/pi-forge-harness/dist/index.js",
+    "stagedFilesRewritten": 61,
+    "stagedLiteralReplacements": 65
+  },
+  "pi": {
+    "path": "C:\\Users\\Soren\\.pi\\agent\\bin\\pi.cmd",
+    "version": "1.10.0",
+    "localSdkVersion": "1.10.0"
+  },
+  "node": "v24.14.0",
+  "platform": "win32",
+  "timeoutScale": 1,
+  "outDir": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\ndr-retry-1",
+  "stageRoot": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\.pi-forge-runtime-gate-stage-sb7CX6",
+  "stageKept": false,
+  "requirements": [
+    {
+      "requirement": "cua-driver",
+      "ok": true,
+      "detail": "C:\\Users\\Soren\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin\\cua-driver.exe"
+    }
+  ],
+  "isolation": {
+    "mode": "whitelist child env + Node network-guard preload on fixture process + loopback-only scripted providers + zero real token assertions",
+    "parentGuardPreflight": true,
+    "parentNetworkGuardLogs": true,
+    "localAppDataKeptForDriverCopyLookup": true,
+    "userConfigBefore": {
+      "C:\\Users\\Soren\\.pi\\agent\\settings.json": {
+        "exists": true,
+        "size": 156,
+        "mtimeMs": 1797885304294.5012,
+        "sha256": "eb16304c19b66474eae5f7f980145ab7f1dcc508ae44c0857d78e9661c12d753"
+      },
+      "C:\\Users\\Soren\\.pi\\agent\\forgeharness.json": {
+        "exists": true,
+        "size": 45,
+        "mtimeMs": 1797785259746.8396,
+        "sha256": "34e0d0c29d0cc554eec64619c0ec8b3e589c3b1add2ca619b541c1e61d3b6ab6"
+      }
+    },
+    "userConfigAfter": {
+      "C:\\Users\\Soren\\.pi\\agent\\settings.json": {
+        "exists": true,
+        "size": 156,
+        "mtimeMs": 1797885304294.5012,
+        "sha256": "eb16304c19b66474eae5f7f980145ab7f1dcc508ae44c0857d78e9661c12d753"
+      },
+      "C:\\Users\\Soren\\.pi\\agent\\forgeharness.json": {
+        "exists": true,
+        "size": 45,
+        "mtimeMs": 1797785259746.8396,
+        "sha256": "34e0d0c29d0cc554eec64619c0ec8b3e589c3b1add2ca619b541c1e61d3b6ab6"
+      }
+    },
+    "userConfigUnchanged": true,
+    "limitation": "Node preload guard is best-effort; native/PowerShell/npm child processes are outside the preload."
+  },
+  "cases": [
+    {
+      "id": "native-desktop-rpc",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "elapsedMs": 27626,
+      "timeoutMs": 180000,
+      "stdoutLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\ndr-retry-1\\native-desktop-rpc.stdout.log",
+      "stderrLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\ndr-retry-1\\native-desktop-rpc.stderr.log",
+      "parentNetworkLog": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-search\\gate\\runs\\ndr-retry-1\\native-desktop-rpc.parent-network.jsonl",
+      "parentNetworkRows": [],
+      "killAttempts": [],
+      "violations": [],
+      "metrics": {
+        "outboundAttempts": 0,
+        "realInference": 0
+      },
+      "lastJsonKeys": [
+        "versions",
+        "entry",
+        "runs",
+        "realInference",
+        "outboundAttempts"
+      ],
+      "coverage": "真实 Pi 原生桌面 RPC：默认声明、/skill:computer-use 展开、默认禁用零探测/锁/对话框、危险键阻止、环境禁用隐藏 computer、显式 --tools 排除保持。",
+      "categories": [
+        "desktop"
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "category": "desktop",
+      "description": "原生桌面权限、全局开关、真实 cua-driver 动作",
+      "selectedCases": [
+        "native-desktop-rpc"
+      ],
+      "passedCases": [
+        "native-desktop-rpc"
+      ],
+      "notSelectedCases": [
+        "desktop-real",
+        "desktop-worker"
+      ]
+    }
+  ],
+  "gaps": [
+    "截图交付缺口：现有真实 Pi RPC 夹具不落盘截图文件。desktop-real/desktop-worker 在内存中校验真实 capture/vision/zoom 图像尺寸、内容与脱敏但不保存 PNG/JPEG；tui-* 是终端文本/模型模拟而非 OS 截图。3.1 的“记录截图”仍需另取真实 Windows Terminal 截图或补充专门截屏探针。",
+    "只读 inMemory / 普通持久化 / fork 存储语义未直接断言：现有夹具覆盖只读角色工具边界、--no-session 主会话、stage2/restart 持久化工作流恢复、messaging-lifecycle 的 successor fork；但没有夹具直接检查 PI_FORGE_DATA_DIR/sessions 下只读 Worker 无 JSONL、普通 Worker 有 JSONL、恢复会话从既有 session 文件 fork。需要补充会话落盘/不落盘探针。",
+    "Worker 不重复加载主控界面/命令/派工器/调度器缺少直接探针：runtime-core-e2e 验证了共享压缩钩子主/Worker 各一次、工具声明精确、扩展命令唯一；Worker 夹具也验证无 Agent/治理/桌面工具；但没有直接枚举 Worker 侧 UI/命令/调度器注册数。若要求逐项“零重复注册”证据，需要新增 Worker 注册 introspection 探针。",
+    "无重复后台注册为间接覆盖：surface/agents-overview 断言主会话恰好 9 个扩展命令且无重复，runtime-core-e2e 断言命令与每请求工具声明唯一，restart/stage2 断言无重复 dispatch/attempt/receipt；但没有直接的后台 hook/scheduler 注册计数（尤其重载/resume 后）。",
+    "零外网是 Node 层最佳努力而非 OS 防火墙：夹具使用白名单环境、回环脚本 provider、零真实 token 断言与 network-guard.cjs（Node TCP/DNS preload）；gate 额外给夹具父进程加 preload 并记录父进程网络日志。cua-driver/PowerShell/npm 等非 Node 子进程不经过该 preload，不能据此宣称 OS 级网络隔离。",
+    "桌面夹具环境要求：native-desktop-rpc/desktop-real/desktop-worker 需要 cua-driver 0.28.2 位于 %LOCALAPPDATA%\\Programs\\Cua\\cua-driver\\bin 以及可交互 Windows 桌面会话；缺失时 gate 将 blocked/fail，不伪造通过。",
+    "矩阵与阶段夹具语义边界：matrix-rpc 是 setup-only（验证调用顺序/确认/零错误），完整完成与异常矩阵由 completion-matrix、stage6-g04 覆盖；swarm-authorization.mjs 是 node:test 单元测试而非真实 Pi，未纳入本 gate。",
+    "本 gate 只覆盖 3.1 列出的相关真实 Pi RPC 回归，不替代 3.3 的 typecheck/build/全量单测/严格校验/安装验证；tasks.md 中 2.1、2.3–2.6 的运行时/外部扩展信任契约也未由本 gate 完整覆盖。core profile 会省略 full 中的 stage/matrix 扩展用例（--list 可查看）。"
+  ],
+  "passed": true
+}

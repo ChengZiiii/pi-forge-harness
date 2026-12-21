@@ -574,10 +574,13 @@ try {
   assert(!/failed to load extension|extension.*error|extensions? failed/i.test(proc.stderr()), proc.stderr());
   const stateAfterMenu = snapshotTree(root);
   const stateChanges = diffSnapshots(stateBeforeMenu, stateAfterMenu);
-  // Pi may append extension command turns to its session log; the only work
-  // file write permitted during the menu phase is the explicit top-widget toggle.
+  // Pi may append extension command turns to its session log and may flush
+  // its jiti TS-loader compilation cache (tmp/jiti/*.mjs, module-path-keyed);
+  // the only Forge work-file write permitted during the menu phase is the
+  // explicit top-widget toggle.
   const unexpectedChanges = stateChanges.filter(change =>
     !change.path.startsWith('sessions/') &&
+    !change.path.startsWith('tmp/jiti/') &&
     !change.path.endsWith('/') &&
     change.path !== 'work/.pi/forgeharness.json');
   summary.menuPhase = {
