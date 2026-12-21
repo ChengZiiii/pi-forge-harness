@@ -12,7 +12,8 @@
 
 - [x] 2.1 合并内置目录与默认、通配展开，测试七项无重复，未知扩展名和旧显式列表原样保留。
   - role-resolution.ts 唯一目录，agent-types 导出副本；原生 Node 20/20，Vitest 角色目录及禁止项通过。
-- [ ] 2.2 接通双语面板、预览、向导与保存；逐项选择后重开核实，覆盖取消、none、默认、通配及显式全选。
+- [x] 2.2 接通双语面板、预览、向导与保存；逐项选择后重开核实，覆盖取消、none、默认、通配及显式全选。
+  - test/role-seven-roundtrip.test.ts：修正夹具自身断言和变量遮蔽后 10/10。进程内驱动配置器、预览和新建向导，经 RoleStore 写盘并重开，覆盖七项逐选、默认、none、通配、显式全选、取消及中英文；非 Windows Terminal。recheck/roundtrip-final.log：与 permission-settings 合跑 --retry=0，26/26 通过。
 - [x] 2.3 核对真实 Worker 最终声明和执行；仅四项只读工具完成目录到文件内容的检索，精确 reader、禁止列表、严格范围、Plan 和搜索开关不得扩权。
   - main/scoped-rpc-check.out、dispatch-resolution-rpc-check.out、tools/new-3.json 同时验证严格范围、精确 reader、禁用优先和搜索开关；Plan 限制见 plan-policy 测试及 stage6-g03-zero-dist2.out。
   - main/browse3.json：双引擎真实派遣 ls → find → grep → read，全程仅四项声明；严格 reader 仅 read。首轮夹具漏配 ls，次轮 find 跟随外链被拒，修订为 follow:false，外链允许和拒绝继续独立验证。
@@ -37,7 +38,9 @@
 - [ ] 4.1 用真实 Windows Terminal 和隔离 Pi 验证七项勾选、保存、重启、派遣和权限模式切换，保留中英文截图及工具记录。
   - 中文窗口 ForgeToolsZH 已确认前台，Computer Use 明确拒绝物理输入（independent_surface_requires_association，action_sent=false）。未改用其他自动化方式；恢复关联后需重跑中英文实机验收。
   - 英文隔离窗口 ForgePermissionsEN 启动成功，但 Computer Use 无法原子确认前台焦点，Return 未发送，终端验收仍未完成。
-- [ ] 4.2 用真实 RPC 客户端核对主子确认次数、拒绝和断线；对可访问的 Pi Web 另验实际弹窗归属，缺失按 D6 记录，不用脚本冒充 Web 体验。
+- [x] 4.2 用真实 RPC 客户端核对主子确认次数、拒绝和断线；对可访问的 Pi Web 另验实际弹窗归属，缺失按 D6 记录，不用脚本冒充 Web 体验。
+  - 按引擎标签独立计数复跑 worker-disconnect/final-verified.out，主子各 1 次请求、各引擎 1 次确认；外部读取 0 字节，断线后 5469/5267 ms 正常退出。Web 仍按下述 D6 记录。
+  - worker-disconnect/worker-disconnect-probe.mjs → run.out：Pi 1.10.0 实际 dist、标准模式、初次复核发现第二引擎请求数累计前一轮（主、子各显示 2），不能用作逐轮次数；Worker grep 等待首次确认时关闭 RPC 输入，不发批准，计数器对照读取 32 字节，外部正文 0 字节、0 次读取，未泄漏，进程正常退出。PATH 未找到 pi-web，未操作生产客户端。
   - 真实 RPC 授权断线见 main/slow-disconnect.json，主子四模式与重启见 main/settings1.out 及 stage4-search-*。D6：没有经确认的隔离 Pi Web 实例，未验证 Web 弹窗来源；需在加载同一候选的隔离 Web 会话中对照重复 grep/read/ls 和 RPC 请求。
 - [x] 4.3 更新 README 与 0.5.1 说明，列出模式边界、默认扩展及回退；运行 typecheck、build、全量测试、相关离线链路和 openspec validate --all --strict，附首败和复跑证据。
   - eb76ed1：main/final-{type,build,strict}.log、full3.log，179 文件 2850 通过、6 跳过，严格规格 9/9。另跑独立 forge-tools 配置，旧替身缺会话身份而失败，补真实形状后 extra-search2.log 21/21。README 已说明本地里程碑及回退。
