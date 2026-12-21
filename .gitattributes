@@ -22,3 +22,6 @@ src/ui/agent-blueprint.ts text eol=lf
 src/ui/agent-wizards.ts text eol=lf
 src/ui/slash-candidates.ts text eol=lf
 src/validators.ts text eol=lf
+
+# Vitest serializes snapshots with LF on all platforms.
+test/__snapshots__/*.snap text eol=lf

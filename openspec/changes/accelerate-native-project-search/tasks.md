@@ -8,12 +8,12 @@
 
 ## 2. 搜索与执行
 
-- [ ] 2.1 实现同名受控快速路径与可撤销降级，真实主子会话捕获后端、有效工具、缺失后端和接管关闭时行为。
+- [x] 2.1 实现同名受控快速路径与可撤销降级，真实主子会话捕获后端、有效工具、缺失后端和接管关闭时行为。
 - [x] 2.2 统一忽略与 glob 交集，测嵌套仓库、隐藏、否定、外部配置及四种权限模式，无重复同用途元数据审批。
   - walk/probe-before.json、probe-after.json、tests.log：vitest run test/{search-walk-semantics,native-project-semantics,search-bounded,permission-policy}.test.ts 60/60，含原 7 项首败；grep 的 include 不再绕开本地和全局忽略，find 不新增 Git 读取。
 - [ ] 2.3 处理链接根、父路径、junction、硬链接、环和读前替换，跟踪进程与文件访问证明拒绝目标零正文读取，不能只监控 JS。
   - 显式根在授权前检查原始段（含 missing/../link/sub、link/../local）及真实路径；walk/tests.log 覆盖读前替换、环和两种硬链接创建顺序。进程与实际访问另验。
-- [ ] 2.4 验证两引擎的 Unicode、正则、上下文、行号、巨行、二进制、字节和数量上限；完整结果与已知答案一致，部分状态在文本、结构化与 Worker 一致。
+- [x] 2.4 验证两引擎的 Unicode、正则、上下文、行号、巨行、二进制、字节和数量上限；完整结果与已知答案一致，部分状态在文本、结构化与 Worker 一致。
   - 8e29082：二进制排除后改为合格文本无命中，保留旧前缀。coverage/test-search-coverage.log 双引擎覆盖与 bounded 26/26；独立 forge-tools-check 首轮 durationMs < 5000 失败，首轮 6080ms，coverage/check-retry.log 未改断言独立/整文件/整配置复跑分别 1035/1197/1064ms，整配置 21/21。实际 Pi Worker 另验。
 - [ ] 2.5 复测队列、授权等待、慢盘、无输出、取消、并发及下游背压，证明早停、无迟到读取、无遗留槽位与隐式重跑。
   - c09293f：framing/bench-session.json 实际 SearchSession 每批单回执耗时减 13.8%，分帧测试 8/8，含 >4MiB 背压及取消，非端到端倍率。
@@ -32,3 +32,8 @@
 
 - 1.1：archive/2026-12-22-search/bench/{environment.json,results/baseline.json,samples/*.manifest.json}；正式 0.5.0 校验通过，Pi 1.10.0、Node 24.14.0，Get-Partition C → Disk 1，Get-PhysicalDisk 1 = WD Blue SN580 1TB SSD。种子 20261222，179 TS 快照及合成 427/8643（739/258 命中）、500/10000/100000 × 1024 字节，清单含已知答案摘要。
 - 首次隔离预演：4087236 干净检出 npm ci --offline --ignore-scripts、build、tests/offline/package.mjs 安装/重启/移除通过；尚不含加速实现，不作为最终包。线程异步读预览 10000 文件 8562ms vs 回退 8794ms，未达标；同步线程 6545ms，定位路径重复打开。单独探测 CRT fd 转换进程退出 127，弃用；3311728 使用 CreateFileW 同句柄前后校验，test/search-win-read.test.ts 通过，原生独立探针 500 暖 172ms、万 2674ms、十万 23859ms，均扫描完整，非正式 Pi 基准。
+
+- 2.1/2.4：9087ee5，tests/offline/stage4-search.mjs --scope-matrix，rpc/with-worker-details.json：按回环 provider 调用编号核对主子实际 metadata，100 文件主子均 2490 字节；默认和无 rg 均 windows-native，后者 builtin-js；关闭加速为 disabled；关闭接管为宿主工具。首次发现回退路径误计 0 字节已修正。二进制、无命中、部分结果、glob、junction 主子同义。main/{standard,session,readOnly,yolo,disconnect}.json 两引擎批准 23 字节、拒绝和断线 0、无外联。
+- 首轮全量 full-first.log：2929 过/3 失败/6 跳过；新增 fast 测试夹具目录、结果字段、超大文件 partial 预期与错误消息修正后，主控 fast-main.log 15/15；node --test tests/*.test.mjs 119/119，openspec validate --all --strict 9/9。正式全量另记。
+
+- 9087ee5：独立 pi-forge-check051 从干净检出构建，clean-regression.log 187 文件 2933 passed / 6 skipped（--retry=0），Pi install → 重启 → remove → 重启可见入口数 3/3/0，零外联。tgz SHA256 860de47ca14fbab24d937a7ccac4baad347adf6cb16956709b84ee36356e75de，648 项中 402 个 dist 与构建逐字节相同。独立树快照测试重写 LF，git diff 无内容变化且与正式树逐字节一致，固定快照 LF。
