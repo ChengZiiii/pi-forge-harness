@@ -81,14 +81,14 @@ const optionLabel = (mode: PermissionMode, current: PermissionMode, zh = false):
   const en: Record<PermissionMode, string> = {
     standard: "Standard — ask for every ordinary external access (default)",
     session: "Session trust — same scope is asked once per session",
-    readOnly: "Auto-approve read-only — Forge external reads and searches without asking",
-    yolo: "YOLO — same external search reads as read-only in this release",
+    readOnly: "Auto-approve read-only — Forge external search may read sensitive files (as YOLO)",
+    yolo: "YOLO — auto-approve Forge external search; may read sensitive files (as read-only)",
   };
   const zhText: Record<PermissionMode, string> = {
     standard: "标准 — 普通外部访问逐次询问（默认）",
     session: "会话信任 — 相同范围每次会话只问一次",
-    readOnly: "自动批准只读操作 — Forge 外部读取与搜索免询问",
-    yolo: "YOLO — 本版仅自动批准外部搜索读取，与自动只读相同",
+    readOnly: "自动批准只读操作 — Forge 外部搜索可能读取敏感文件（同 YOLO）",
+    yolo: "YOLO — 自动批准 Forge 外部搜索；可能读取敏感文件（同自动只读）",
   };
   const marker = zh ? " ◀ 当前" : " ◀ current";
   return `${zh ? zhText[mode] : en[mode]}${mode === current ? marker : ""}`;
@@ -187,6 +187,47 @@ describe("showPermissionModeMenu", () => {
     }
     expect(options).toContain(clearLabel());
     expect(invalidatePermissionGrants).not.toHaveBeenCalled();
+  });
+
+  it("readOnly and YOLO labels stay short, warn about sensitive files early, and disclose equal scope in English and Chinese", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "standard" }));
+
+    setLanguage("en");
+    const enMenu = fakeCtx();
+    enMenu.answer(undefined);
+    await showPermissionModeMenu(enMenu.ctx as any);
+    const enOptions = enMenu.select.mock.calls[0][1] as string[];
+    const enReadOnly = enOptions.find((label) => label.startsWith("Auto-approve read-only — "));
+    const enYolo = enOptions.find((label) => label.startsWith("YOLO — "));
+    for (const label of [enReadOnly, enYolo]) {
+      expect(label).toContain("Forge external search");
+      expect(label).toContain("may read sensitive files");
+      expect(label).toMatch(/auto-approve/i);
+      expect(label!.length).toBeLessThanOrEqual(85);
+      expect(label!.indexOf("sensitive files")).toBeLessThan(label!.indexOf("(as "));
+    }
+    expect(enReadOnly).toContain("(as YOLO)");
+    expect(enYolo).toContain("(as read-only)");
+    expect(enReadOnly).toBe(optionLabel("readOnly", "standard"));
+    expect(enYolo).toBe(optionLabel("yolo", "standard"));
+
+    setLanguage("zh");
+    const zhMenu = fakeCtx();
+    zhMenu.answer(undefined);
+    await showPermissionModeMenu(zhMenu.ctx as any);
+    const zhOptions = zhMenu.select.mock.calls[0][1] as string[];
+    const zhReadOnly = zhOptions.find((label) => label.startsWith("自动批准只读操作 — "));
+    const zhYolo = zhOptions.find((label) => label.startsWith("YOLO — "));
+    for (const label of [zhReadOnly, zhYolo]) {
+      expect(label).toContain("Forge 外部搜索");
+      expect(label).toContain("可能读取敏感文件");
+      expect(label).toContain("自动批准");
+      expect(label!.indexOf("敏感文件")).toBeLessThan(label!.indexOf("（同"));
+    }
+    expect(zhReadOnly).toContain("（同 YOLO）");
+    expect(zhYolo).toContain("（同自动只读）");
+    expect(zhReadOnly).toBe(optionLabel("readOnly", "standard", true));
+    expect(zhYolo).toBe(optionLabel("yolo", "standard", true));
   });
 
   it("Chinese labels render with 中文 marker and scope note", async () => {

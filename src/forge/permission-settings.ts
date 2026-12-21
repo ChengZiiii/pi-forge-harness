@@ -67,13 +67,13 @@ const MODE_OPTIONS: ReadonlyArray<{
   },
   {
     mode: "readOnly",
-    en: "Auto-approve read-only — Forge external reads and searches without asking",
-    zh: "自动批准只读操作 — Forge 外部读取与搜索免询问",
+    en: "Auto-approve read-only — Forge external search may read sensitive files (as YOLO)",
+    zh: "自动批准只读操作 — Forge 外部搜索可能读取敏感文件（同 YOLO）",
   },
   {
     mode: "yolo",
-    en: "YOLO — same external search reads as read-only in this release",
-    zh: "YOLO — 本版仅自动批准外部搜索读取，与自动只读相同",
+    en: "YOLO — auto-approve Forge external search; may read sensitive files (as read-only)",
+    zh: "YOLO — 自动批准 Forge 外部搜索；可能读取敏感文件（同自动只读）",
   },
 ];
 
