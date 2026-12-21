@@ -850,18 +850,20 @@ function validateRun(queryDef, sourceId, run) {
     if (queryDef.expected.expectedEntries) {
       const actualKeys = canonicalContentKeys(entries);
       const expectedKeys = canonicalContentKeys(queryDef.expected.expectedEntries);
-      const actualLineKeys = canonicalKeys(entries);
-      const expectedLineKeys = canonicalKeys(queryDef.expected.expectedEntries);
-      const lineKeysEqual = actualLineKeys.length === expectedLineKeys.length
-        && actualLineKeys.some((key, i) => key !== expectedLineKeys[i]) === false;
       const contentKeysEqual = actualKeys.length === expectedKeys.length
         && actualKeys.every((key, i) => key === expectedKeys[i]);
       if (sourceId === 'forge-new' || sourceId === 'forge-0.5.0') {
         if (!contentKeysEqual) violations.push('DENSE_FIRST_FIVE_MISMATCH');
-      } else if (!contentKeysEqual && !lineKeysEqual) {
-        const actualSet = [...actualKeys].sort();
-        const expectedSet = [...expectedKeys].sort();
-        if (actualSet.join(',') !== expectedSet.join(',')) violations.push('DENSE_FIRST_FIVE_SET_MISMATCH');
+      } else {
+        // Pi streams parallel rg output in arrival order. Check every returned
+        // row against the frozen workload, not Forge's sorted traversal order.
+        if (new Set(actualKeys).size !== 5) violations.push('DENSE_DUPLICATE_ROW');
+        for (const entry of entries) {
+          const match = /^tree\/d(\d+)\/file-(\d{5})\.txt$/.exec(entry.path.split(path.sep).join('/'));
+          const index = Number(match?.[2]);
+          if (!match || index >= 10000 || index % 10 !== 0 || Number(match[1]) !== Math.floor(index / 100) ||
+              entry.line !== 1 || !entry.text.includes(DENSE_TOKEN)) violations.push('DENSE_INVALID_ROW');
+        }
       }
     }
     if (queryDef.expected.allowedEntryKeys) {

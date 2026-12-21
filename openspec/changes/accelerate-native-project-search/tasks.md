@@ -23,7 +23,7 @@
 
 ## 3. 0.5.1 集成交付
 
-- [ ] 3.1 按 design 实跑三方基准，提交逐轮数据摘要、完整性、读数、中位/P95、原生倍率及硬门槛判定，异常首次失败单列。
+- [x] 3.1 按 design 实跑三方基准，提交逐轮数据摘要、完整性、读数、中位/P95、原生倍率及硬门槛判定，异常首次失败单列。
 - [ ] 3.2 更新版本、锁文件、README 与迁移提示。完成 typecheck、build、全套回归、OpenSpec 严格校验、TUI/RPC 主子实测及权限回归，首败附修复。
 - [ ] 3.3 从干净检出打包检查内容，Pi 隔离安装重启、卸载并核实三项共同生效，保存 tgz 摘要及可回退提交；依执行总约定进入第四项，不停在进度汇报。
 
@@ -43,3 +43,6 @@
 
 - 2f5a8d8 干净检出 tests/offline/package.mjs 指定 PI_FORGE_ROLLBACK_TGZ、PI_FORGE_ROLLBACK_VERSION=0.5.0、PI_FORGE_ROLLBACK_SHA256=507eedb6b4f2960d3fceb6de2d673cf809f121043699b479a5b7c2e9457bd7ef；rollback.json 复包 SHA256 与 9087ee5 一致，安装/重启/移除重启/回装正式 0.5.0/再次移除全过。
 - 同一 tgz 在仓库外无 koffi 依赖时，--scope-install --scope-without-koffi 四格通过（without-koffi.json，主子 js 且明确 init-failed: koffi module not found）。bounded-package.mjs 可选依赖有/无两腿通过，optional/last-run.json。基准 selftest 26 项，含旧版十万超时不能掩盖其他轮次错误。
+
+- 3.1：node tests/offline/native-project-bench.mjs bench --extension ../pi-forge-check051/dist/index.js --gate，bench/results/formal1.json 首轮 9/12；脚本 provider 8192 上下文导致 427/8643 多轮后缺工具调用，独立基准模型增加到 1M；Pi 并行 rg 的限五结果非固定顺序，保留 Forge 首五精确校验，原生逐行核实文件、内容、唯一性和命中规则。formal2.json 同版本仅重跑 grep-hits-739、grep-hits-258、grep-dense-limit-5 三组，全部通过。verified-rounds.json 保留原始摘要哈希、逐轮读数、首次错误和复算中位/P95。formal1 正文读数由 fastPathStats 与主线程探针记录，formal2 另有 Worker 句柄计数，直接 rg 不可知字段留空。独立 guard 实测补核。
+- 一次预热后 10 轮：500 无/稀 214/203.5ms；万无/稀 2891.5/2780.5ms（旧 8145/7395.5ms），硬门槛通过；2×rg 目标未达，实际 2.403/2.437 倍，差 484.603/499.03ms。十万完整 27729/28742/27708ms（旧版三次均超时，非完整对照）。密集 5 项中位 79ms、48 文件，find 5 项正文 0、枚举 65；427 与 8643 为替代样本。

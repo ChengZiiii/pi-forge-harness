@@ -504,6 +504,7 @@ export class PiBenchSession {
       SHELL_BENCH_PROBE_LOG: probeLog,
       SHELL_BENCH_EVENT_LOG: eventLog,
       SHELL_BENCH_PROVIDER_LOG: providerLog,
+      NATIVE_PROJECT_BENCH_LARGE_CONTEXT: '1',
       SHELL_BENCH_TOOL_SCRIPT: scriptPath,
       SHELL_BENCH_WATCH_ROOTS: JSON.stringify(this.watchRoots.map(root => path.resolve(root))),
       SHELL_BENCH_SLOW_READ_MS: '0',

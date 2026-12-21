@@ -27,7 +27,7 @@ export default function benchProvider(pi) {
       reasoning: false,
       input: ['text'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: 8192,
+      contextWindow: process.env.NATIVE_PROJECT_BENCH_LARGE_CONTEXT === '1' ? 1000000 : 8192,
       maxTokens: 512,
     }],
     streamSimple(model) {
