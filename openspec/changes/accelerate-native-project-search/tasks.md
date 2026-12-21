@@ -25,7 +25,7 @@
 
 - [x] 3.1 按 design 实跑三方基准，提交逐轮数据摘要、完整性、读数、中位/P95、原生倍率及硬门槛判定，异常首次失败单列。
 - [ ] 3.2 更新版本、锁文件、README 与迁移提示。完成 typecheck、build、全套回归、OpenSpec 严格校验、TUI/RPC 主子实测及权限回归，首败附修复。
-- [ ] 3.3 从干净检出打包检查内容，Pi 隔离安装重启、卸载并核实三项共同生效，保存 tgz 摘要及可回退提交；依执行总约定进入第四项，不停在进度汇报。
+- [x] 3.3 从干净检出打包检查内容，Pi 隔离安装重启、卸载并核实三项共同生效，保存 tgz 摘要及可回退提交；依执行总约定进入第四项，不停在进度汇报。
 
 - 1.2：archive/2026-12-22-search/backends/evidence/results.json：拒绝外部目录时，直接递归探针仍读 42 字节，授权批量和句柄流均为 0。fd/rg 列举硬链接多报一项，故保留受控 find；grep 采用先授权再有限批量读句柄、仅 stdin 送 rg。密集取 5 批量开 24 文件，取消须等待在途 I/O；独占锁对照不能证明未尝试打开。
 - 2.6：同归档 bash/probe-concurrency.mjs 和四份 concurrency JSON，正式 0.5.0、默认、startup、host 各含 Pi 原生与 Forge 并发 1/2/4 各 20 组。排除热身复核 1120 个唯一标记、退出均 0、未观察到 stderr。原机 add_item errno 1 未复现，注入验证不重放；vitest run test/shell-windows-serial.test.ts --retry=0 15/15，tsc --noEmit 复核通过。
@@ -46,3 +46,8 @@
 
 - 3.1：node tests/offline/native-project-bench.mjs bench --extension ../pi-forge-check051/dist/index.js --gate，bench/results/formal1.json 首轮 9/12；脚本 provider 8192 上下文导致 427/8643 多轮后缺工具调用，独立基准模型增加到 1M；Pi 并行 rg 的限五结果非固定顺序，保留 Forge 首五精确校验，原生逐行核实文件、内容、唯一性和命中规则。formal2.json 同版本仅重跑 grep-hits-739、grep-hits-258、grep-dense-limit-5 三组，全部通过。verified-rounds.json 保留原始摘要哈希、逐轮读数、首次错误和复算中位/P95。formal1 正文读数由 fastPathStats 与主线程探针记录，formal2 另有 Worker 句柄计数，直接 rg 不可知字段留空。独立 guard 实测补核。
 - 一次预热后 10 轮：500 无/稀 214/203.5ms；万无/稀 2891.5/2780.5ms（旧 8145/7395.5ms），硬门槛通过；2×rg 目标未达，实际 2.403/2.437 倍，差 484.603/499.03ms。十万完整 27729/28742/27708ms（旧版三次均超时，非完整对照）。密集 5 项中位 79ms、48 文件，find 5 项正文 0、枚举 65；427 与 8643 为替代样本。
+
+- 3.2：独立 forge-tools 21/21，workflows 53/53，OpenSpec strict 9/9。gate/runs/2026-12-21T17-08-55-537Z 首轮非桌面 42/46。stage2 首败 database is locked，夹具改为 Worker 请求后才轮询 SQLite，extra/stage2-recovery-3.out 一次派遣、重启零重复；独立快照缺 skills，完整检出 native-desktop-rpc-2.out 通过（技能发现和禁用检查，不是桌面实测）。G03 退出 1，G04 三格缺覆盖；正常退出等待与 stage2 同为 15 秒，仅用于 V8 写盘，不改产品期限，G03 -3 通过。额外八项首次 wake SDK 数量误设三次，按主会话加已断言的一名 Worker 核实，wake-2.out 通过。G04 -2 误传入口为过滤器，完成 0 不计，新增检查必须完成所选全部格。
+
+- 3.2：extra/stage6-g04-3.out 无过滤 12/12，零外联，非桌面累计 46/46。Windows Terminal 中英文按 cafab03 后移至发布前，未勾选。
+- 3.3：9087ee5 产品基线，独立检出 build + tests/offline/package.mjs，402 个 dist 一致。milestone/ 保留 0.5.1 tgz SHA256 860de47ca14fbab24d937a7ccac4baad347adf6cb16956709b84ee36356e75de。packed-resume.out、packed-dispatch.out、packed-settings.out、installed2.json、rollback.json 核实受管恢复、权限、搜索、隔离 Pi 安装重启移除与回装 0.5.0。
