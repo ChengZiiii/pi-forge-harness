@@ -27,10 +27,15 @@ export default function (pi) {
   pi.registerProvider('offline-script', {
     baseUrl: 'http://127.0.0.1:1', apiKey: 'offline-only', api: 'offline-script-api',
     models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000000, maxTokens: 512 }],
-    streamSimple(model) {
+    streamSimple(model, context) {
       const index = nextTurn();
       if (process.env.OFFLINE_PROVIDER_LOG) {
-        appendFileSync(process.env.OFFLINE_PROVIDER_LOG, JSON.stringify({ turn: index }) + '\n');
+        appendFileSync(process.env.OFFLINE_PROVIDER_LOG, JSON.stringify({ turn: index, ...(process.env.OFFLINE_COMPACT_CAPTURE ? {
+          summary: JSON.stringify(context.messages).includes('SUMMARY_503'),
+          original: JSON.stringify(context.messages).includes('ORIGINAL_325'),
+          recall: context.messages.reduce((active, m) => m.role !== 'system' ? active :
+            m.toolsAdded?.some(t => t.name === 'session_search') ? true : m.toolsRemoved?.some(t => t.name === 'session_search') ? false : active, false),
+        } : {}) }) + '\n');
       }
       let resolve, wake, ended = false;
       const result = new Promise(r => { resolve = r; }), queue = [];

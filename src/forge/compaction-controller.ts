@@ -1,6 +1,7 @@
 import { convertToLlm, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { HarnessAttempt } from './harness-runtime.js'
 import { readCompactionSettings, resolveCompactionPolicy, shouldTriggerCompaction } from './compaction-settings.js'
+import { applyRetention } from './compaction-retention.js'
 import { modelKey, requestSummary, type SentTranscript } from './compaction-request.js'
 
 export function configureWorkerCompaction(manager: SettingsManager, model: NonNullable<ExtensionContext['model']>, agentDir: string) {
@@ -29,7 +30,7 @@ export function createCompactionController(main: boolean) {
         modelKey: modelKey(ctx.model), sessionId: ctx.sessionManager.getSessionId() }
     })
     if (!main) return
-    pi.on('agent_settled', (event, ctx) => {
+    pi.on('agent_settled', async (event, ctx) => {
       if (event.aborted || active || !ctx.model || ctx.hasPendingMessages()) return
       const settings = readCompactionSettings()
       if (!Object.keys(settings).length) return
@@ -42,7 +43,10 @@ export function createCompactionController(main: boolean) {
       if (policy.status !== 'ready' || policy.source !== 'forge' || key === lastRequested || !shouldTriggerCompaction(usage.tokens, policy)) return
       lastRequested = key
       // Pi's public compact() aborts any current turn. Only call after final settlement.
-      ctx.compact({ onError: () => ctx.ui.notify('No progress on context compaction', 'warning') })
+      await new Promise<void>(resolve => ctx.compact({ onComplete: () => resolve(), onError: () => {
+        resolve()
+        if (ctx.hasUI) ctx.ui.notify('No progress on context compaction', 'warning')
+      } }))
     })
   }
   async function summarize(event: SessionBeforeCompactEvent, ctx: ExtensionContext, attempt: HarnessAttempt) {
@@ -53,6 +57,14 @@ export function createCompactionController(main: boolean) {
     const policy = resolveCompactionPolicy({ settings, host: event.preparation.settings, windowTokens: usage?.contextWindow ?? ctx.model?.contextWindow })
     if (main && event.reason === 'threshold' && policy.status === 'ready' && policy.source === 'forge' &&
         !shouldTriggerCompaction(usage?.tokens ?? event.preparation.tokensBefore, policy)) return { cancel: true }
+    if (main && settings.keepRecentTokens !== undefined && policy.status !== 'fallback') {
+      const adjusted = applyRetention(event, policy.keepRecentTokens)
+      if (!adjusted) {
+        if (ctx.hasUI) ctx.ui.notify('Nothing to compact with the selected retention target.', 'warning')
+        return { cancel: true }
+      }
+      event = adjusted
+    }
     active = attempt
     const signal = AbortSignal.any([event.signal, attempt.signal, AbortSignal.timeout(Math.max(0, Math.floor(Math.min(120000, attempt.remainingMs() ?? 120000))))])
     const warn = (message: string) => { if (ctx.hasUI && attempt.isCurrent()) ctx.ui.notify(message, 'warning') }

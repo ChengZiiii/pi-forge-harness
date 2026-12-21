@@ -22,7 +22,7 @@
 ## 4. 最终验收与交付
 
 - [ ] 4.1 真实 Windows Terminal 与标准 RPC 比较原生和增强后的手动、自动、取消、失败、恢复；分别核实 Pi Web 和 FrostPi 渠道，不可达按约定记账。
-- [ ] 4.2 隔离卸载后原生 Pi 重开已压缩会话并继续任务，验证无 Forge 私有依赖；重装后复测设置与当前分支检索。
+- [x] 4.2 隔离卸载后原生 Pi 重开已压缩会话并继续任务，验证无 Forge 私有依赖；重装后复测设置与当前分支检索。
 - [ ] 4.3 更新版本与 README，运行 typecheck、build、全量及离线回归、前三项代表 E2E 与搜索门槛复查、严格校验和四项反向审计；逐项索引证据及遗留限制。
 - [ ] 4.4 在授权范围内完成本地提交与干净复建，核验包白名单、同 tgz 隔离安装和摘要。发布前核对 registry、已用版本、前次发布状态，不上传凭据、夹具或用户历史。
 - [ ] 4.5 按 Goal 授权发布已验包并核对 latest/shasum/integrity；官方安装、单源核验、设置差分与新进程复测压缩回查、Worker、权限、搜索。提交脱敏验收记录，报告版本、提交、回退路径、实测与未测；用户本人确认和归档单列，不虚勾。
@@ -44,3 +44,6 @@
 
 - 1.1–1.2：native/native-compaction-probe.mjs 与 native/evidence/summary.json，原生手动、阈值、恢复、取消、消息队列、虚拟模型及公开入口共 18 组。早晚两条实际产品路径见 threshold1.log。
 - 2.6：PI_FORGE_DIST=dist/index.js node tests/offline/compact-wake.mjs --enhanced。wake1.log 首败 Worker 回执追加改变 leaf 导致错误取消；改为验证会话和原分支完整前缀，禁止期间编辑与再次压缩。wake2.log 产品续跑正常但驱动假定至少三会话，改为主会话 + 已断言的一条 Worker 回执；wake3.log 真实 RPC 通过，1 次摘要、1 次消费、1 次跟进。e16ab7f 干净包 clean1.log 通过，但不含此修复，不可发布。
+
+- 2.2/2.5：compaction-rounds.mjs --retention，公开 findCutPoint 对投影边界重算，1 token 保留最后 assistant，800 保留 U3 起，20000 无前缀、零请求。--threshold 重跑 threshold2.log，等待 settled 内 compact 回调完成。--races 见 races1.log：取消后 350ms 迟到不提交、继续一轮；overflow retry=true 恰好三请求；threshold 排队 followUp 恰好三请求，三格各一次结束事件和一次增强摘要请求。
+- 4.2：node tests/offline/compaction-install.mjs <c063…db10.tgz>，install1/2.log 首败为历史系统消息曾声明工具、toolsRemoved 实为对象列表；按 SDK 有效工具名称重放，install3.log 隔离官方安装、压缩、移除后原生同文件仅见摘要不见旧原文和活动回查工具，重装 session_search 恢复原文，全局配置字节相同，最终移除，6 次脚本请求、0 外联。最终包须复测。

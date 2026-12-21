@@ -18,7 +18,7 @@ const main = (await import(pathToFileURL(path.resolve(process.env.PI_FORGE_DIST 
 const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: null,
   modelsStorePath: path.join(agentDir, 'store.json'), refreshOnCreate: false, allowModelNetwork: false })
 const requests = []
-let failure = '', usage = 100
+let failure = '', usage = 100, delaySummary = false, overflow = false
 const facts = { goal: 'deliver 39', constraints: 'limit 32', decisions: 'green replaces red', completed: 'probe', inProgress: 'test', blockers: 'E_FAIL', evidence: 'E_FAIL 503', files: 'a.ts', next: 'verify 39', unanswered: 'deadline?' }
 for (const provider of ['fixture', 'secondary']) modelRuntime.registerProvider(provider, {
   baseUrl: 'http://127.0.0.1:1', apiKey: 'synthetic', api: `${provider}-script`,
@@ -33,7 +33,10 @@ for (const provider of ['fixture', 'secondary']) modelRuntime.registerProvider(p
     const text = summary ? failure || (structured ? JSON.stringify(facts) : Object.values(facts).join('; ')) : 'ok'
     const message = { role: 'assistant', content: [{ type: 'text', text }], api: model.api, provider, model: model.id,
       usage: { input: usage - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: usage, cost: { ...model.cost, total: 0 } }, stopReason: 'stop', timestamp: Date.now() }
-    stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: 'stop', message }); stream.end(message)
+    if (overflow && !summary) { message.stopReason = 'length'; overflow = false }
+    const finish = () => { stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: message.stopReason, message }); stream.end(message) }
+    if (delaySummary && summary) setTimeout(finish, 350)
+    else finish()
     return stream
   },
 })
@@ -52,7 +55,71 @@ async function open(sm, enabled, selected = model, automatic = true) {
   return session
 }
 async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
-if (process.argv.includes('--fallback')) {
+if (process.argv.includes('--races')) {
+  for (const mode of ['cancel', 'overflow', 'queue']) {
+    save({ strategy: 'percent', percent: 88, reuseCache: false })
+    const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
+    const events = []
+    session.subscribe(e => { if (e.type === 'compaction_end') events.push({ reason: e.reason, aborted: e.aborted, retry: e.willRetry }) })
+    try {
+      usage = 100
+      await session.prompt('first turn')
+      await session.prompt('second turn')
+      const start = requests.length
+      delaySummary = mode !== 'overflow'
+      if (mode === 'cancel') {
+        const pending = session.compact()
+        await new Promise(r => setTimeout(r, 50))
+        assert(requests.at(-1).structured)
+        session.abortCompaction()
+        await assert.rejects(pending, /cancel/i)
+        await new Promise(r => setTimeout(r, 400))
+        assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 0)
+        await session.prompt('continue after cancel')
+        assert.equal(requests.length - start, 2)
+      } else if (mode === 'overflow') {
+        overflow = true
+        await session.prompt('recover overflow')
+        assert(events.some(e => e.reason === 'overflow' && !e.aborted && e.retry), JSON.stringify(events))
+        assert.equal(requests.length - start, 3)
+      } else {
+        usage = 250000
+        const pending = session.prompt('automatic')
+        await new Promise(r => setTimeout(r, 90))
+        assert(requests.at(-1).structured)
+        usage = 100
+        await session.prompt('queued followUp', { streamingBehavior: 'followUp' })
+        await pending
+        await session.waitForIdle()
+        assert(JSON.stringify(requests.at(-1).messages).includes('queued followUp'))
+        assert.equal(requests.length - start, 3)
+      }
+      assert.equal(requests.slice(start).filter(e => e.structured).length, 1)
+      assert.equal(events.length, 1)
+      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, Number(mode !== 'cancel'))
+      console.log(JSON.stringify({ mode, events, calls: requests.length - start }))
+    } finally { await close(session) }
+  }
+} else if (process.argv.includes('--retention')) {
+  for (const keepRecentTokens of [1, 800, 20000]) {
+    save({ keepRecentTokens, reuseCache: false })
+    const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
+    try {
+      for (let i = 0; i < 5; i++) await session.prompt('U' + i + ' ' + 'X'.repeat(2000))
+      const start = requests.length
+      if (keepRecentTokens === 20000) {
+        await assert.rejects(session.compact(), /cancel/i)
+        assert.equal(requests.length, start)
+      } else {
+        const result = await session.compact()
+        const entry = sm.getEntry(result.firstKeptEntryId)
+        console.log(JSON.stringify({ keepRecentTokens, role: entry.message.role, text: JSON.stringify(entry.message.content).slice(0, 55) }))
+        assert.equal(entry.message.role, keepRecentTokens === 1 ? 'assistant' : 'user')
+        if (keepRecentTokens === 800) assert.match(JSON.stringify(entry.message.content), /U3/)
+      }
+    } finally { await close(session) }
+  }
+} else if (process.argv.includes('--fallback')) {
   for (const [name, settings] of Object.entries({
     unapproved: { ...independent, crossProviderConsent: undefined },
     changed: { ...independent, summaryEndpointHash: '0'.repeat(64), crossProviderConsent: { ...independent.crossProviderConsent, endpointHash: '0'.repeat(64) } },
