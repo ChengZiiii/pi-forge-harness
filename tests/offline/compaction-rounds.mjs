@@ -243,6 +243,13 @@ if (process.argv.includes('--timeout')) {
         assert.equal(result.usage.cost.total, 0.00178)
         assert.equal(session.thinkingLevel, 'off')
       }
+      if (mode !== 'native') {
+        assert.match(JSON.stringify(request.messages.at(-1)), /Preserve E_FAIL and the decision/)
+        const entries = sm.getBranch().filter(e => e.type === 'compaction')
+        assert.equal(entries.at(-1).usage.cost.total, result.usage.cost.total)
+        assert.equal(entries.reduce((n, e) => n + e.usage.cost.total, 0), (i + 1) * result.usage.cost.total)
+        for (const key of ['constraints','decisions','evidence','next','unanswered']) assert(result.summary.includes(facts[key]))
+      }
       assert.equal(request.structured, mode !== 'native')
       assert.match(result.summary, /E_FAIL 503/)
       assert.match(result.summary, /green replaces red/)

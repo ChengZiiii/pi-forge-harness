@@ -11,7 +11,7 @@
 - [x] 2.3 通过宿主入口实现跟随模型和缓存复用；捕获前缀相等范围、实际 usage 或未知、无工具执行、未改变正常聊天及无额外模型回合。
 - [x] 2.4 接独立压缩模型，测目标模型及思考档、窗口不够、认证失效、来源改变、不同计价和回退，核实正常会话模型与思考档不变。
 - [x] 2.5 校验结构化摘要、真实锚点、历史摘要合并、分割回合及文件记录；错误格式、空响应、截断、取消、超时、迟到返回不提交坏摘要。
-- [ ] 2.6 实测手动指令、自动、溢出恢复与排队、Worker 消息、终止竞争；核对每次原生事件、记录、后续请求和费用仅结算一次。
+- [x] 2.6 实测手动指令、自动、溢出恢复与排队、Worker 消息、终止竞争；核对每次原生事件、记录、后续请求和费用仅结算一次。
 
 ## 3. 原文回查
 
@@ -58,3 +58,7 @@
 
 - 2.5：compaction-rounds.mjs --timeout，timeout1.log 120015 ms 取消，120500 ms 迟到不提交，下一轮正常；结合 compaction-summary.test.ts、cost1 和 races1。
 - 4.3：10de190 typecheck、build、full3.log 190 文件 2981 通过 6 跳过，严格校验 9/9。
+
+- 2.6：caa8f00 独立构建 PI_FORGE_DIST 下 compaction-rounds.mjs 默认、--races、--switch、--fallback、--conflict、--retention、--threshold，packedrounds4.log 7/7；核对手动指令确实进入请求、三轮逐条 usage 及费用累计、事件和原话；结合 wake3、timeout1，未将脚本费用当作账单。
+- 4.4：caa8f00 独立检出 npm ci --offline --ignore-scripts --no-audit --fund=false、build、package.mjs，clean4.log；SHA256 10d1d6fc4c6a4fc43a8a4657bd174f60c7d5347aa6b40c58257916378d1d29a8 同包 compaction-install.mjs 安装/卸载/重装 3/4/6 累计请求，原配置不变，零外联。尚未发布。
+- 4.1：Windows Terminal 独立窗口无操作关联，官方拒绝输入，未绕过，待恢复关联补测。Pi Web 与 FrostPi 分别未在 PATH、工作区顶层或本地 Programs 中定位到可隔离测试入口，未核实客户端加载或调用，不能据此断言未安装。各自补测需在独立配置启动客户端，核实相同扩展路径、原生 compact 请求和会话重开回查；未连接生产 Paseo。
