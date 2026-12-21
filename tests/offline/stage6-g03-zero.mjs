@@ -11,7 +11,7 @@ import { checkVersions, checkExecutedSdk } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(path.join(here, '../../src/index.ts'));
+const extension = path.resolve(process.env.PI_FORGE_DIST || path.join(here, '../../src/index.ts'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let active, serverError;
 const requests = [], gates = new Map();
@@ -93,13 +93,23 @@ async function scenario(name, extraEnv, fn) {
       if (e.type === 'agent_settled') mark('agent-settled', { aborted: e.aborted });
       if (e.type === 'message_end' && e.message?.role === 'assistant') mark('assistant', { text: JSON.stringify(e.message.content).slice(0, 80) });
     } catch (error) { serverError = error; } } });
-    const requestCount = () => requests.filter(r => r.scenario === name).length;
+    const requestCount = () => requests.filter(r => r.scenario === name && r.tools.includes('Agent')).length;
     const settleCount = () => timeline.filter(e => e.type === 'agent-settled').length;
     const wakeCount = () => timeline.filter(e => e.type === 'forge-wake').length;
-    const extra = {}; if (name === 'plan-mode') extra.minSdkCalls = 1;
+    const extra = {};
     try { await fn({ rpc, wait, snapshot, timeline, requestCount, settleCount, wakeCount, mark, records, extra }); }
     finally {
-      if (child.exitCode === null) { try { child.stdin.end(); } catch {} await sleep(200); if (child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); }
+      // Let Pi flush V8 coverage on normal RPC EOF. Killing after 200 ms
+      // loses the executed SDK evidence on loaded Windows hosts.
+      if (child.exitCode === null) {
+        const closed = new Promise(resolve => child.once('exit', resolve));
+        child.stdin.end();
+        const deadline = setTimeout(() => {
+          if (child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+        }, 8000);
+        try { await closed; } finally { clearTimeout(deadline); }
+      }
+      assert.equal(child.exitCode, 0, `Pi shutdown failed: ${stderr.slice(-800)}`);
     }
     assert(!records.some(e => e.type === 'extension_error'), `${name}: extension error`);
     const network = existsSync(networkLog) ? readFileSync(networkLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
@@ -107,7 +117,11 @@ async function scenario(name, extraEnv, fn) {
     assertLoopbackOnly(network, port);
     outbound += network.filter(e => e.kind !== 'allowed-loopback').length;
     for (const e of records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant')) { assert.equal(e.message.provider, 'offline-script'); assert.equal(e.message.usage.totalTokens, 0); }
-    const sdk = checkExecutedSdk(coverage, extra.minSdkCalls ?? 3);
+    const workerRequests = requests.filter(r => r.scenario === name && !r.tools.includes('Agent')).length;
+    assert.equal(workerRequests, name === 'plan-mode' ? 0 : 1);
+    const sdk = checkExecutedSdk(coverage, 1 + workerRequests);
+    extra.sdkCalls = sdk.reduce((total, item) => total + item.calls, 0);
+    extra.workerRequests = workerRequests;
     const result = { scenario: name, passed: true, ...extra, timeline, localConnections: network.length, outboundAttempts: 0, tokens: 0 };
     outcomes.push(result); console.log(JSON.stringify({ scenario: name, passed: true, ...extra }));
   } finally {
@@ -122,8 +136,8 @@ try {
     let before = settleCount();
     await rpc('spawn', 'SPAWN-NO-GOAL');
     await wait(() => timeline.some(e => e.type === 'assistant' && e.text.includes('no-goal-parent-settled')), 'no-goal parent settled');
-    await wait(() => timeline.some(e => e.type === 'assistant' && e.text.includes('no-goal-parent-settled')));
-    await sleep(200);
+    await wait(() => settleCount() > before, 'no-goal agent settled');
+    assert.equal(requestCount(), 2, 'expected dispatch and parent final response only');
     const settledRequests = requestCount();
     release('no-goal');
     await wait(() => snapshot().receipts.length === 1, 'no-goal receipt persisted');
@@ -167,7 +181,7 @@ try {
     const s = snapshot().states.find(x => x.object === 'g03-plan');
     assert(s.goal.continuationEvents.some(id => id.startsWith('resume:g03-plan:')), 'resume continuation event missing');
     assert(snapshot().wakes.length === 0, 'plan mode queued goal wake');
-    extra.mainRequests = requestCount(); extra.wakes = wakeCount(); extra.continuationQueued = true; extra.minSdkCalls = 1;
+    extra.mainRequests = requestCount(); extra.wakes = wakeCount(); extra.continuationQueued = true;
   });
 
   await scenario('paused', {}, async ({ rpc, wait, snapshot, timeline, requestCount, settleCount, wakeCount, extra }) => {

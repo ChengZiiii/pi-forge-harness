@@ -15,7 +15,7 @@ import { checkVersions, checkExecutedSdk } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(path.join(here, '../../src/index.ts'));
+const extension = path.resolve(process.env.PI_FORGE_DIST || path.join(here, '../../src/index.ts'));
 const root = mkdtempSync(path.join(here, '.stage5-'));
 const agent = path.join(root, 'agent');
 const work = path.join(root, 'work');
@@ -233,7 +233,8 @@ try {
       setTimeout(() => { if (!done) { done = true; spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); resolve(null); } }, 8000).unref?.();
     });
     assert.equal(exitCode, 0, `child did not exit cleanly (code ${exitCode}); stderr=${stderr.slice(-800)}`);
-    const executedSdk = checkExecutedSdk(coverage);
+    // One main session and exactly one dispatched Worker; a second dispatch is forbidden.
+    const executedSdk = checkExecutedSdk(coverage, 1 + fresh.length);
     console.log(JSON.stringify({
       f02Budget: { outcome: receipt.outcome, status: receipt.status, stopped: attempt.stopped, observation: attempt.observation_state, refusedManualAccept: true, taskState: afterReject.swarm.tasks[0].state, attempts: fresh.length, stopUnknownReworkBlocked: true, reworkDecision: reworkTask.decision },
       workerRequests, confirms: confirmations, localConnections: network.length, outboundAttempts: 0, tokens: 0,

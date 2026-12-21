@@ -13,7 +13,7 @@ import { checkVersions, checkExecutedSdk } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(path.join(here, '../../src/index.ts'));
+const extension = path.resolve(process.env.PI_FORGE_DIST || path.join(here, '../../src/index.ts'));
 const proofText = 'fixture proof';
 const proofHash = createHash('sha256').update(proofText).digest('hex');
 const inputText = 'stage6 g04 input';
@@ -300,7 +300,13 @@ async function runCell(hasPlan, mode, hasGoal) {
       const approval = await piRun.waitFor(() => piRun.events.slice(from).find(e => e.type === 'response' && e.id === 'approver'), 'approve-run response');
       assert(approval.success, `approve-run failed: ${JSON.stringify(approval)}`);
       await piRun.waitFor(() => { const s = readStates()[0]; return s?.plan && /^status:\s*approved$/m.test(s.plan) && s.executionAuthorization; }, 'approved+authorized');
-      if (hasGoal) await piRun.promptAndSettle('attach', `GOALATTACH-${name}`);
+      if (hasGoal) {
+        // A receipt changes the workflow snapshot. Start confirmation only after
+        // the scheduled Worker reports; never bypass the stale-approval guard.
+        if (mode !== 'solo') await piRun.waitFor(() => readStates()[0]?.swarm?.tasks?.some(t => t.state === 'reported'), 'receipt before attachment', 20000);
+        await piRun.promptAndSettle('attach', `GOALATTACH-${name}`);
+        assert(readStates()[0]?.goal, 'goal attachment did not persist');
+      }
     }
     if (mode !== 'solo') await piRun.waitFor(() => { const s = readStates()[0]; return s?.swarm?.tasks?.some(t => t.state === 'reported'); }, 'worker task reported', 20000);
     await piRun.waitQuiet();

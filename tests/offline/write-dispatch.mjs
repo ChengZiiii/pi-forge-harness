@@ -47,8 +47,7 @@ const server = createServer(async (req, res) => {
       } else if (background && results.length === 3) response = wait(results[2]);
       else {
         assert.equal(results.length, 2);
-        if (shell) assert.match(JSON.stringify(results.at(-1)), /conflict/i);
-        else assert(JSON.stringify(results.at(-1)).includes('worker-result-two'));
+        assert(JSON.stringify(results.at(-1)).includes('worker-result-two'));
         response = { text: 'parent-consumed-both' };
       }
     } else {
@@ -103,7 +102,7 @@ try {
   assert(records.some(r => r.type === 'response' && r.id === 'commands' && r.success && r.data.commands.some(c => c.name === 'agents' && path.resolve(c.sourceInfo?.path || '').toLowerCase() === extension.toLowerCase())));
   assert(records.some(r => r.type === 'response' && r.id === 'prompt' && r.success));
   const calls = records.filter(r => r.type === 'tool_execution_end' && r.toolName === 'Agent');
-  assert.equal(calls.length, 2); assert(!calls[0].isError); if (shell) assert.match(JSON.stringify(calls[1]), /conflict/i); else assert(!calls[1].isError);
+  assert.equal(calls.length, 2); assert(!calls[0].isError); assert(!calls[1].isError);
   const resultCalls = background ? records.filter(r => r.type === 'tool_execution_end' && r.toolName === 'get_subagent_result') : calls;
   assert.equal(resultCalls.length, 2);
   assert(JSON.stringify(resultCalls[0]).includes('worker-result-one'));
@@ -111,7 +110,7 @@ try {
   assert(records.some(r => r.type === 'message_end' && r.message?.role === 'assistant' && r.message.content?.some(c => c.text === 'parent-consumed-both')));
   const messages = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').map(r => r.message);
   assert(messages.every(m => m.provider === 'offline-script' && m.usage.totalTokens === 0));
-  assert.equal(requests.length, shell ? 5 : 7);
+  assert.equal(requests.length, 7);
   const network = readFileSync(networkLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
   assert(network.every(e => e.kind === 'allowed-loopback' && e.port === port));
   const db = new DatabaseSync(path.join(root, 'forge', 'ledger.sqlite'), { readOnly: true });
@@ -123,8 +122,8 @@ try {
     const claims = db.prepare('SELECT * FROM claims ORDER BY rowid').all();
     // Stage 2+ zero-claim semantics: ad-hoc ordinary Agent writes reserve with
     // unknown_write=1 and no synthetic claims rows (contract A02: claims=0);
-    // conflicts are checked against the real physical cwd instead.
-    assert.equal(runs.length, 1); assert.equal(attempts.length, shell ? 1 : 2); assert.equal(receipts.length, attempts.length); assert.equal(claims.length, 0);
+    // Observation of Bash does not create an implicit project lock.
+    assert.equal(runs.length, 1); assert.equal(attempts.length, 2); assert.equal(receipts.length, attempts.length); assert.equal(claims.length, 0);
     assert.equal(new Set(attempts.map(a => a.dispatch_id)).size, attempts.length);
     assert.equal(new Set(attempts.map(a => a.child_id)).size, attempts.length);
     for (const [i, a] of attempts.entries()) {
@@ -140,7 +139,7 @@ try {
       assert.equal(result.result.trim(), `worker-result-${i ? 'two' : 'one'}`);
       // Ordinary writable dispatches record the unknown-write reservation with
       // the real physical scope root instead of a synthetic exclusive claim.
-      assert.equal(a.unknown_write, 1);
+      assert.equal(a.unknown_write, 1); assert.equal(a.auto_task, 0);
       assert.match(a.scope_root, /dispatch-/i);
     }
     ledger = attempts.map(a => ({ dispatch: a.dispatch_id, child: a.child_id, state: a.state, stopped: a.stopped, accepted: a.accepted, consumed: receipts.find(r => r.dispatch_id === a.dispatch_id).consumed, result: JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result }));

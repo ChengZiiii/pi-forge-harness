@@ -18,3 +18,12 @@
 - [x] 3.1 pi-forge-delivery/archive/2026-12-21-runtime/gate/：first/core-gate-report.rerun.json 17/18（Plan 7 streams、Goal 5、Crew/Swarm 各 2 子任务，消息 10/18 请求），菜单遗漏已有后台项修正后 overview-fixed.log 通过。worker-permissions.json 验全局开、角色关、全局关三种桌面权限及状态，无桌面输入；截图 frame-b4f6fa9a、frame-cbb9c176。交付树 release-runtime-core-e2e.out 13 请求，主/子压缩各一次，reader 内存、普通持久；release-harness-resume.out 恢复与分叉 11 请求。
 - [x] 3.2 实装 0.5.0 Windows Terminal ForgeStopCheck：粘贴因焦点校验未发出，改用绑定窗口逐键 /agents → Runs → Background commands → #bg-tui-BG_BUILD_ALL-c9dfc65a → Stop task。运行 4:45（夹具自然结束 300s），一次 finished(stopped (stopped by user), 4:45 / 600s, exit 1)，返回列表 stopped by user、槽 1/3→0/3（会话截图 frame-cbb9c176）。原工作树 archive/2026-12-21-shell/rpc/interactive-BG_BUILD_ALLOW-20261221-212056/{verified-stop.log,build-bg.log,provider-audit.jsonl}：START 1，tick 2612→2612→2612，随后 cmp 仍一致，停止前 issue-call/final-text 两请求，停止后仍为 2。另：约九分钟后手输 /exit 被此宿主当作新提示（时间戳 1797860120858），离线脚本新增两请求，旧调用 ID 被拒，21:36 再次 cmp 写入仍未变化。该手动输入不属通知触发。
 - [x] 3.3 交付分支 7d78b34，41 个文件，白名单移交逐文件核对，排除旧树与归档。独立依赖 typecheck/build、严格校验 9/9、176 文件 2809 过 6 跳过；交付 dist 的 harness-resume、runtime-core-e2e、worker-extension-dispatch、role-extensions-rpc 均通过。追加大套件单独记账，不等归档。
+
+### 追加回归复核（2026-12-21）
+
+追加 46 项首轮 42 过、4 败。正式包对照及首败见 `archive/2026-12-21-permissions/{workflow-check/FINDINGS.md,write-check/official.err}`，以下为 `main/` 的候选 dist 复跑，未放宽产品约束：
+
+- `write-dist.out`：普通派工无默认项目锁，两次 Bash 回执均已消费、未验收、停止未确认；真实冲突仍由 `tests/stage3-scope.test.mjs` 覆盖。
+- `stage5-f02-budget-dist.out`：仅一个 Worker，未确认停止时拒绝接受和重做。SDK 覆盖率按主会话加实际尝试数校验，dist 实测 2 次，源码入口可为 3 次，不把覆盖率函数次数当作派工次数。
+- `stage6-g03-zero-dist2.out`：首次 dist 因 200ms 强制结束缺失覆盖率，改为等待正常退出并校验退出码；区分主、子请求，四场景通过，无 Goal、禁用唤醒、暂停均无额外主请求，Plan 无主请求。
+- `stage6-g04-exceptions-dist2.out`：先等 Worker 回执落定，再发起独立授权，不绕过过期确认拒绝；12/12 通过，零外联、零真实推理。
