@@ -47,13 +47,24 @@ export default function (pi) {
       };
       const message = { role: 'assistant', content: [], api: model.api, provider: model.provider, model: model.id,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: 'pending', timestamp: Date.now() };
-      queueMicrotask(() => {
+      queueMicrotask(async () => {
         let entry;
         try {
           const script = load();
           entry = script[index] || { text: 'offline fixture complete' };
         } catch (error) {
           entry = { text: `offline script error: ${error instanceof Error ? error.message : String(error)}` };
+        }
+        if (process.env.OFFLINE_COMPACT_MATRIX === '1') {
+          if (entry.delay) await new Promise(resolve => setTimeout(resolve, entry.delay));
+          if (entry.input) message.usage.input = message.usage.totalTokens = entry.input;
+          if (entry.fail) {
+            message.stopReason = 'error';
+            message.errorMessage = 'FIXTURE_SUMMARY_ERROR';
+            stream.push({ type: 'error', reason: 'error', error: message });
+            stream.end(message);
+            return;
+          }
         }
         stream.push({ type: 'start', partial: message });
         const calls = Array.isArray(entry.calls) ? entry.calls : [];

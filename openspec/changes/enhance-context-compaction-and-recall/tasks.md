@@ -64,3 +64,5 @@
 - 4.1：Windows Terminal 独立窗口无操作关联，官方拒绝输入，未绕过，待恢复关联补测。Pi Web 与 FrostPi 分别未在 PATH、工作区顶层或本地 Programs 中定位到可隔离测试入口，未核实客户端加载或调用，不能据此断言未安装。各自补测需在独立配置启动客户端，核实相同扩展路径、原生 compact 请求和会话重开回查；未连接生产 Paseo。
 
 - 4.3：archive/2026-12-22-compact/gate1/report.json 非桌面 Pi 46/46 pass，耗时 1126284 ms。未包含 desktop-real、desktop-worker，不能替代 Windows Terminal。
+
+- 4.1 标准 RPC 单独通过：PI_FORGE_DIST=../pi-forge-check060b/dist/index.js node tests/offline/compaction-rpc.mjs，archive/2026-12-22-compact/rpccompare1/2.log 首败为原生分割摘要取消/错误时首请求后即停，非成功时的两次；rpccompare3.log 8/8。原生与增强手动/自动各提交一次，取消与失败零提交，逐格核对下一轮摘要或旧原文、恢复回复及零外联。Windows Terminal 未通过，不勾整项。
