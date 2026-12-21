@@ -150,7 +150,7 @@ try {
     }
     ledger = attempts.map(a => ({ dispatch: a.dispatch_id, child: a.child_id, state: a.state, stopped: a.stopped, accepted: a.accepted, consumed: receipts.find(r => r.dispatch_id === a.dispatch_id).consumed, result: JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result }));
   } finally { db.close(); }
-  const executedSdk = checkExecutedSdk(coverageDir);
+  const executedSdk = checkExecutedSdk(coverageDir, 1 + ledger.length);
   console.log(JSON.stringify({ versions, executedSdk, extension, role, background, wakes, ledger, parentConsumed: true, childTools, localConnections: network.length, blockedOutboundAttempts: 0, reportedParentTokens: 0, realInference: 0 }));
 } catch (e) { console.error(JSON.stringify({ error: String(e), stack: e.stack, stderr, serverError: String(failure || '') })); throw e; }
 finally { await new Promise(resolve => server.close(resolve)); rmSync(root, { recursive: true, force: true }); }

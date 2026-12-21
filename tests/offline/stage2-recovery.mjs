@@ -12,7 +12,7 @@ import { ForgeLedger, LEDGER_SCHEMA_VERSION, canonicalClaimPath, runIdFor } from
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(path.join(here, '../../src/index.ts'));
+const extension = path.resolve(process.env.PI_FORGE_DIST || path.join(here, '../../src/index.ts'));
 const root = mkdtempSync(path.join(here, '.stage2-recovery-'));
 const fsState = createIsolatedEnv(root);
 const agent = fsState.agent;
@@ -101,6 +101,9 @@ try {
   seedReady(sessionA);
   const first = launch(sessionA);
   const firstAttempt = await until(() => {
+    // Don't contend with the initial schema transaction by opening a new
+    // SQLite connection every 50 ms before dispatch has even begun.
+    if (!requests.some(request => !request.parent)) return undefined;
     const snap = dbSnapshot();
     const row = snap.attempts.find(a => a.run_id === runIdFor(canonicalClaimPath(work), sessionA));
     return row && snap.receipts.length >= 1 ? { snap, row } : undefined;

@@ -184,10 +184,13 @@ async function launch(root, work, agent, env, sessionId, coverage) {
     if (child.exitCode === null) {
       if (graceful) {
         try { child.stdin.end(); } catch { /* ignore */ }
-        for (let i = 0; i < 80 && child.exitCode === null; i++) await sleep(50);
+        // Allow the same shutdown and V8 coverage flush window as stage2.
+        // A forced stop must never count as a successful graceful restart.
+        for (let i = 0; i < 300 && child.exitCode === null; i++) await sleep(50);
       }
       if (child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
       await sleep(100);
+      if (graceful) assert.equal(child.exitCode, 0, 'Pi failed to shut down gracefully before coverage verification');
     }
   };
   return { child, events, timeline, mark, send, waitFor, rpc, promptAndSettle, waitQuiet, kill, get stderr() { return stderr; } };
@@ -491,7 +494,7 @@ try {
   console.log(JSON.stringify({ versions }));
   for (const hasPlan of [false, true]) for (const mode of ['solo', 'crew', 'swarm']) for (const hasGoal of [false, true]) await runCell(hasPlan, mode, hasGoal);
   console.log(JSON.stringify({ summary: { total: 12, completed: outcomes.length, failures, blockedOutboundAttempts: blockedOutbound, realModelTokens: 0, outcomes } }));
-  if (failures.length || blockedOutbound.length) process.exitCode = 1;
+  if (outcomes.length !== (only.length ? new Set(only).size : 12) || failures.length || blockedOutbound.length) process.exitCode = 1;
 } finally {
   server.closeAllConnections(); await new Promise(r => server.close(r));
 }

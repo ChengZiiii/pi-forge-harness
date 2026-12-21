@@ -13,7 +13,7 @@ import { defaultPi, offlineDir, spawnPiRpc } from './rpc-harness.mjs';
 // Zero real model traffic; all provider turns come from the scripted extension.
 
 const pi = defaultPi;
-const extension = path.resolve(offlineDir, '../../dist/index.js');
+const extension = path.resolve(process.env.PI_FORGE_DIST || offlineDir, '../../dist/index.js');
 const providerExtension = path.join(offlineDir, 'native-desktop-provider.js');
 const driver = path.join(process.env.LOCALAPPDATA, 'Programs', 'Cua', 'cua-driver', 'bin', 'cua-driver.exe');
 assert(existsSync(driver), `cua-driver baseline missing: ${driver}`);

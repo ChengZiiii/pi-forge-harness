@@ -106,7 +106,7 @@ async function scenario(name, extraEnv, fn) {
         child.stdin.end();
         const deadline = setTimeout(() => {
           if (child.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-        }, 8000);
+        }, 15000);
         try { await closed; } finally { clearTimeout(deadline); }
       }
       assert.equal(child.exitCode, 0, `Pi shutdown failed: ${stderr.slice(-800)}`);
