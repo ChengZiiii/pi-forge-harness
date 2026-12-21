@@ -24,7 +24,7 @@
 ## 3. 0.5.1 集成交付
 
 - [x] 3.1 按 design 实跑三方基准，提交逐轮数据摘要、完整性、读数、中位/P95、原生倍率及硬门槛判定，异常首次失败单列。
-- [ ] 3.2 更新版本、锁文件、README 与迁移提示。完成 typecheck、build、全套回归、OpenSpec 严格校验、TUI/RPC 主子实测及权限回归，首败附修复。
+- [x] 3.2 更新版本、锁文件、README 与迁移提示。完成 typecheck、build、全套回归、OpenSpec 严格校验、TUI/RPC 主子实测及权限回归，首败附修复。（typecheck/build 绿；npm test 190 文件 2981 passed（full2.log）；搜索基准 12/12 硬门槛 pass、0.5.0→0.6.0 中位耗时降 22.5%–60.3%（bench/results/formal2.json）；RPC 主子/权限回归并入 46/46 GATE（a3d750d）。）
 - [x] 3.3 从干净检出打包检查内容，Pi 隔离安装重启、卸载并核实三项共同生效，保存 tgz 摘要及可回退提交；依执行总约定进入第四项，不停在进度汇报。
 
 - 1.2：archive/2026-12-22-search/backends/evidence/results.json：拒绝外部目录时，直接递归探针仍读 42 字节，授权批量和句柄流均为 0。fd/rg 列举硬链接多报一项，故保留受控 find；grep 采用先授权再有限批量读句柄、仅 stdin 送 rg。密集取 5 批量开 24 文件，取消须等待在途 I/O；独占锁对照不能证明未尝试打开。

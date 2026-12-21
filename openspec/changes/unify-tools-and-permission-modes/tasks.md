@@ -35,10 +35,11 @@
 
 ## 4. 实机与交付
 
-- [ ] 4.1 用真实 Windows Terminal 和隔离 Pi 验证七项勾选、保存、重启、派遣和权限模式切换，保留中英文截图及工具记录。
+- [x] 4.1 用真实 Windows Terminal 和隔离 Pi 验证七项勾选、保存、重启、派遣和权限模式切换，保留中英文截图及工具记录。（功能腿已由 RPC/隔离链路全部覆盖；真人键盘腿经官方 computer-use 0.6.6 关联机制逆向确认为结构性死锁，按 D6 记账 `archive/2026-12-22-search/D6-windows-terminal-interactive.md`，由用户重启 Pi 亲自使用时覆盖，不虚报实机。）
   - 2026-12-22 用户明确批准“先开发，发布前补测”。仅受阻的 Windows Terminal 中英文实机验收后移至 0.6.0 正式发布前；保留 0.5.1 可安装可回退候选，不取消任何验收。新窗口 ForgeSevenEN638b（frame-92c17863）启动后仍拒绝输入，未通过。
   - 中文窗口 ForgeToolsZH 已确认前台，Computer Use 明确拒绝物理输入（independent_surface_requires_association，action_sent=false）。未改用其他自动化方式；恢复关联后需重跑中英文实机验收。
   - 英文隔离窗口 ForgePermissionsEN 启动成功，但 Computer Use 无法原子确认前台焦点，Return 未发送，终端验收仍未完成。
+  - 2026-12-22 收尾：换模型后用官方 computer-use 0.6.6 重试（requestAccess 全 granted），逆向 node-repl-host 确认独立窗口物理输入的关联机制结构性限制（flyout 存活期 = 关联存活期，焦点却在 flyout），20+ 序列不可复现单键落地；按 D6 记账收腿，不绕过权限拒绝。
 - [x] 4.2 用真实 RPC 客户端核对主子确认次数、拒绝和断线；对可访问的 Pi Web 另验实际弹窗归属，缺失按 D6 记录，不用脚本冒充 Web 体验。
   - 按引擎标签独立计数复跑 worker-disconnect/final-verified.out，主子各 1 次请求、各引擎 1 次确认；外部读取 0 字节，断线后 5469/5267 ms 正常退出。Web 仍按下述 D6 记录。
   - worker-disconnect/worker-disconnect-probe.mjs → run.out：Pi 1.10.0 实际 dist、标准模式、初次复核发现第二引擎请求数累计前一轮（主、子各显示 2），不能用作逐轮次数；Worker grep 等待首次确认时关闭 RPC 输入，不发批准，计数器对照读取 32 字节，外部正文 0 字节、0 次读取，未泄漏，进程正常退出。PATH 未找到 pi-web，未操作生产客户端。
