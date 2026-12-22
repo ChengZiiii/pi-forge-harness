@@ -1,0 +1,61 @@
+{
+  "entries": [
+    "session",
+    "model_change",
+    "thinking_level_change",
+    "message:system",
+    "message:user",
+    "message:assistant",
+    "message:user",
+    "message:assistant",
+    "compaction",
+    "message:user",
+    "message:assistant"
+  ],
+  "compactionCount": 1,
+  "compactions": [
+    {
+      "summaryHead": "SUMMARY_503\n\n---\n\n**Turn Context (split turn):**\n\nSUMMARY_503",
+      "anchors": 0,
+      "tokensBefore": 100
+    }
+  ],
+  "assistantTexts": [
+    "FIRST_ANSWER_ONE",
+    "SECOND_ANSWER_TWO",
+    "RECOVERED"
+  ],
+  "providerLog": [
+    {
+      "turn": 0,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 1,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 2,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 3,
+      "summary": false,
+      "original": false,
+      "recall": false
+    },
+    {
+      "turn": 4,
+      "summary": true,
+      "original": false,
+      "recall": false
+    }
+  ],
+  "networkAttempts": []
+}

@@ -1,0 +1,55 @@
+ Role Pool (5) — all sources · no search                                                                          
+   tui-seven-en  [Project · enabled · active]  model: inherit — seven tools fixture                               
+ → Analysis  [Built-in · enabled · active]  model: inherit                                                        
+   Explore  [Built-in · enabled · active]  model: inherit — Fast codebase exploration agent (read-only)           
+   general-purpose  [Built-in · enabled · active]  model: inherit                                                 
+   Plan  [Built-in · enabled · active]  model: inherit                                                            
+ • Project  ◦ Global  ◆ Built-in · legend is not selectable                                                       
+ ↑/↓ move  Enter open  n New  / Search  t Source  r Refresh  q Back                                               
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  

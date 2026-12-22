@@ -1,0 +1,55 @@
+ Permissions · Tools                                                                                              
+   [x] Default — all built-in tools (omit tools key)                                                              
+   [ ] None — no built-in tools (tools: none)                                                                     
+   [ ] Wildcard — all built-in tools (tools: '*')                                                                 
+ > [ ] read — inherited from default                                                                              
+   [ ] bash — inherited from default                                                                              
+   [ ] edit — inherited from default                                                                              
+   [ ] write — inherited from default                                                                             
+   [ ] grep — inherited from default                                                                              
+   [ ] find — inherited from default                                                                              
+   [ ] ls — inherited from default                                                                                
+ Default = all built-in tools subject to runtime restrictions; none = no built-in tools; * = wildcard. Selecting  
+ a tool toggles an explicit list.                                                                                 
+ ↑/↓ move  Space toggle  Enter confirm  Esc cancel (draft unchanged)                                              
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  

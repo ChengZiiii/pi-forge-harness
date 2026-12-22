@@ -1,0 +1,23 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Pi Forge · work                                                                                                  
+ 子代理 运行0 排队0 | 工作流 执行0 待审0                                                                          
+ 定时任务 启用0 | 健康检查 注意0                                                                                  
+ → 运行管理                                                                                                       
+   角色                                                                                                           
+   工作流                                                                                                         
+   设置与定时任务                                                                                                 
+   健康检查与诊断                                                                                                 
+   顶部统计栏                                                                                                     
+ ↑↓ navigate  enter select  escape/ctrl+c cancel                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

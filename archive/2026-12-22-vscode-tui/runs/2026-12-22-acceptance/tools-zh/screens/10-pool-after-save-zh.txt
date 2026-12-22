@@ -1,0 +1,55 @@
+ 角色池 (5) — 全部来源 · 未搜索                                                                                   
+   tui-seven-zh  [项目 · 已启用 · 生效中]  模型：继承 — seven tools fixture                                       
+ → Analysis  [内置 · 已启用 · 生效中]  模型：继承 — Data analysis sub-agent with sandboxed code execution         
+   Explore  [内置 · 已启用 · 生效中]  模型：继承 — Fast codebase exploration agent (read-only)                    
+   general-purpose  [内置 · 已启用 · 生效中]  模型：继承 — General-purpose agent for complex, multi-step tasks    
+   Plan  [内置 · 已启用 · 生效中]  模型：继承 — Software architect for implementation planning (read-only)        
+ • 项目  ◦ 全局  ◆ 内置 · 图例不可选择                                                                            
+ ↑/↓ 移动  Enter 打开  n 新建  / 搜索  t 来源  r 刷新  q 返回                                                     
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  

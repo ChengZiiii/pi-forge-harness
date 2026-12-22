@@ -1,0 +1,16 @@
+{
+  "group": "perm",
+  "passed": true,
+  "cases": [
+    {
+      "name": "perm-zh",
+      "passed": true,
+      "checks": 39
+    },
+    {
+      "name": "perm-en",
+      "passed": true,
+      "checks": 39
+    }
+  ]
+}

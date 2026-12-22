@@ -1,0 +1,30 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+                                                                                                                  
+ Use the Agent tool with role tui-seven-zh to read seven-proof.txt and report.                                    
+                                                                                                                  
+                                                                                                                  
+ ▸ tui-seven-zh  seven tools worker                                                                               
+ ✓ 隔离 · ⟳2≤30 · 1 tool use · 0.3s                                                                               
+   ⎿  Done                                                                                                        
+                                                                                                                  
+ SEVEN_TOOLS_DONE: worker read completed                                                                          
+○ 代理
+╰── ✓ tui-seven-zh  seven tools worker · 1 次工具调用 · 0.3s
+◉ AGENT TOP  排序 tokens ↓ · 1/1                                                                                  
+ 0 活跃 · 0 排队 · 0 · 0 轮 · 1 工具                                                                              
+  代理                                       │  状态    │    ↓令牌 │   轮次 │   工具 │     时长 │  最近 │  负载   
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ tui-seven-zh                                │ ✓ DONE   │        0 │      0 │      1 │     0.3s │     — │ ········
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+1.0%/1.0M (auto)                                                                                            script

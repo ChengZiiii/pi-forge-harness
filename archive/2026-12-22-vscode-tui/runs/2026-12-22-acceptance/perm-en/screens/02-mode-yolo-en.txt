@@ -1,0 +1,22 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+ Permission mode set to yolo. Applies to all projects and future sessions; existing grants are revoked on switch; 
+ does not replace background-run confirmations or client approvals.                                               
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Permission mode · All projects and future sessions · Switching revokes grants                                    
+ → Standard — ask for every ordinary external access (default)                                                    
+   Session trust — same scope is asked once per session                                                           
+   Auto-approve read-only — Forge external search may read sensitive files (as YOLO)                              
+   YOLO — auto-approve Forge external search; may read sensitive files (as read-only) ◀ current                   
+   🧹 Clear session grants — revoke every approval granted in this session                                        
+ ↑↓ navigate  enter select  escape/ctrl+c cancel                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

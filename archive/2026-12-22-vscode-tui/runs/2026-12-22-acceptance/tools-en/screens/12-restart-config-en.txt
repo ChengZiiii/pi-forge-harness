@@ -1,0 +1,37 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Role configuration — tui-seven-en                                                                                
+ Editing: Project —                                                                                               
+ C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-en-1797913778340-940701\work\.pi\agents\tui-seven-en.md   
+ Modified: no (no-op: matches baseline)                                                                           
+ Selected copy: active                                                                                            
+ Effective source: Project                                                                                        
+ (C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-en-1797913778340-940701\work\.pi\agents\tui-seven-en.md) 
+ — active                                                                                                         
+ Model: inherit (parent) — inherit (Inherits the parent session model at dispatch.)                               
+ Thinking: inherit — inherit (Inherits reasoning level from dispatch context.)                                    
+ Permissions: declared tools bash, edit, find, grep, ls, read, write · effective bash, edit, find, grep, ls, r…   
+ Advanced Markdown: not used (structured fields serialized onto preserved baseline)                               
+ → Identity · Name: tui-seven-en                                                                                  
+   Identity · Description: seven tools fixture                                                                    
+   Identity · Display name: (inherit)                                                                             
+   Model and reasoning · Model: inherit (parent)                                                                  
+   Model and reasoning · Thinking: inherit                                                                        
+   Permissions · Tools: bash, edit, find, grep, ls, read, write                                                   
+   Permissions · External Extensions: current inherit [preflight effective none] → after save inherit [preflig…   
+   Permissions · Skills: inherit                                                                                  
+   Permissions · Apply Read-only preset (read, grep; extensions off)                                              
+   Instructions · Prompt mode: replace                                                                            
+  (1/17)                                                                                                          
+ ↑↓ navigate  enter select  escape/ctrl+c cancel                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

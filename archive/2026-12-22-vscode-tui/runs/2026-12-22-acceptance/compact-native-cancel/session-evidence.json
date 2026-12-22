@@ -1,0 +1,48 @@
+{
+  "entries": [
+    "session",
+    "model_change",
+    "thinking_level_change",
+    "message:system",
+    "message:user",
+    "message:assistant",
+    "message:user",
+    "message:assistant",
+    "message:user",
+    "message:assistant"
+  ],
+  "compactionCount": 0,
+  "compactions": [],
+  "assistantTexts": [
+    "FIRST_ANSWER_ONE",
+    "SECOND_ANSWER_TWO",
+    "RECOVERED"
+  ],
+  "providerLog": [
+    {
+      "turn": 0,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 1,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 2,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 3,
+      "summary": false,
+      "original": true,
+      "recall": false
+    }
+  ],
+  "networkAttempts": []
+}

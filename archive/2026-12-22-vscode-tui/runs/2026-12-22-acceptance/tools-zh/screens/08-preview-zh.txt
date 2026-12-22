@@ -1,0 +1,55 @@
+ 预览 — create tui-seven-zh                                                                                       
+ [* 摘要 s] [  差异 d] [  完整内容 f]                                                                             
+ 操作：create                                                                                                     
+ 角色：tui-seven-zh                                                                                               
+ 目标：项目 —                                                                                                     
+ C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-zh-1797913724086-544176\work\.pi\agents\tui-seven-zh.md   
+ 编辑副本：项目 —                                                                                                 
+ C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-zh-1797913724086-544176\work\.pi\agents\tui-seven-zh.md   
+ 保存后预期生效来源：项目副本（重新加载会核实实际结果）                                                           
+ 更改字段：description, tools                                                                                     
+ 模型：inherit（继承） — Inherits the parent session model at dispatch.                                           
+ 推理：inherit（继承）                                                                                            
+ 权限预览：声明 bash, edit, find, grep, ls, read, write；生效 bash, edit, find, grep, ls, read, write             
+ 保存后 — 外部扩展：保存 继承已允许的外部扩展；预检生效 无（派遣时再次核验）· Forge 核心管理仍生效                
+                                                                                                                  
+ 按 Enter 确认并保存，按 Esc 返回编辑。                                                                           
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+                                                                                                                  
+ 1-14/14 · Enter 确认  Esc 返回  s/d/f 切换标签  ↑/↓/PgUp/PgDn 滚动                                               
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

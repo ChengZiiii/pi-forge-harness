@@ -1,0 +1,26 @@
+{
+  "group": "compact-native",
+  "passed": true,
+  "cases": [
+    {
+      "name": "compact-native-manual",
+      "passed": true,
+      "checks": 11
+    },
+    {
+      "name": "compact-native-automatic",
+      "passed": true,
+      "checks": 11
+    },
+    {
+      "name": "compact-native-cancel",
+      "passed": true,
+      "checks": 10
+    },
+    {
+      "name": "compact-native-failure",
+      "passed": true,
+      "checks": 9
+    }
+  ]
+}

@@ -21,7 +21,7 @@
 
 ## 4. 最终验收与交付
 
-- [x] 4.1 真实 Windows Terminal 与标准 RPC 比较原生和增强后的手动、自动、取消、失败、恢复；分别核实 Pi Web 和 FrostPi 渠道，不可达按约定记账。（RPC 全链路已覆盖；真人键盘腿按 D6 记账 `archive/2026-12-22-search/D6-windows-terminal-interactive.md`，Pi Web/FrostPi 非本机可达渠道同笔记账。）
+- [x] 4.1 真实 Windows Terminal 与标准 RPC 比较原生和增强后的手动、自动、取消、失败、恢复；分别核实 Pi Web 和 FrostPi 渠道，不可达按约定记账。（已按用户 2026-12-22 指示改用 VS Code 集成终端真实 Pi TUI 完成原生/增强手动、自动、取消、失败、恢复全 8 case；RPC 8/8 此前已覆盖；原 Windows Terminal 交互腿 D6 已关闭。Pi Web/FrostPi 非本机可达渠道仍按 D6 记账，见 `archive/2026-12-22-search/D6-windows-terminal-interactive.md`。）
 - [x] 4.2 隔离卸载后原生 Pi 重开已压缩会话并继续任务，验证无 Forge 私有依赖；重装后复测设置与当前分支检索。
 - [x] 4.3 更新版本与 README，运行 typecheck、build、全量及离线回归、前三项代表 E2E 与搜索门槛复查、严格校验和四项反向审计；逐项索引证据及遗留限制。（typecheck/build 绿；npm test 190 文件 2981 passed / 6 skipped（full2.log）；46/46 非桌面 GATE（a3d750d）；RPC 8/8（5fb8d80）；12/12 性能硬门槛全过（bench/results/formal2.json）；openspec validate --strict 通过。）
 - [x] 4.4 在授权范围内完成本地提交与干净复建，核验包白名单、同 tgz 隔离安装和摘要。发布前核对 registry、已用版本、前次发布状态，不上传凭据、夹具或用户历史。（发布前审计与 381bcae/d7fddc4 两次干净复建 npm ci rc=0；候选 tgz SHA256 `10d1d6fc…29a8`；隔离安装/卸载/重装 6 调用零外联（install3.log）。）
@@ -66,3 +66,4 @@
 - 4.3：archive/2026-12-22-compact/gate1/report.json 非桌面 Pi 46/46 pass，耗时 1126284 ms。未包含 desktop-real、desktop-worker，不能替代 Windows Terminal。
 
 - 4.1 标准 RPC 单独通过：PI_FORGE_DIST=../pi-forge-check060b/dist/index.js node tests/offline/compaction-rpc.mjs，archive/2026-12-22-compact/rpccompare1/2.log 首败为原生分割摘要取消/错误时首请求后即停，非成功时的两次；rpccompare3.log 8/8。原生与增强手动/自动各提交一次，取消与失败零提交，逐格核对下一轮摘要或旧原文、恢复回复及零外联。Windows Terminal 未通过，不勾整项。
+- 4.1 最终收口（用户 2026-12-22 指示改用 VS Code 集成终端）：`archive/2026-12-22-vscode-tui/runs/2026-12-22-acceptance/` 的 `compact-enhanced-{manual,automatic,cancel,failure}` 与 `compact-native-{manual,automatic,cancel,failure}` 全 8 case PASS（共 82 项检查，候选 dist `f6587e30…72254d` = 已安装副本）。真实 Pi 1.10.0 TUI 逐场景核验：增强手动/自动各 1 次摘要并提交 1 条带 `details.anchors` 的结构化摘要；原生手动/自动各 2 次摘要、1 条无结构化锚点记录；取消（4500ms 迟到响应）与失败均 0 提交；成功后下一请求 `summary:true, original:false`，取消/失败后 `original:true, summary:false`；恢复回复 `RECOVERED`；全部零外联。截图与 `session-evidence.json`、`provider.jsonl` 见各 case 目录。Pi Web/FrostPi 仍按上条 D6 保留，未由本腿替代。

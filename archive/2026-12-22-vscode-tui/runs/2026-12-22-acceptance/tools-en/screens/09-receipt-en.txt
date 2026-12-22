@@ -1,0 +1,31 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Operation: create                                                                                                
+ Role: tui-seven-en                                                                                               
+ Target: project —                                                                                                
+ C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-en-1797913778340-940701\work\.pi\agents\tui-seven-en.md   
+ File: saved [version de547ca38f16]                                                                               
+ Reload: succeeded                                                                                                
+ Effective source: Project                                                                                        
+ (C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-en-1797913778340-940701\work\.pi\agents\tui-seven-en.md) 
+ Target status: active                                                                                            
+ Model status: inherit                                                                                            
+ Limitation: Role inherits the parent model at dispatch.                                                          
+ Next: Return to role pool                                                                                        
+ → View effective copy (Project                                                                                   
+ (C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-en-1797913778340-940701\work\.pi\agents\tui-seven-en.md) 
+ )                                                                                                                
+   Continue editing saved role                                                                                    
+   Back to Role Pool                                                                                              
+ ↑↓ navigate  enter select  escape/ctrl+c cancel                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

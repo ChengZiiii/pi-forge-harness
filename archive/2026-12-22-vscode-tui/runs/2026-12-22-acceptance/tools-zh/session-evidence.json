@@ -1,0 +1,58 @@
+{
+  "sessionFiles": [
+    "2026-12-22T04-29-25-277Z_01a29c02-e59d-7750-a41b-ef3ae446bf47.jsonl",
+    "2026-12-22T04-29-35-205Z_01a29c03-0c64-73f5-af8d-60e648752a6d.jsonl"
+  ],
+  "assistantTexts": [
+    "SEVEN_TOOLS_DONE: worker read completed",
+    "WORKER_SEVEN_DONE: read complete"
+  ],
+  "toolCalls": [
+    {
+      "name": "Agent",
+      "args": {
+        "prompt": "worker-seven-target read seven-proof.txt and report",
+        "description": "seven tools worker",
+        "subagent_type": "tui-seven-zh",
+        "model": "offline-script/script",
+        "isolated": true,
+        "run_in_background": false
+      }
+    },
+    {
+      "name": "read",
+      "args": {
+        "path": "C:/Users/Soren/AppData/Local/Temp/vsc-tui-accept-tools-zh-1797913724086-544176/work/seven-proof.txt"
+      }
+    }
+  ],
+  "toolResults": [
+    {
+      "tool": "Agent",
+      "text": "Agent completed in 0.3s (1 tool uses).\n\nWORKER_SEVEN_DONE: read complete"
+    },
+    {
+      "tool": "read",
+      "text": "SEVEN_PROOF_42\n"
+    }
+  ],
+  "entryTypes": [
+    "session",
+    "model_change",
+    "thinking_level_change",
+    "message:system",
+    "message:user",
+    "message:assistant",
+    "message:toolResult",
+    "message:assistant",
+    "session",
+    "model_change",
+    "thinking_level_change",
+    "session_info",
+    "message:system",
+    "message:user",
+    "message:assistant",
+    "message:toolResult",
+    "message:assistant"
+  ]
+}

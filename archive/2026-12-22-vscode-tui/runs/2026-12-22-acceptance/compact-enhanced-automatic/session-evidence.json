@@ -1,0 +1,55 @@
+{
+  "entries": [
+    "session",
+    "model_change",
+    "thinking_level_change",
+    "message:system",
+    "message:user",
+    "message:assistant",
+    "message:user",
+    "message:assistant",
+    "compaction",
+    "message:user",
+    "message:assistant"
+  ],
+  "compactionCount": 1,
+  "compactions": [
+    {
+      "summaryHead": "## goal\nSUMMARY_503\n\n## constraints\nSUMMARY_503\n\n## decisions\nSUMMARY_503\n\n## completed\nSUMMARY_503\n\n## inProgress\nSUMMARY_503\n\n## blockers\nSUMMARY_503\n\n## evidence\nSUMMARY_503\n\n## files\nSUMMARY_503\n\n",
+      "anchors": 3,
+      "tokensBefore": 990000
+    }
+  ],
+  "assistantTexts": [
+    "FIRST_ANSWER_ONE",
+    "SECOND_ANSWER_TWO",
+    "RECOVERED"
+  ],
+  "providerLog": [
+    {
+      "turn": 0,
+      "summary": false,
+      "original": true,
+      "recall": true
+    },
+    {
+      "turn": 1,
+      "summary": false,
+      "original": true,
+      "recall": true
+    },
+    {
+      "turn": 2,
+      "summary": false,
+      "original": true,
+      "recall": false
+    },
+    {
+      "turn": 3,
+      "summary": true,
+      "original": false,
+      "recall": true
+    }
+  ],
+  "networkAttempts": []
+}

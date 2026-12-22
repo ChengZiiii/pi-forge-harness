@@ -1,0 +1,21 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+ 权限模式已设为 readOnly。作用于所有项目和后续会话；切换时撤销既有授权；不替代后台执行确认或客户端审批。          
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 权限模式 · 影响所有项目及后续会话 · 切换即撤销既有授权                                                           
+ → 标准 — 普通外部访问逐次询问（默认）                                                                            
+   会话信任 — 相同范围每次会话只问一次                                                                            
+   自动批准只读操作 — Forge 外部搜索可能读取敏感文件（同 YOLO） ◀ 当前                                            
+   YOLO — 自动批准 Forge 外部搜索；可能读取敏感文件（同自动只读）                                                 
+   🧹 清除会话授权 — 撤销本会话已批准的全部授权                                                                   
+ ↑↓ navigate  enter select  escape/ctrl+c cancel                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

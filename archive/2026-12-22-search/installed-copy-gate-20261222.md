@@ -34,6 +34,8 @@
 发布与安装链完整：381bcae 干净复建 = 候选 tgz = npm registry 0.6.0 = 本机安装副本。
 
 ## 遗留
-- Windows Terminal 真人键盘交互腿仍按 D6 记账（D6-windows-terminal-interactive.md），
-  由用户重启 Pi 实际使用时自然覆盖。
-- OpenSpec 归档与 push 不在本次授权内，未执行。
+- 原 Windows Terminal 真人键盘交互腿已按用户 2026-12-22 指示改用 VS Code 集成终端
+  实机完成并关闭 D6：`archive/2026-12-22-vscode-tui/runs/2026-12-22-acceptance/`
+  （12/12 case、244 项检查全 PASS，候选 dist = 本安装副本 `f6587e30…72254d`）。
+  Pi Web/FrostPi 渠道仍保留 D6，见 `D6-windows-terminal-interactive.md`。
+- OpenSpec 归档经用户 2026-12-22 明示授权执行；push 因仓库无远端且未要求，未执行。

@@ -1,0 +1,90 @@
+{
+  "startedAt": "2026-12-22T04:32:47.598Z",
+  "outDir": "C:\\Users\\Soren\\Desktop\\AgentWorkCommon\\opencode_plugin_dev\\pi-forge-release\\archive\\2026-12-22-vscode-tui\\runs\\2026-12-22-acceptance",
+  "distSha256": "f6587e3070d78da380b99d808dfb6cc02277c9c7e2feb3e1d846f3e9bb72254d",
+  "installedSha256": "f6587e3070d78da380b99d808dfb6cc02277c9c7e2feb3e1d846f3e9bb72254d",
+  "groups": {
+    "perm": {
+      "passed": true,
+      "cases": [
+        {
+          "name": "perm-zh",
+          "passed": true,
+          "checks": 39
+        },
+        {
+          "name": "perm-en",
+          "passed": true,
+          "checks": 39
+        }
+      ]
+    },
+    "tools": {
+      "passed": true,
+      "cases": [
+        {
+          "name": "tools-zh",
+          "passed": true,
+          "checks": 42
+        },
+        {
+          "name": "tools-en",
+          "passed": true,
+          "checks": 42
+        }
+      ]
+    },
+    "compact-enhanced": {
+      "passed": true,
+      "cases": [
+        {
+          "name": "compact-enhanced-manual",
+          "passed": true,
+          "checks": 11
+        },
+        {
+          "name": "compact-enhanced-automatic",
+          "passed": true,
+          "checks": 11
+        },
+        {
+          "name": "compact-enhanced-cancel",
+          "passed": true,
+          "checks": 10
+        },
+        {
+          "name": "compact-enhanced-failure",
+          "passed": true,
+          "checks": 9
+        }
+      ]
+    },
+    "compact-native": {
+      "passed": true,
+      "cases": [
+        {
+          "name": "compact-native-manual",
+          "passed": true,
+          "checks": 11
+        },
+        {
+          "name": "compact-native-automatic",
+          "passed": true,
+          "checks": 11
+        },
+        {
+          "name": "compact-native-cancel",
+          "passed": true,
+          "checks": 10
+        },
+        {
+          "name": "compact-native-failure",
+          "passed": true,
+          "checks": 9
+        }
+      ]
+    }
+  },
+  "finishedAt": "2026-12-22T04:34:37.985Z",
+  "passed": true
+}

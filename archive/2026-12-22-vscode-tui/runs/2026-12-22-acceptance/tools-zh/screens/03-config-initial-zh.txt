@@ -1,0 +1,37 @@
+ ▀▀█  v1.10.0                                                                                                     
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more                             
+ Press ctrl+o to show full startup help and loaded resources.                                                     
+                                                                                                                  
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.                            
+[Skills]                                                                                                          
+  computer-use                                                                                                    
+[Extensions]                                                                                                      
+  acceptance-provider.mjs, dist                                                                                   
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 角色配置 — tui-seven-zh                                                                                          
+ 编辑：项目 —                                                                                                     
+ C:\Users\Soren\AppData\Local\Temp\vsc-tui-accept-tools-zh-1797913724086-544176\work\.pi\agents\tui-seven-zh.md（ 
+ 新角色）                                                                                                         
+ 已修改：是                                                                                                       
+ 已选副本：尚未创建                                                                                               
+ 生效来源：无（该名称没有已加载副本）                                                                             
+ 模型：继承（父会话） — inherit（Inherits the parent session model at dispatch.）                                 
+ 推理：继承 — inherit（Inherits reasoning level from dispatch context.）                                          
+ 权限：声明工具 default (all built-in tools) · 生效 read, bash, edit, write, grep, find, ls · 保存后外部扩展 …    
+   · 默认工具：所有内置工具（read, bash, edit, write, grep, find, ls），受运行时限制。                            
+ 高级 Markdown：未使用（结构化字段序列化到保留的基线上）                                                          
+ → 身份 · 名称: tui-seven-zh                                                                                      
+   身份 · 描述: seven tools fixture                                                                               
+   身份 · 显示名称: （继承）                                                                                      
+   模型与推理 · 模型: 继承（父会话）                                                                              
+   模型与推理 · 推理: 继承                                                                                        
+   权限 · 工具: 默认（所有内置工具）                                                                              
+   权限 · 外部扩展: 保存后 继承 [预检生效 无]                                                                     
+   权限 · 技能: 继承                                                                                              
+   权限 · 应用只读预设（read、grep；关闭扩展）                                                                    
+   指令 · 提示词模式: replace                                                                                     
+  (1/15)                                                                                                          
+ ↑↓ navigate  enter select  escape/ctrl+c cancel                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~\work
+0.0%/1.0M (auto)                                                                                            script

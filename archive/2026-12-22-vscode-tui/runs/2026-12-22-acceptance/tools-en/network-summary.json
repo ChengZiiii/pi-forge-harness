@@ -1,0 +1,21 @@
+{
+  "port": 61066,
+  "entries": [
+    {
+      "kind": "allowed-loopback",
+      "port": 61066
+    },
+    {
+      "kind": "allowed-loopback",
+      "port": 61066
+    },
+    {
+      "kind": "allowed-loopback",
+      "port": 61066
+    },
+    {
+      "kind": "allowed-loopback",
+      "port": 61066
+    }
+  ]
+}

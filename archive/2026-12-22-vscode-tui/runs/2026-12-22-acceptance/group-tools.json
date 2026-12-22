@@ -1,0 +1,16 @@
+{
+  "group": "tools",
+  "passed": true,
+  "cases": [
+    {
+      "name": "tools-zh",
+      "passed": true,
+      "checks": 42
+    },
+    {
+      "name": "tools-en",
+      "passed": true,
+      "checks": 42
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "group": "compact-enhanced",
+  "passed": true,
+  "cases": [
+    {
+      "name": "compact-enhanced-manual",
+      "passed": true,
+      "checks": 11
+    },
+    {
+      "name": "compact-enhanced-automatic",
+      "passed": true,
+      "checks": 11
+    },
+    {
+      "name": "compact-enhanced-cancel",
+      "passed": true,
+      "checks": 10
+    },
+    {
+      "name": "compact-enhanced-failure",
+      "passed": true,
+      "checks": 9
+    }
+  ]
+}
