@@ -24,7 +24,7 @@
 - [x] 4.1 真实 Windows Terminal 与标准 RPC 比较原生和增强后的手动、自动、取消、失败、恢复；分别核实 Pi Web 和 FrostPi 渠道，不可达按约定记账。（已按用户 2026-12-22 指示改用 VS Code 集成终端真实 Pi TUI 完成原生/增强手动、自动、取消、失败、恢复全 8 case；RPC 8/8 此前已覆盖；原 Windows Terminal 交互腿 D6 已关闭。Pi Web/FrostPi 非本机可达渠道仍按 D6 记账，见 `archive/2026-12-22-search/D6-windows-terminal-interactive.md`。）
 - [x] 4.2 隔离卸载后原生 Pi 重开已压缩会话并继续任务，验证无 Forge 私有依赖；重装后复测设置与当前分支检索。
 - [x] 4.3 更新版本与 README，运行 typecheck、build、全量及离线回归、前三项代表 E2E 与搜索门槛复查、严格校验和四项反向审计；逐项索引证据及遗留限制。（typecheck/build 绿；npm test 190 文件 2981 passed / 6 skipped（full2.log）；46/46 非桌面 GATE（a3d750d）；RPC 8/8（5fb8d80）；12/12 性能硬门槛全过（bench/results/formal2.json）；openspec validate --strict 通过。）
-- [x] 4.4 在授权范围内完成本地提交与干净复建，核验包白名单、同 tgz 隔离安装和摘要。发布前核对 registry、已用版本、前次发布状态，不上传凭据、夹具或用户历史。（发布前审计与 381bcae/d7fddc4 两次干净复建 npm ci rc=0；候选 tgz SHA256 `10d1d6fc…29a8`；隔离安装/卸载/重装 6 调用零外联（install3.log）。）
+- [x] 4.4 在授权范围内完成本地提交与干净复建，核验包白名单、同 tgz 隔离安装和摘要。发布前核对 registry、已用版本、前次发布状态，不上传凭据、夹具或用户历史。（发布前审计与 de05f28/bb184fe 两次干净复建 npm ci rc=0；候选 tgz SHA256 `10d1d6fc…29a8`；隔离安装/卸载/重装 6 调用零外联（install3.log）。）
 - [x] 4.5 按 Goal 授权发布已验包并核对 latest/shasum/integrity；官方安装、单源核验、设置差分与新进程复测压缩回查、Worker、权限、搜索。提交脱敏验收记录，报告版本、提交、回退路径、实测与未测；用户本人确认和归档单列，不虚勾。（npm latest=0.6.0、shasum `7ee1d00f…7bad`、integrity 与候选一致；`pi install npm:pi-forge-harness@0.6.0` 单源安装，settings 差分仅版本行；安装副本核心 GATE 20/20（`archive/2026-12-22-search/installed-copy-gate-20261222.md`）；回退方式随最终汇报；用户本人重启确认单列。）
 
 ## 2026-12-22 验证记录（archive/2026-12-22-compact）

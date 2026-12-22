@@ -6,7 +6,7 @@
 - settings.json 差分（对照 .bak-before-060-20261222-043037）：仅 `packages` 一行 0.5.0→0.6.0。
 - 旧副本隔离：`pi-forge-harness.isolated-0.5.0-20261222-043033`（改名保留）。
 - 安装副本 416 个 dist 文件树哈希 = 候选 tgz 解包树哈希（`2d1dcd44…`）；
-  dist/index.js SHA256 = `f6587e30…72254d`（= 候选包 = 381bcae/d7fddc4 干净复建）。
+  dist/index.js SHA256 = `f6587e30…72254d`（= 候选包 = de05f28/bb184fe 干净复建）。
 - 用户配置未动：forgeharness.json / models.json / models-store.json / auth.json 时间戳与内容不变。
 
 ## 安装副本核心 GATE（--extension 指向安装副本，profile core）
@@ -27,11 +27,11 @@
    产物，不是 Forge 会话状态。修复：快照白名单增加 `tmp/jiti/` 前缀豁免。
    复验：单案例 PASS 21.1s（零 provider 流量、零外联）。
 
-修复提交：d7fddc4（仅 tests/offline 两个 fixture + GATE 运行证据归档；dist 未变）。
+修复提交：bb184fe（仅 tests/offline 两个 fixture + GATE 运行证据归档；dist 未变）。
 
 ## 结论
 安装副本核心 GATE 20/20 全绿（18 首轮 PASS + 2 修复复验 PASS）。
-发布与安装链完整：381bcae 干净复建 = 候选 tgz = npm registry 0.6.0 = 本机安装副本。
+发布与安装链完整：de05f28 干净复建 = 候选 tgz = npm registry 0.6.0 = 本机安装副本。
 
 ## 遗留
 - 原 Windows Terminal 真人键盘交互腿已按用户 2026-12-22 指示改用 VS Code 集成终端
