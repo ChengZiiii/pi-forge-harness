@@ -235,6 +235,8 @@ export interface RoleSnapshot {
   reasoning?: string;
   /** Effective allowed tool names, sorted and deduplicated. */
   tools: string[];
+  /** Fixed tool scope suppresses implicit Worker desktop and reply tools. */
+  toolsSpecified: boolean;
   /** Explicit deny set (role + parent + host + task), sorted and deduplicated. */
   deniedTools: string[];
   skills: RolePermission;
@@ -289,6 +291,7 @@ interface NormalizedRole {
   rawModel: string;
   reasoning?: string;
   toolsOmitted: boolean;
+  toolsSpecified: boolean;
   rawToolSpec: string[] | null;
   toolsExplicit: string[];
   denials: string[];
@@ -703,6 +706,11 @@ function normalizeRole(entry: NormalizedEntry, source: RoleSourceName): Normaliz
 
   const failRole = (detail: string) => invalidRole(name, detail, source);
   const rawToolList = parseToolList(config.builtinToolNames, "tools", failRole);
+  if (config.toolsSpecified !== undefined && typeof config.toolsSpecified !== "boolean") {
+    throw failRole("toolsSpecified must be a boolean");
+  }
+  // Parsed roles materialize defaults. Match the Worker fallback for legacy configs.
+  const toolsSpecified = config.toolsSpecified ?? (config.builtinToolNames !== undefined);
   let toolsOmitted = false;
   let rawToolSpec: string[] | null = null;
   let toolsExplicit: string[] = [];
@@ -780,6 +788,7 @@ function normalizeRole(entry: NormalizedEntry, source: RoleSourceName): Normaliz
     rawModel,
     reasoning,
     toolsOmitted,
+    toolsSpecified,
     rawToolSpec,
     toolsExplicit,
     denials,
@@ -1146,6 +1155,7 @@ function computeConfigDigest(role: NormalizedRole): string {
     model: role.rawModel,
     reasoning: role.reasoning ?? "inherit",
     tools: role.toolsOmitted ? null : role.rawToolSpec,
+    toolsSpecified: role.toolsSpecified,
     disallowedTools: role.denials,
     extensions: normalizePermissionForDigest(role.extensions),
     skills: normalizePermissionForDigest(role.skills),
@@ -1187,6 +1197,7 @@ export function digestRoleSnapshot(snapshot: Omit<RoleSnapshot, "digest"> | Role
     modelId: modelId ?? null,
     reasoning: snapshot.reasoning ?? null,
     tools: sortUnique(snapshot.tools ?? []),
+    toolsSpecified: snapshot.toolsSpecified,
     deniedTools: sortUnique(snapshot.deniedTools ?? []),
     skills: normalizePermissionForDigest(snapshot.skills),
     extensions: normalizePermissionForDigest(snapshot.extensions),
@@ -1245,6 +1256,7 @@ function buildSnapshot(params: {
     enabled: true,
     modelMode: resolvedModel.modelMode,
     tools: toolResult.tools,
+    toolsSpecified: role.toolsSpecified,
     deniedTools: toolResult.deniedTools,
     skills: skillResult.permission,
     extensions: extensionResult.permission,
@@ -1467,6 +1479,9 @@ export function revalidateRoleSnapshot(
   }
   if ((queued.reasoning ?? null) !== (current.reasoning ?? null)) {
     add("reasoning", `reasoning ("${queued.reasoning ?? "inherit"}" -> "${current.reasoning ?? "inherit"}")`);
+  }
+  if (queued.toolsSpecified !== current.toolsSpecified) {
+    add("toolsSpecified", `toolsSpecified (${queued.toolsSpecified} -> ${current.toolsSpecified})`);
   }
   if (!sameStringList(queued.tools, current.tools)) {
     add("tools", `tools (${diffStringLists(queued.tools, current.tools)})`);

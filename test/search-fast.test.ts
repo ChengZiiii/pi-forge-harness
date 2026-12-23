@@ -35,8 +35,11 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true, maxRetries: 5 })
 })
 
+// These cases exercise the controlled fast-read path (accelerate-native-
+// project-search); ordinary auto searches now go straight to native rg, so
+// pin the controlled engine here.
 const grep = (query: SearchInput, callId = "fast", assert = allow, options = {}) =>
-  runForgeSearch("grep", query, root, callId, assert, undefined, options)
+  runForgeSearch("grep", query, root, callId, assert, undefined, { engine: "builtin-js", ...options })
 
 /** A tree with `count` files spread over `Math.ceil(count/50)` directories. */
 function fill(count: number, body = (i: number) => `index=${i}\n${"x".repeat(500)}`) {

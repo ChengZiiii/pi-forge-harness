@@ -359,7 +359,7 @@ try {
   answerSelect(taskMenuBeforeStop, 'Stop task');
 
   const stopNotice = await waitUntil(
-    () => notifies.find(n => n.message === `Stop requested for background task #${taskId}; waiting for verified termination.`),
+    () => notifies.find(n => n.message === `Stop requested for background task #${taskId}; waiting for observed root exit. This does not claim all descendants stopped.`),
     'stop requested notification',
     { timeout: 15000 },
   );
@@ -438,7 +438,7 @@ try {
   assert.equal(finished.length, 1, `completion notification must fire exactly once: ${JSON.stringify(finished.map(n => n.message))}`);
   assert(/\(stopped/.test(finished[0].message), `completion notification status: ${JSON.stringify(finished[0].message)}`);
   assert(finished[0].message.includes('View via /agents → Runs → Background commands.'), `completion notification guidance: ${JSON.stringify(finished[0].message)}`);
-  const stopNotices = notifies.filter(n => n.message === `Stop requested for background task #${taskId}; waiting for verified termination.`);
+  const stopNotices = notifies.filter(n => n.message === `Stop requested for background task #${taskId}; waiting for observed root exit. This does not claim all descendants stopped.`);
   assert.equal(stopNotices.length, 1, `stop-request notice must appear once: ${JSON.stringify(stopNotices.map(n => n.message))}`);
   const allFinishedLike = notifies.filter(n => /finished/i.test(n.message));
   assert.equal(allFinishedLike.length, 1, `unexpected extra completion notifications: ${JSON.stringify(allFinishedLike.map(n => n.message))}`);

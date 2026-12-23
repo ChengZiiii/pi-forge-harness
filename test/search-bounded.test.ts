@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { runForgeSearch } from "../src/forge/tools/index.js"
 import { acquireEngineSlot, releaseEngineSlot, ENGINE_GLOBAL_LIMIT } from "../src/forge/tools/search-pool.js"
 import type { SearchInput } from "../src/forge/tools/search-authorized.js"
+import { NativeSearchProcess } from "../src/forge/tools/search-native.js"
 
 let base: string, root: string, home: string
 const allow = async () => {}
@@ -18,6 +19,35 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs()
   rmSync(base, { recursive: true, force: true, maxRetries: 5 })
+})
+
+it("auto grep passes the root directly to rg without a candidate pre-scan", async () => {
+  writeFileSync(join(root, "a.txt"), "authorized needle")
+  const launch = vi.spyOn(NativeSearchProcess.prototype, "launch")
+  try {
+    const result = await runForgeSearch("grep", { pattern: "needle" }, root, "grep", allow, undefined, { engine: "auto" })
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(launch.mock.calls[0]![1]).not.toContain("--files")
+    expect(launch.mock.calls[0]![1]).toContain("--json")
+    expect(launch.mock.calls[0]![1].slice(-2)).toEqual(["--", root])
+    expect(result.metadata).toMatchObject({
+      engine: "ripgrep", native: true, complete: true, read: 0, scanned: 1,
+    })
+    expect(result.metadata.fallbackReason).toBeUndefined()
+    expect(result.output).toMatchObject([{ line: 1, text: "authorized needle" }])
+  } finally { launch.mockRestore() }
+})
+
+it("auto find remains eligible for native file enumeration on a mutable root", async () => {
+  writeFileSync(join(root, "a.txt"), "needle")
+  const launch = vi.spyOn(NativeSearchProcess.prototype, "launch")
+  try {
+    const result = await runForgeSearch("glob", { pattern: "*.txt" }, root, "find", allow, undefined, { engine: "auto" })
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(launch.mock.calls[0]![1]).toContain("--files")
+    expect(result.metadata).toMatchObject({ native: true, complete: true, read: 0, count: 1 })
+    expect(result.output).toHaveLength(1)
+  } finally { launch.mockRestore() }
 })
 
 for (const engine of ["auto", "builtin-js"] as const) describe(engine, () => {
@@ -57,7 +87,7 @@ for (const engine of ["auto", "builtin-js"] as const) describe(engine, () => {
     writeFileSync(join(root, "third"), "﻿needle")
     const result = await grep({ pattern: "^needle$" })
     expect(result.output).toMatchObject([{ line: 1, offset: 0, text: "needle" }, { line: 1, offset: 0, text: "needle" }])
-    expect(result.metadata).toMatchObject({ duplicates: 1, read: 2, complete: true })
+    expect(result.metadata).toMatchObject({ duplicates: 1, read: engine === "auto" ? 0 : 2, native: engine === "auto", complete: true })
     const files = await runForgeSearch("glob", { pattern: "*" }, root, "links", allow)
     expect(files.output).toHaveLength(2)
     expect(files.metadata.duplicates).toBe(1)
@@ -77,6 +107,14 @@ for (const engine of ["auto", "builtin-js"] as const) describe(engine, () => {
     expect(Buffer.byteLength(dense.content)).toBeLessThanOrEqual(256 * 1024)
     expect(Buffer.byteLength(JSON.stringify(dense.output))).toBeLessThanOrEqual(256 * 1024)
   })
+  if (engine === "auto") it("completes native no-match traversal for more than 512 files", async () => {
+    for (let i = 0; i < 700; i++) writeFileSync(join(root, `no-hit-${i}.txt`), "ordinary content\n")
+    const result = await grep({ pattern: "needle-that-is-not-present", literal: true, limit: 5 })
+    expect(result.output).toEqual([])
+    expect(result.metadata).toMatchObject({ native: true, complete: true, matches: 0, read: 0, scanned: 700 })
+    expect(result.metadata.fallbackReason).toBeUndefined()
+  }, 30000)
+
   it("stops on N, N+1, default 100 and dense filenames before enumerating the tree", async () => {
     writeFileSync(join(root, "lines"), "x\nx\nx\nx\nx")
     expect((await grep({ pattern: "x", limit: 5 })).metadata).toMatchObject({ matches: 5, complete: false })
@@ -86,10 +124,12 @@ for (const engine of ["auto", "builtin-js"] as const) describe(engine, () => {
     const dense = await grep({ pattern: "needle", limit: 5 })
     expect(dense.output).toHaveLength(5)
     expect(dense.metadata.read).toBeLessThanOrEqual(16)
+    if (engine === "auto") expect(dense.metadata.nativeSearchStarts).toBeGreaterThanOrEqual(5)
     const names = await runForgeSearch("glob", { pattern: "*.txt", limit: 5 }, root, "find", allow, undefined, { engine })
     expect(names.output).toHaveLength(5)
     expect(names.metadata.visited).toBeLessThanOrEqual(32)
     expect(names.metadata.read).toBe(0)
+    if (engine === "auto") expect((await grep({ pattern: "no-such-token" })).metadata).toMatchObject({ native: true, read: 0, scanned: 121, complete: true })
   })
   it("honors global, nested and negated ignores and discloses read authorization", async () => {
     mkdirSync(join(root, ".git")); mkdirSync(join(root, "nested"))
@@ -136,7 +176,7 @@ it("expires in the process queue without authorization and releases all slots", 
   expect((await runForgeSearch("grep", { pattern: "x" }, root, "next", allow)).metadata.complete).toBe(true)
 })
 
-it("revalidates cached find metadata after another entry's permission prompt", async () => {
+it("retains find entries already emitted before an ordinary concurrent replacement", async () => {
   const outside = join(base, "outside"), denied = join(base, "denied")
   mkdirSync(outside); mkdirSync(denied)
   symlinkSync(outside, join(root, "a"), "junction")
@@ -149,6 +189,6 @@ it("revalidates cached find metadata after another entry's permission prompt", a
     unlinkSync(victim); symlinkSync(denied, victim, "junction"); changed = true
   })
   expect(changed).toBe(true)
-  expect(result.output).toHaveLength(0)
-  expect(result.metadata).toMatchObject({ complete: false, skipped: 1 })
+  expect(result.output).toEqual([{ path: "b.txt", type: "file" }])
+  expect(result.metadata).toMatchObject({ native: true, read: 0, complete: true })
 })

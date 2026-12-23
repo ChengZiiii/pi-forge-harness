@@ -377,8 +377,7 @@ export interface ReadBoundedSeams {
  * file returns the cap+1 sentinel buffer exactly like the sync seam did, so
  * the existing oversized-skip disclosure downstream is unchanged.
  */
-export async function readBounded(seams: ReadBoundedSeams, path: string, maxBytes: number, expected?: { ino?: bigint; dev?: bigint }, check = () => {}): Promise<Buffer> {
-  check()
+export async function readBounded(seams: ReadBoundedSeams, path: string, maxBytes: number, expected?: { ino?: bigint; dev?: bigint }, check = () => {}): Promise<Buffer> {  check()
   const fd = await seams.open(path, "r")
   try {
     const [before, initialPath] = await Promise.all([fd.stat({ bigint: true }), seams.realpath(path)])

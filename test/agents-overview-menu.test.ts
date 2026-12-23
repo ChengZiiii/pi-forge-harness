@@ -329,6 +329,11 @@ describe("/agents lightweight overview navigation", () => {
     settings.scheduler.isActive.mockReturnValue(false);
     await showAgentsMenu(settings.ctx, settings.deps);
     expect(showSettings).toHaveBeenCalledTimes(1);
+    const settingsOptions = vi.mocked(showSettings).mock.calls[0][6] as { isAlive?: () => boolean };
+    expect(settingsOptions).toEqual({ isAlive: expect.any(Function) });
+    expect(settingsOptions.isAlive?.()).toBe(true);
+    settings.session.id = "session-other";
+    expect(settingsOptions.isAlive?.()).toBe(false);
     expect(settings.notify).toHaveBeenCalledWith(expect.stringContaining("The scheduler is not active or not bound to this session"), "warning");
     expect(showSchedulesMenu).not.toHaveBeenCalled();
     expect(settings.settingsSetters.setSchedulingEnabled).not.toHaveBeenCalled();
@@ -338,6 +343,13 @@ describe("/agents lightweight overview navigation", () => {
     });
     await showAgentsMenu(diagnostics.ctx, diagnostics.deps);
     expect(showHealth).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(showHealth).mock.calls[0]?.[1]).toMatchObject({
+      pi: diagnostics.pi,
+      manager: diagnostics.manager,
+      scheduler: diagnostics.scheduler,
+      swarmJoin: null,
+      getters: diagnostics.deps.settingsGetters,
+    });
     expect(diagnostics.editors.map(entry => entry.title)).toEqual(
       expect.arrayContaining(["Lightweight health criteria", "Forge status (read-only)"]),
     );

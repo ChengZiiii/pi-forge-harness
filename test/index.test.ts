@@ -393,10 +393,88 @@ describe("extension entry point", () => {
     const pi = buildPiMock();
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_start");
-    // Runtime, widgets, slash menu, /agent and todo; plus bounded Bash bind,
-    // slow-call progress host bind and background-task session bind.
+    // Runtime, widgets, slash menu, /agent, todo and permission gate; plus
+    // bounded Bash bind, slow-call progress host bind, background-task session bind
+    // and trusted desktop-owner tracking.
     // Catalog hooks are mocked.
-    expect(calls.length).toBe(8);
+    expect(calls.length).toBe(10);
+  });
+
+  it("starts with global settings only when persistent denial supersedes cached host trust", async () => {
+    const { mkdtempSync, mkdirSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { ProjectTrustStore } = await import("@earendil-works/pi-coding-agent");
+    const { applyAndEmitLoaded } = await import("../src/settings.js");
+    const { isProjectRootTrusted } = await import("../src/project-trust.js");
+    const root = mkdtempSync(join(tmpdir(), "forge-startup-trust-"));
+    const cwd = join(root, "project");
+    const pi = buildPiMock();
+    const ctx = { cwd, isProjectTrusted: () => true, sessionManager: { getSessionId: () => "denied" } };
+    try {
+      mkdirSync(cwd);
+      vi.stubEnv("PI_CODING_AGENT_DIR", root);
+      vi.stubEnv("PI_FORGE_DATA_DIR", join(root, "data"));
+      new ProjectTrustStore(root).set(cwd, false);
+      await extensionInit(pi);
+      // Stop after settings application, before opening a persistent SQLite ledger.
+      const { reloadCustomAgents } = await import("../src/agent-registry.js");
+      vi.mocked(reloadCustomAgents).mockRejectedValueOnce(new Error("stop before ledger"));
+      for (const [name, handler] of pi.on.mock.calls) if (name === "session_start") await handler({}, ctx);
+      expect(applyAndEmitLoaded).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), cwd, { projectTrusted: false });
+      expect(isProjectRootTrusted(cwd)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("denies Forge diagnostics and recovery after persistent trust revocation", async () => {
+    const { mkdtempSync, mkdirSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { ProjectTrustStore } = await import("@earendil-works/pi-coding-agent");
+    const root = mkdtempSync(join(tmpdir(), "forge-recovery-trust-"));
+    const cwd = join(root, "project");
+    const pi = buildPiMock();
+    const ctx = {
+      cwd,
+      hasUI: true,
+      isProjectTrusted: () => true,
+      sessionManager: { getSessionId: () => "revoked-session" },
+      ui: { notify: vi.fn(), confirm: vi.fn(async () => true) },
+    };
+    try {
+      mkdirSync(cwd);
+      vi.stubEnv("PI_CODING_AGENT_DIR", root);
+      vi.stubEnv("PI_FORGE_DATA_DIR", join(root, "data"));
+      const trust = new ProjectTrustStore(root);
+      trust.set(cwd, true);
+      await extensionInit(pi);
+      const { reloadCustomAgents } = await import("../src/agent-registry.js");
+      vi.mocked(reloadCustomAgents).mockRejectedValueOnce(new Error("stop before ledger"));
+      for (const [name, handler] of pi.on.mock.calls) if (name === "session_start") await handler({}, ctx);
+
+      const forge = pi.registerCommand.mock.calls.find(([name]) => name === "forge")?.[1] as { handler: (args: string, ctx: typeof ctx) => Promise<void> } | undefined;
+      expect(forge).toBeDefined();
+      ctx.ui.notify.mockClear();
+      trust.set(cwd, false);
+
+      for (const args of ["status", "recovery plan", "recovery writer dispatch-1 evidence", "recovery control old-owner 1 evidence"]) {
+        await forge!.handler(args, ctx);
+      }
+
+      expect(ctx.ui.notify).toHaveBeenCalledTimes(4);
+      for (const [message, level] of ctx.ui.notify.mock.calls) {
+        expect(level).toBe("error");
+        expect(message).toBe("Forge diagnostics and recovery require a trusted current owner session");
+      }
+      expect(ctx.ui.confirm).not.toHaveBeenCalled();
+    } finally {
+      for (const [name, handler] of pi.on.mock.calls) if (name === "session_shutdown") await handler({ reason: "quit" });
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("binds widget UI context on session_start", async () => {
@@ -436,9 +514,10 @@ describe("extension entry point", () => {
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_before_switch");
     // Desktop registers its own handler and /agent adds a completion-snapshot
     // invalidation handler; slow-call progress releases its per-session host
-    // and background tasks stop on switch. The original orchestrator must not
-    // add destructive pre-switch cleanup. Real cancellation is covered by RPC.
-    expect(calls).toHaveLength(4);
+    // and background tasks stop on switch, and trusted desktop-owner tracking
+    // clears the departing owner. The original orchestrator must not add
+    // destructive pre-switch cleanup. Real cancellation is covered by RPC.
+    expect(calls).toHaveLength(6);
   });
 
   it("registers session_shutdown handler", async () => {

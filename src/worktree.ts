@@ -128,7 +128,7 @@ function summarizePorcelainStatus(status: string): string {
  *   committed, or cleaned automatically; dirty inputs are refused explicitly)
  * - `git worktree add` fails or the created worktree cannot be verified
  */
-export async function createWorktree(cwd: string, agentId: string): Promise<WorktreeInfo> {
+export async function createWorktree(cwd: string, agentId: string): Promise<WorktreeInfo & { sourceRoot: string }> {
   if (typeof cwd !== "string" || cwd.trim() === "" || !existsSync(cwd)) {
     throw new Error(`Cannot create worktree: working directory does not exist: ${String(cwd)}`);
   }
@@ -236,7 +236,7 @@ export async function createWorktree(cwd: string, agentId: string): Promise<Work
     throw new Error(`Cannot create worktree: unable to verify created worktree HEAD: ${formatGitError(error)}`);
   }
 
-  return { path: worktreePath, branch };
+  return { path: worktreePath, branch, sourceRoot: topLevel };
 }
 
 /**

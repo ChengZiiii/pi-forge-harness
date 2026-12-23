@@ -501,9 +501,20 @@ describe("accelerateSearch (async entry point)", () => {
   });
   it("never re-runs: an accelerated command is a single replacement command", async () => {
     const canonical = "grep -raFqsU -- needle .";
-    const out = await accelerateSearch(canonical, cleanCwd);
-    expect(out.includes("||")).toBe(false);
-    expect(out.split("|").length).toBe(1);
-    expect(out.includes("grep ")).toBe(false);
+    // The host may legitimately refuse acceleration (e.g. GREP_OPTIONS).
+    // Always exercise a proven replacement as well as the actual host path.
+    const forced = await planAccelerationAsync(canonical, cleanCwd, backend, {
+      platform: "win32", env: cleanEnv, pathEnv: cleanPath, cwd: cleanCwd,
+    });
+    expect(forced.accelerated).toBe(true);
+    expect(forced.command).toBe(buildRgReplacement({ pattern: "needle", dirs: ["."] }, RG));
+    const host = planAccelerationSync(canonical, cleanCwd);
+    const actual = await accelerateSearch(canonical, cleanCwd);
+    expect(actual).toBe(host.accelerated ? host.command : canonical);
+    for (const out of [forced.command, ...(host.accelerated ? [actual] : [])]) {
+      expect(out.includes("||")).toBe(false);
+      expect(out.split("|").length).toBe(1);
+      expect(out.includes("grep ")).toBe(false);
+    }
   });
 });

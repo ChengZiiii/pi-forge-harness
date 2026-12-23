@@ -159,17 +159,26 @@ async function microtasks(times = 20): Promise<void> {
 let dir = "";
 let manager: FakeManager;
 
+let agentDir = "";
+let originalAgentDirEnv: string | undefined;
+
 beforeEach(() => {
   resetLanguage();
   __resetBackgroundForTests();
   __resetProgressForTests();
   dir = mkdtempSync(join(tmpdir(), "forge-bg-ui-"));
+  agentDir = mkdtempSync(join(tmpdir(), "forge-bg-ui-agent-"));
+  originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
   manager = new FakeManager();
 });
 
 afterEach(() => {
   __resetBackgroundForTests();
   __resetProgressForTests();
+  if (originalAgentDirEnv == null) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+  rmSync(agentDir, { recursive: true, force: true });
   rmSync(dir, { recursive: true, force: true });
 });
 

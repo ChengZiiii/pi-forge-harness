@@ -58,25 +58,25 @@ describe("preloadSkills", () => {
     expect(preloadSkills([], tmpDir)).toEqual([]);
   });
 
-  it("loads a top-level flat .md skill from project", () => {
+  it("loads a top-level flat .md skill from a trusted project", () => {
     writeFlat(projectRoot(), "api-conventions", "# API Conventions");
-    const result = preloadSkills(["api-conventions"], tmpDir);
+    const result = preloadSkills(["api-conventions"], tmpDir, { projectTrusted: true });
     expect(result[0].content).toContain("API Conventions");
   });
 
   it("ignores .txt files (only .md is supported)", () => {
     writeFlat(projectRoot(), "error-handling", "should not load", ".txt");
-    expect(preloadSkills(["error-handling"], tmpDir)[0].content).toContain("not found");
+    expect(preloadSkills(["error-handling"], tmpDir, { projectTrusted: true })[0].content).toContain("not found");
   });
 
   it("ignores extensionless files (only .md is supported)", () => {
     writeFlat(projectRoot(), "bare-skill", "should not load", "");
-    expect(preloadSkills(["bare-skill"], tmpDir)[0].content).toContain("not found");
+    expect(preloadSkills(["bare-skill"], tmpDir, { projectTrusted: true })[0].content).toContain("not found");
   });
 
-  it("loads a top-level <name>/SKILL.md from project", () => {
+  it("loads a top-level <name>/SKILL.md from a trusted project", () => {
     writeSkillDir(projectRoot(), "writing-go", "# Writing Go");
-    expect(preloadSkills(["writing-go"], tmpDir)[0].content).toContain("Writing Go");
+    expect(preloadSkills(["writing-go"], tmpDir, { projectTrusted: true })[0].content).toContain("Writing Go");
   });
 
   it("loads a top-level <name>/SKILL.md from getAgentDir()/skills", () => {
@@ -91,65 +91,67 @@ describe("preloadSkills", () => {
 
   it("finds nested <subdir>/<name>/SKILL.md in getAgentDir()/skills", () => {
     writeSkillDir(join(globalRoot(), "dev-tools"), "using-modern-cli", "# Modern CLI");
-    expect(preloadSkills(["using-modern-cli"], tmpDir)[0].content).toContain("Modern CLI");
+    expect(preloadSkills(["using-modern-cli"], tmpDir, { projectTrusted: true })[0].content).toContain("Modern CLI");
   });
 
-  it("loads <name>/SKILL.md from project .agents/skills (Agent Skills spec)", () => {
+  it("loads <name>/SKILL.md from trusted project .agents/skills (Agent Skills spec)", () => {
     writeSkillDir(join(tmpDir, ".agents", "skills"), "writing-rust", "# Writing Rust");
-    expect(preloadSkills(["writing-rust"], tmpDir)[0].content).toContain("Writing Rust");
+    expect(preloadSkills(["writing-rust"], tmpDir, { projectTrusted: true })[0].content).toContain("Writing Rust");
   });
 
-  it("prefers .pi/skills over .agents/skills in the same project", () => {
+  it("prefers .pi/skills over .agents/skills in a trusted project", () => {
     writeSkillDir(projectRoot(), "shared", "from-pi");
     writeSkillDir(join(tmpDir, ".agents", "skills"), "shared", "from-agents");
-    expect(preloadSkills(["shared"], tmpDir)[0].content).toBe("from-pi");
+    expect(preloadSkills(["shared"], tmpDir, { projectTrusted: true })[0].content).toBe("from-pi");
   });
 
   it("finds nested <subdir>/<name>/SKILL.md", () => {
     writeSkillDir(join(projectRoot(), "dev-tools"), "using-modern-cli", "# Modern CLI");
-    expect(preloadSkills(["using-modern-cli"], tmpDir)[0].content).toContain("Modern CLI");
+    expect(preloadSkills(["using-modern-cli"], tmpDir, { projectTrusted: true })[0].content).toContain("Modern CLI");
   });
 
-  it("prefers project over global", () => {
+  it("prefers project over global only when the project is trusted", () => {
     writeSkillDir(projectRoot(), "shared", "from-project");
     writeSkillDir(globalRoot(), "shared", "from-global");
-    expect(preloadSkills(["shared"], tmpDir)[0].content).toBe("from-project");
+    expect(preloadSkills(["shared"], tmpDir, { projectTrusted: true })[0].content).toBe("from-project");
+    expect(preloadSkills(["shared"], tmpDir, { projectTrusted: false })[0].content).toBe("from-global");
+    expect(preloadSkills(["shared"], tmpDir)[0].content).toBe("from-global");
   });
 
   it("prefers shallower match (lex tie-break)", () => {
     // Different depths — shallower wins.
     writeSkillDir(join(projectRoot(), "z-deep", "nested"), "collide", "deep");
     writeSkillDir(join(projectRoot(), "a-shallow"), "collide", "shallow");
-    expect(preloadSkills(["collide"], tmpDir)[0].content).toBe("shallow");
+    expect(preloadSkills(["collide"], tmpDir, { projectTrusted: true })[0].content).toBe("shallow");
 
     // Same depth — alphabetical wins.
     writeSkillDir(join(projectRoot(), "b-sibling"), "tie", "b");
     writeSkillDir(join(projectRoot(), "a-sibling"), "tie", "a");
-    expect(preloadSkills(["tie"], tmpDir)[0].content).toBe("a");
+    expect(preloadSkills(["tie"], tmpDir, { projectTrusted: true })[0].content).toBe("a");
   });
 
   it("descends past a same-named dir that lacks SKILL.md to find a deeper match", () => {
     // .pi/skills/foo exists empty; .pi/skills/foo/inner/foo/SKILL.md is the real skill.
     mkdirSync(join(projectRoot(), "foo"), { recursive: true });
     writeSkillDir(join(projectRoot(), "foo", "inner"), "foo", "deeper");
-    expect(preloadSkills(["foo"], tmpDir)[0].content).toBe("deeper");
+    expect(preloadSkills(["foo"], tmpDir, { projectTrusted: true })[0].content).toBe("deeper");
   });
 
   it("does not descend into a sibling skill directory (skills don't nest)", () => {
     // .pi/skills/outer is itself a skill; .pi/skills/outer/target/SKILL.md must NOT be found.
     writeSkillDir(projectRoot(), "outer", "outer-skill");
     writeSkillDir(join(projectRoot(), "outer"), "target", "hidden");
-    expect(preloadSkills(["target"], tmpDir)[0].content).toContain("not found");
+    expect(preloadSkills(["target"], tmpDir, { projectTrusted: true })[0].content).toContain("not found");
   });
 
   it("skips node_modules during recursion", () => {
     writeSkillDir(join(projectRoot(), "node_modules", "some-pkg"), "leaked", "should not load");
-    expect(preloadSkills(["leaked"], tmpDir)[0].content).toContain("not found");
+    expect(preloadSkills(["leaked"], tmpDir, { projectTrusted: true })[0].content).toContain("not found");
   });
 
   it("skips dotfile directories during recursion", () => {
     writeSkillDir(join(projectRoot(), ".hidden-tree"), "buried", "should not load");
-    expect(preloadSkills(["buried"], tmpDir)[0].content).toContain("not found");
+    expect(preloadSkills(["buried"], tmpDir, { projectTrusted: true })[0].content).toContain("not found");
   });
 
   it("returns fallback for missing skills", () => {
@@ -161,7 +163,7 @@ describe("preloadSkills", () => {
   it("loads multiple skills", () => {
     writeFlat(projectRoot(), "a", "Content A");
     writeSkillDir(projectRoot(), "b", "Content B");
-    const result = preloadSkills(["a", "b"], tmpDir);
+    const result = preloadSkills(["a", "b"], tmpDir, { projectTrusted: true });
     expect(result.map((r) => r.content)).toEqual(["Content A", expect.stringContaining("Content B")]);
   });
 
@@ -196,7 +198,7 @@ describe("preloadSkills", () => {
 
   it("loads valid skills alongside skipped unsafe ones", () => {
     writeFlat(projectRoot(), "legit", "Good content");
-    const result = preloadSkills(["../evil", "legit"], tmpDir);
+    const result = preloadSkills(["../evil", "legit"], tmpDir, { projectTrusted: true });
     expect(result[0].content).toContain("path traversal");
     expect(result[1].content).toBe("Good content");
   });
@@ -207,7 +209,7 @@ describe("preloadSkills", () => {
     for (const [name, file] of [["evil", join(projectRoot(), "evil.md")], ["evil-inner", join(projectRoot(), "evil-inner", "SKILL.md")]]) {
       simulatedLink.path = file;
       try {
-        const content = preloadSkills([name], tmpDir)[0].content;
+        const content = preloadSkills([name], tmpDir, { projectTrusted: true })[0].content;
         expect(content).toContain("not found");
         expect(content).not.toContain("TOP SECRET");
       } finally { simulatedLink.path = ""; }
@@ -219,7 +221,7 @@ describe("preloadSkills", () => {
     const secret = join(tmpDir, "secret.md");
     writeFileSync(secret, "TOP SECRET");
     fileLink(secret, join(projectRoot(), "evil.md"), skip);
-    const result = preloadSkills(["evil"], tmpDir);
+    const result = preloadSkills(["evil"], tmpDir, { projectTrusted: true });
     expect(result[0].content).toContain("not found");
     expect(result[0].content).not.toContain("TOP SECRET");
   });
@@ -230,7 +232,7 @@ describe("preloadSkills", () => {
     mkdirSync(realDir, { recursive: true });
     writeFileSync(join(realDir, "SKILL.md"), "TOP SECRET");
     symlinkSync(realDir, join(projectRoot(), "evil-dir"), process.platform === "win32" ? "junction" : "dir");
-    const result = preloadSkills(["evil-dir"], tmpDir);
+    const result = preloadSkills(["evil-dir"], tmpDir, { projectTrusted: true });
     expect(result[0].content).toContain("not found");
     expect(result[0].content).not.toContain("TOP SECRET");
   });
@@ -245,11 +247,11 @@ describe("preloadSkills", () => {
     mkdirSync(join(tmpDir, ".pi"), { recursive: true });
     symlinkSync(realRoot, projectRoot(), process.platform === "win32" ? "junction" : "dir");
 
-    const flatResult = preloadSkills(["leaked-flat"], tmpDir)[0].content;
+    const flatResult = preloadSkills(["leaked-flat"], tmpDir, { projectTrusted: true })[0].content;
     expect(flatResult).toContain("not found");
     expect(flatResult).not.toContain("TOP SECRET");
 
-    const dirResult = preloadSkills(["leaked-dir"], tmpDir)[0].content;
+    const dirResult = preloadSkills(["leaked-dir"], tmpDir, { projectTrusted: true })[0].content;
     expect(dirResult).toContain("not found");
     expect(dirResult).not.toContain("TOP SECRET");
   });
@@ -260,7 +262,7 @@ describe("preloadSkills", () => {
     const secret = join(tmpDir, "secret.md");
     writeFileSync(secret, "TOP SECRET");
     fileLink(secret, join(skillDir, "SKILL.md"), skip);
-    const result = preloadSkills(["evil-inner"], tmpDir);
+    const result = preloadSkills(["evil-inner"], tmpDir, { projectTrusted: true });
     expect(result[0].content).toContain("not found");
     expect(result[0].content).not.toContain("TOP SECRET");
   });

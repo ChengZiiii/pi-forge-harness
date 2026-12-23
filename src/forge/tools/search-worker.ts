@@ -105,7 +105,7 @@ const JS_WORKER_SOURCE = [
   "for (let i = 0; i < B64A.length; i++) B64V[B64A.charCodeAt(i)] = i",
   "const EXTRACTS = new Map()",
   "function newExtractor() {",
-  "  return { st: 0, left: Buffer.alloc(0), isMatch: false, dead: false, done: false,",
+  "  return { st: 0, left: Buffer.alloc(0), isMatch: false, isContext: false, dead: false, done: false,",
   "    line: -1, offset: -1, typeAcc: '', keyAcc: '', keyOver: false, appendMode: '', strOpen: false,",
   "    numAcc: '', numTarget: 0, text: '', trunc: false,",
   "    b64rem: '', b64parts: [], b64len: 0, b64full: false, b64field: 0, b64esc: false, b64uni: 0, b64uacc: 0,",
@@ -244,7 +244,8 @@ const JS_WORKER_SOURCE = [
   "        if (strByte(st, b) === 1) {",
   "          st.strOpen = false",
   "          st.isMatch = st.typeAcc === 'match'",
-  "          if (!st.isMatch) { st.dead = true; st.st = 255 } else st.st = 3",
+  "          st.isContext = st.typeAcc === 'context'",
+  "          if (!st.isMatch && !st.isContext) { st.dead = true; st.st = 255 } else st.st = 3",
   "        }",
   "        i++",
   "        break",
@@ -504,9 +505,11 @@ const JS_WORKER_SOURCE = [
   "  st.left = i < n && st.st !== 255 && !st.dead ? Buffer.from(buf.subarray(i)) : Buffer.alloc(0)",
   "}",
   "function finishExtractor(st) {",
-  "  if (!st.done || !st.isMatch) return null",
+  "  if (!st.done || (!st.isMatch && !st.isContext)) return null",
   "  const t = st.trunc || st.text.length > 2000 ? st.text.slice(0, 2000) + '...' : st.text",
-  "  return { line: st.line < 0 ? 0 : st.line, offset: st.offset < 0 ? 0 : st.offset, text: t, submatches: st.subs.slice(0, SUB_KEEP) }",
+  "  const row = { line: st.line < 0 ? 0 : st.line, offset: st.offset < 0 ? 0 : st.offset, text: t, submatches: st.subs.slice(0, SUB_KEEP) }",
+  "  if (st.isContext) row.context = true",
+  "  return row",
   "}",
   "parentPort.on('message', m => {",
   "  try {",
@@ -637,7 +640,7 @@ export class JsGrepEngine {
     try {
       w = this.workerFactory
         ? this.workerFactory()
-        : new Worker(JS_WORKER_SOURCE, { eval: true, execArgv: process.execArgv.filter(arg => !arg.startsWith("--input-type")) })
+        : new Worker(JS_WORKER_SOURCE, { eval: true, execArgv: process.execArgv.filter(arg => !arg.startsWith("--input-type") && !/^--max[-_]old[-_]space[-_]size=/.test(arg)) })
     } catch {
       w = null
     }

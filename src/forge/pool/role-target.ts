@@ -16,9 +16,9 @@ import {
   realpathSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_AGENTS } from "../../default-agents.js";
-import { resolveProjectTrust } from "../../project-trust.js";
+import { currentTrust } from "../../current-trust.js";
 import { t } from "../../i18n.js";
 import type { AgentConfig } from "../../types.js";
 
@@ -98,13 +98,17 @@ export function resolveRoleEnvironment(
   const cwd = overrides.cwd
     ?? (typeof source.cwd === "string" && source.cwd.trim() ? source.cwd : process.cwd());
   const agentDir = overrides.agentDir ?? getAgentDir();
-  const projectTrusted = overrides.projectTrusted ?? resolveProjectTrust(ctx) === true;
   const safeCwd = resolve(cwd);
   const safeAgentDir = resolve(agentDir);
   return {
     cwd: safeCwd,
     agentDir: safeAgentDir,
-    projectTrusted,
+    // The editor may retain this environment across a trust change.
+    get projectTrusted() {
+      return overrides.projectTrusted !== false && typeof source.cwd === "string" && !!source.cwd.trim()
+        && normalizePathForCompare(source.cwd) === normalizePathForCompare(safeCwd)
+        && currentTrust(ctx as ExtensionContext, safeAgentDir);
+    },
     projectAgentsDir: join(safeCwd, ".pi", "agents"),
     globalAgentsDir: join(safeAgentDir, "agents"),
   };

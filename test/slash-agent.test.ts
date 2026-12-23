@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,9 +7,30 @@ import path from "node:path";
 import { loadAgentSourceCopies, loadAgentSourceCopiesSync } from "../src/custom-agents.js";
 import { buildRoleTargetSnapshot, formatRoleTargetPreview, roleTargetsForCompletion } from "../src/role-targets.js";
 import { createAgentCommand, registerAgentCommand, type AgentCommandDeps } from "../src/commands/agent.js";
+import { clearSessionPermissionState, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
+import { saveGlobalPermissionMode } from "../src/forge/permission-settings.js";
+import { canonicalClaimPath } from "../src/forge/ledger.js";
+import { AgentManager } from "../src/agent-manager.js";
+import { BUILTIN_TOOL_NAMES, registerAgents } from "../src/agent-types.js";
+import { resolveRole } from "../src/forge/role-resolution.js";
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+let permissionDir = "";
+let originalAgentDirEnv: string | undefined;
+beforeEach(() => {
+  permissionDir = mkdtempSync(path.join(tmpdir(), "forge-slash-perm-"));
+  roots.push(permissionDir);
+  originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = permissionDir;
+});
+afterEach(() => {
+  clearSessionPermissionState("s-slash-yolo");
+  clearSessionPermissionState("s-slash-inherited-epoch");
+  clearSessionPermissionState("s-slash-roundtrip");
+  if (originalAgentDirEnv == null) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 function roleFile(dir: string, name: string, fields: Record<string, string> = {}, body = "Secret prompt body marker-ROLE-BODY"): string {
   mkdirSync(dir, { recursive: true });
@@ -515,5 +537,316 @@ describe("Batch B /agent command completion, selection, confirmation and single 
       item.mutate(c, fixture, (m) => { mode = m; });
       expect(String(guard())).toMatch(item.expect);
     }
+  });
+});
+
+describe("slash /agent permission-mode approval selection", () => {
+  const writePermission = (value: unknown) =>
+    writeFileSync(path.join(permissionDir, "forgeharness.json"), JSON.stringify(value));
+
+  it.each(["unchanged", "prompt", "tools", "source", "tools omitted"])("binds manager admission to the selection across a registry reload (%s)", async (change) => {
+    writePermission({ permission: { version: 2, global: "yolo" } });
+    const f = setupRoles();
+    const loadGlobal = () => loadAgentSourceCopiesSync(f.project, { projectTrusted: true, agentDir: f.agentDir })
+      .global.find(copy => copy.name === "only-global")!.config;
+    const inherited = loadGlobal();
+    roleFile(f.globalAgents, inherited.name, { description: "Global only role", model: "provider/good", tools: BUILTIN_TOOL_NAMES.join(", ") });
+    const original = loadGlobal();
+    expect(original.toolsSpecified).toBe(true);
+    expect(inherited.toolsSpecified).toBe(false);
+    expect(original.builtinToolNames).toEqual(BUILTIN_TOOL_NAMES);
+    expect(inherited.builtinToolNames).toEqual(original.builtinToolNames);
+    if (change === "tools omitted") {
+      const snapshot = (config: typeof original) => resolveRole({ role: config.name, sources: { global: [config] } });
+      const explicit = snapshot(original);
+      const omitted = snapshot(inherited);
+      expect(explicit.tools).toEqual(omitted.tools);
+      expect(explicit.toolsSpecified).toBe(true);
+      expect(omitted.toolsSpecified).toBe(false);
+      expect(explicit.digest).not.toEqual(omitted.digest);
+      expect(explicit.configDigest).not.toEqual(omitted.configDigest);
+    }
+    const manager = new AgentManager();
+    const start = vi.spyOn(manager as any, "startAgent").mockResolvedValue(undefined);
+    const spawn = manager.spawn.bind(manager);
+    const interleave = vi.spyOn(manager, "spawn").mockImplementation((...args) => {
+      // A competing reload changes only the shared registry, not this project's files.
+      const replacement = change === "prompt" ? { systemPrompt: "unconfirmed instructions" }
+        : change === "tools" ? { builtinToolNames: ["bash"] }
+        : change === "tools omitted" ? inherited
+        : change === "source" ? { source: "project" as const } : {};
+      registerAgents(new Map([[original.name, { ...original, ...replacement }]]));
+      return spawn(...args);
+    });
+    try {
+      registerAgents(new Map([[original.name, original]]));
+      const { deps } = makeDeps(f, { manager });
+      const controller = createAgentCommand(deps);
+      const c = makeCtx({ cwd: f.project });
+      controller.bindSession(c.ctx);
+      const [item] = await controller.getArgumentCompletions("only-global");
+      c.ui.input.mockResolvedValueOnce("run selected role");
+      await controller.handler(item.value, c.ctx);
+      expect(interleave).toHaveBeenCalledOnce();
+      if (change === "unchanged") {
+        expect(start).toHaveBeenCalledOnce();
+      } else {
+        expect(start).not.toHaveBeenCalled();
+        expect(c.ui.notify.mock.calls.flat().join(" ")).toContain("role identity changed");
+      }
+    } finally {
+      manager.dispose();
+      registerAgents(new Map());
+    }
+  });
+
+  it("skips only the redundant approval prompt under new-scope full YOLO", async () => {
+    writePermission({ permission: { version: 2, global: "yolo" } });
+    const f = setupRoles();
+    const { deps, spawns, batchOrchestrator, pi, manager } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: "s-slash-yolo" });
+    controller.bindSession(c.ctx);
+    const items = await controller.getArgumentCompletions("only-global");
+    expect(items).toHaveLength(1);
+    c.ui.input.mockResolvedValueOnce("run under yolo");
+    await controller.handler(items[0].value, c.ctx);
+
+    expect(c.ui.select).not.toHaveBeenCalled();
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0].type).toBe("only-global");
+    expect(spawns[0].prompt).toBe("run under yolo");
+    expect(spawns[0].opts).toMatchObject({ isBackground: true, origin: "agent" });
+    expect(manager.spawn).toHaveBeenCalledTimes(1);
+    // Dispatch stays one ordinary background agent; workflows are untouched.
+    expect(batchOrchestrator.addToBatch).not.toHaveBeenCalled();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+    const notifications = c.ui.notify.mock.calls.map(call => String(call[0])).join("\n");
+    expect(notifications).toContain("Role: only-global");
+    expect(notifications).toContain("Task: run under yolo");
+    expect(notifications).toContain("agent-id-1");
+  });
+
+  it("captures the permission epoch before task-entry awaits and blocks a delayed policy change", async () => {
+    writePermission({ permission: { version: 2, global: "yolo" } });
+    const f = setupRoles();
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: "s-slash-late-epoch" });
+    controller.bindSession(c.ctx);
+    const items = await controller.getArgumentCompletions("only-global");
+    let answer!: (value: string) => void;
+    c.ui.input.mockImplementationOnce(() => new Promise<string>(resolve => { answer = resolve; }));
+    const pending = controller.handler(items[0].value, c.ctx);
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    expect(saveGlobalPermissionMode("standard")).toBe(true);
+    answer("late task");
+    await pending;
+    expect(spawns).toHaveLength(0);
+  });
+
+  it("blocks a queued YOLO dispatch when the inherited permission mode changes", async () => {
+    writePermission({ permission: { version: 2, global: "yolo" } });
+    const f = setupRoles();
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: "s-slash-inherited-epoch" });
+    controller.bindSession(c.ctx);
+    const items = await controller.getArgumentCompletions("only-global");
+    c.ui.input.mockResolvedValueOnce("queue under yolo");
+    await controller.handler(items[0].value, c.ctx);
+    expect(spawns).toHaveLength(1);
+    const guard = spawns[0].opts.preStartCheck as () => string | void;
+    expect(guard()).toBeUndefined();
+
+    expect(saveGlobalPermissionMode("standard")).toBe(true);
+    expect(String(guard())).toMatch(/permission authorization changed/i);
+  });
+
+  it("rejects a YOLO-to-standard-to-YOLO round trip before a queued dispatch starts", async () => {
+    writePermission({ permission: { version: 2, global: "standard" } });
+    setSessionPermissionOverride("s-slash-roundtrip", "yolo");
+    const f = setupRoles();
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: "s-slash-roundtrip" });
+    controller.bindSession(c.ctx);
+    const items = await controller.getArgumentCompletions("only-global");
+    c.ui.input.mockResolvedValueOnce("queue under session yolo");
+    await controller.handler(items[0].value, c.ctx);
+    expect(spawns).toHaveLength(1);
+    const guard = spawns[0].opts.preStartCheck as () => string | void;
+    expect(guard()).toBeUndefined();
+
+    setSessionPermissionOverride("s-slash-roundtrip", "standard");
+    setSessionPermissionOverride("s-slash-roundtrip", "yolo");
+    expect(String(guard())).toMatch(/permission authorization changed/i);
+  });
+
+  it("keeps explicit role selection and task entry when YOLO skips approval", async () => {
+    writePermission({ permission: { version: 2, global: "yolo" } });
+    const f = setupRoles();
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: "s-slash-yolo" });
+    controller.bindSession(c.ctx);
+    const selectTitles: string[] = [];
+    c.ui.select.mockImplementationOnce(async (title: string, rows: string[]) => {
+      selectTitles.push(title);
+      return rows.find(row => row.includes(" only-project ")) ?? rows[0];
+    });
+    c.ui.input.mockResolvedValueOnce("task via picker");
+    await controller.handler("", c.ctx);
+
+    expect(selectTitles).toHaveLength(1);
+    expect(selectTitles[0]).toMatch(/choose an agent role/i);
+    expect(c.ui.select).toHaveBeenCalledTimes(1);
+    expect(c.ui.input).toHaveBeenCalledTimes(1);
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0].type).toBe("only-project");
+    expect(spawns[0].prompt).toBe("task via picker");
+  });
+
+  it.each([
+    ["new-scope standard", { permission: { version: 2, global: "standard" } }],
+    ["new-scope read-only", { permission: { version: 2, global: "readOnly" } }],
+    ["legacy session", { permissionMode: "session" }],
+    ["legacy read-only", { permissionMode: "readOnly" }],
+    ["legacy narrow yolo", { permissionMode: "yolo" }],
+  ])("still requires the approval prompt under %s", async (label, config) => {
+    writePermission(config);
+    const f = setupRoles();
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: `s-slash-${label.replace(/\W+/g, "-")}` });
+    controller.bindSession(c.ctx);
+    const items = await controller.getArgumentCompletions("only-project");
+    expect(items).toHaveLength(1);
+    c.ui.input.mockResolvedValueOnce("task needs confirm");
+    c.ui.select.mockResolvedValueOnce("Confirm background dispatch");
+    await controller.handler(items[0].value, c.ctx);
+
+    expect(c.ui.select).toHaveBeenCalledTimes(1);
+    expect(c.ui.select).toHaveBeenCalledWith(
+      expect.stringMatching(/Dispatch .* in background\?/),
+      ["Cancel", "Confirm background dispatch"],
+    );
+    expect(spawns).toHaveLength(1);
+  });
+
+  it("session override YOLO skips approval without leaking to another session", async () => {
+    writePermission({ permission: { version: 2, global: "standard" } });
+    const f = setupRoles();
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    setSessionPermissionOverride("s-slash-yolo", "yolo");
+    const yolo = makeCtx({ cwd: f.project, sessionId: "s-slash-yolo" });
+    controller.bindSession(yolo.ctx);
+    const items = await controller.getArgumentCompletions("only-project");
+    yolo.ui.input.mockResolvedValueOnce("session yolo task");
+    await controller.handler(items[0].value, yolo.ctx);
+    expect(yolo.ui.select).not.toHaveBeenCalled();
+    expect(spawns).toHaveLength(1);
+
+    const other = makeCtx({ cwd: f.project, sessionId: "s-slash-other" });
+    controller.bindSession(other.ctx);
+    const otherItems = await controller.getArgumentCompletions("only-project");
+    other.ui.input.mockResolvedValueOnce("other session task");
+    other.ui.select.mockResolvedValueOnce("Cancel");
+    await controller.handler(otherItems[0].value, other.ctx);
+    expect(other.ui.select).toHaveBeenCalledWith(expect.stringMatching(/Dispatch/), expect.anything());
+    expect(spawns).toHaveLength(1);
+  });
+
+  it.each(["before binding", "before completion", "during task entry", "before start"])("honors persisted denial %s despite cached host trust", async stage => {
+    const f = setupRoles();
+    writePermission({ permission: { version: 2, global: "standard", projects: { [canonicalClaimPath(f.project)]: { mode: "yolo" } } } });
+    const deny = () => new ProjectTrustStore(permissionDir).set(f.project, false);
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project });
+    if (stage === "before binding") deny();
+    controller.bindSession(c.ctx);
+    if (stage === "before completion") deny();
+    if (stage === "before binding" || stage === "before completion") {
+      expect(await controller.getArgumentCompletions("only-project")).toHaveLength(0);
+      controller.bindSession(c.ctx);
+    }
+    const items = await controller.getArgumentCompletions("only-global");
+    c.ui.input.mockImplementationOnce(async () => {
+      if (stage === "during task entry") deny();
+      return "task";
+    });
+    c.ui.select.mockResolvedValueOnce("Cancel");
+    await controller.handler(items[0].value, c.ctx);
+    if (stage === "before start") {
+      expect(spawns).toHaveLength(1);
+      expect(spawns[0].opts.preStartCheck()).toBeUndefined();
+      deny();
+      expect(spawns[0].opts.preStartCheck()).toMatch(/trust changed/);
+    } else {
+      expect(spawns).toHaveLength(0);
+      if (stage !== "during task entry") expect(c.ui.select).toHaveBeenCalledWith(expect.stringMatching(/Dispatch/), expect.anything());
+    }
+    expect(c.ctx.isProjectTrusted()).toBe(true);
+  });
+
+  it("trusted-project YOLO override skips approval while untrusted projects keep it", async () => {
+    const f = setupRoles();
+    writePermission({
+      permission: {
+        version: 2,
+        global: "standard",
+        projects: { [canonicalClaimPath(f.project)]: { mode: "yolo" } },
+      },
+    });
+    const { deps, spawns } = makeDeps(f);
+
+    const untrustedController = createAgentCommand(deps);
+    const untrusted = makeCtx({ cwd: f.project, sessionId: "s-slash-untrusted", trusted: false });
+    untrustedController.bindSession(untrusted.ctx);
+    const untrustedItems = await untrustedController.getArgumentCompletions("only-global");
+    untrusted.ui.input.mockResolvedValueOnce("untrusted task");
+    untrusted.ui.select.mockResolvedValueOnce("Cancel");
+    await untrustedController.handler(untrustedItems[0].value, untrusted.ctx);
+    expect(untrusted.ui.select).toHaveBeenCalledWith(expect.stringMatching(/Dispatch/), expect.anything());
+    expect(spawns).toHaveLength(0);
+
+    const trustedController = createAgentCommand(deps);
+    const trusted = makeCtx({ cwd: f.project, sessionId: "s-slash-trusted", trusted: true });
+    trustedController.bindSession(trusted.ctx);
+    const trustedItems = await trustedController.getArgumentCompletions("only-project");
+    trusted.ui.input.mockResolvedValueOnce("trusted task");
+    await trustedController.handler(trustedItems[0].value, trusted.ctx);
+    expect(trusted.ui.select).not.toHaveBeenCalled();
+    expect(spawns).toHaveLength(1);
+  });
+
+  it("keeps plan-mode blocking and task-stage role revalidation under YOLO", async () => {
+    writePermission({ permission: { version: 2, global: "yolo" } });
+    const f = setupRoles();
+    const plan = makeDeps(f, { getSessionMode: () => "plan" });
+    const planController = createAgentCommand(plan.deps);
+    const planCtx = makeCtx({ cwd: f.project, sessionId: "s-slash-yolo" });
+    planController.bindSession(planCtx.ctx);
+    const planItems = await planController.getArgumentCompletions("only-project");
+    planCtx.ui.input.mockResolvedValueOnce("plan task");
+    await planController.handler(planItems[0].value, planCtx.ctx);
+    expect(planCtx.ui.select).not.toHaveBeenCalled();
+    expect(plan.spawns).toHaveLength(0);
+
+    const { deps, spawns } = makeDeps(f);
+    const controller = createAgentCommand(deps);
+    const c = makeCtx({ cwd: f.project, sessionId: "s-slash-drift" });
+    controller.bindSession(c.ctx);
+    const items = await controller.getArgumentCompletions("only-project");
+    c.ui.input.mockImplementationOnce(async () => {
+      roleFile(f.projectAgents, "only-project", { description: "Changed" }, "Changed body");
+      return "task after drift";
+    });
+    await controller.handler(items[0].value, c.ctx);
+    expect(c.ui.select).not.toHaveBeenCalled();
+    expect(spawns).toHaveLength(0);
+    expect(c.ui.notify.mock.calls.map(call => String(call[0])).join("\n")).toMatch(/changed|stale|unavailable/i);
   });
 });

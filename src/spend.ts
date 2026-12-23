@@ -107,11 +107,8 @@ export function sessionBudgetWarningMessage({ kind, used, cap, critical }: Sessi
 }
 
 /**
- * Full text of a per-agent token-cap warning (R1 + R3). `thresholdPct` is
- * the crossed threshold (50/80/100); the rendered percentage routes through
- * `utilization` so it always matches the counter. The hint names the two
- * actions that apply to a per-agent cap: raise it via settings, or deny
- * further work for the agent (it aborts at the cap).
+ * Full text of a per-agent token-threshold warning. The configured value only
+ * triggers notices at 50/80/100%; it does not cap or stop a running agent.
  */
 export function spendBudgetWarningMessage(input: {
   thresholdPct: number;
@@ -120,10 +117,8 @@ export function spendBudgetWarningMessage(input: {
 }): string {
   const pct = utilization(input.thresholdPct, 100);
   const prefix = pct === 100 ? "🚨" : "⚠️";
-  const action = pct === 100
-    ? "The agent aborts at the cap — raise the per-agent token cap via /agents → Settings, or deny further work for this agent."
-    : "Raise the per-agent token cap via /agents → Settings, or deny further heavy work for this agent.";
-  return `${prefix} Subagent token budget ${pct}% used (${input.agentCount} agent(s) capped at ${input.perAgentTokenLimit} tokens). ${action}`;
+  const action = "This is a warning only; review usage and adjust the warning threshold in /agents → Settings if needed.";
+  return `${prefix} Subagent token usage reached ${pct}% of the warning threshold (${input.agentCount} agent(s), ${input.perAgentTokenLimit} tokens). ${action}`;
 }
 
 // ============================================================================

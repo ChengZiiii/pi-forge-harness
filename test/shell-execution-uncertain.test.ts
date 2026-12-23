@@ -7,36 +7,86 @@ import { launchShell, hasUnconfirmedShell } from "../src/forge/shell/execution.j
 const { spawnShell } = vi.hoisted(() => ({ spawnShell: vi.fn() }));
 vi.mock("../src/forge/shell/process.js", () => ({ spawnShell, shellExitCode: (code: number) => code }));
 
-it("keeps overlapping scopes occupied after unconfirmed stop until independent verification", async () => {
+it("settles an unobserved root exit as bounded unknown with no sticky workspace lock", async () => {
   vi.useFakeTimers();
   try {
     const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), unref() {} });
     const empty = vi.fn(() => false);
     const terminate = vi.fn();
     const dispose = vi.fn();
-    spawnShell.mockReturnValueOnce({ child, started: Promise.resolve(), empty, terminate, dispose, degraded: false });
+    spawnShell.mockReturnValueOnce({ child, started: Promise.resolve(), empty, terminate, dispose, degraded: false, treeProof: "none" });
     const cwd = join(process.cwd(), "workspace");
-    const cancel = new AbortController();
     const handle = await launchShell({
-      command: "test", cwd, env: {}, deadline: performance.now() + 200, signal: cancel.signal,
+      command: "test", cwd, env: {}, deadline: performance.now() + 200,
       requireTree: true, onData() {},
     });
-    child.emit("close", 0, null);
     await vi.advanceTimersByTimeAsync(250);
-    cancel.abort();
-    await vi.advanceTimersByTimeAsync(1600);
-    expect(await handle.done).toMatchObject({ reason: "timeout", unknown: true });
     expect(terminate).toHaveBeenCalledOnce();
-    expect(dispose).not.toHaveBeenCalled();
-    expect(hasUnconfirmedShell(cwd)).toBe(true);
-    expect(hasUnconfirmedShell(join(cwd, "src"))).toBe(true);
-    expect(hasUnconfirmedShell(process.cwd())).toBe(true);
-    expect(hasUnconfirmedShell(`${cwd}-sibling`)).toBe(false);
-    empty.mockReturnValue(true);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(hasUnconfirmedShell(cwd)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(await handle.done).toMatchObject({
+      exitCode: null,
+      reason: "timeout",
+      unknown: true,
+      degraded: false,
+      treeReclaimed: false,
+      treeProof: "none",
+      stopRequested: true,
+      rootExited: false,
+    });
+    // Bounded reconciliation releases the host slot and leaves no sticky
+    // "unconfirmed shell" state, even though tree emptiness never verified.
     expect(dispose).toHaveBeenCalledOnce();
-    expect(await handle.done).toMatchObject({ reason: "timeout", unknown: true });
+    expect(hasUnconfirmedShell(cwd)).toBe(false);
+    expect(hasUnconfirmedShell(join(cwd, "src"))).toBe(false);
+    expect(hasUnconfirmedShell(process.cwd())).toBe(false);
+    expect(hasUnconfirmedShell(`${cwd}-sibling`)).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+it("reports a stop with observed root exit as not unknown while still claiming no whole-tree proof", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), unref() {} });
+    const terminate = vi.fn();
+    const dispose = vi.fn();
+    spawnShell.mockReturnValueOnce({
+      child, started: Promise.resolve(), empty: () => false, terminate, dispose,
+      degraded: false, treeProof: "none",
+    });
+    const handle = await launchShell({
+      command: "test", cwd: join(process.cwd(), "workspace"), env: {},
+      deadline: performance.now() + 200, requireTree: true, onData() {},
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(terminate).toHaveBeenCalledOnce();
+    child.emit("exit", 0, null);
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(await handle.done).toMatchObject({
+      exitCode: 0, reason: "timeout", unknown: false, degraded: false,
+      treeReclaimed: false, treeProof: "none", stopRequested: true, rootExited: true,
+    });
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(hasUnconfirmedShell(join(process.cwd(), "workspace"))).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps treeReclaimed false when Job-backed cleanup has no enforced boundary proof", async () => {
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), unref() {} });
+  const dispose = vi.fn();
+  spawnShell.mockReturnValueOnce({
+    child, started: Promise.resolve(), empty: () => true, terminate: vi.fn(), dispose,
+    // Non-degraded cleanup (Windows Job) is still not a whole-tree proof.
+    degraded: false, treeProof: "none",
+  });
+  const handle = await launchShell({
+    command: "test", cwd: join(process.cwd(), "workspace"), env: {}, deadline: performance.now() + 1000,
+    requireTree: true, onData() {},
+  });
+  child.emit("close", 0, null);
+  expect(await handle.done).toMatchObject({
+    exitCode: 0, unknown: false, degraded: false, treeReclaimed: false,
+    treeProof: "none", rootExited: true,
+  });
+  expect(dispose).toHaveBeenCalledOnce();
 });

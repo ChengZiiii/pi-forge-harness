@@ -407,7 +407,7 @@ async function runScopeMatrix() {
     const heading = lines.find(line => /\(forge search: [^)]+\)/.test(line)) || '';
     const engine = /\(forge search: ([^)]+)\)/.exec(heading)?.[1];
     const status = /^([a-z]+):/.exec(heading)?.[1];
-    const counts = /(\d+) entries visited in .*?, (\d+) files checked, (\d+) skipped, (\d+) binary excluded, (\d+) external targets\./.exec(heading);
+    const counts = /(\d+) (?:entries visited|native file events observed) in .*?, (\d+) (?:files checked|native files inspected), (\d+) skipped, (\d+) binary (?:excluded|detections observed [(]coverage not exact[)]), (\d+) external targets\./.exec(heading);
     const summary = lines.find(line => /^(No matches found|Found \d+ matches|Found \d+ files|0 results retained)/.test(line)) || '';
     const paths = [];
     const re = /(?:^|\n)([^\r\n:]+):\r?\n\s+Line \d+:/g;
@@ -447,13 +447,14 @@ async function runScopeMatrix() {
     }));
     const rgSpawns = spawns.filter(entry => entry.command === 'rg' || entry.command === 'rg.exe');
     const hostRg = rgSpawns.filter(entry => entry.args.includes('--line-number') && entry.args.includes('--color=never'));
-    const forgeStdin = rgSpawns.filter(entry => entry.args.includes('--line-buffered') || (entry.args.includes('--encoding') && entry.args.includes('none')));
+    const forgeStdin = rgSpawns.filter(entry => entry.args.at(-1) === '-');
     const outsideAccesses = events.filter(event => ['open', 'read', 'list'].includes(event.kind) && underRoot(event.path, watchOutside));
     return {
       totalSpawns: spawns.length,
       rgSpawns: rgSpawns.length,
       hostRg: hostRg.length,
       forgeStdin: forgeStdin.length,
+      forgePaths: rgSpawns.filter(entry => entry.args.includes('--json') && path.isAbsolute(entry.args.at(-1))).length,
       outsideAccesses: outsideAccesses.length,
       sampleRg: rgSpawns.slice(0, 4).map(entry => ({ args: entry.args, cwd: entry.cwd })),
     };
@@ -571,7 +572,7 @@ async function runScopeMatrix() {
   });
   await new Promise(resolve => scopeServer.listen(0, '127.0.0.1', resolve));
   const scopePort = scopeServer.address().port;
-  const scopeRoot = mkdtempSync(path.join(scopeHere, '.stage4-scope-'));
+  const scopeRoot = mkdtempSync(path.join(process.env.PI_FORGE_SCOPE_TEMP || scopeHere, '.stage4-scope-'));
   const launched = [];
   const evidence = {
     task: 'accelerate-native-project-search 2.1/2.4 real Pi RPC main/child scope matrix',
@@ -822,7 +823,12 @@ async function runScopeMatrix() {
             assert.equal(entry.child.details[key], entry.main.details[key], `Worker ${step.name} differs on ${key}`);
           }
           if (step.name === 'grep-fast-active') for (const result of [entry.child, entry.main]) {
-            assert.equal(result.details.fastPathStats.readBytes, fixtures.fastDirFiles.reduce((sum, [, body]) => sum + Buffer.byteLength(body), 0));
+            if (result.details.native === true) {
+              assert.equal(result.details.read, 0);
+              assert.equal(result.details.fastPathStats.readFiles, 0);
+            } else {
+              assert.equal(result.details.fastPathStats.readBytes, fixtures.fastDirFiles.reduce((sum, [, body]) => sum + Buffer.byteLength(body), 0));
+            }
           }
         }
         const standard = ['grep-no-match', 'grep-binary', 'grep-limit5', 'grep-fast-active', 'grep-glob-all', 'grep-glob-narrow'];
@@ -833,13 +839,11 @@ async function runScopeMatrix() {
           checkParsed(name, 'child', entry.parsed.child, entry.child.text);
           assert(entry.main.details && typeof entry.main.details === 'object', `scope-matrix ${mode.id}/${name}: missing structured metadata`);
         }
-        // Coordinator contract: every Forge result exposes fastPath metadata.
-        // Small fixture trees run "fallback" — "small-tree" by default,
-        // "disabled" under PI_FORGE_SEARCH_FAST=0. The dedicated 100-file
-        // fast-dir crosses the activation thresholds, so default/no-rg cells
-        // must report fastPath="active" with real read stats, while the same
-        // scenario stays "disabled"-fallback in the fast-disabled cell. The
-        // junction rejection must record zero body reads.
+        // The controlled reader only activates in the no-rg cell.
+        if (mode.id !== 'no-rg') {
+          assert.equal(probeSummary.forgeStdin, 0);
+          assert(probeSummary.forgePaths >= standard.length, JSON.stringify(probeSummary));
+        }
         if (mode.id !== 'takeover-off') {
           const expectedReason = mode.id === 'fast-disabled' ? 'disabled' : 'small-tree';
           for (const name of [...standard, 'grep-junction-follow-false']) {
@@ -848,7 +852,11 @@ async function runScopeMatrix() {
             const stats = details.fastPathStats ?? {};
             assert(typeof stats.readFiles === 'number' && typeof stats.readBytes === 'number', `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles/readBytes missing ${JSON.stringify(stats)}`);
             assert(typeof stats.statCalls === 'number' && typeof stats.readBatches === 'number', `scope-matrix ${mode.id}/${name}: fastPathStats counters missing ${JSON.stringify(stats)}`);
-            if (name === 'grep-fast-active' && mode.id !== 'fast-disabled') {
+            if (details.native === true) {
+              assert.equal(details.read, 0);
+              assert.equal(stats.readFiles, 0);
+              assert.equal(details.fallbackReason, undefined);
+            } else if (name === 'grep-fast-active' && mode.id !== 'fast-disabled') {
               assert.equal(details.fastPath, 'active', `scope-matrix ${mode.id}/${name}: fastPath must activate on 100-file dir, got ${details.fastPath} reason=${details.fastPathReason}`);
               if (process.argv.includes('--scope-without-koffi')) {
                 assert.equal(details.fastPathReader, 'js');
@@ -857,15 +865,15 @@ async function runScopeMatrix() {
                 assert.equal(details.fastPathReader, 'windows-native');
                 assert(!details.fastPathReason, 'native reader must not carry a fallback reason');
               }
-              assert(stats.readFiles >= 100, `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles ${stats.readFiles} < 100`);
-              assert(stats.readBytes > 0, `scope-matrix ${mode.id}/${name}: fastPathStats.readBytes ${stats.readBytes} must be positive`);
+              assert(stats.readFiles >= fixtures.fastDirFiles.length);
+              assert(stats.readBytes > 0);
             } else {
               assert.equal(details.fastPath, 'fallback', `scope-matrix ${mode.id}/${name}: fastPath must be fallback, got ${details.fastPath}`);
               assert.equal(details.fastPathReason, expectedReason, `scope-matrix ${mode.id}/${name}: fastPathReason ${details.fastPathReason}`);
             }
             if (name === 'grep-junction-follow-false') {
               assert.equal(stats.readFiles, 0, `scope-matrix ${mode.id}/${name}: junction rejection must read zero bodies ${JSON.stringify(stats)}`);
-            } else {
+            } else if (details.native !== true) {
               // readFiles counts every body read attempt (including files later
               // skipped as ignored/binary), so it is >= the eligible files checked.
               assert(stats.readFiles >= entry.main.details.read, `scope-matrix ${mode.id}/${name}: fastPathStats.readFiles ${stats.readFiles} < files checked ${entry.main.details.read}`);

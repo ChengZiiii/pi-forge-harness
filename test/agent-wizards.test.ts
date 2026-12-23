@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import {
   CONFIG_OPTION,
 } from "../src/ui/role-config-ui.js";
@@ -29,7 +30,11 @@ function ctxFor(
   registry?: ReturnType<typeof makeRegistry>,
 ) {
   host.agentDir = t.env.agentDir;
-  return createScriptedCtx({ env: t.env, trusted, registry });
+  const ctx = createScriptedCtx({ env: t.env, trusted, registry });
+  let sessionId = "wizard-session";
+  (ctx as any).sessionManager = { getSessionId: () => sessionId };
+  (ctx as any)._changeSession = (next: string) => { sessionId = next; };
+  return ctx;
 }
 
 function configPick(prefix: string) {
@@ -399,6 +404,24 @@ describe("showCreateWizard", () => {
     }
   });
 
+  it("cancels a project choice revoked while the location chooser is open despite cached host trust", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer("select", (_title: string, options: string[]) => {
+        new ProjectTrustStore(t.env.agentDir).set(t.projectDir, false);
+        return options.find((option) => option.startsWith("Project"));
+      });
+      await showCreateWizard(ctx as any, {} as any, {} as any);
+      expect(ctx._trusted).toBe(true);
+      expect(ctx._calls.editor).toEqual([]);
+      expect(ctx._calls.notify.some((entry) => entry.message.includes("Project trust was revoked"))).toBe(true);
+      expect(existsSync(t.env.projectAgentsDir)).toBe(false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
   it("opens the generation description directly after choosing a trusted project location", async () => {
     const t = makeRoleTestEnv();
     try {
@@ -419,6 +442,101 @@ describe("showCreateWizard", () => {
       expect(ctx._calls.editor[0]?.title).toContain("Describe the outcome");
       expect(ctx._calls.notify.some((entry) => entry.level === "warning")).toBe(true);
       expect(existsSync(rolePath(t.env, "project", "bad name"))).toBe(false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("does not write a project blueprint when trust is revoked during confirmation despite cached host trust", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        "Project (.pi/agents/)",
+        "Single specialist agent",
+        "Safe least-privilege defaults",
+        "Do not create skills",
+        "On demand only",
+      );
+      ctx.answer("editor", "Build a small specialist");
+      ctx.answer("input", "my-specialist");
+      ctx.answer("confirm", (title: string) => {
+        expect(title).toBe("Create this agent system?");
+        new ProjectTrustStore(t.env.agentDir).set(t.projectDir, false);
+        return true;
+      });
+      const manager = {
+        spawnAndWait: vi.fn(async () => ({
+          id: "arch-trust-revoked",
+          status: "completed",
+          result: JSON.stringify({
+            summary: "Trust-revocation test",
+            warnings: [],
+            agents: [{
+              name: "my-specialist",
+              primary: true,
+              content: "---\ndescription: Test specialist\ntools: read\nextensions: false\nisolated: true\nprompt_mode: replace\n---\n\nPerform the requested work.\n",
+            }],
+            skills: [],
+            schedule: null,
+          }),
+        })),
+        resume: vi.fn(),
+      } as any;
+
+      await showCreateWizard(ctx as any, {} as any, manager);
+
+      expect(ctx._trusted).toBe(true);
+      expect(manager.spawnAndWait).toHaveBeenCalledTimes(1);
+      expect(existsSync(rolePath(t.env, "project", "my-specialist"))).toBe(false);
+      expect(ctx._calls.notify.some((entry) => entry.message.includes("Project trust was revoked"))).toBe(true);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it("cancels project creation if the session changes while blueprint confirmation is open", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = ctxFor(t);
+      ctx.answer(
+        "select",
+        "Project (.pi/agents/)",
+        "Single specialist agent",
+        "Safe least-privilege defaults",
+        "Do not create skills",
+        "On demand only",
+      );
+      ctx.answer("editor", "Build a small specialist");
+      ctx.answer("input", "my-specialist");
+      ctx.answer("confirm", (title: string) => {
+        expect(title).toBe("Create this agent system?");
+        (ctx as any)._changeSession("replacement-session");
+        return true;
+      });
+      const manager = {
+        spawnAndWait: vi.fn(async () => ({
+          id: "arch-session-changed",
+          status: "completed",
+          result: JSON.stringify({
+            summary: "Session-binding test",
+            warnings: [],
+            agents: [{
+              name: "my-specialist",
+              primary: true,
+              content: "---\ndescription: Test specialist\ntools: read\nextensions: false\nisolated: true\nprompt_mode: replace\n---\n\nPerform the requested work.\n",
+            }],
+            skills: [],
+            schedule: null,
+          }),
+        })),
+      } as any;
+
+      await showCreateWizard(ctx as any, {} as any, manager);
+
+      expect(existsSync(rolePath(t.env, "project", "my-specialist"))).toBe(false);
+      expect(ctx._calls.notify.some((entry) => entry.message.includes("original session changed"))).toBe(true);
     } finally {
       t.cleanup();
     }

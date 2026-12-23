@@ -502,6 +502,18 @@ describe("settings persistence", () => {
       });
     });
 
+    it("round-trips explicit 0 session limits as unlimited overrides", () => {
+      writeProject({ maxAgentsPerSession: 0, maxTotalTurnsPerSession: 0 });
+      const loaded = loadSettings(projectDir, { projectTrusted: true });
+      expect(loaded.maxAgentsPerSession).toBe(0);
+      expect(loaded.maxTotalTurnsPerSession).toBe(0);
+      applySettings(loaded, appliers);
+      expect(appliers.setSessionLimits).toHaveBeenCalledWith({
+        maxAgentsPerSession: 0,
+        maxTotalTurnsPerSession: 0,
+      });
+    });
+
     it("loads deprecated sessionMaxSpawns/sessionMaxTurns aliases via setSessionLimits", () => {
       writeProject({ sessionMaxSpawns: 12, sessionMaxTurns: 80 });
       applySettings(loadSettings(projectDir, { projectTrusted: true }), appliers);
@@ -736,7 +748,7 @@ describe("settings persistence", () => {
           { projectTrusted: true },
         );
         expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
-          settings: { maxConcurrent: 5 },
+          settings: {},
           persisted: false,
         });
         expect(toast).toEqual({

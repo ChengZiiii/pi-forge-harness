@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import type { AgentManager } from "../agent-manager.js";
 import { reloadCustomAgents } from "../agent-registry.js";
 import { getAgentConfig } from "../agent-types.js";
+import { currentTrust } from "../current-trust.js";
 import type { SubagentScheduler } from "../schedule.js";
 import {
   type AgentArchitectureMode,
@@ -75,6 +76,42 @@ const ACTIVATION_OPTIONS: ChoiceOption<ActivationKind>[] = [
 
 function mapChoice<T>(choice: string | undefined, options: Record<string, T>): T | undefined {
   return choice ? options[choice] : undefined;
+}
+
+interface WizardSessionBinding {
+  projectCwd: string;
+  agentDir: string;
+  projectAgentsDir: string;
+  globalAgentsDir: string;
+  initiallyTrusted: boolean;
+  isSessionCurrent(): boolean;
+  isProjectTrusted(): boolean;
+}
+
+function bindWizardSession(ctx: ExtensionCommandContext): WizardSessionBinding {
+  const env = resolveRoleEnvironment(ctx);
+  const projectCwd = env.cwd;
+  const initiallyTrusted = env.projectTrusted;
+  let sessionId: string | undefined;
+  try { sessionId = ctx.sessionManager?.getSessionId?.(); } catch { /* fail closed below */ }
+  const isSessionCurrent = () => {
+    if (sessionId === undefined) return true;
+    try {
+      return ctx.sessionManager?.getSessionId?.() === sessionId
+        && normalizePathForCompare(ctx.cwd) === normalizePathForCompare(projectCwd);
+    } catch {
+      return false;
+    }
+  };
+  return {
+    projectCwd,
+    agentDir: env.agentDir,
+    projectAgentsDir: env.projectAgentsDir,
+    globalAgentsDir: env.globalAgentsDir,
+    initiallyTrusted,
+    isSessionCurrent,
+    isProjectTrusted: () => initiallyTrusted && isSessionCurrent() && currentTrust(ctx, env.agentDir),
+  };
 }
 
 function agentPath(targetDir: string, name: string): string {
@@ -178,10 +215,28 @@ function preflightOverwrite(
   );
 }
 
-async function persistBlueprint(targetDir: string, blueprint: AgentSystemBlueprint): Promise<void> {
+async function persistBlueprint(
+  binding: WizardSessionBinding,
+  targetDir: string,
+  blueprint: AgentSystemBlueprint,
+): Promise<void> {
+  const projectTarget = isProjectTarget(binding, targetDir);
+  if (!binding.isSessionCurrent()) {
+    throw new Error(t("The original session changed; no agent files were written.", "原会话已更改；未写入代理文件。"));
+  }
+  if (projectTarget && !binding.isProjectTrusted()) {
+    throw new Error(t("Project trust was revoked; no project files were written.", "项目授权已撤销；未写入项目文件。"));
+  }
+
   const transaction = writeBlueprintFilesAtomically(targetDir, blueprint);
   try {
-    await reloadCustomAgents();
+    await reloadCustomAgents(binding.projectCwd, {
+      projectTrusted: binding.isProjectTrusted(),
+      agentDir: binding.agentDir,
+    });
+    if (projectTarget && !binding.isProjectTrusted()) {
+      throw new Error(t("Project trust was revoked while loading generated agents.", "加载生成的代理时项目授权已撤销。"));
+    }
     const unavailable = blueprint.agents.filter((agent) => {
       const config = getAgentConfig(agent.name);
       return !config || config.enabled === false;
@@ -193,7 +248,10 @@ async function persistBlueprint(targetDir: string, blueprint: AgentSystemBluepri
   } catch (error) {
     transaction.rollback();
     try {
-      await reloadCustomAgents();
+      await reloadCustomAgents(binding.projectCwd, {
+        projectTrusted: binding.isProjectTrusted(),
+        agentDir: binding.agentDir,
+      });
     } catch {
       // Preserve the original persistence/validation error.
     }
@@ -387,25 +445,29 @@ export async function showCreateWizard(
   manager: AgentManager,
   scheduler?: SubagentScheduler,
 ): Promise<void> {
-  const env = resolveRoleEnvironment(ctx);
+  const binding = bindWizardSession(ctx);
   const locationActions = new Map<string, string>();
   const locationOptions: string[] = [];
-  if (env.projectTrusted) {
+  if (binding.isProjectTrusted()) {
     const projectOption = t("Project (.pi/agents/)", "项目（.pi/agents/）");
-    locationActions.set(projectOption, env.projectAgentsDir);
+    locationActions.set(projectOption, binding.projectAgentsDir);
     locationOptions.push(projectOption);
   }
-  const personalOption = t(`Personal (${env.globalAgentsDir})`, `个人（${env.globalAgentsDir}）`);
-  locationActions.set(personalOption, env.globalAgentsDir);
+  const personalOption = t(`Personal (${binding.globalAgentsDir})`, `个人（${binding.globalAgentsDir}）`);
+  locationActions.set(personalOption, binding.globalAgentsDir);
   locationOptions.push(personalOption);
   const location = await ctx.ui.select(t("Choose location", "选择位置"), locationOptions);
   if (!location) return;
   const targetDir = locationActions.get(location);
   if (!targetDir) return;
+  if (isProjectTarget(binding, targetDir) && !binding.isProjectTrusted()) {
+    ctx.ui.notify(t("Project trust was revoked; project agent creation was cancelled.", "项目授权已撤销；已取消创建项目代理。"), "warning");
+    return;
+  }
   // Choosing a trusted location goes straight to the generation description.
   // Manual single-role configuration lives in the Role Pool (New role), so no
   // duplicate method branch is offered here.
-  await showGenerateWizard(ctx, targetDir, pi, manager, scheduler);
+  await runGenerateWizard(ctx, targetDir, pi, manager, scheduler, binding);
 }
 
 export async function showGenerateWizard(
@@ -415,6 +477,25 @@ export async function showGenerateWizard(
   manager: AgentManager,
   scheduler?: SubagentScheduler,
 ): Promise<void> {
+  await runGenerateWizard(ctx, targetDir, pi, manager, scheduler, bindWizardSession(ctx));
+}
+
+function isProjectTarget(binding: WizardSessionBinding, targetDir: string): boolean {
+  return normalizePathForCompare(targetDir) === normalizePathForCompare(binding.projectAgentsDir);
+}
+
+async function runGenerateWizard(
+  ctx: ExtensionCommandContext,
+  targetDir: string,
+  pi: ExtensionAPI,
+  manager: AgentManager,
+  scheduler: SubagentScheduler | undefined,
+  binding: WizardSessionBinding,
+): Promise<void> {
+  if (isProjectTarget(binding, targetDir) && !binding.isProjectTrusted()) {
+    ctx.ui.notify(t("Project is not trusted; cannot create project agents.", "项目未受信任；无法创建项目代理。"), "warning");
+    return;
+  }
   const description = await ctx.ui.editor(
     t("Describe the outcome, inputs, tools, success criteria, constraints, and failure behavior", "描述预期结果、输入、工具、成功标准、约束和失败时的行为"),
     "",
@@ -472,7 +553,7 @@ export async function showGenerateWizard(
   if (!(await preflightOverwrite(ctx, targetDir, blueprint))) return;
 
   try {
-    await persistBlueprint(targetDir, blueprint);
+    await persistBlueprint(binding, targetDir, blueprint);
   } catch (error) {
     ctx.ui.notify(
       t(`Failed to create agent system; all file changes were rolled back: ${error instanceof Error ? error.message : String(error)}`, `创建代理系统失败；所有文件更改已回滚：${error instanceof Error ? error.message : String(error)}`),

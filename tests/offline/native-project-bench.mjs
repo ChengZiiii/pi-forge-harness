@@ -13,7 +13,7 @@
 // measured as a separate startup-to-exit process.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ import {
 } from './native-project-bench-fixtures.mjs';
 import {
   MAX_FILE_BYTES, MAX_SEARCH_OUTPUT_BYTES, PiBenchSession, aggregateProbe, buildDirectRgArgs, compactProbe,
-  compactResult, compactRun, installed050Extension, median, nearestRankPercentile, newDistExtension,
+  compactResult, compactRun, installed050Extension, median, nearestRankPercentile, nativeBaselineProbe, observedNativeArgs, newDistExtension,
   resolveRgPath, rgVersion, runDirectRg, sha256, summarizeDurations, defaultPi,
 } from './native-project-bench-harness.mjs';
 
@@ -223,9 +223,9 @@ function taskCounts(changeName) {
   return { file, checked, unchecked, total: checked + unchecked };
 }
 
-function environmentInfo() {
+function environmentInfo(extension = newDistExtension) {
   const pkg = safeReadJson(path.join(repoRoot, 'package.json')) || {};
-  const pi = wherePath('pi.cmd') || defaultPi;
+  const pi = process.env.PI_CMD || wherePath('pi.cmd') || defaultPi;
   const rgPath = wherePath('rg.exe') || resolveRgPath();
   const fdPath = wherePath('fd.exe');
   return {
@@ -241,8 +241,8 @@ function environmentInfo() {
     packageVersion: pkg.version || null,
     releaseGitHead: gitRead(['rev-parse', 'HEAD']),
     releasePackageName: pkg.name || null,
-    distExtension: path.join(repoRoot, 'dist', 'index.js'),
-    distManifest: distManifest(path.join(repoRoot, 'dist')),
+    distExtension: extension,
+    distManifest: distManifest(path.dirname(extension)),
     rg: { path: rgPath, ...(rgPath ? commandVersion(rgPath, ['--version']) : {}) },
     fd: { path: fdPath, ...(fdPath ? commandVersion(fdPath, ['--version']) : {}) },
     tempBase: samplePaths().base,
@@ -791,6 +791,9 @@ function validateRun(queryDef, sourceId, run) {
   const paths = [...new Set(result.paths || [])].sort();
   if (run.isError) violations.push('TOOL_ERROR');
   if (sourceId === 'forge-new') {
+    if (result?.native !== undefined && typeof result.native !== 'boolean') {
+      violations.push(`NATIVE_METADATA_INVALID:${result?.native}`);
+    }
     const fastPath = result?.fastPath;
     if (fastPath !== 'active' && fastPath !== 'fallback') {
       violations.push(`FASTPATH_METADATA_INVALID:${fastPath}`);
@@ -854,11 +857,12 @@ function validateRun(queryDef, sourceId, run) {
       const expectedKeys = canonicalContentKeys(queryDef.expected.expectedEntries);
       const contentKeysEqual = actualKeys.length === expectedKeys.length
         && actualKeys.every((key, i) => key === expectedKeys[i]);
-      if (sourceId === 'forge-new' || sourceId === 'forge-0.5.0') {
+      const nativeOrder = sourceId === 'forge-new' && run.result?.native === true;
+      if ((sourceId === 'forge-new' && !nativeOrder) || sourceId === 'forge-0.5.0') {
         if (!contentKeysEqual) violations.push('DENSE_FIRST_FIVE_MISMATCH');
       } else {
-        // Pi streams parallel rg output in arrival order. Check every returned
-        // row against the frozen workload, not Forge's sorted traversal order.
+        // Native rg/Pi streams parallel output in arrival order. Check every
+        // returned row against the frozen workload, not traversal order.
         if (new Set(actualKeys).size !== 5) violations.push('DENSE_DUPLICATE_ROW');
         for (const entry of entries) {
           const match = /^tree\/d(\d+)\/file-(\d{5})\.txt$/.exec(entry.path.split(path.sep).join('/'));
@@ -907,7 +911,15 @@ function validateRun(queryDef, sourceId, run) {
     && sourceId.startsWith('forge')) {
     const expectedFiles = queryDef.expected.scanFilesExpected;
     const expectedBytes = queryDef.expected.scanBytesExpected;
-    if (expectedFiles != null) {
+    if (run.result?.native === true) {
+      // Ordinary native path: rg scans file bodies in its own process, so the
+      // Node preload probe cannot count those reads. It must still show no
+      // host-side body pre-read; exact result-set digests above prove coverage.
+      const probeReads = run.probe?.candidateBodyReadCount;
+      if (probeReads != null && probeReads > 0) {
+        violations.push(`NATIVE_HOST_BODY_READ:${probeReads}`);
+      }
+    } else if (expectedFiles != null) {
       const reads = effectiveReads(run);
       if (reads.readFiles != null) {
         if (reads.readFiles !== expectedFiles) {
@@ -1003,6 +1015,8 @@ function summarizeSource({ sourceId, warmupRun, measuredRuns, warmupViolations, 
   const stats = summarizeDurations(durations);
   const fastPathValues = measuredRuns.map(run => run.result?.fastPath ?? null);
   const fastPathReasons = measuredRuns.map(run => run.result?.fastPathReason ?? null);
+  const nativeValues = measuredRuns.map(run => run.result?.native ?? null);
+  const fallbackReasons = measuredRuns.map(run => run.result?.fallbackReason ?? null);
   const maxOf = values => values.some(value => value != null) ? Math.max(...values.filter(value => value != null)) : null;
   return {
     sourceId,
@@ -1010,6 +1024,11 @@ function summarizeSource({ sourceId, warmupRun, measuredRuns, warmupViolations, 
     sampleId: queryDef.sampleId,
     args: queryDef.argsForSource(sourceId),
     stats,
+    native: {
+      states: nativeValues,
+      active: nativeValues.every(value => value === true),
+      fallbackReasons,
+    },
     fastPath: {
       states: fastPathValues,
       reasons: fastPathReasons,
@@ -1197,8 +1216,9 @@ function evaluateThresholds({ queryDef, sources, mode }) {
       else if (!(newMedian <= baseMedian * 0.5)) gateViolations.push(`NOT_HALVED_VS_050:${newMedian}>${baseMedian * 0.5}`);
       if (rgMedian == null) gateViolations.push('ENVIRONMENT_RG_MISSING');
       else {
-        const twoX = Math.round(rgMedian * TARGET_10K_2X * 1000) / 1000;
+        const twoX = rgMedian * TARGET_10K_2X;
         const met = newMedian <= twoX;
+        if (!met) gateViolations.push(`MEDIAN_GT_2X_RG:${newMedian}>${twoX}`);
         target['2xRg'] = {
           thresholdMs: twoX,
           met,
@@ -1224,13 +1244,13 @@ function evaluateThresholds({ queryDef, sources, mode }) {
     for (const [index, run] of measured.entries()) {
       if (run.errorCode) gateViolations.push(`round${index + 1}:${run.errorCode}`);
       if (!(run.durationMs <= TARGET_DENSE_MS)) gateViolations.push(`round${index + 1}:DENSE_GT_2S:${run.durationMs}`);
-      const reads = effectiveReads(run).readFiles;
-      if (!(reads <= TARGET_DENSE_READS)) gateViolations.push(`round${index + 1}:READS_OVER_100:${reads}`);
+      const reads = run.result?.native ? run.result.nativeSearchStarts : effectiveReads(run).readFiles;
+      if (!Number.isFinite(reads) || !(reads <= TARGET_DENSE_READS)) gateViolations.push(`round${index + 1}:READS_OVER_100:${reads}`);
     }
   } else if (queryDef.threshold === 'find-10k') {
     for (const [index, run] of measured.entries()) {
       if (run.errorCode) gateViolations.push(`round${index + 1}:${run.errorCode}`);
-      const list = run.probe?.listedEntries;
+      const list = run.result?.native ? run.result.visited : run.probe?.listedEntries;
       if (!(list < TARGET_FIND_ENUM)) gateViolations.push(`round${index + 1}:ENUM_GE_100:${list}`);
       const reads = effectiveReads(run).readFiles;
       if (!(reads === 0)) gateViolations.push(`round${index + 1}:FIND_BODY_READ:${reads}`);
@@ -1382,7 +1402,7 @@ async function runQuery({ mode, sample, queryDef, sourcesRequested, options }) {
   }
   const activeSources = sourcesRequested.filter(sourceId => {
     if (sourceId === 'rg-direct') return Boolean(queryDef.directTool);
-    return ['forge-0.5.0', 'native-pi', 'forge-new'].includes(sourceId);
+    return ['forge-0.5.0', 'forge-0.6.0', 'native-pi', 'forge-new'].includes(sourceId);
   });
   const sourceResults = {};
   for (const sourceId of activeSources) {
@@ -1394,7 +1414,8 @@ async function runQuery({ mode, sample, queryDef, sourcesRequested, options }) {
     for (const sourceId of activeSources) {
       if (sourceId === 'rg-direct') continue;
       const engine = sourceId === 'native-pi' ? 'native' : 'forge';
-      const extensionPath = sourceId === 'forge-0.5.0' ? installed050Extension : sourceId === 'forge-new' ? newExtension : null;
+      const extensionPath = sourceId === 'forge-0.6.0' ? process.env.PI_FORGE_060_EXTENSION : sourceId === 'forge-0.5.0' ? installed050Extension : sourceId === 'forge-new' ? newExtension : null;
+      if (sourceId === 'forge-0.6.0' && (!extensionPath || safeReadJson(path.resolve(path.dirname(extensionPath), '..', 'package.json'))?.version !== '0.6.0')) throw new Error('Expected PI_FORGE_060_EXTENSION from 0.6.0');
       const session = new PiBenchSession({
         engine,
         extensionPath,
@@ -1442,11 +1463,25 @@ async function runQuery({ mode, sample, queryDef, sourcesRequested, options }) {
       const violations = run.errorCode ? [] : validateRun(queryDef, sourceId, run);
       if (run.errorCode) violations.push(run.errorCode);
       if (sourceId === 'forge-new' && !run.errorCode) {
+        const observed = observedNativeArgs(run.probe.spawns);
+        const argv = queryDef.toolName === 'find' ? observed.enumerate : observed.match;
+        if (!argv || argv.at(-2) !== '--' || path.resolve(argv.at(-1)) !== path.resolve(sample.root)) violations.push('NATIVE_PATH_ARG_MISSING');
+        if (queryDef.toolName === 'grep' && observed.enumerate) violations.push('NATIVE_PRE_SCAN');
+        if (run.result.read !== 0 || effectiveReads(run).readFiles !== 0) violations.push('NATIVE_HOST_READ_NOT_ZERO');
         const fastDisabled = asBool(options['fast-disabled']);
         if (fastDisabled) {
           if (run.result?.fastPath !== 'fallback') violations.push(`FASTPATH_KILL_SWITCH_NOT_FALLBACK:${run.result?.fastPath}`);
-        } else if (!(queryDef.kind === 'partial-limit-5-grep' && queryDef.sampleId === '179-ts') && run.result?.fastPath !== 'active') {
-          violations.push(`FASTPATH_NOT_ACTIVE:${run.result?.fastPathReason || run.result?.fastPath}`);
+        } else if (run.result?.native === true) {
+          // Ordinary native path: fastPath metadata reports whether the
+          // controlled read seam was needed for matched-target verification.
+          if (run.result?.fastPath === 'fallback' && !run.result?.fastPathReason) {
+            violations.push('FASTPATH_REASON_MISSING');
+          }
+        } else {
+          violations.push(`NATIVE_NOT_USED:${run.result?.fallbackReason || run.result?.fastPathReason || 'native=missing'}`);
+          if (!(queryDef.kind === 'partial-limit-5-grep' && queryDef.sampleId === '179-ts') && run.result?.fastPath !== 'active') {
+            violations.push(`FASTPATH_NOT_ACTIVE:${run.result?.fastPathReason || run.result?.fastPath}`);
+          }
         }
       }
       return violations;
@@ -1484,6 +1519,13 @@ async function runQuery({ mode, sample, queryDef, sourcesRequested, options }) {
   return summarizeQuery({ queryDef, sourceResults, mode });
 }
 
+function requireFormalBaseline(mode, sourcesRequested, baseline) {
+  if (mode === 'bench' && sourcesRequested.includes('forge-0.5.0') && baseline?.ok !== true) {
+    const problems = baseline?.problems?.join('; ') || 'missing or invalid baseline verification';
+    throw new Error(`formal bench requires verified forge-0.5.0: ${problems}`);
+  }
+}
+
 async function runBenchmarkStage(mode, options) {
   const onlySamples = csv(options.samples);
   const selectedSamples = onlySamples && onlySamples.length ? onlySamples : SAMPLE_IDS;
@@ -1508,8 +1550,9 @@ async function runBenchmarkStage(mode, options) {
   ensureDir(BENCH_ARCHIVE);
   ensureDir(SAMPLES_DIR);
   ensureDir(RESULTS_DIR);
-  const environment = environmentInfo();
   const baseline = verifyInstalled050({ freeze: false });
+  requireFormalBaseline(mode, sourcesRequested, baseline);
+  const environment = environmentInfo(options.extension && options.extension !== true ? path.resolve(String(options.extension)) : newDistExtension);
   writeJson(path.join(BENCH_ARCHIVE, 'environment.json'), {
     schema: 'pi-forge-native-project-bench/environment@1',
     generatedAt: new Date().toISOString(),
@@ -1544,6 +1587,8 @@ async function runBenchmarkStage(mode, options) {
       nodeVersion: environment.nodeVersion,
       pi: environment.pi,
       packageVersion: environment.packageVersion,
+      candidateDistSha256: environment.distManifest.aggregateSha256,
+      baseline060DistSha256: sourcesRequested.includes('forge-0.6.0') && process.env.PI_FORGE_060_EXTENSION ? distManifest(path.dirname(process.env.PI_FORGE_060_EXTENSION)).aggregateSha256 : null,
       releaseGitHead: environment.releaseGitHead,
       rg: environment.rg,
       fd: environment.fd,
@@ -1558,12 +1603,12 @@ async function runBenchmarkStage(mode, options) {
       perRound: 'Every measured round records correctness, match/path/entry digests, completeness, duration, external search process spawns, file reads/opens, directory enumeration, manual confirm waits and stderr/exit.',
       isolation: 'Each Pi process uses an isolated HOME/agent/session dir, --offline, loopback deterministic scripted provider, offline network guard and preload process/file-access probe.',
       probeThreads: 'The bench preload probe instruments the Pi main thread into probe.jsonl (buffered), including fs sync openSync/readSync/closeSync and async APIs plus diagnostics_channel pi-forge:win-read events. worker_threads inherit NODE_OPTIONS --require; workers never write the shared main log, instead accumulating fs sync/async and win-read counters in memory and emitting one compact delta summary to separate probe.jsonl.worker-<threadId>.jsonl files at each task postMessage boundary. The harness tails those files per round and combines them with Forge metadata fastPathStats.readFiles/readBytes; mixed main+worker reads are flagged.',
-      fastPathSwitch: 'PI_FORGE_SEARCH_FAST is left unset (fast path default-enabled) unless --fast-disabled is passed, which sets the documented PI_FORGE_SEARCH_FAST=0 kill switch. forge-new sources record result metadata fastPath (active|fallback) and fastPathReason per round.',
-      directRg: 'rg direct process mirrors the Forge contract: --hidden/--follow/--max-filesize 8M and the .git exclusion glob follow the same defaults as Forge search (find adds --no-ignore because Forge find reads ignore rules itself); timing is startup-to-exit with full stdout consumed and excludes Pi startup.',
+      fastPathSwitch: 'PI_FORGE_SEARCH_FAST is left unset (fast path default-enabled) unless --fast-disabled is passed, which sets the documented PI_FORGE_SEARCH_FAST=0 kill switch. forge-new sources record result metadata native, fallbackReason, and fastPath/fastPathReason per round; ordinary searches should run the native rg path.',
+      directRg: 'rg direct process mirrors the ordinary native contract on link-free fixtures: --hidden, ignore discovery flags (--no-require-git/--no-ignore-exclude), no fixed 8 MiB size cap, and the .git exclusion glob (find adds --no-ignore and uses the same --files glob); timing is startup-to-exit with full stdout consumed and excludes Pi startup. Child rg process file reads are not preload-instrumented.',
       thresholds: {
         '179-ts': 'median <= 500ms, nearest-rank P95 <= 1000ms, external search processes <= 2 per call',
         '500-complete': `median <= rg median + ${TARGET_RG_500_DELTA_MS}ms; 0.5.0 and direct rg correctness/completeness are hard-gated`,
-        '10k-complete': `hard gate: median <= ${TARGET_10K_HARD_MS}ms and >= 50% shorter than 0.5.0 plus complete/correct candidate and 0.5.0/direct rg controls; 2x rg target reported separately with remaining gap`,
+        '10k-complete': `hard gate per no-hit and sparse-complete query: median <= min(${TARGET_10K_HARD_MS}ms, 0.5 * verified 0.5.0 median, ${TARGET_10K_2X} * direct rg median); candidate and both controls must be complete and correct`,
         '100k-no-hit': `warmup + 3 measured rounds complete and < ${TARGET_100K_MS}ms; environment rg itself < ${TARGET_100K_MS}ms; 0.5.0 self-timeout is listed separately in controlFindings/notes without masking candidate gate`,
         'dense-10k': `limit 5 <= ${TARGET_DENSE_MS}ms and candidate body reads <= ${TARGET_DENSE_READS}`,
         'find-10k': `limit 5 body reads = 0 and enumerated entries < ${TARGET_FIND_ENUM}`,
@@ -1645,7 +1690,7 @@ async function runBenchmarkStage(mode, options) {
     hardGateCount: Object.keys(result.summary.hardGates).length,
     failedHardGates: Object.entries(result.summary.hardGates).filter(([, gate]) => !gate.pass).map(([key, gate]) => ({ key, violations: gate.violations })),
     targets: Object.fromEntries(Object.entries(result.summary.hardGates).filter(([, gate]) => gate.target && Object.keys(gate.target).length).map(([key, gate]) => [key, gate.target])),
-    notes: 'Hard gate covers candidate and control correctness (0.5.0 / direct rg / native when present); 2x-rg target is reported with gap quantification; 100k 0.5.0 self-timeout is listed separately in controlFindings/notes.',
+    notes: 'Hard gate covers candidate and control correctness (0.5.0 / direct rg / native when present); 10k complete queries each hard-gate the unrounded median against 2x direct rg and report the gap; 100k 0.5.0 self-timeout is listed separately in controlFindings/notes.',
   };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outputPath = options.out && options.out !== true
@@ -1675,6 +1720,8 @@ async function runBenchmarkStage(mode, options) {
           winReadBytesMax: source.readStats.maxWinReadBytes,
           fastPathStates: source.fastPath.states,
           fastPathReasons: source.fastPath.reasons,
+          nativeStates: source.native.states,
+          nativeFallbackReasons: source.native.fallbackReasons,
           probeScopes: source.fastPath.probeScope,
           listedMax: source.listStats.maxListedEntries,
           correctnessPass: source.correctness.pass,
@@ -1766,6 +1813,24 @@ function stageSelftest() {
     probe: aggregateEmptyProbe(),
   });
   check('scan-read-count-enforced', scanShort.some(v => v.startsWith('SCAN_READ_FILES')), scanShort);
+  const nativeScan = validateRun({
+    sampleId: 'unit', sampleRoot: os.tmpdir(), toolName: 'grep', kind: 'complete-no-hit', forgeArgs: {},
+    expected: { matchCount: 0, entries: [], scanFilesExpected: 500, scanBytesExpected: 512000 },
+  }, 'forge-new', {
+    isError: false,
+    result: { entries: [], paths: [], matchCount: 0, text: 'completed: scope exhausted. No matches found', complete: true, truncated: false, native: true, fastPath: 'fallback', fastPathReason: 'no-work', fastPathStats: { readFiles: 0, readBytes: 0 } },
+    probe: { candidateBodyReadCount: 0 },
+  });
+  check('native-scan-skips-host-read-count', nativeScan.length === 0, nativeScan);
+  const nativeHostRead = validateRun({
+    sampleId: 'unit', sampleRoot: os.tmpdir(), toolName: 'grep', kind: 'complete-no-hit', forgeArgs: {},
+    expected: { matchCount: 0, entries: [], scanFilesExpected: 500, scanBytesExpected: 512000 },
+  }, 'forge-new', {
+    isError: false,
+    result: { entries: [], paths: [], matchCount: 0, text: 'completed: scope exhausted. No matches found', complete: true, truncated: false, native: true, fastPath: 'fallback', fastPathReason: 'small-tree', fastPathStats: { readFiles: 0, readBytes: 0 } },
+    probe: { candidateBodyReadCount: 3 },
+  });
+  check('native-host-body-read-flagged', nativeHostRead.some(v => v.startsWith('NATIVE_HOST_BODY_READ')), nativeHostRead);
   const scanOk = validateRun({
     sampleId: 'unit', sampleRoot: os.tmpdir(), toolName: 'grep', kind: 'complete-no-hit', forgeArgs: {},
     expected: { matchCount: 0, entries: [], scanFilesExpected: 500, scanBytesExpected: 512000 },
@@ -1784,14 +1849,44 @@ function stageSelftest() {
     probe: aggregateEmptyProbe(),
   });
   check('fastpath-metadata-required', missingFastPath.includes('FASTPATH_METADATA_INVALID:undefined') && missingFastPath.includes('FASTPATH_STATS_MISSING'), missingFastPath);
-  // Direct rg scope flags mirror the Forge contract (follow:false honored).
+  // Direct rg scope flags mirror the ordinary native contract (follow:false
+  // honored, no fixed 8 MiB skip, same ignore discovery flags).
   const rgGrepArgs = buildDirectRgArgs('grep', { pattern: 'tok', path: '.', literal: true, glob: '*.txt', follow: false });
-  check('direct-rg-grep-flags', rgGrepArgs.includes('--hidden') && !rgGrepArgs.includes('--follow') && rgGrepArgs.includes('--max-filesize'), rgGrepArgs);
+  check('direct-rg-grep-flags', rgGrepArgs.includes('--hidden') && !rgGrepArgs.includes('--follow') && !rgGrepArgs.includes('--max-filesize') && rgGrepArgs.includes('--no-require-git') && rgGrepArgs.includes('--no-ignore-exclude'), rgGrepArgs);
   check('direct-rg-git-exclusion', rgGrepArgs.includes('--glob=!**/.git/**'), rgGrepArgs);
   const rgGrepFollow = buildDirectRgArgs('grep', { pattern: 'tok', path: '.' });
   check('direct-rg-default-follow', rgGrepFollow.includes('--follow'), rgGrepFollow);
   const rgFindArgs = buildDirectRgArgs('find', { pattern: '*.txt', path: '.' });
   check('direct-rg-find-no-ignore', rgFindArgs.includes('--no-ignore'), rgFindArgs);
+  // 1.1 baseline probe: fixed version/argv/ignore names and path:size digest,
+  // with optional 0.5.0 baseline summary; never reads file body bytes.
+  const probeRoot = mkdtempSync(path.join(os.tmpdir(), 'pi-forge-probe-selftest-'));
+  const baselineDir = mkdtempSync(path.join(os.tmpdir(), 'pi-forge-probe-baseline-'));
+  try {
+    writeFileSync(path.join(probeRoot, '.gitignore'), 'ignored.txt\n');
+    mkdirSync(path.join(probeRoot, 'sub'));
+    writeFileSync(path.join(probeRoot, 'a.txt'), 'alpha\n');
+    writeFileSync(path.join(probeRoot, 'sub', 'b.txt'), 'beta\n');
+    const baselinePath = path.join(baselineDir, 'baseline.json');
+    writeFileSync(baselinePath, JSON.stringify({ ok: true, packageVersion: '0.5.0', fileCount: 384, aggregateSha256: 'abc123' }));
+    const probe = nativeBaselineProbe({ root: probeRoot, baselineJsonPath: baselinePath });
+    const expectedDigest = createHash('sha256').update([
+      `.gitignore:${statSync(path.join(probeRoot, '.gitignore')).size}`,
+      `a.txt:${statSync(path.join(probeRoot, 'a.txt')).size}`,
+      `sub/b.txt:${statSync(path.join(probeRoot, 'sub', 'b.txt')).size}`,
+    ].join('\n')).digest('hex');
+    check('baseline-probe-fixed-metadata', probe.schema === 'pi-forge-native-project-bench/baseline-probe@1'
+      && typeof probe.rgVersion === 'string' && probe.rgVersion.startsWith('ripgrep ')
+      && probe.argv.enumerate === null && probe.argv.match === null
+      && Array.isArray(probe.ignoreSources) && probe.ignoreSources.includes('.gitignore')
+      && probe.fileCount === 3 && probe.setDigest === expectedDigest
+      && probe.baseline050?.version === '0.5.0' && probe.baseline050?.aggregateSha256 === 'abc123', probe);
+    const noBaseline = nativeBaselineProbe({ root: probeRoot, baselineJsonPath: path.join(baselineDir, 'missing.json') });
+    check('baseline-probe-missing-baseline-null', noBaseline.baseline050 === null, noBaseline.baseline050);
+  } finally {
+    rmSync(probeRoot, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(baselineDir, { recursive: true, force: true, maxRetries: 5 });
+  }
   // Threshold gates: controls are gated, 100k 0.5.0 timeout is separate, and
   // formal bench requires design rounds + warmup.
   const fakeRun = (overrides = {}) => ({
@@ -1810,6 +1905,36 @@ function stageSelftest() {
     measured: [fakeRun()], warmup: fakeRun(),
     ...overrides,
   });
+  // Predicate fixtures only: no installed baseline or benchmark timings are used.
+  for (const [name, baseline, expected] of [
+    ['verified', { ok: true }, ''],
+    ['missing', undefined, 'missing or invalid baseline verification'],
+    ['invalid', { ok: false, problems: ['packageVersion:0.6.0', 'fileCount:2!=3'] }, 'packageVersion:0.6.0; fileCount:2!=3'],
+  ]) {
+    let message = '';
+    try { requireFormalBaseline('bench', ['forge-0.5.0'], baseline); }
+    catch (error) { message = error.message; }
+    check(`formal-baseline-${name}`, expected ? message.endsWith(expected) : message === '', message);
+  }
+  const queries10k = buildQueryDefs({ id: 'tree-10000', manifest: { known: { sparse: {}, dense: {} } } });
+  const timedSource = medianMs => fakeThresholdSource({
+    stats: { medianMs, count: 10 },
+    measured: Array.from({ length: 10 }, () => fakeRun({ durationMs: medianMs })),
+  });
+  for (const id of ['grep-no-hit', 'grep-sparse-complete']) {
+    const queryDef = queries10k.find(query => query.id === id);
+    // Rounding 200.0008ms to 200.001ms would incorrectly admit the second case.
+    const rgMs = 100.0004;
+    const evaluate = candidateMs => evaluateThresholds({
+      queryDef, mode: 'bench',
+      sources: { 'forge-new': timedSource(candidateMs), 'forge-0.5.0': timedSource(1000), 'rg-direct': timedSource(rgMs) },
+    });
+    const exact = evaluate(2 * rgMs);
+    check(`10k-${id}-exact-2x`, exact.hardGatePass && exact.target['2xRg']?.met, exact.gateViolations);
+    const over = evaluate(2 * rgMs + 0.0001);
+    check(`10k-${id}-over-2x`, !over.hardGatePass && over.gateViolations.length === 1
+      && over.gateViolations[0].startsWith('MEDIAN_GT_2X_RG:'), over.gateViolations);
+  }
   const missingControls = evaluateThresholds({
     queryDef: { threshold: '500-complete', sampleId: 'tree-500', defaultRuns: 10 },
     sources: { 'forge-new': fakeThresholdSource() },

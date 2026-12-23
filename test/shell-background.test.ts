@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { acquireWindowsShellSerialSlot } from "../src/forge/shell/win-serial.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalClaimPath } from "../src/forge/ledger.js";
@@ -7,6 +8,7 @@ import {
   __resetBackgroundForTests,
   __setBackgroundApprovalTimeoutForTests,
   __setBackgroundShutdownGraceForTests,
+  adoptBackground,
   backgroundCompletions,
   bindBackground,
   formatBackgroundTaskDetails,
@@ -24,9 +26,13 @@ import type {
   BackgroundAuthorizationResult,
   BackgroundCommandAdmission,
   BackgroundManagerPort,
+  BackgroundPermissionOwner,
   BackgroundRequesterSnapshot,
 } from "../src/forge/shell/background-contract.js";
 import { __resetProgressForTests } from "../src/forge/shell/progress.js";
+import { clearSessionPermissionState, invalidateInheritedPermissionEpochs, invalidateProjectPermissionEpochs, setSessionApprovalMemory, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
+import { clearTrustedProjectRoot } from "../src/project-trust.js";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 
 class FakeManager implements BackgroundManagerPort {
   capacityMax = 3;
@@ -39,6 +45,7 @@ class FakeManager implements BackgroundManagerPort {
   requesterOverrides: Partial<BackgroundRequesterSnapshot> = {};
   ownerListeners = new Set<(ownerId: string, reason: string) => void>();
   probe?: (cwd: string) => boolean;
+  permissionOwnerFor?: (input: { ctx: any; worker?: string }) => BackgroundPermissionOwner | undefined;
 
   setUnconfirmedShellProbe(probe: ((cwd: string) => boolean) | undefined): void {
     this.probe = probe;
@@ -95,6 +102,16 @@ class FakeManager implements BackgroundManagerPort {
   validateBackgroundAuthorization(input: BackgroundAuthorizationInput): BackgroundAuthorizationResult {
     this.validateCalls++;
     return this.validateOverride?.(input) ?? { ok: true };
+  }
+
+  resolveBackgroundPermissionOwner(input: { ctx: any; worker?: string }): BackgroundPermissionOwner | undefined {
+    if (this.permissionOwnerFor) return this.permissionOwnerFor(input);
+    return input.worker ? {
+      sessionId: input.ctx.sessionManager.getSessionId(),
+      project: input.ctx.cwd,
+      projectTrusted: false,
+      isProjectTrusted: () => false,
+    } : undefined;
   }
 
   onOwnerStopped(listener: (ownerId: string, reason: string) => void): () => void {
@@ -183,8 +200,16 @@ let manager: FakeManager;
 let pi: ReturnType<typeof makePi>;
 let ctxA: ReturnType<typeof makeCtx>;
 
+let agentDir = "";
+let originalAgentDirEnv: string | undefined;
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "forge-bg-"));
+  agentDir = mkdtempSync(join(tmpdir(), "forge-bg-agent-"));
+  originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  clearTrustedProjectRoot();
+  clearSessionPermissionState("session-a");
   manager = new FakeManager();
   pi = makePi();
   ctxA = makeCtx(dir);
@@ -196,6 +221,11 @@ afterEach(() => {
   __resetBackgroundForTests();
   __resetProgressForTests();
   vi.useRealTimers();
+  clearTrustedProjectRoot();
+  clearSessionPermissionState("session-a");
+  if (originalAgentDirEnv == null) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+  rmSync(agentDir, { recursive: true, force: true });
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -210,6 +240,46 @@ function request(overrides: Partial<BackgroundRequestContext> & { launch: Backgr
 }
 
 describe("background approval (5.1)", () => {
+  it.each(["retarget", "replace", "unchanged"])("checks the isolated Worker cwd after serial wait: %s", async change => {
+    const cwd = join(dir, "worktree");
+    const target = mkdtempSync(join(dir, "approved-"));
+    if (change === "retarget") symlinkSync(target, cwd, "junction");
+    else mkdirSync(cwd);
+    ctxA.ui.confirm.mockResolvedValue(true);
+    const spawn = makeLaunch();
+    const queued = deferred<void>();
+    const deadline = performance.now() + 10_000;
+    const blocker = await acquireWindowsShellSerialSlot("host", { deadline });
+    const pending = request({ worker: "worker-1", cwd, launch: async (signal, output, beforeSpawn) => {
+      const waiting = acquireWindowsShellSerialSlot("host", { signal, deadline });
+      queued.resolve();
+      const slot = await waiting;
+      try {
+        beforeSpawn!();
+        return spawn.launch(signal, output);
+      } finally { slot.release(); }
+    } });
+    try {
+      await Promise.race([queued.promise, pending]);
+      if (change === "retarget") {
+        unlinkSync(cwd);
+        symlinkSync(mkdtempSync(join(dir, "other-")), cwd, "junction");
+      } else if (change === "replace") {
+        renameSync(cwd, join(dir, "old"));
+        mkdirSync(cwd);
+      }
+    } finally { blocker.release(); }
+    if (change === "unchanged") {
+      await expect(pending).resolves.toBeTruthy();
+      expect(spawn.count).toBe(1);
+      spawn.finish({ exitCode: 0 });
+    } else {
+      await expect(pending).rejects.toThrow(/directory changed before spawn/i);
+      expect(spawn.count).toBe(0);
+      expect(manager.seats.size).toBe(0);
+    }
+  });
+
   it("shows a private preview with exact command, directory, initiator and budget; rejection never launches", async () => {
     ctxA.ui.confirm.mockResolvedValue(false);
     const launch = makeLaunch();
@@ -631,39 +701,40 @@ describe("background termination, notifications and lifecycle (5.3)", () => {
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
   });
 
-  it("unknown stop retains occupancy and never blind-kills or retries", async () => {
+  it("unknown stop releases occupancy, reports unobserved root exit, and never blind-kills or retries", async () => {
     ctxA.ui.confirm.mockResolvedValue(true);
     const launch = makeLaunch();
     const receipt = await request({ id: "unknown-1", launch: launch.launch });
-    launch.finish({ exitCode: null, reason: "cancelled", unknown: true });
+    launch.finish({ exitCode: null, reason: "cancelled", unknown: true, rootExited: false, stopRequested: true });
     await Promise.all(backgroundCompletions(manager));
-    let view = getBackgroundTask(ctxA.ctx, manager, receipt)!;
+    const view = getBackgroundTask(ctxA.ctx, manager, receipt)!;
     expect(view.status).toBe("unknown");
-    expect(view.occupancyRetained).toBe(true);
-    expect(manager.seats.size).toBe(1);
+    expect(view.reason).toMatch(/root exit not observed/i);
+    expect(view.rootExitObserved).not.toBe(true);
+    expect(view.occupancyRetained).toBe(false);
+    expect(manager.seats.size).toBe(0);
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
     const stopped = stopBackgroundTask(ctxA.ctx, manager, receipt);
     expect(stopped.ok).toBe(false);
-    expect(stopped.reason).toMatch(/unconfirmed/i);
-    expect(manager.seats.size).toBe(1);
-    // Shutdown also does not release an unconfirmed seat or duplicate the notice.
+    expect(stopped.reason).toMatch(/unknown/i);
+    expect(manager.seats.size).toBe(0);
     await shutdownBackground(manager as any, "test shutdown");
-    expect(manager.seats.size).toBe(1);
+    expect(manager.seats.size).toBe(0);
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
     expect(listBackgroundTasks(ctxA.ctx, manager)).toEqual([]);
   });
 
-  it("executor lost contact is marked unknown and retains occupancy", async () => {
+  it("executor lost contact is visibly marked lost and releases occupancy", async () => {
     ctxA.ui.confirm.mockResolvedValue(true);
     const launch = makeLaunch();
     const receipt = await request({ id: "lost-1", launch: launch.launch });
     launch.fail(new Error("pipe lost"));
     await Promise.all(backgroundCompletions(manager));
     const view = getBackgroundTask(ctxA.ctx, manager, receipt)!;
-    expect(view.status).toBe("unknown");
+    expect(view.status).toBe("lost");
     expect(view.reason).toMatch(/lost contact/i);
-    expect(view.occupancyRetained).toBe(true);
-    expect(manager.seats.size).toBe(1);
+    expect(view.occupancyRetained).toBe(false);
+    expect(manager.seats.size).toBe(0);
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
   });
 
@@ -714,7 +785,7 @@ describe("background termination, notifications and lifecycle (5.3)", () => {
     expect(manager.seats.size).toBe(0);
   });
 
-  it("shutdown stops live tasks, bounds waiting, marks hung tasks unknown, and keeps their seat", async () => {
+  it("shutdown stops live tasks, bounds waiting, marks hung tasks unknown, and releases the seat", async () => {
     vi.useFakeTimers();
     __setBackgroundShutdownGraceForTests(100);
     ctxA.ui.confirm.mockResolvedValue(true);
@@ -726,14 +797,86 @@ describe("background termination, notifications and lifecycle (5.3)", () => {
     expect(launch.stopSignal?.aborted).toBe(true);
     vi.advanceTimersByTime(100);
     await shutting;
-    expect(manager.seats.size).toBe(1);
+    expect(manager.seats.size).toBe(0);
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
     expect(listBackgroundTasks(ctxA.ctx, manager)).toEqual([]);
-    // A late verified stop releases the retained seat without a duplicate notice.
+    // A late completion cannot emit a duplicate notice or reclaim a seat twice.
     launch.finish({ exitCode: 0 });
     await microtasks(20);
     expect(manager.seats.size).toBe(0);
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("adopts a foreground deadline handle as an owned task without a new approval or launch", async () => {
+    const done = deferred<any>();
+    let stopCause: string | undefined;
+    let outputSink: ((chunk: string) => void) | undefined;
+    const settled: BackgroundTaskView[] = [];
+    const promoted = {
+      id: "promote-call",
+      command: "npm test -- --watch",
+      cwd: dir,
+      seconds: 120,
+      env: { PATH: "/bin" },
+      startedAt: Date.now() - 500,
+      handle: {
+        done: done.promise,
+        stop: (cause?: string) => { stopCause = cause; },
+      },
+      attachOutput: (sink: (chunk: string) => void) => { outputSink = sink; },
+      onSettled: (view: BackgroundTaskView) => settled.push(view),
+    };
+    const taskId = await adoptBackground(ctxA.ctx as any, promoted);
+    expect(taskId).toMatch(/^bg-/);
+    expect(ctxA.ui.confirm).not.toHaveBeenCalled();
+    expect(manager.seats.size).toBe(1);
+    expect(getBackgroundTask(ctxA.ctx, manager as any, taskId)).toMatchObject({
+      status: "running", requestId: "promote-call", initiator: "main", commandSummary: "npm test",
+    });
+    outputSink?.("promoted output\n");
+    expect(getBackgroundTask(ctxA.ctx, manager as any, taskId)?.outputTail).toContain("promoted output");
+
+    // Duplicate adoption of the same call identity must not create a second task or seat.
+    await expect(adoptBackground(ctxA.ctx as any, promoted)).rejects.toThrow(/already used|duplicate/i);
+    expect(manager.seats.size).toBe(1);
+    expect(listBackgroundTasks(ctxA.ctx, manager).length).toBe(1);
+
+    expect(stopBackgroundTask(ctxA.ctx, manager as any, taskId)).toMatchObject({ ok: true, status: "stopping" });
+    expect(stopCause).toBe("stopped by user");
+    done.resolve({
+      exitCode: 0, reason: undefined, unknown: false, degraded: false,
+      treeReclaimed: false, treeProof: "none", rootExited: true, stopRequested: true,
+    });
+    await Promise.all(backgroundCompletions(manager));
+    const view = getBackgroundTask(ctxA.ctx, manager as any, taskId)!;
+    expect(view).toMatchObject({
+      status: "stopped", reason: "stopped by user", exitCode: 0, rootExitObserved: true,
+      occupancyRetained: false,
+    });
+    expect(manager.seats.size).toBe(0);
+    expect(settled).toHaveLength(1);
+    expect(settled[0]).toMatchObject({ id: taskId, status: "stopped", rootExitObserved: true });
+  });
+
+  it("marks an adopted task lost on lost handle contact without retaining occupancy", async () => {
+    const done = deferred<any>();
+    const settled: BackgroundTaskView[] = [];
+    const taskId = await adoptBackground(ctxA.ctx as any, {
+      id: "promote-lost",
+      command: "npm test",
+      cwd: dir,
+      seconds: 30,
+      handle: { done: done.promise },
+      onSettled: view => settled.push(view),
+    });
+    done.reject(new Error("handle pipe lost"));
+    await Promise.all(backgroundCompletions(manager));
+    const view = getBackgroundTask(ctxA.ctx, manager as any, taskId)!;
+    expect(view.status).toBe("lost");
+    expect(view.reason).toMatch(/lost contact/i);
+    expect(view.occupancyRetained).toBe(false);
+    expect(manager.seats.size).toBe(0);
+    expect(settled[0]).toMatchObject({ id: taskId, status: "lost" });
   });
 
   it("reconnect keeps the same task visible; session switch stops old tasks without cross-session control", async () => {
@@ -759,5 +902,355 @@ describe("background termination, notifications and lifecycle (5.3)", () => {
     // The old session's task is no longer notified into the new session.
     expect(ctxB.ui.notify).not.toHaveBeenCalled();
     expect(manager.seats.size).toBe(0);
+  });
+});
+
+describe("redesign-permission-modes background gating", () => {
+  const writeGlobal = (value: unknown) =>
+    writeFileSync(join(agentDir, "forgeharness.json"), JSON.stringify(value));
+
+  it("auto-approves under new-scope YOLO without confirmation UI and still launches once", async () => {
+    writeGlobal({ permission: { version: 2, global: "yolo" } });
+    const ctx = makeCtx(dir, { hasUI: false });
+    const launch = makeLaunch();
+    const id = await request({ id: "yolo-1", launch: launch.launch }, ctx.ctx);
+    expect(id).toMatch(/^bg-/);
+    expect(ctx.ui.confirm).not.toHaveBeenCalled();
+    expect(launch.count).toBe(1);
+    expect(launch.launch).toHaveBeenCalledTimes(1);
+    expect(getBackgroundTask(ctx.ctx, manager as any, id)?.status).toBe("running");
+  });
+
+  it.each([
+    ["legacy session", { permissionMode: "session" }],
+    ["legacy readOnly", { permissionMode: "readOnly" }],
+    ["legacy yolo", { permissionMode: "yolo" }],
+    ["v2 standard", { permission: { version: 2, global: "standard" } }],
+    ["v2 readOnly", { permission: { version: 2, global: "readOnly" } }],
+  ])("still requires per-run confirmation under %s", async (label, config) => {
+    writeGlobal(config);
+    const launch = makeLaunch();
+    const key = label.replace(/\s+/g, "-");
+    await expect(
+      request({ id: `non-yolo-${key}`, launch: launch.launch }, makeCtx(dir, { hasUI: false }).ctx),
+    ).rejects.toThrow(/confirmation UI/i);
+    const ctx = makeCtx(dir, { confirm: vi.fn(async () => false) });
+    await expect(
+      request({ id: `non-yolo-ui-${key}`, launch: launch.launch }, ctx.ctx),
+    ).rejects.toThrow(/rejected/i);
+    expect(ctx.ui.confirm).toHaveBeenCalledTimes(1);
+    expect(launch.count).toBe(0);
+  });
+
+  it("session override YOLO auto-approves without changing global config", async () => {
+    writeGlobal({ permission: { version: 2, global: "standard" } });
+    setSessionPermissionOverride("session-a", "yolo");
+    const ctx = makeCtx(dir, { hasUI: false });
+    const launch = makeLaunch();
+    await request({ id: "session-yolo", launch: launch.launch }, ctx.ctx);
+    expect(ctx.ui.confirm).not.toHaveBeenCalled();
+    expect(launch.count).toBe(1);
+  });
+
+  it("session approval memory never substitutes for non-YOLO background confirmation", async () => {
+    writeGlobal({ permission: { version: 2, global: "standard" } });
+    setSessionApprovalMemory("session-a", true);
+    const ctx = makeCtx(dir, { confirm: vi.fn(async () => true) });
+    const launch = makeLaunch();
+    await request({ id: "memory-std", launch: launch.launch }, ctx.ctx);
+    expect(ctx.ui.confirm).toHaveBeenCalledTimes(1);
+    expect(launch.count).toBe(1);
+  });
+
+  it("trusted-project YOLO override auto-approves from live ctx trust while untrusted projects ignore it", async () => {
+    const projectKey = canonicalClaimPath(dir);
+    writeGlobal({
+      permission: {
+        version: 2,
+        global: "standard",
+        projects: { [projectKey]: { mode: "yolo" } },
+      },
+    });
+    const untrusted = makeCtx(dir, { hasUI: false });
+    untrusted.ctx.isProjectTrusted = () => false;
+    await expect(
+      request({ id: "proj-untrusted", launch: makeLaunch().launch }, untrusted.ctx),
+    ).rejects.toThrow(/confirmation UI/i);
+    expect(untrusted.ui.confirm).not.toHaveBeenCalled();
+
+    const trusted = makeCtx(dir, { hasUI: false });
+    trusted.ctx.isProjectTrusted = () => true;
+    const launch = makeLaunch();
+    await request({ id: "proj-trusted", launch: launch.launch }, trusted.ctx);
+    expect(trusted.ui.confirm).not.toHaveBeenCalled();
+    expect(launch.count).toBe(1);
+  });
+
+  it("re-reads live trust before pass-2 and fails closed when trust is revoked after auto-approval", async () => {
+    const projectKey = canonicalClaimPath(dir);
+    writeGlobal({
+      permission: {
+        version: 2,
+        global: "standard",
+        projects: { [projectKey]: { mode: "yolo" } },
+      },
+    });
+    const c = makeCtx(dir, { hasUI: false });
+    let trusted = true;
+    c.ctx.isProjectTrusted = () => trusted;
+    manager.admitOverride = input => {
+      // Trust is revoked after the initial full-YOLO resolution but before
+      // pass-2 launch revalidation.
+      trusted = false;
+      return undefined;
+    };
+    const launch = makeLaunch();
+    await expect(
+      request({ id: "trust-revoked-pass2", launch: launch.launch }, c.ctx),
+    ).rejects.toThrow(/permission authorization changed after approval/i);
+    expect(launch.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+    expect(listBackgroundTasks(c.ctx, manager)).toEqual([]);
+  });
+
+  it.each([true, false])("binds Worker epochs to live owner trust (%s), not a different execution root", async ownerTrusted => {
+    const ownerRoot = mkdtempSync(join(dir, "owner-"));
+    const projects = { [canonicalClaimPath(ownerRoot)]: { mode: "standard" } };
+    const setGlobal = (mode: string) => {
+      writeGlobal({ permission: { version: 2, global: mode, projects } });
+      invalidateInheritedPermissionEpochs();
+    };
+    setGlobal("standard");
+    manager.permissionOwnerFor = () => ({
+      sessionId: "root-session", project: ownerRoot,
+      projectTrusted: !ownerTrusted, isProjectTrusted: () => ownerTrusted,
+    });
+    let approve!: (value: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; }));
+    const c = makeCtx(dir, { confirm });
+    c.ctx.isProjectTrusted = () => !ownerTrusted;
+    const launch = makeLaunch();
+    const pending = request({ id: "worker-scope", worker: "worker-1", launch: launch.launch }, c.ctx);
+    await microtasks();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    setGlobal("yolo");
+    setGlobal("standard");
+    approve(true);
+    if (ownerTrusted) {
+      await pending;
+      expect(launch.count).toBe(1);
+      launch.finish({ exitCode: 0, rootExited: true });
+      await Promise.all(backgroundCompletions(manager));
+    } else {
+      await expect(pending).rejects.toThrow(/permission authorization changed after approval/i);
+      expect(launch.count).toBe(0);
+    }
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("uses the AgentManager root-owner live trust for Worker background auto-approval and rechecks it", async () => {
+    const projectKey = canonicalClaimPath(dir);
+    writeGlobal({
+      permission: {
+        version: 2,
+        global: "standard",
+        projects: { [projectKey]: { mode: "yolo" } },
+      },
+    });
+    let rootTrusted = true;
+    manager.permissionOwnerFor = ({ worker }) => worker
+      ? {
+          sessionId: "root-session",
+          project: dir,
+          projectTrusted: true,
+          isProjectTrusted: () => rootTrusted,
+        }
+      : undefined;
+    // The main/execution ctx is NOT trusted; only the manager-owned root is.
+    const c = makeCtx(dir, { hasUI: false });
+    c.ctx.isProjectTrusted = () => false;
+    const launch = makeLaunch();
+    await request({ id: "worker-root-trusted", worker: "worker-1", launch: launch.launch }, c.ctx);
+    expect(c.ui.confirm).not.toHaveBeenCalled();
+    expect(launch.count).toBe(1);
+    launch.finish({ exitCode: 0, rootExited: true });
+    await Promise.all(backgroundCompletions(manager));
+    expect(manager.seats.size).toBe(0);
+
+    // Revoking the root owner's live trust after the initial resolution
+    // rejects pass-2 instead of reusing full-YOLO auto-approval.
+    manager.permissionOwnerFor = ({ worker }) => worker
+      ? {
+          sessionId: "root-session",
+          project: dir,
+          projectTrusted: rootTrusted,
+          isProjectTrusted: () => rootTrusted,
+        }
+      : undefined;
+    manager.admitOverride = () => { rootTrusted = false; return undefined; };
+    const l2 = makeLaunch();
+    await expect(
+      request({ id: "worker-root-revoked", worker: "worker-1", launch: l2.launch }, c.ctx),
+    ).rejects.toThrow(/permission authorization changed after approval/i);
+    expect(l2.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("fails closed when permission mode/trust changes while an interactive confirmation is open", async () => {
+    const projectKey = canonicalClaimPath(dir);
+    writeGlobal({
+      permission: {
+        version: 2,
+        global: "standard",
+        projects: { [projectKey]: { mode: "yolo" } },
+      },
+    });
+    let trusted = false;
+    let approve!: (value: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; }));
+    const c = makeCtx(dir, { confirm });
+    c.ctx.isProjectTrusted = () => trusted;
+    const launch = makeLaunch();
+    const pending = request({ id: "trust-changed-while-asking", launch: launch.launch }, c.ctx);
+    await microtasks();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    // Granting trust while the dialog is open changes the resolved mode from
+    // standard to the project YOLO override; the stale approval cannot launch.
+    trusted = true;
+    approve(true);
+    await expect(pending).rejects.toThrow(/permission authorization changed after approval/i);
+    expect(launch.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("requires confirmation when persisted denial supersedes cached host trust", async () => {
+    writeGlobal({ permission: { version: 2, global: "standard", projects: { [canonicalClaimPath(dir)]: { mode: "yolo" } } } });
+    new ProjectTrustStore(agentDir).set(dir, false);
+    const launch = makeLaunch();
+    const c = makeCtx(dir, { hasUI: false, confirm: vi.fn(async () => false) });
+    c.ctx.isProjectTrusted = () => true;
+    await expect(request({ id: "denied-no-ui", launch: launch.launch }, c.ctx)).rejects.toThrow(/confirmation UI/i);
+    c.ctx.hasUI = true;
+    await expect(request({ id: "denied-ui", launch: launch.launch }, c.ctx)).rejects.toThrow(/rejected/i);
+    expect(c.ui.confirm).toHaveBeenCalledTimes(1);
+    expect(launch.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it.each([undefined, "worker-1"])("cancels pending %s approval on a monitor-observed host-only trust round trip", async worker => {
+    let trusted = true;
+    let approve!: (value: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; }));
+    const c = makeCtx(dir, { confirm });
+    c.ctx.isProjectTrusted = () => worker ? true : trusted;
+    manager.permissionOwnerFor = () => ({
+      sessionId: "root-session", project: dir, projectTrusted: true, isProjectTrusted: () => trusted,
+    });
+    const launch = makeLaunch();
+    const pending = request({ id: "trust-monitor", worker, launch: launch.launch }, c.ctx);
+    await microtasks();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    recheckBackgroundAuthorizations(manager); // A trust-store read alone must not invalidate approval.
+    const checks = manager.validateCalls;
+    trusted = false;
+    recheckBackgroundAuthorizations(manager);
+    trusted = true;
+    recheckBackgroundAuthorizations(manager);
+    expect(manager.validateCalls).toBe(checks + 1); // Only the denial tick still has a pending request.
+    approve(true);
+    await expect(pending).rejects.toThrow(/permission authorization changed during confirmation/i);
+    expect(launch.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+    expect(manager.ownerListeners.size).toBe(0);
+  });
+
+  it("rejects approval after persisted owner trust is denied and restored during confirmation", async () => {
+    const store = new ProjectTrustStore(agentDir);
+    store.set(dir, true);
+    setSessionPermissionOverride("session-a", "standard");
+    let approve!: (value: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; }));
+    const c = makeCtx(dir, { confirm });
+    c.ctx.isProjectTrusted = () => true;
+    const launch = makeLaunch();
+    const pending = request({ id: "trust-round-trip", launch: launch.launch }, c.ctx);
+    await microtasks();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    store.set(dir, false);
+    store.set(dir, true);
+    approve(true);
+    await expect(pending).rejects.toThrow(/permission authorization changed after approval/i);
+    expect(launch.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("rejects approval after a permission round trip while confirmation is open", async () => {
+    setSessionPermissionOverride("session-a", "standard");
+    let approve!: (value: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; }));
+    const c = makeCtx(dir, { confirm });
+    const launch = makeLaunch();
+    const pending = request({ id: "epoch-round-trip", launch: launch.launch }, c.ctx);
+    await microtasks();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    setSessionPermissionOverride("session-a", "yolo");
+    setSessionPermissionOverride("session-a", "standard");
+    approve(true);
+    await expect(pending).rejects.toThrow(/permission authorization changed after approval/i);
+    expect(launch.count).toBe(0);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("rechecks a restored trust decision immediately before spawn", async () => {
+    const store = new ProjectTrustStore(agentDir);
+    store.set(dir, true);
+    setSessionPermissionOverride("session-a", "yolo");
+    const c = makeCtx(dir, { hasUI: false });
+    c.ctx.isProjectTrusted = () => true;
+    await expect(request({ id: "trust-spawn", launch: async (_stop, _output, beforeSpawn) => {
+      store.set(dir, false);
+      store.set(dir, true);
+      beforeSpawn!();
+      throw new Error("unexpected spawn");
+    } }, c.ctx)).rejects.toThrow(/permission authorization changed before spawn/i);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("rechecks the project epoch before spawning an auto-approved command", async () => {
+    const setMode = (mode: string) => writeGlobal({ permission: { version: 2, projects: { [canonicalClaimPath(dir)]: { mode } } } });
+    setMode("yolo");
+    const c = makeCtx(dir, { hasUI: false });
+    c.ctx.isProjectTrusted = () => true;
+    await expect(request({ id: "epoch-spawn", launch: async (_stop, _output, beforeSpawn) => {
+      setMode("standard");
+      invalidateProjectPermissionEpochs(dir);
+      setMode("yolo");
+      invalidateProjectPermissionEpochs(dir);
+      beforeSpawn!();
+      throw new Error("unexpected spawn");
+    } }, c.ctx)).rejects.toThrow(/permission authorization changed before spawn/i);
+    expect(manager.seats.size).toBe(0);
+  });
+
+  it("YOLO keeps admission, authorization and validation invariants", async () => {
+    writeGlobal({ permission: { version: 2, global: "yolo" } });
+    manager.capacityMax = 0;
+    await expect(
+      request({ id: "yolo-cap", launch: makeLaunch().launch }, makeCtx(dir, { hasUI: false }).ctx),
+    ).rejects.toThrow(/capacity/i);
+
+    manager.capacityMax = 3;
+    manager.validateOverride = () => ({ ok: false, code: "identity", reason: "token revoked" });
+    const revokedLaunch = makeLaunch();
+    await expect(
+      request({ id: "yolo-revoked", launch: revokedLaunch.launch }, makeCtx(dir, { hasUI: false }).ctx),
+    ).rejects.toThrow(/no longer valid|revoked/i);
+    expect(revokedLaunch.count).toBe(0);
+
+    manager.validateOverride = undefined;
+    await expect(
+      request({ id: "yolo-budget", seconds: 0, launch: revokedLaunch.launch }, makeCtx(dir, { hasUI: false }).ctx),
+    ).rejects.toThrow(/budget/i);
+    expect(revokedLaunch.count).toBe(0);
   });
 });

@@ -60,6 +60,7 @@ import {
   loadSettings,
   saveAndEmitChanged,
   saveGlobalSetting,
+  saveProjectSettingPatch,
   saveSettings,
   type SettingsAppliers,
 } from "../src/settings.js";
@@ -277,6 +278,34 @@ describe("D1 settings file rename and migration", () => {
     },
   );
 
+  it("retains valid deprecated aliases during a narrow unrelated save when canonical values are invalid", () => {
+    writeProject(projectCanonical(), {
+      maxAgentsPerSession: -1,
+      sessionMaxSpawns: 12,
+      maxTotalTurnsPerSession: "bad",
+      sessionMaxTurns: 80,
+      maxConcurrent: 4,
+    });
+    expect(loadSettings(projectDir, { projectTrusted: true })).toMatchObject({
+      maxAgentsPerSession: 12,
+      maxTotalTurnsPerSession: 80,
+    });
+    const result = saveProjectSettingPatch(
+      "maxConcurrent",
+      { maxConcurrent: 6 },
+      projectDir,
+      { projectTrusted: true },
+    );
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toMatchObject({
+      maxAgentsPerSession: 12,
+      maxTotalTurnsPerSession: 80,
+      maxConcurrent: 6,
+    });
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8")).sessionMaxSpawns).toBeUndefined();
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8")).sessionMaxTurns).toBeUndefined();
+  });
+
   it("preserves file-only fields and normalizes deprecated aliases on a normal save", () => {
     writeProject(projectCanonical(), {
       maxConcurrent: 1,
@@ -470,6 +499,52 @@ describe("D1 settings file rename and migration", () => {
     }
   });
 
+  it("never writes or repurposes the legacy flat permissionMode through generic settings paths", () => {
+    writeJson(globalCanonical(), { language: "en", permissionMode: "readOnly", marker: 1 });
+    const before = readFileSync(globalCanonical(), "utf8");
+    expect(saveGlobalSetting("permissionMode" as any, "yolo" as any)).toBe(false);
+    expect(readFileSync(globalCanonical(), "utf8")).toBe(before);
+
+    const emit = vi.fn();
+    const toast = saveAndEmitChanged(
+      { permissionMode: "yolo", language: "zh" },
+      "Permission changed",
+      emit,
+      projectDir,
+      { projectTrusted: true, settingId: "permissionMode" },
+    );
+    expect(toast.level).toBe("warning");
+    expect(emit).toHaveBeenCalledWith("subagents:settings_changed", { settings: {}, persisted: false });
+    expect(readFileSync(globalCanonical(), "utf8")).toBe(before);
+    expect(existsSync(join(projectDir, ".pi"))).toBe(false);
+
+    // Unrelated global writes preserve the existing legacy field byte-for-byte;
+    // they neither rewrite nor drop it, and the v2 writer remains separate.
+    expect(saveGlobalSetting("language", "zh")).toBe(true);
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({
+      language: "zh",
+      permissionMode: "readOnly",
+      marker: 1,
+    });
+
+    // A file without the legacy key never receives one through either generic path.
+    writeJson(globalCanonical(), { language: "en" });
+    expect(saveGlobalSetting("permissionMode" as any, "standard" as any)).toBe(false);
+    expect(saveAndEmitChanged(
+      { permissionMode: "standard" },
+      "Permission changed",
+      vi.fn(),
+      projectDir,
+      { projectTrusted: true, settingId: "permissionMode" },
+    ).level).toBe("warning");
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({ language: "en" });
+    expect(existsSync(join(projectDir, ".pi"))).toBe(false);
+
+    // Project scoping still filters the global-only legacy key.
+    expect(saveSettings({ maxConcurrent: 2, permissionMode: "yolo" } as any, projectDir, { projectTrusted: true })).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({ maxConcurrent: 2 });
+  });
+
   it("saves a project top-widget toggle through the trusted session cwd only", () => {
     writeJson(globalCanonical(), { maxConcurrent: 9 });
     const emit = vi.fn();
@@ -483,6 +558,173 @@ describe("D1 settings file rename and migration", () => {
     expect(toast.level).toBe("info");
     expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({ showAgentTopWidget: false });
     expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({ maxConcurrent: 9 });
+  });
+
+  it("narrow project saves update only the edited key and never materialize inherited global values", () => {
+    writeJson(globalCanonical(), {
+      maxConcurrent: 9,
+      perAgentTokenLimit: 321,
+      defaultJoinMode: "smart",
+      language: "en",
+    });
+    writeProject(projectCanonical(), {
+      maxConcurrent: 4,
+      orchestrationMode: "crew",
+      subagentModel: "project/model",
+    });
+    const emit = vi.fn();
+    // Effective snapshot contains global-inherited JOIN/token values, but the
+    // maxConcurrent edit must not copy them into the project file.
+    const toast = saveAndEmitChanged(
+      {
+        maxConcurrent: 6,
+        perAgentTokenLimit: 321,
+        defaultJoinMode: "smart",
+        language: "en",
+        orchestrationMode: "crew",
+        subagentModel: "project/model",
+      },
+      "Max concurrency set to 6",
+      emit,
+      projectDir,
+      { projectTrusted: true, settingId: "maxConcurrent" },
+    );
+    expect(toast).toEqual({ message: "Max concurrency set to 6", level: "info" });
+    const project = JSON.parse(readFileSync(projectCanonical(), "utf8"));
+    expect(project).toEqual({
+      maxConcurrent: 6,
+      orchestrationMode: "crew",
+      subagentModel: "project/model",
+    });
+    expect("defaultJoinMode" in project).toBe(false);
+    expect("perAgentTokenLimit" in project).toBe(false);
+    expect("language" in project).toBe(false);
+    expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
+      settings: { maxConcurrent: 6 },
+      persisted: true,
+    });
+    // Global file untouched.
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({
+      maxConcurrent: 9,
+      perAgentTokenLimit: 321,
+      defaultJoinMode: "smart",
+      language: "en",
+    });
+  });
+
+  it("narrow successful save emits only the edited key, not stale disk limits", () => {
+    writeJson(globalCanonical(), { maxConcurrent: 8, defaultMaxTurns: 9 });
+    writeProject(projectCanonical(), { maxConcurrent: 4, defaultMaxTurns: 40 });
+    const emit = vi.fn();
+    const toast = saveAndEmitChanged(
+      { maxConcurrent: 6, defaultMaxTurns: 2 },
+      "Max concurrency set to 6",
+      emit,
+      projectDir,
+      { projectTrusted: true, settingId: "maxConcurrent" },
+    );
+    expect(toast.level).toBe("info");
+    expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
+      settings: { maxConcurrent: 6 },
+      persisted: true,
+    });
+
+    writeJson(globalCanonical(), { computerUse: false, language: "en" });
+    const failedGlobalEmit = vi.fn();
+    const failedGlobal = saveAndEmitChanged(
+      { computerUse: true },
+      "Computer use enabled",
+      failedGlobalEmit,
+      projectDir,
+      { settingId: "computerUse" },
+    );
+    expect(failedGlobal.level).toBe("info");
+    expect(failedGlobalEmit).toHaveBeenCalledWith("subagents:settings_changed", {
+      settings: { computerUse: true },
+      persisted: true,
+    });
+  });
+
+  it("narrow JOIN project save replaces only defaultJoinMode and preserves legacy group sibling fields", () => {
+    writeJson(globalCanonical(), { maxConcurrent: 9, defaultJoinMode: "smart" });
+    writeProject(projectCanonical(), {
+      maxConcurrent: 4,
+      defaultJoinMode: "group",
+      orchestrationMode: "crew",
+    });
+    const result = saveProjectSettingPatch(
+      "coordination",
+      { defaultJoinMode: "swarm", maxConcurrent: 9, orchestrationMode: "crew" },
+      projectDir,
+      { projectTrusted: true },
+    );
+    expect(result).toEqual({
+      ok: true,
+      settings: {
+        maxConcurrent: 4,
+        defaultJoinMode: "swarm",
+        orchestrationMode: "crew",
+      },
+    });
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({
+      maxConcurrent: 4,
+      defaultJoinMode: "swarm",
+      orchestrationMode: "crew",
+    });
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({
+      maxConcurrent: 9,
+      defaultJoinMode: "smart",
+    });
+  });
+
+  it("narrow project session-limit patches update only explicitly supplied keys", () => {
+    writeProject(projectCanonical(), {
+      maxConcurrent: 4,
+      maxAgentsPerSession: 3,
+      maxTotalTurnsPerSession: 30,
+      orchestrationMode: "crew",
+    });
+    const clearedAgents = saveProjectSettingPatch(
+      "sessionLimits",
+      { maxAgentsPerSession: undefined },
+      projectDir,
+      { projectTrusted: true },
+    );
+    expect(clearedAgents.ok).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({
+      maxConcurrent: 4,
+      maxTotalTurnsPerSession: 30,
+      orchestrationMode: "crew",
+    });
+
+    const explicitUnlimited = saveProjectSettingPatch(
+      "sessionLimits",
+      { maxTotalTurnsPerSession: 0 },
+      projectDir,
+      { projectTrusted: true },
+    );
+    expect(explicitUnlimited.ok).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({
+      maxConcurrent: 4,
+      maxTotalTurnsPerSession: 0,
+      orchestrationMode: "crew",
+    });
+
+    // Omitting a key leaves the persisted sibling untouched (independent patch).
+    const omitted = saveProjectSettingPatch(
+      "sessionLimits",
+      {},
+      projectDir,
+      { projectTrusted: true },
+    );
+    expect(omitted.ok).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({
+      maxConcurrent: 4,
+      maxTotalTurnsPerSession: 0,
+      orchestrationMode: "crew",
+    });
+    expect(saveProjectSettingPatch("unknownSetting", { maxConcurrent: 9 }, projectDir, { projectTrusted: true }))
+      .toEqual({ ok: false, reason: "unknown project setting" });
   });
 });
 

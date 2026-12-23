@@ -236,7 +236,7 @@ describe("memory", () => {
 
   describe("buildMemoryBlock", () => {
     it("builds memory block with no existing MEMORY.md", () => {
-      const block = buildMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("Agent Memory");
       expect(block).toContain(join("agent-memory", "test-agent"));
       expect(block).toContain("No MEMORY.md exists yet");
@@ -247,7 +247,7 @@ describe("memory", () => {
       const memDir = join(tmpDir, ".pi", "agent-memory", "test-agent");
       mkdirSync(memDir, { recursive: true });
       writeFileSync(join(memDir, "MEMORY.md"), "# Existing\n- recall this");
-      const block = buildMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("Existing");
       expect(block).toContain("recall this");
       expect(block).not.toContain("No MEMORY.md exists yet");
@@ -256,17 +256,17 @@ describe("memory", () => {
     it("creates memory directory if it doesn't exist", () => {
       const memDir = join(tmpDir, ".pi", "agent-memory", "new-agent");
       expect(existsSync(memDir)).toBe(false);
-      buildMemoryBlock("new-agent", "project", tmpDir);
+      buildMemoryBlock("new-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(existsSync(memDir)).toBe(true);
     });
 
     it("includes Read/Write/Edit instructions", () => {
-      const block = buildMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("Read, Write, and Edit tools");
     });
 
     it("uses correct directory for local scope", () => {
-      const block = buildMemoryBlock("test-agent", "local", tmpDir);
+      const block = buildMemoryBlock("test-agent", "local", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain(join("agent-memory-local", "test-agent"));
     });
 
@@ -277,15 +277,15 @@ describe("memory", () => {
     });
 
     it("includes scope label in header", () => {
-      expect(buildMemoryBlock("a", "project", tmpDir)).toContain("Memory scope: project");
-      expect(buildMemoryBlock("a", "local", tmpDir)).toContain("Memory scope: local");
+      expect(buildMemoryBlock("a", "project", tmpDir, undefined, { projectTrusted: true })).toContain("Memory scope: project");
+      expect(buildMemoryBlock("a", "local", tmpDir, undefined, { projectTrusted: true })).toContain("Memory scope: local");
       expect(buildMemoryBlock("a", "user", tmpDir)).toContain("Memory scope: user");
     });
   });
 
   describe("buildReadOnlyMemoryBlock", () => {
     it("returns read-only instructions without write/edit mention", () => {
-      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("read-only");
       expect(block).not.toContain("Write");
       expect(block).not.toContain("Edit");
@@ -295,7 +295,7 @@ describe("memory", () => {
     it("does NOT create the memory directory", () => {
       const memDir = join(tmpDir, ".pi", "agent-memory", "ro-agent");
       expect(existsSync(memDir)).toBe(false);
-      buildReadOnlyMemoryBlock("ro-agent", "project", tmpDir);
+      buildReadOnlyMemoryBlock("ro-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(existsSync(memDir)).toBe(false);
     });
 
@@ -303,25 +303,25 @@ describe("memory", () => {
       const memDir = join(tmpDir, ".pi", "agent-memory", "test-agent");
       mkdirSync(memDir, { recursive: true });
       writeFileSync(join(memDir, "MEMORY.md"), "# Existing\n- recall this");
-      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("Existing");
       expect(block).toContain("recall this");
     });
 
     it("returns 'no memory available' when no MEMORY.md exists", () => {
-      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("No memory is available yet");
       expect(block).not.toContain("Create one");
     });
 
     it("includes scope label in header", () => {
-      expect(buildReadOnlyMemoryBlock("a", "project", tmpDir)).toContain("Memory scope: project");
-      expect(buildReadOnlyMemoryBlock("a", "local", tmpDir)).toContain("Memory scope: local");
+      expect(buildReadOnlyMemoryBlock("a", "project", tmpDir, undefined, { projectTrusted: true })).toContain("Memory scope: project");
+      expect(buildReadOnlyMemoryBlock("a", "local", tmpDir, undefined, { projectTrusted: true })).toContain("Memory scope: local");
       expect(buildReadOnlyMemoryBlock("a", "user", tmpDir)).toContain("Memory scope: user");
     });
 
     it("does not mention memory directory path for write access", () => {
-      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir);
+      const block = buildReadOnlyMemoryBlock("test-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).not.toContain("persistent memory directory at:");
       expect(block).not.toContain("Create one at");
     });
@@ -334,8 +334,16 @@ describe("memory", () => {
       mkdirSync(join(tmpDir, ".pi", "agent-memory"), { recursive: true });
       symlinkSync(realDir, linkDir, process.platform === "win32" ? "junction" : "dir");
       // Should not read through the symlink
-      const block = buildReadOnlyMemoryBlock("linked-agent", "project", tmpDir);
+      const block = buildReadOnlyMemoryBlock("linked-agent", "project", tmpDir, undefined, { projectTrusted: true });
       expect(block).toContain("No memory is available yet");
     });
+  });
+
+  it("returns empty project memory blocks when the project is not trusted", () => {
+    expect(buildMemoryBlock("test-agent", "project", tmpDir)).toBe("");
+    expect(buildMemoryBlock("test-agent", "local", tmpDir, undefined, { projectTrusted: false })).toBe("");
+    expect(buildReadOnlyMemoryBlock("test-agent", "project", tmpDir)).toBe("");
+    expect(buildReadOnlyMemoryBlock("test-agent", "local", tmpDir, undefined, { projectTrusted: false })).toBe("");
+    expect(buildMemoryBlock("test-agent", "user", tmpDir)).toContain("Memory scope: user");
   });
 });

@@ -9,6 +9,7 @@ import {
   offlineDir,
   spawnPiRpc,
   assertOverviewPayload,
+  until,
 } from './rpc-harness.mjs';
 
 // Real Pi 1.10.0 offline RPC acceptance for settings migration + localization:
@@ -40,7 +41,7 @@ const projectLegacyBytes = Buffer.from(JSON.stringify({
   maxConcurrent: 4,
   language: 'en',
   computerUse: false,
-  defaultJoinMode: 'smart',
+  defaultJoinMode: 'group',
   debugCapturePaths: { personal: 'C:/outside-project/private' },
 }, null, 2), 'utf8');
 
@@ -164,24 +165,47 @@ try {
   assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'global legacy changed on startup');
   summary.afterStartup = digestState();
 
-  // English overview -> Settings & schedules -> Settings -> Language -> 中文.
+  // English overview -> Settings & schedules -> Settings -> General -> Language -> 中文.
   answer(proc, overview, 'Settings & schedules');
   let category = await nextSelect('p1 settings category', item => {
     assert.equal(item.title, 'Settings & schedules');
     assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
   });
   answer(proc, category, 'Settings');
-  let settings = await nextSelect('p1 settings menu', item => {
+  const EN_CATEGORIES = [
+    'General (global)',
+    'Permissions & desktop (session / trusted project / global)',
+    'Context compaction (global)',
+    'Subagent runs (project)',
+    'Interface & display (project)',
+    'Advanced (project)',
+  ];
+  const ZH_CATEGORIES = [
+    '通用（全局）',
+    '权限与桌面（会话 / 可信项目 / 全局）',
+    '上下文压缩（全局）',
+    '子代理运行（项目）',
+    '界面与显示（项目）',
+    '高级设置（项目）',
+  ];
+  let settings = await nextSelect('p1 settings categories', item => {
     assert.equal(item.title, 'Settings');
-    assert(item.options.includes('Language (current: English)'), JSON.stringify(item.options));
-    assert(item.options.includes('Computer use (current: disabled)'), JSON.stringify(item.options));
+    assert.deepEqual(item.options, EN_CATEGORIES);
   });
-  answer(proc, settings, 'Language (current: English)');
+  // General is a direct entry: no one-item sub-page.
+  answer(proc, settings, 'General (global)');
   const language = await nextSelect('p1 language menu', item => {
-    assert.equal(item.title, 'Language');
+    assert.equal(item.title, 'Language (current: English) · global');
     assert.deepEqual(item.options, ['English', '中文']);
   });
   answer(proc, language, '中文');
+  // After the edit the settings loop redraws the category list in the new
+  // language (labels regenerated); Esc then returns to the parent category.
+  settings = await nextSelect('p1 chinese categories after language', item => {
+    assert.equal(item.title, '设置');
+    assert.deepEqual(item.options, ZH_CATEGORIES);
+  });
+  cancel(proc, settings);
   category = await nextSelect('p1 category after language', item => {
     assert.equal(item.title, '设置与定时任务');
     assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
@@ -201,14 +225,31 @@ try {
   assert(languageNotices.length >= 1, `missing Chinese language toast: ${JSON.stringify(proc.uiRequests('notify'))}`);
   summary.afterLanguage = { global: globalAfterLanguage, files: digestState() };
 
-  // Chinese category -> Settings -> Computer use toggle (global only).
+  // Chinese category -> Settings -> Permissions & desktop -> Computer use toggle (global only).
   answer(proc, category, '设置');
-  settings = await nextSelect('p1 chinese settings menu', item => {
+  settings = await nextSelect('p1 chinese settings categories', item => {
     assert.equal(item.title, '设置');
-    assert(item.options.includes('Computer use（当前：关闭）'), JSON.stringify(item.options));
-    assert(item.options.includes('语言（当前：中文）'), JSON.stringify(item.options));
+    assert.deepEqual(item.options, ZH_CATEGORIES);
   });
-  answer(proc, settings, 'Computer use（当前：关闭）');
+  answer(proc, settings, '权限与桌面（会话 / 可信项目 / 全局）');
+  settings = await nextSelect('p1 chinese settings menu', item => {
+    assert.equal(item.title, '权限与桌面（会话 / 可信项目 / 全局）');
+    assert(item.options.includes('Computer use（当前：关闭 · 全局）'), JSON.stringify(item.options));
+    assert(item.options.some(option => option.startsWith('权限模式（当前生效：标准')), JSON.stringify(item.options));
+    assert(!item.options.some(option => /免费|free/i.test(option)), `free toggle leaked: ${JSON.stringify(item.options)}`);
+  });
+  answer(proc, settings, 'Computer use（当前：关闭 · 全局）');
+  // After an edit the group page redraws; Esc from the page returns to categories.
+  settings = await nextSelect('p1 chinese permissions page after computer use', item => {
+    assert.equal(item.title, '权限与桌面（会话 / 可信项目 / 全局）');
+    assert(item.options.includes('Computer use（当前：开启 · 全局）'), JSON.stringify(item.options));
+  });
+  cancel(proc, settings);
+  settings = await nextSelect('p1 chinese categories after computer use', item => {
+    assert.equal(item.title, '设置');
+    assert.deepEqual(item.options, ZH_CATEGORIES);
+  });
+  cancel(proc, settings);
   category = await nextSelect('p1 category after computer use', item => {
     assert.equal(item.title, '设置与定时任务');
     assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
@@ -228,35 +269,41 @@ try {
   assert(computerUseNotices.length >= 1, `missing Computer use toast: ${JSON.stringify(proc.uiRequests('notify'))}`);
   summary.afterComputerUse = { global: globalAfterComputerUse, files: digestState() };
 
-  // Chinese category -> Settings -> Coordination; four JOIN options only; save project scope.
+  // Chinese category -> Settings -> Subagent runs -> Background agent reporting;
+  // three reporting options only; save project scope.
   answer(proc, category, '设置');
-  settings = await nextSelect('p1 settings menu for coordination', item => {
+  settings = await nextSelect('p1 settings categories for coordination', item => {
     assert.equal(item.title, '设置');
-    assert(item.options.includes('协作（汇合：smart）'), JSON.stringify(item.options));
+    assert.deepEqual(item.options, ZH_CATEGORIES);
   });
-  answer(proc, settings, '协作（汇合：smart）');
-  let coordination = await nextSelect('p1 coordination menu', item => {
-    assert.equal(item.title, '协作（汇合模式）');
-    assert.equal(item.options.length, 4, `expected four JOIN options: ${JSON.stringify(item.options)}`);
+  answer(proc, settings, '子代理运行（项目）');
+  settings = await nextSelect('p1 subagent runs menu', item => {
+    assert.equal(item.title, '子代理运行（项目）');
+    assert(item.options.includes('后台代理结果汇报方式（当前：smart）'), JSON.stringify(item.options));
+    assert.equal(item.options.length, 7, `subagent runs must hold seven entries: ${JSON.stringify(item.options)}`);
+  });
+  answer(proc, settings, '后台代理结果汇报方式（当前：smart）');
+  let coordination = await nextSelect('p1 reporting menu', item => {
+    assert.equal(item.title, '后台代理结果汇报方式');
+    assert.equal(item.options.length, 3, `expected three reporting options: ${JSON.stringify(item.options)}`);
     assert.deepEqual(
       item.options.map(option => option.split(' — ')[0]),
-      ['汇合：smart', '汇合：async', '汇合：group', '汇合：swarm'],
+      ['后台代理结果汇报方式：smart', '后台代理结果汇报方式：async', '后台代理结果汇报方式：swarm'],
     );
     assert(item.options[0].endsWith(' ◀ 当前'), JSON.stringify(item.options));
-    assert(!item.options.some(option => /orch/i.test(option)), `ORCH leaked into JOIN menu: ${JSON.stringify(item.options)}`);
+    assert(!item.options.some(option => /orch|：group/i.test(option)), `legacy value leaked into reporting menu: ${JSON.stringify(item.options)}`);
   });
-  answer(proc, coordination, '汇合：group — 始终汇总后台代理');
-  coordination = await nextSelect('p1 coordination menu after group', item => {
-    assert.equal(item.title, '协作（汇合模式）');
-    assert(item.options[2].endsWith(' ◀ 当前'), JSON.stringify(item.options));
+  answer(proc, coordination, '后台代理结果汇报方式：swarm — 动态协作组');
+  settings = await nextSelect('p1 subagent runs page after swarm', item => {
+    assert.equal(item.title, '子代理运行（项目）');
+    assert(item.options.includes('后台代理结果汇报方式（当前：swarm）'), JSON.stringify(item.options));
   });
   assert(existsSync(projectCanonical), 'project canonical was not created by trusted JOIN edit');
   const projectAfterJoin = readJson(projectCanonical);
-  assert.equal(projectAfterJoin.defaultJoinMode, 'group');
-  assert.equal(projectAfterJoin.maxConcurrent, 4, 'project override maxConcurrent was not preserved');
-  for (const forbidden of ['language', 'computerUse', 'debugCapturePaths', 'orchestrationMode']) {
-    assert(!(forbidden in projectAfterJoin), `project canonical contains forbidden key ${forbidden}: ${JSON.stringify(projectAfterJoin)}`);
-  }
+  // Narrow project patch: only defaultJoinMode changes; legacy project fields
+  // stay byte/semantic unchanged and inherited global values (e.g. global
+  // maxConcurrent 8, language, computerUse) are never copied into the project.
+  assert.deepEqual(projectAfterJoin, { maxConcurrent: 4, defaultJoinMode: 'swarm' }, `unexpected project canonical after JOIN edit: ${JSON.stringify(projectAfterJoin)}`);
   const globalAfterJoin = readJson(globalCanonical);
   assert.deepEqual(globalAfterJoin, globalAfterComputerUse, 'project JOIN edit must not change global canonical');
   assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'project JOIN edit changed project legacy');
@@ -264,8 +311,13 @@ try {
   assertNoLimitNotice(proc, 'after project JOIN');
   summary.afterJoin = { project: projectAfterJoin, global: globalAfterJoin, files: digestState() };
 
-  // Leave coordination submenu, leave category, cancel Chinese overview.
-  cancel(proc, coordination);
+  // Leave the reporting submenu's parent group page, then the settings categories.
+  cancel(proc, settings);
+  settings = await nextSelect('p1 chinese categories after coordination', item => {
+    assert.equal(item.title, '设置');
+    assert.deepEqual(item.options, ZH_CATEGORIES);
+  });
+  cancel(proc, settings);
   category = await nextSelect('p1 category after coordination', item => {
     assert.equal(item.title, '设置与定时任务');
     assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
@@ -305,16 +357,22 @@ try {
     assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
   });
   answer(proc, category, '设置');
-  settings = await nextSelect2('p2 settings', item => {
+  settings = await nextSelect2('p2 settings categories', item => {
     assert.equal(item.title, '设置');
-    assert(item.options.includes('语言（当前：中文）'), JSON.stringify(item.options));
+    assert.deepEqual(item.options, ZH_CATEGORIES);
   });
-  answer(proc, settings, '语言（当前：中文）');
+  // General is a direct entry: category selection opens the language picker.
+  answer(proc, settings, '通用（全局）');
   const language2 = await nextSelect2('p2 language menu', item => {
-    assert.equal(item.title, '语言');
+    assert.equal(item.title, '语言（当前：中文） · 全局');
     assert.deepEqual(item.options, ['English', '中文']);
   });
   answer(proc, language2, 'English');
+  settings = await nextSelect2('p2 english categories after english', item => {
+    assert.equal(item.title, 'Settings');
+    assert.deepEqual(item.options, EN_CATEGORIES);
+  });
+  cancel(proc, settings);
   category = await nextSelect2('p2 category after english', item => {
     assert.equal(item.title, 'Settings & schedules');
     assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
@@ -344,6 +402,105 @@ try {
   assert.equal(exit2, 0, `process 2 exit ${exit2}: ${proc.stderr()}`);
   summary.processes.push({ run: 2, selectCount: selects2.length, exitCode: exit2 });
   summary.afterEnglish = { global: globalAfterEnglish, files: digestState() };
+
+  // ---- Process 3: untrusted project + legacy group + stale group response ----
+  // Deny trust in the isolated agent store and launch with --no-approve, so
+  // project files must never be read back or written while global settings
+  // remain usable. Seed a stored legacy "group" to verify display-only smart.
+  writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ defaultProjectTrust: 'never' }));
+  const globalWithLegacyGroup = { ...readJson(globalCanonical), defaultJoinMode: 'group' };
+  writeFileSync(globalCanonical, JSON.stringify(globalWithLegacyGroup, null, 2));
+  const globalGroupBytes = readFileSync(globalCanonical);
+  const projectBytesBeforeUntrusted = readFileSync(projectCanonical);
+  const rpcArgs3 = rpcArgs.map(arg => arg === '--approve' ? '--no-approve' : arg);
+  proc = spawnPiRpc({ pi, args: rpcArgs3, cwd: work, env, label: 'settings-rpc-3' });
+  const selects3 = [];
+  const nextSelect3 = makeSelectHelper(proc, selects3);
+  proc.send({ id: 'p3-open', type: 'prompt', message: '/agents' });
+  overview = await nextSelect3('p3 english overview', item => {
+    assertOverviewPayload(item);
+    assert.deepEqual(item.options, ['Runs', 'Roles', 'Workflows', 'Settings & schedules', 'Health & diagnostics', 'Top widget']);
+  });
+  answer(proc, overview, 'Settings & schedules');
+  category = await nextSelect3('p3 category', item => {
+    assert.equal(item.title, 'Settings & schedules');
+    assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
+  });
+  answer(proc, category, 'Settings');
+  settings = await nextSelect3('p3 settings categories', item => {
+    assert.equal(item.title, 'Settings');
+    assert.deepEqual(item.options, EN_CATEGORIES);
+  });
+  answer(proc, settings, 'Subagent runs (project)');
+  settings = await nextSelect3('p3 subagent runs menu', item => {
+    assert.equal(item.title, 'Subagent runs (project)');
+    assert(item.options.includes('Background agent reporting (current: smart)'), JSON.stringify(item.options));
+    assert(item.options.includes('Max concurrency (current: 8)'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, 'Background agent reporting (current: smart)');
+  const coordination3 = await nextSelect3('p3 reporting menu', item => {
+    assert.equal(item.title, 'Background agent reporting');
+    assert.deepEqual(item.options, [
+      'Background agent reporting: smart — Automatic grouping ◀ current',
+      'Background agent reporting: async — Individual notifications',
+      'Background agent reporting: swarm — Dynamic group',
+    ]);
+  });
+  // A stale "group" response must be ignored with a warning: no write, no dispatch.
+  proc.respond(coordination3, { value: 'Background agent reporting: group — Legacy' });
+  const stale3 = await nextSelect3('p3 reporting menu after stale group response', item => {
+    assert.equal(item.title, 'Background agent reporting');
+    assert.equal(item.options.length, 3, JSON.stringify(item.options));
+  });
+  await until(
+    () => proc.uiRequests('notify').some(e => /Unexpected reporting option/i.test(e.message ?? '')),
+    'stale group warning',
+  );
+  cancel(proc, stale3);
+  settings = await nextSelect3('p3 subagent runs after reporting cancel', item => {
+    assert.equal(item.title, 'Subagent runs (project)');
+  });
+  assert(readFileSync(globalCanonical).equals(globalGroupBytes), 'stale group response changed global canonical');
+  assert(readFileSync(projectCanonical).equals(projectBytesBeforeUntrusted), 'stale group response changed project canonical');
+
+  // Editing a project-scoped setting in an untrusted project applies in-session
+  // only and visibly warns that persistence failed, without touching project files.
+  answer(proc, settings, 'Max concurrency (current: 8)');
+  const input3 = await proc.waitUi('input');
+  assert.equal(input3.title, 'Max concurrent background agents');
+  proc.respond(input3, { value: '5' });
+  await until(
+    () => proc.uiRequests('notify').some(e => /Max concurrency set to 5 \(session only; failed to persist\)/.test(e.message ?? '')),
+    'untrusted project persistence warning',
+  );
+  settings = await nextSelect3('p3 subagent runs after untrusted edit', item => {
+    assert.equal(item.title, 'Subagent runs (project)');
+    assert(item.options.includes('Max concurrency (current: 5)'), JSON.stringify(item.options));
+  });
+  cancel(proc, settings);
+  settings = await nextSelect3('p3 settings categories after untrusted edit', item => {
+    assert.equal(item.title, 'Settings');
+    assert.deepEqual(item.options, EN_CATEGORIES);
+  });
+  cancel(proc, settings);
+  category = await nextSelect3('p3 category after untrusted edit', item => {
+    assert.equal(item.title, 'Settings & schedules');
+  });
+  cancel(proc, category);
+  overview = await nextSelect3('p3 overview after untrusted edit', item => assertOverviewPayload(item));
+  cancel(proc, overview);
+  await finishCommand(proc, 'p3-open');
+  assertNoLimitNotice(proc, 'process 3');
+  assert.equal(readJsonl(providerLog).length, 0, 'process 3 called the provider');
+  assert.equal(proc.extensionErrors().length, 0, JSON.stringify(proc.extensionErrors()));
+  assert.equal(readFileSync(globalCanonical).equals(globalGroupBytes), true, 'process 3 changed global canonical');
+  assert.equal(readFileSync(projectCanonical).equals(projectBytesBeforeUntrusted), true, 'process 3 changed project canonical');
+  assert(readFileSync(projectLegacy).equals(projectLegacyBytes), 'process 3 changed project legacy');
+  assert(readFileSync(globalLegacy).equals(globalLegacyBytes), 'process 3 changed global legacy');
+  const exit3 = await proc.stop();
+  assert.equal(exit3, 0, `process 3 exit ${exit3}: ${proc.stderr()}`);
+  summary.processes.push({ run: 3, trust: 'defaultProjectTrust=never + --no-approve', selectCount: selects3.length, exitCode: exit3 });
+  summary.afterUntrusted = { global: readJson(globalCanonical), files: digestState() };
 
   assert.equal(readJsonl(fsState.networkLog).length, 0, `unexpected network attempts: ${JSON.stringify(readJsonl(fsState.networkLog))}`);
   summary.networkEvents = readJsonl(fsState.networkLog).length;

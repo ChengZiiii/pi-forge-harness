@@ -25,6 +25,16 @@ import type { DashboardKeybindingsOverride } from "./ui/dashboard-keybindings.js
 import { sanitizeDashboardKeybindings } from "./ui/dashboard-keybindings.js";
 import type { FooterStatusConfig } from "./ui/footer-status-config.js";
 import { sanitizeFooterStatusConfig } from "./ui/footer-status-config.js";
+import type { PermissionMode } from "./forge/permission-mode.js";
+
+/** Persisted permission section (redesign-permission-modes). Global-only. */
+export interface ForgePermissionSection {
+  version: 2;
+  /** Global default; omitted = built-in standard. */
+  global?: PermissionMode;
+  /** Canonical project path -> explicit trusted-project override. */
+  projects?: Record<string, { mode: PermissionMode }>;
+}
 
 /** Optional override roots for local offline debug captures. */
 export interface DebugCapturePathOverrides {
@@ -36,8 +46,12 @@ export type { PromptCompressionLevel } from "./types.js";
 
 export interface SubagentsSettings {
   maxConcurrent?: number;
-  /** Persisted per-agent token cap for spend warnings; 0/omitted = off. */
+  /** Warning-only per-agent token threshold; 0/omitted = off. */
   perAgentTokenLimit?: number;
+  /**
+   * Positive per-session limit, `0` = explicit unlimited override (overrides
+   * an inherited/global limit), absent = inherit from the global scope.
+   */
   maxAgentsPerSession?: number;
   maxTotalTurnsPerSession?: number;
   /** 0 is the explicit unlimited marker. */
@@ -78,10 +92,12 @@ export interface SubagentsSettings {
   computerUse?: boolean;
   /** Global management UI language (default en). */
   language?: Language;
+  /** Global Forge permission section (v2). Global-only: project files can never
+   * grant a mode, and untrusted projects never read or write project settings. */
+  permission?: ForgePermissionSection;
   /**
-   * Global Forge permission mode (default "standard"). Global-only: project
-   * files and model input can never override it; invalid values are dropped
-   * here and read back as standard (see forge/permission-mode.ts).
+   * Legacy (pre-0.7) flat global permission mode. Read for compatibility only;
+   * new code never writes this key (see forge/permission-mode.ts).
    */
   permissionMode?: "standard" | "session" | "readOnly" | "yolo";
 }
@@ -133,14 +149,39 @@ export interface SettingsSetters {
 }
 
 export type SettingsEmit = (event: string, payload: unknown) => void;
-export type GlobalSettingKey = "computerUse" | "language" | "permissionMode";
+export type GlobalSettingKey = "computerUse" | "language";
 
 const VALID_JOIN_MODES = ["async", "group", "smart", "swarm"] as const;
 const VALID_ORCHESTRATION_MODES = ["auto", "single", "swarm", "crew"] as const;
 const VALID_PERMISSION_MODES = ["standard", "session", "readOnly", "yolo"] as const;
+const NEW_PERMISSION_MODES = ["standard", "readOnly", "yolo"] as const;
 
 function isPermissionModeValue(value: unknown): value is "standard" | "session" | "readOnly" | "yolo" {
   return typeof value === "string" && (VALID_PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+function isNewPermissionMode(value: unknown): value is PermissionMode {
+  return typeof value === "string" && (NEW_PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+/** Fail-closed sanitizer for the v2 permission section; invalid values drop. */
+function sanitizePermissionSection(raw: unknown): ForgePermissionSection | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const source = raw as Record<string, unknown>;
+  if (source.version !== 2) return undefined;
+  const section: ForgePermissionSection = { version: 2 };
+  if (isNewPermissionMode(source.global)) section.global = source.global;
+  const projects = source.projects;
+  if (projects && typeof projects === "object" && !Array.isArray(projects)) {
+    const clean: Record<string, { mode: PermissionMode }> = {};
+    for (const [key, value] of Object.entries(projects as Record<string, unknown>)) {
+      if (!key || key.length > 1024 || /[\x00-\x1f]/.test(key)) continue;
+      const mode = (value as Record<string, unknown> | null | undefined)?.mode;
+      if (isNewPermissionMode(mode)) clean[key] = { mode };
+    }
+    if (Object.keys(clean).length > 0) section.projects = clean;
+  }
+  return section;
 }
 export const VALID_ANIMATION_STYLES = [
   "orchestrator",
@@ -166,7 +207,9 @@ const DEPRECATED_SESSION_LIMIT_ALIASES = ["sessionMaxSpawns", "sessionMaxTurns"]
 
 const GLOBAL_FILE_NAME = "forgeharness.json";
 const LEGACY_FILE_NAME = "subagents.json";
-const GLOBAL_ONLY_KEYS = ["computerUse", "language", "permissionMode"] as const;
+const GLOBAL_ONLY_KEYS = ["computerUse", "language", "permissionMode", "permission"] as const;
+/** Global keys that generic snapshot saves may write; permission uses its v2 section writer. */
+const GLOBAL_WRITABLE_KEYS = ["computerUse", "language"] as const;
 const EDITABLE_KEYS = [
   "maxConcurrent",
   "perAgentTokenLimit",
@@ -187,7 +230,6 @@ const EDITABLE_KEYS = [
   "promptCompressionLevel",
   "computerUse",
   "language",
-  "permissionMode",
 ] as const;
 
 export type SettingsScope = "global" | "project";
@@ -237,8 +279,8 @@ function sanitize(raw: unknown): SubagentsSettings {
   const integerFields = [
     ["maxConcurrent", 1, MAX_CONCURRENT_CEILING],
     ["perAgentTokenLimit", 0, 10_000_000],
-    ["maxAgentsPerSession", 1, MAX_AGENTS_PER_SESSION_CEILING],
-    ["maxTotalTurnsPerSession", 1, MAX_TOTAL_TURNS_PER_SESSION_CEILING],
+    ["maxAgentsPerSession", 0, MAX_AGENTS_PER_SESSION_CEILING],
+    ["maxTotalTurnsPerSession", 0, MAX_TOTAL_TURNS_PER_SESSION_CEILING],
     ["graceTurns", 1, GRACE_TURNS_CEILING],
     ["dashboardRefreshInterval", 100, 60_000],
   ] as const;
@@ -248,7 +290,8 @@ function sanitize(raw: unknown): SubagentsSettings {
     if (value >= min) (settings as Record<string, unknown>)[key] = value;
   }
 
-  // Migrate deprecated aliases into canonical keys without retaining duplicate state.
+  // Migrate deprecated aliases whenever the canonical value is absent OR
+  // invalid. Invalid canonical data must not mask a valid compatible alias.
   if (settings.maxAgentsPerSession === undefined) {
     const legacy = validateInt(source, "sessionMaxSpawns", 1, MAX_AGENTS_PER_SESSION_CEILING, -1);
     if (legacy > 0) settings.maxAgentsPerSession = legacy;
@@ -301,14 +344,12 @@ function sanitize(raw: unknown): SubagentsSettings {
     settings.language = source.language;
   }
 
-  if (
-    source.permissionMode === "standard" ||
-    source.permissionMode === "session" ||
-    source.permissionMode === "readOnly" ||
-    source.permissionMode === "yolo"
-  ) {
+  if (isPermissionModeValue(source.permissionMode)) {
     settings.permissionMode = source.permissionMode;
   }
+
+  const permission = sanitizePermissionSection(source.permission);
+  if (permission) settings.permission = permission;
 
   const rawPaths = source.debugCapturePaths;
   if (rawPaths && typeof rawPaths === "object" && !Array.isArray(rawPaths)) {
@@ -407,7 +448,7 @@ function readSource(path: string): RawReadResult {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bytes.toString("utf8"));
+    parsed = JSON.parse(bytes.toString("utf8").replace(/^﻿/, ""));
   } catch (error) {
     const reason = errorMessage(error);
     warnMalformed(path, reason);
@@ -444,16 +485,25 @@ function filterProjectRaw(raw: Record<string, unknown>): Record<string, unknown>
   return copy;
 }
 
-function normalizeDeprecatedAliases(raw: Record<string, unknown>): Record<string, unknown> {
-  if (raw.maxAgentsPerSession === undefined) {
+function normalizeDeprecatedAliases(
+  raw: Record<string, unknown>,
+  removeAliases = true,
+): Record<string, unknown> {
+  // A malformed canonical value is not authoritative: retain a valid legacy
+  // alias fallback before removing the deprecated key during unrelated saves.
+  const canonicalAgents = validateInt(raw, "maxAgentsPerSession", 0, MAX_AGENTS_PER_SESSION_CEILING, -1);
+  if (canonicalAgents < 0) {
     const legacy = validateInt(raw, "sessionMaxSpawns", 1, MAX_AGENTS_PER_SESSION_CEILING, -1);
     if (legacy > 0) raw.maxAgentsPerSession = legacy;
   }
-  if (raw.maxTotalTurnsPerSession === undefined) {
+  const canonicalTurns = validateInt(raw, "maxTotalTurnsPerSession", 0, MAX_TOTAL_TURNS_PER_SESSION_CEILING, -1);
+  if (canonicalTurns < 0) {
     const legacy = validateInt(raw, "sessionMaxTurns", 1, MAX_TOTAL_TURNS_PER_SESSION_CEILING, -1);
     if (legacy > 0) raw.maxTotalTurnsPerSession = legacy;
   }
-  for (const key of DEPRECATED_SESSION_LIMIT_ALIASES) delete raw[key];
+  if (removeAliases) {
+    for (const key of DEPRECATED_SESSION_LIMIT_ALIASES) delete raw[key];
+  }
   return raw;
 }
 
@@ -600,7 +650,52 @@ function mergeTrustedProjectSettings(
   else delete merged.computerUse;
   if (global.language !== undefined) merged.language = global.language;
   else delete merged.language;
+  if (global.permissionMode !== undefined) merged.permissionMode = global.permissionMode;
+  else delete merged.permissionMode;
+  if (global.permission !== undefined) merged.permission = global.permission;
+  else delete merged.permission;
   return merged;
+}
+
+/**
+ * Read the global v2 permission section (sanitized view). Project files can
+ * never supply this section.
+ */
+export function readGlobalPermissionSection(): ForgePermissionSection | undefined {
+  return loadGlobalScope().settings.permission;
+}
+
+/**
+ * Persist the global v2 permission section, preserving every unrelated field
+ * in the global settings file atomically. Returns false when the value is
+ * invalid or the write fails.
+ */
+export function saveGlobalPermissionSection(section: ForgePermissionSection, projectKey?: string): boolean {
+  const clean = sanitizePermissionSection(section);
+  if (!clean || (projectKey && section.projects?.[projectKey] && !clean.projects?.[projectKey])) return false;
+  // Patch just the edited layer over the latest raw file, including on a
+  // concurrent first-create retry. Do not serialize the sanitized view over
+  // another project's settings or future fields within the permission section.
+  return saveScopePatch("global", process.cwd(), { permission: clean }, {
+    replaceEditable: false, permissionEdit: { projectKey },
+  }).ok;
+}
+
+function patchPermissionLayer(base: Record<string, unknown>, clean: ForgePermissionSection, key?: string): boolean {
+  const old = base.permission;
+  if (old !== undefined && !sanitizePermissionSection(old)) return false;
+  const next: Record<string, unknown> = { ...(old as Record<string, unknown>), version: 2 };
+  if (!key) next.global = clean.global;
+  else {
+    if (next.projects !== undefined && (!next.projects || typeof next.projects !== "object" || Array.isArray(next.projects))) return false;
+    const projects = { ...(next.projects as Record<string, Record<string, unknown>>) };
+    if (clean.projects?.[key]) projects[key] = { ...projects[key], mode: clean.projects[key].mode };
+    else delete projects[key];
+    if (Object.keys(projects).length) next.projects = projects;
+    else delete next.projects;
+  }
+  base.permission = next;
+  return true;
 }
 
 export interface LoadSettingsOptions {
@@ -622,11 +717,25 @@ export function loadSettings(
   return mergeTrustedProjectSettings(globalScope.settings, projectScope.settings);
 }
 
+/**
+ * Load the project-scope settings only (sanitized, never merged with global).
+ * Used by the menu to distinguish an explicit project override from an
+ * inherited value; untrusted projects never read project files.
+ */
+export function loadProjectSettings(
+  cwd: string = process.cwd(),
+  options: LoadSettingsOptions = {},
+): SubagentsSettings {
+  const projectTrusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
+  if (!projectTrusted) return {};
+  return loadProjectScope(cwd).settings;
+}
+
 type BaseReadResult =
   | { ok: true; raw: Record<string, unknown>; canonicalExists: boolean }
   | { ok: false; reason: string };
 
-function readWriteBase(scope: SettingsScope, cwd: string): BaseReadResult {
+function readWriteBase(scope: SettingsScope, cwd: string, permissionEdit = false): BaseReadResult {
   const paths = scope === "global" ? globalPaths() : projectPaths(cwd);
   let canonicalLstat;
   try {
@@ -646,6 +755,9 @@ function readWriteBase(scope: SettingsScope, cwd: string): BaseReadResult {
       logger.warn(`Refusing to save settings at ${paths.canonical}: ${reason}`);
       return { ok: false, reason };
     }
+    if (permissionEdit && (canonicalLstat.nlink !== 1 || canonicalLstat.size > 1_048_576)) {
+      return { ok: false, reason: "unsafe permission settings file" };
+    }
     const canonical = readSource(paths.canonical);
     if (canonical.status !== "valid") {
       const reason = canonical.status === "missing" ? "canonical file disappeared" : canonical.reason;
@@ -653,7 +765,11 @@ function readWriteBase(scope: SettingsScope, cwd: string): BaseReadResult {
       return { ok: false, reason };
     }
     const raw = scope === "project" ? filterProjectRaw(canonical.raw) : cloneRaw(canonical.raw);
-    return { ok: true, raw: normalizeDeprecatedAliases(raw), canonicalExists: true };
+    return {
+      ok: true,
+      raw: permissionEdit ? raw : normalizeDeprecatedAliases(raw, false),
+      canonicalExists: true,
+    };
   }
 
   const legacy = readSource(paths.legacy);
@@ -666,7 +782,7 @@ function readWriteBase(scope: SettingsScope, cwd: string): BaseReadResult {
     return { ok: false, reason };
   }
   const raw = scope === "project" ? filterProjectRaw(legacy.raw) : cloneRaw(legacy.raw);
-  return { ok: true, raw: normalizeDeprecatedAliases(raw), canonicalExists: false };
+  return { ok: true, raw: permissionEdit ? raw : normalizeDeprecatedAliases(raw), canonicalExists: false };
 }
 
 function mergeSettingsPatch(
@@ -684,6 +800,9 @@ function mergeSettingsPatch(
     // file-only/expert fields such as subagentModel, dashboardKeybindings,
     // footerStatus, debugCapture settings and legacy orchestrationMode.
     for (const key of EDITABLE_KEYS) delete raw[key];
+    // Full snapshots intentionally replace session limits; do not let an old
+    // deprecated alias repopulate a key that the current snapshot omitted.
+    for (const key of DEPRECATED_SESSION_LIMIT_ALIASES) delete raw[key];
   }
   // Explicit undefined clears a previously persisted optional setting.
   for (const key of Object.keys(incoming)) {
@@ -692,7 +811,7 @@ function mergeSettingsPatch(
   for (const [key, value] of Object.entries(clean)) {
     raw[key] = value;
   }
-  normalizeDeprecatedAliases(raw);
+  normalizeDeprecatedAliases(raw, true);
 
   if (scope === "project") {
     for (const key of GLOBAL_ONLY_KEYS) delete raw[key];
@@ -716,7 +835,7 @@ function saveScopePatch(
   scope: SettingsScope,
   cwd: string,
   patch: SubagentsSettings,
-  options: LoadSettingsOptions & { replaceEditable?: boolean } = {},
+  options: LoadSettingsOptions & { replaceEditable?: boolean; permissionEdit?: { projectKey?: string } } = {},
 ): ScopeSaveResult {
   if (scope === "project") {
     const trusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
@@ -725,10 +844,15 @@ function saveScopePatch(
   const paths = scope === "global" ? globalPaths() : projectPaths(cwd);
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const baseResult = readWriteBase(scope, cwd);
+    const baseResult = readWriteBase(scope, cwd, !!options.permissionEdit);
     if (!baseResult.ok) return { ok: false, reason: baseResult.reason };
-    const merged = mergeSettingsPatch(scope, baseResult.raw, patch, options.replaceEditable !== false);
+    const merged = options.permissionEdit ? baseResult.raw
+      : mergeSettingsPatch(scope, baseResult.raw, patch, options.replaceEditable !== false);
+    if (options.permissionEdit && (!patch.permission || !patchPermissionLayer(merged, patch.permission, options.permissionEdit.projectKey))) {
+      return { ok: false, reason: "invalid permission section" };
+    }
     const bytes = Buffer.from(JSON.stringify(merged, null, 2), "utf8");
+    if (options.permissionEdit && bytes.length > 1_048_576) return { ok: false, reason: "permission settings too large" };
 
     try {
       if (baseResult.canonicalExists) {
@@ -749,21 +873,22 @@ function saveScopePatch(
   return { ok: false, reason };
 }
 
-/** Persist one setting in the global settings file without touching project files. */
+/**
+ * Persist one writable global setting without touching project files.
+ * The legacy flat `permissionMode` is read-only compatibility input; new
+ * permission writes must use saveGlobalPermissionSection()/the permission
+ * menu and can never be routed through this generic setter.
+ */
 export function saveGlobalSetting(
   key: GlobalSettingKey,
-  value: boolean | Language | "standard" | "session" | "readOnly" | "yolo",
+  value: boolean | Language,
 ): boolean {
+  if (key !== "computerUse" && key !== "language") return false;
   if (key === "computerUse" && typeof value !== "boolean") return false;
   if (key === "language" && value !== "en" && value !== "zh") return false;
-  if (key === "permissionMode" && value !== "standard" && value !== "session" && value !== "readOnly" && value !== "yolo") {
-    return false;
-  }
   const patch: SubagentsSettings = key === "computerUse"
     ? { computerUse: value as boolean }
-    : key === "permissionMode"
-      ? { permissionMode: value as "standard" | "session" | "readOnly" | "yolo" }
-      : { language: value as Language };
+    : { language: value as Language };
   return saveScopePatch("global", process.cwd(), patch, { replaceEditable: false }).ok;
 }
 
@@ -959,6 +1084,87 @@ export interface SaveAndEmitOptions extends LoadSettingsOptions {
   scope?: SettingsScope;
   /** Stable edited-entry id; routes global-only edits to the global file. */
   settingId?: string;
+  /**
+   * Explicit narrow project patch for one edit. Only own keys are touched:
+   * a number (including 0) is written, an own `undefined` deletes the key,
+   * and omitted keys leave the persisted value untouched. Used where the
+   * runtime effective snapshot cannot distinguish inheritance from an
+   * explicit unlimited override (session limits).
+   */
+  projectPatch?: SubagentsSettings;
+}
+
+/**
+ * Project keys owned by each menu-editable setting id. Project saves routed by
+ * settingId patch ONLY these keys into the persisted project raw file, so
+ * unrelated fields and global-inherited values (for example an inherited
+ * defaultJoinMode) are never materialized into the project file and legacy
+ * values such as orchestrationMode / defaultJoinMode "group" stay untouched.
+ */
+const PROJECT_SETTING_KEYS: Record<string, readonly (keyof SubagentsSettings)[]> = {
+  maxConcurrent: ["maxConcurrent"],
+  sessionLimits: ["maxAgentsPerSession", "maxTotalTurnsPerSession"],
+  defaultMaxTurns: ["defaultMaxTurns"],
+  graceTurns: ["graceTurns"],
+  endHookRevisions: ["maxEndHookRevisions"],
+  coordination: ["defaultJoinMode"],
+  perAgentTokenLimit: ["perAgentTokenLimit"],
+  scheduling: ["schedulingEnabled"],
+  motionProfile: ["animationStyle"],
+  uiStyle: ["uiStyle"],
+  showActivityStream: ["showActivityStream"],
+  showTokenUsage: ["showTokenUsage"],
+  showTurnProgress: ["showTurnProgress"],
+  showAgentTopWidget: ["showAgentTopWidget"],
+  dashboardRefresh: ["dashboardRefreshInterval"],
+  promptCompression: ["promptCompressionLevel"],
+};
+
+/** Build a narrow project patch for the keys present (own properties) in one setting id. */
+function pickProjectSettingPatch(
+  snapshot: SubagentsSettings,
+  settingId: string,
+): SubagentsSettings | undefined {
+  const keys = PROJECT_SETTING_KEYS[settingId];
+  if (!keys) return undefined;
+  const source = snapshot as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(source, key)) {
+      patch[key] = source[key];
+    }
+  }
+  return patch as SubagentsSettings;
+}
+
+export interface ProjectSettingPatchResult {
+  ok: boolean;
+  /** Merged project view after a successful save (sanitized). */
+  settings?: SubagentsSettings;
+  reason?: string;
+}
+
+/**
+ * Persist exactly one menu-owned project setting without rewriting unrelated
+ * project keys or copying inherited global values into the project file.
+ * Project files remain filtered for global-only keys (including the permission
+ * section) by the shared saveScopePatch() path.
+ */
+export function saveProjectSettingPatch(
+  settingId: string,
+  snapshot: SubagentsSettings,
+  cwd: string = process.cwd(),
+  options: LoadSettingsOptions = {},
+): ProjectSettingPatchResult {
+  const patch = pickProjectSettingPatch(snapshot, settingId);
+  if (!patch) return { ok: false, reason: "unknown project setting" };
+  const result = saveScopePatch("project", cwd, patch, {
+    projectTrusted: options.projectTrusted,
+    replaceEditable: false,
+  });
+  return result.ok
+    ? { ok: true, settings: sanitize(result.written) }
+    : { ok: false, reason: result.reason };
 }
 
 export function saveAndEmitChanged(
@@ -968,8 +1174,15 @@ export function saveAndEmitChanged(
   cwd: string = process.cwd(),
   options: SaveAndEmitOptions = {},
 ): { message: string; level: "info" | "warning" } {
+  // Legacy flat permissionMode is never written by new code. Reject this id
+  // explicitly (no legacy key, and no fall-through to project files) while
+  // keeping the permission menu's v2 section writer separate.
+  if (options.settingId === "permissionMode") {
+    emit("subagents:settings_changed", { settings: {}, persisted: false });
+    return persistToastFor(successMessage, false);
+  }
   const scope: SettingsScope = options.scope
-    ?? (options.settingId === "computerUse" || options.settingId === "language" || options.settingId === "permissionMode"
+    ?? (options.settingId === "computerUse" || options.settingId === "language"
       ? "global"
       : "project");
 
@@ -979,16 +1192,12 @@ export function saveAndEmitChanged(
       ? (["computerUse"] as const)
       : options.settingId === "language"
         ? (["language"] as const)
-        : options.settingId === "permissionMode"
-          ? (["permissionMode"] as const)
-          : GLOBAL_ONLY_KEYS.filter((key) => snapshot[key] !== undefined);
+        : GLOBAL_WRITABLE_KEYS.filter((key) => snapshot[key] !== undefined);
     for (const key of keys) {
       if (key === "computerUse" && typeof snapshot.computerUse === "boolean") {
         patch.computerUse = snapshot.computerUse;
       } else if (key === "language" && (snapshot.language === "en" || snapshot.language === "zh")) {
         patch.language = snapshot.language;
-      } else if (key === "permissionMode" && isPermissionModeValue(snapshot.permissionMode)) {
-        patch.permissionMode = snapshot.permissionMode;
       }
     }
     let persisted = false;
@@ -996,15 +1205,32 @@ export function saveAndEmitChanged(
       const result = saveScopePatch("global", cwd, patch, { replaceEditable: false });
       persisted = result.ok;
     }
-    emit("subagents:settings_changed", { settings: { ...patch }, persisted });
+    emit("subagents:settings_changed", { settings: persisted ? { ...patch } : {}, persisted });
     return persistToastFor(successMessage, persisted);
   }
 
-  const result = saveScopePatch("project", cwd, snapshot, {
-    projectTrusted: options.projectTrusted,
-  });
-  const effective = result.ok ? sanitize(result.written) : sanitize(snapshot);
+  const narrowPatch = options.projectPatch
+    ?? (options.settingId
+      ? pickProjectSettingPatch(snapshot, options.settingId)
+      : undefined);
+  const result = narrowPatch
+    ? saveScopePatch("project", cwd, narrowPatch, {
+        projectTrusted: options.projectTrusted,
+        replaceEditable: false,
+      })
+    : saveScopePatch("project", cwd, snapshot, {
+        projectTrusted: options.projectTrusted,
+      });
   const persisted = result.ok;
+  // Stable-id writes are narrow edits. Emit only their edited values so a
+  // stale whole-disk snapshot cannot masquerade as a user turn-limit change.
+  const effective = persisted
+    ? narrowPatch
+      ? sanitize(narrowPatch)
+      : sanitize(result.written)
+    : narrowPatch
+      ? sanitize(narrowPatch)
+      : {};
   emit("subagents:settings_changed", { settings: effective, persisted });
   return persistToastFor(successMessage, persisted);
 }

@@ -1,6 +1,4 @@
-import { resolve, sep } from "node:path";
-import { realpathSync } from "node:fs";
-import { shellExitCode, spawnShell, type ShellProcess } from "./process.js";
+import { shellExitCode, spawnShell, type ShellProcess, type ShellTreeProof } from "./process.js";
 import {
   acquireWindowsShellSerialSlot,
   resolveWindowsBashSerialMode,
@@ -25,22 +23,28 @@ export interface ShellSerialInfo {
 export interface ShellOutcome {
   exitCode: number | null;
   reason?: "timeout" | "cancelled" | "failed";
+  /** True only when a bounded stop could not observe the root process end. */
   unknown?: boolean;
   degraded?: boolean;
+  /** True only for a manager-consumable enforced-boundary proof; false for every current arbitrary Bash path. */
+  treeReclaimed: boolean;
+  /** Proof mechanism backing `treeReclaimed`; "none" never confirms whole-tree reclamation. */
+  treeProof: ShellTreeProof;
+  /** A best-effort stop/control request was issued for this run. */
+  stopRequested?: boolean;
+  /** The host observed the root shell process exit (not a whole-tree stop proof). */
+  rootExited?: boolean;
   serial?: ShellSerialInfo;
   launchFailure?: ShellLaunchFailure;
 }
-const pending = new Map<symbol, string>();
-function project(cwd: string) {
-  let path = resolve(cwd);
-  try { path = realpathSync.native(path); } catch { /* retain lexical claim */ }
-  if (process.platform === "win32") path = path.toLowerCase();
-  return path.endsWith(sep) ? path : path + sep;
-}
-export function hasUnconfirmedShell(cwd: string) {
-  if (!pending.size) return false;
-  const area = project(cwd);
-  return [...pending.values()].some(held => held.startsWith(area) || area.startsWith(held));
+
+/**
+ * Bounded reconciliation replaces the former sticky "unconfirmed shell"
+ * workspace lock. Missing whole-tree proof must not permanently block later
+ * work; callers report the observed task/process state instead.
+ */
+export function hasUnconfirmedShell(_cwd: string): boolean {
+  return false;
 }
 
 function diagnosticText(value: unknown): string {
@@ -89,11 +93,25 @@ export interface ShellRequest {
   signal?: AbortSignal;
   requireTree: boolean;
   onData(data: Buffer): void;
+  /** Default true. False lets a foreground caller promote at the deadline instead of stopping. */
+  stopOnDeadline?: boolean;
+  /** Final authorization fence after any serial-slot wait and immediately before spawn. */
+  beforeSpawn?: () => void | { command: string; shellPath: string | undefined };
+  /** Synchronous admission-bound cwd check, after all live settings reads. */
+  verifiedSpawnCwd?: () => string;
+}
+
+export interface ShellHandle {
+  done: Promise<ShellOutcome>;
+  /** Present when `stopOnDeadline === false`: resolves if the foreground wait ends while the root still runs. */
+  foregroundDeadline?: Promise<"timeout">;
+  /** Request a best-effort stop. The done promise reports the observed root state. */
+  stop(cause?: "timeout" | "cancelled" | "failed"): void;
 }
 
 // Resolve the receipt only after actual shell startup; a second, independent
-// promise outlives the tool call for approved background tasks.
-export async function launchShell(req: ShellRequest): Promise<{ done: Promise<ShellOutcome> }> {
+// promise outlives the tool call for approved/promoted background tasks.
+export async function launchShell(req: ShellRequest): Promise<ShellHandle> {
   req.signal?.throwIfAborted();
   if (req.deadline <= performance.now()) throw new Error("Shell budget exhausted before launch");
 
@@ -114,7 +132,7 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
           mode: error.serialMode,
           queueWaitMs: roundMs(error.queueWaitMs),
         };
-        throw outcomeError(new Error(error.message), { exitCode: null, reason: "timeout", serial: timeoutSerial });
+        throw outcomeError(new Error(error.message), { exitCode: null, reason: "timeout", treeReclaimed: false, treeProof: "none", serial: timeoutSerial });
       }
       throw error;
     }
@@ -125,7 +143,7 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
       if (req.deadline <= performance.now()) {
         throw outcomeError(
           new Error("Shell budget exhausted while waiting for Windows Bash serial launch slot"),
-          { exitCode: null, reason: "timeout", ...(serial ? { serial } : {}) },
+          { exitCode: null, reason: "timeout", treeReclaimed: false, treeProof: "none", ...(serial ? { serial } : {}) },
         );
       }
     } catch (error) {
@@ -146,7 +164,19 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
   const requireSupervision = req.requireTree || serialMode === "host";
   let tree: ShellProcess;
   try {
-    tree = spawnShell(req.command, req.cwd, req.env, req.shellPath, requireSupervision);
+    req.signal?.throwIfAborted();
+    if (req.deadline <= performance.now()) throw outcomeError(new Error("Shell budget exhausted before process spawn"), {
+      exitCode: null, reason: "timeout", treeReclaimed: false, treeProof: "none", ...(serial ? { serial } : {}),
+    });
+    // Replace the entire pair: undefined may deliberately clear a revoked executable.
+    const selected = req.beforeSpawn?.() ?? req;
+    req.signal?.throwIfAborted();
+    if (req.deadline <= performance.now()) throw outcomeError(new Error("Shell budget exhausted before process spawn"), {
+      exitCode: null, reason: "timeout", treeReclaimed: false, treeProof: "none", ...(serial ? { serial } : {}),
+    });
+    // Do not reopen a Worker junction or run asynchronous work after verification.
+    const spawnCwd = req.verifiedSpawnCwd ? req.verifiedSpawnCwd() : req.cwd;
+    tree = spawnShell(selected.command, spawnCwd, req.env, selected.shellPath, requireSupervision);
   } catch (error) {
     release();
     // Keep the original POSIX behavior: synchronous launch errors propagate
@@ -156,9 +186,13 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
     if (serialMode === "host" && /supervis|job/i.test(failure.message)) {
       failure.message = `${failure.message} Host serial compatibility requires verified Windows process supervision; launch refused before starting.`.slice(0, 600);
     }
-    const outcome: ShellOutcome = {
+      const outcome: ShellOutcome = {
       exitCode: null,
       reason: "failed",
+      unknown: false,
+      rootExited: false,
+      treeReclaimed: false,
+      treeProof: "none",
       ...(serial ? { serial } : {}),
       launchFailure: failure,
     };
@@ -174,15 +208,19 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
 
   const { child } = tree;
   let startupFailure: ShellLaunchFailure | undefined;
+  let requestStop!: (cause?: "timeout" | "cancelled" | "failed") => void;
+  let triggerDeadline: (() => void) | undefined;
+  const foregroundDeadline = req.stopOnDeadline === false
+    ? new Promise<"timeout">(resolveDeadline => { triggerDeadline = () => resolveDeadline("timeout"); })
+    : undefined;
   const done = new Promise<ShellOutcome>(resolveDone => {
-    let closed = false;
     let settled = false;
-    let detachedWriter = false;
+    let rootExited = false;
     let exitCode: number | null = null;
     let reason: ShellOutcome["reason"];
+    let stopRequested = false;
+    let drainTimer: NodeJS.Timeout | undefined;
     let cleanup: NodeJS.Timeout | undefined;
-    let poll: NodeJS.Timeout | undefined;
-    const token = Symbol();
     const releaseHost = () => { if (serialMode === "host") release(); };
     const data = (chunk: Buffer) => {
       if (!settled) req.onData(chunk);
@@ -190,62 +228,99 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
     child.stdout?.on("data", data);
     child.stderr?.on("data", data);
     const cancel = () => stop("cancelled");
-    const timeout = setTimeout(() => stop("timeout"), Math.max(0, req.deadline - performance.now()));
     function finish(unknown: boolean) {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout); clearTimeout(cleanup); clearTimeout(poll);
+      clearTimeout(deadlineTimer); clearTimeout(cleanup); clearTimeout(drainTimer);
       req.signal?.removeEventListener("abort", cancel);
+      // Only a confirmed non-degraded platform proof may claim whole-tree
+      // reclamation. Current spawnShell backends report "none", so ordinary
+      // root exit settles the root call without claiming descendants stopped.
+      const treeReclaimed = !unknown && !tree.degraded && tree.treeProof === "enforced-boundary" && tree.empty();
       if (unknown) {
-        pending.set(token, project(req.cwd));
-        child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
+        child.unref();
+        child.stdout?.destroy(); child.stderr?.destroy();
         if (child.connected) child.disconnect();
-        // An expired PID is not evidence. Retain the job handle, never retry
-        // a termination by numeric PID, and never revise the original verdict.
-        if (!tree.degraded && !detachedWriter) {
-          const verify = setInterval(() => {
-            if (!tree.empty()) return;
-            clearInterval(verify); tree.dispose(); pending.delete(token);
-            releaseHost();
-          }, 500);
-          verify.unref();
-        }
-        // An unconfirmed stop must never release the host-lifetime slot
-        // early. Without a verifiable tree the slot stays held (occupancy
-        // also stays in `pending`) until an explicit test reset or host exit.
-      } else {
-        tree.dispose();
-        releaseHost();
       }
+      try { tree.dispose(); } catch { /* best-effort cleanup */ }
+      releaseHost();
       const launchFailure = startupFailure;
       resolveDone({
-        exitCode, reason, unknown, degraded: tree.degraded,
+        exitCode, reason, unknown,
+        degraded: tree.degraded, treeReclaimed, treeProof: tree.treeProof,
+        ...(stopRequested ? { stopRequested: true } : {}),
+        rootExited,
         ...(serial ? { serial } : {}),
         ...(launchFailure ? { launchFailure } : {}),
       });
     }
-    function check() {
+    function finishAfterRootExit() {
       if (settled) return;
-      clearTimeout(poll);
-      if (closed && (tree.degraded ? !reason || reason === "failed" : tree.empty())) return finish(false);
-      if (closed && tree.degraded) return finish(true);
-      if (closed) poll = setTimeout(check, 25);
+      clearTimeout(drainTimer); drainTimer = undefined;
+      finish(false);
     }
-    function stop(cause: ShellOutcome["reason"]) {
+    function finishStopAfterExit() {
+      if (settled) return;
+      // Wait briefly for backend cleanup to drain (bounded by the stop grace
+      // timer), but never turn missing whole-tree proof into a sticky lock.
+      if (drainTimer !== undefined) return;
+      const poll = () => {
+        if (settled) return;
+        if (tree.empty() || !reason) {
+          clearTimeout(drainTimer); drainTimer = undefined;
+          finish(!rootExited);
+        } else {
+          drainTimer = setTimeout(poll, 25);
+        }
+      };
+      poll();
+    }
+    function settleStopAfterGrace() {
+      if (settled) return;
+      // Bounded best-effort stop: observed root exit is reported as such;
+      // otherwise the root is unknown, with no sticky workspace/seat lock.
+      // A startup failure before any shell receipt is a failed launch, not a
+      // live unconfirmed process.
+      const startupFailed = reason === "failed" && startupFailure !== undefined;
+      finish(startupFailed ? false : !rootExited);
+    }
+    function stop(cause: ShellOutcome["reason"] = "cancelled") {
       if (settled || reason) return;
       reason = cause;
-      cleanup = setTimeout(() => {
-        // A POSIX child can escape the process group with setsid and still
-        // hold a pipe. Closing our side cannot prove it stopped writing.
-        detachedWriter = process.platform !== "win32" && !closed;
-        finish(detachedWriter || !tree.empty());
-      }, 1600);
-      tree.terminate();
-      check();
+      stopRequested = true;
+      cleanup = setTimeout(settleStopAfterGrace, 1600);
+      try { tree.terminate(); } catch { /* observed outcome below */ }
     }
+    requestStop = stop;
+    const deadlineTimer = setTimeout(() => {
+      if (settled) return;
+      if (req.stopOnDeadline === false) triggerDeadline?.();
+      else stop("timeout");
+    }, Math.max(0, req.deadline - performance.now()));
+    child.once("exit", (code, signal) => {
+      if (rootExited) return;
+      rootExited = true;
+      exitCode = shellExitCode(code, signal);
+      if (reason) {
+        // Stop requested: root exit is observed; let backend cleanup drain
+        // within the same bounded stop grace, then settle truthfully.
+        finishStopAfterExit();
+      } else {
+        // `exit` may precede buffered stdout 'data'/'close'. Wait briefly for
+        // close, then settle even if a detached descendant kept stdio open.
+        drainTimer = setTimeout(finishAfterRootExit, 100);
+      }
+    });
     child.once("close", (code, signal) => {
-      closed = true; exitCode = shellExitCode(code, signal);
-      check();
+      if (!rootExited) {
+        rootExited = true;
+        exitCode = shellExitCode(code, signal);
+      }
+      if (reason) {
+        finishStopAfterExit();
+      } else {
+        finishAfterRootExit();
+      }
     });
     tree.started.catch(error => {
       if (process.platform === "win32" && !startupFailure) startupFailure = launchFailureFrom(error);
@@ -253,7 +328,10 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
     });
     req.signal?.addEventListener("abort", cancel, { once: true });
     if (req.signal?.aborted) cancel();
-    else if (performance.now() >= req.deadline) stop("timeout");
+    else if (performance.now() >= req.deadline) {
+      if (req.stopOnDeadline === false) triggerDeadline?.();
+      else stop("timeout");
+    }
   });
   try {
     await Promise.race([tree.started, done.then(() => { throw new Error("Shell stopped before startup"); })]);
@@ -265,5 +343,9 @@ export async function launchShell(req: ShellRequest): Promise<{ done: Promise<Sh
       : outcome.reason === "cancelled" ? "Shell cancelled during startup" : String(error);
     throw Object.assign(new Error(message), { outcome });
   }
-  return { done };
+  return {
+    done,
+    ...(foregroundDeadline ? { foregroundDeadline } : {}),
+    stop: (cause: "timeout" | "cancelled" | "failed" = "cancelled") => requestStop(cause),
+  };
 }

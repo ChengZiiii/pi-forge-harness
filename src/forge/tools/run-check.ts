@@ -108,10 +108,14 @@ function insideWorktree(worktree: string, file: string): boolean {
   return abs === root || abs.startsWith(root + sep)
 }
 
-async function runShellItem(item: Extract<CheckItem, { kind: "shell" }>, index: number, worktree: string, signal?: AbortSignal): Promise<CheckOutcome> {
+async function runShellItem(item: Extract<CheckItem, { kind: "shell" }>, index: number, worktree: string, signal?: AbortSignal, beforeShell?: () => void): Promise<CheckOutcome> {
   const requested = item.timeoutSec ?? DEFAULT_TIMEOUT_SEC
   const timeoutSec = Number.isFinite(requested) && requested > 0 ? Math.min(requested, MAX_TIMEOUT_SEC) : DEFAULT_TIMEOUT_SEC
   const started = Date.now()
+  try { beforeShell?.() } catch (err) {
+    return { index, kind: "shell", label: item.cmd, ok: false, detail: `refused: ${(err as Error).message}`, durationMs: Date.now() - started }
+  }
+  if (signal?.aborted) return { index, kind: "shell", label: item.cmd, ok: false, detail: "cancelled", durationMs: Date.now() - started }
   const r = await shellRunner(item.cmd, { cwd: worktree, timeoutMs: timeoutSec * 1000, signal })
   const durationMs = Date.now() - started
   if (r.aborted || signal?.aborted) return { index, kind: "shell", label: item.cmd, ok: false, detail: "cancelled; descendant termination is not confirmed", durationMs }
@@ -187,16 +191,16 @@ function runContainsItem(item: Extract<CheckItem, { kind: "contains" }>, index: 
   }
 }
 
-export async function runCheck(item: CheckItem, worktree: string, signal?: AbortSignal): Promise<CheckOutcome> {
+export async function runCheck(item: CheckItem, worktree: string, signal?: AbortSignal, beforeShell?: () => void): Promise<CheckOutcome> {
   if (signal?.aborted) return { index: 1, kind: item.kind, label: item.kind === "shell" ? item.cmd : item.file, ok: false, detail: "cancelled", durationMs: 0 }
-  return item.kind === "shell" ? runShellItem(item, 1, worktree, signal) : runContainsItem(item, 1, worktree)
+  return item.kind === "shell" ? runShellItem(item, 1, worktree, signal, beforeShell) : runContainsItem(item, 1, worktree)
 }
 
-export async function runChecks(checks: CheckItem[], worktree: string, signal?: AbortSignal): Promise<CheckOutcome[]> {
+export async function runChecks(checks: CheckItem[], worktree: string, signal?: AbortSignal, beforeShell?: () => void): Promise<CheckOutcome[]> {
   const outcomes: CheckOutcome[] = []
   for (let i = 0; i < checks.length; i++) {
     const item = checks[i]
-    const result = await runCheck(item, worktree, signal)
+    const result = await runCheck(item, worktree, signal, beforeShell)
     outcomes.push({ ...result, index: i + 1 })
     if (signal?.aborted) break
   }

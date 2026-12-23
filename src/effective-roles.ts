@@ -1,12 +1,13 @@
-import { getAgentDir, ProjectTrustStore, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentConfig, registerAgents } from "./agent-types.js";
 import { loadAgentSourceCopiesSync, type AgentSourceCopies } from "./custom-agents.js";
 import { resolveRole } from "./forge/role-resolution.js";
 import { resolveAgentInvocationConfig, resolveEffectiveModelSelection } from "./invocation-config.js";
 import type { AgentRecord } from "./types.js";
 import { readAvailableModels, type ModelRegistry } from "./model-resolver.js";
-import { clearTrustedProjectRoot, isProjectRootTrusted, resolveProjectTrust, setTrustedProjectRoot } from "./project-trust.js";
+import { clearTrustedProjectRoot, isProjectRootTrusted, setTrustedProjectRoot } from "./project-trust.js";
 import { buildRoleTargetSnapshot, findRoleSourceCopy, type RoleTargetContext } from "./role-targets.js";
+import { currentTrust } from "./current-trust.js";
 import { loadSettings } from "./settings.js";
 
 export interface EffectiveRole {
@@ -47,13 +48,7 @@ export function projectEffectiveRoles(copies: AgentSourceCopies, context: RoleTa
   return roles;
 }
 
-export function currentTrust(ctx: ExtensionContext, agentDir: string): boolean {
-  try {
-    // A persisted denial can precede the session's cached verdict. Null still
-    // allows Pi's explicit "trust this session only" decision.
-    return resolveProjectTrust(ctx) && new ProjectTrustStore(agentDir).get(ctx.cwd) !== false;
-  } catch { return false; }
-}
+export { currentTrust };
 
 export function readEffectiveRoles(pi: ExtensionAPI, ctx: ExtensionContext) {
   const agentDir = getAgentDir();
@@ -81,8 +76,9 @@ export function resolveDispatchRole<T extends ExtensionContext>(pi: ExtensionAPI
   const role = typeof requested === "string" && roles.find(r => r.name.toLowerCase() === requested.toLowerCase());
   const config = role && getAgentConfig(role.name);
   const copy = role && copies[role.source].find(c => c.name === role.name);
-  // Don't let a stale host trust signal re-open project settings in the manager.
-  const context: T = projectTrusted ? ctx : Object.create(ctx, { isProjectTrusted: { value: () => false } });
+  // Only preStartCheck binds the dispatch verdict. Keep the live host context:
+  // AgentManager rechecks currentTrust on the root owner for every authorization.
+  const context = ctx;
   if (!copy || !config || (copy.source === "builtin" ? !config.isDefault : copy.config !== config)) {
     return { context, roles, name: undefined };
   }

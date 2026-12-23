@@ -8,11 +8,13 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { currentTrust } from "../current-trust.js";
 import type { AgentManager } from "../agent-manager.js";
 import { reloadCustomAgents } from "../agent-registry.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { loadAgentSourceCopies, loadAgentSourceCopiesSync, type AgentSourceCopies } from "../custom-agents.js";
 import { resolveAgentInvocationConfig, resolveEffectiveModelSelection } from "../invocation-config.js";
+import { isFullYolo, permissionEpoch, resolvePermission } from "../forge/permission-mode.js";
 import { resolveModel } from "../model-resolver.js";
 import { loadSettings } from "../settings.js";
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "../output-file.js";
@@ -51,6 +53,7 @@ export interface AgentCommandDeps {
 }
 
 interface SessionBinding {
+  ctx: unknown;
   key: string;
   nonce: string;
   sessionId: string;
@@ -87,7 +90,7 @@ function deriveIdentity(ctx: any): CommandIdentity | undefined {
     const trustFn = ctx?.isProjectTrusted;
     if (typeof sessionId !== "string" || !sessionId || typeof cwd !== "string" || !cwd) return undefined;
     if (typeof trustFn !== "function") return undefined;
-    return { sessionId, cwd, projectTrusted: trustFn() === true };
+    return { sessionId, cwd, projectTrusted: currentTrust(ctx) };
   } catch {
     return undefined;
   }
@@ -119,8 +122,9 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
   let binding: SessionBinding | undefined;
   let requestSeq = 0;
 
-  function makeBinding(identity: CommandIdentity): SessionBinding {
+  function makeBinding(identity: CommandIdentity, ctx: unknown): SessionBinding {
     return {
+      ctx,
       key: bindingKey(identity),
       nonce: randomUUID(),
       sessionId: identity.sessionId,
@@ -129,10 +133,10 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
     };
   }
 
-  function ensureHandlerBinding(identity: CommandIdentity): SessionBinding {
+  function ensureHandlerBinding(identity: CommandIdentity, ctx: unknown): SessionBinding {
     const key = bindingKey(identity);
     if (!binding || binding.key !== key) {
-      binding = makeBinding(identity);
+      binding = makeBinding(identity, ctx);
       requestSeq++;
     }
     return binding;
@@ -146,14 +150,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
 
   function roleTargetContext(ctx: any, expected: SessionBinding): RoleTargetContext {
     const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : expected.cwd;
-    let projectTrusted = expected.projectTrusted;
-    try {
-      if (ctx && typeof ctx.isProjectTrusted === "function") {
-        projectTrusted = ctx.isProjectTrusted() === true;
-      }
-    } catch {
-      projectTrusted = false;
-    }
+    const projectTrusted = expected.projectTrusted && currentTrust(ctx ?? expected.ctx);
     let hostModelOverride: string | undefined;
     try {
       hostModelOverride = loadSettings(cwd, { projectTrusted }).subagentModel;
@@ -216,7 +213,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
-    const expected = binding ?? { key: "", nonce: "", sessionId: "", cwd: typeof ctx?.cwd === "string" ? ctx.cwd : "", projectTrusted: ctx?.isProjectTrusted?.() === true };
+    const expected = binding ?? { ctx, key: "", nonce: "", sessionId: "", cwd: typeof ctx?.cwd === "string" ? ctx.cwd : "", projectTrusted: currentTrust(ctx) };
     const context = roleTargetContext(ctx, expected);
     const selection = resolveEffectiveModelSelection({
       roleName: target.name,
@@ -284,7 +281,9 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
     };
     const description = describeSlashTask(task);
     const { state: activityState, callbacks: activityCallbacks } = createActivityTracker(effectiveMaxTurns);
+    if (!target.configDigest) return { ok: false, error: "selected role identity is unavailable" };
     const spawnOptions: any = {
+      expectedRoleIdentity: { source: target.source, configDigest: target.configDigest },
       ...buildSpawnOptions({
         description,
         model,
@@ -374,7 +373,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
       }
       const key = bindingKey(identity);
       if (!binding || binding.key !== key) {
-        binding = makeBinding(identity);
+        binding = makeBinding(identity, ctx);
         requestSeq++;
       }
     },
@@ -386,11 +385,11 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
 
     async getArgumentCompletions(prefix: string): Promise<AgentCompletionItem[]> {
       const expected = binding;
-      if (!expected) return [];
+      if (!expected || !stillBound(expected.ctx, expected)) return [];
       const seq = ++requestSeq;
       try {
         const copies = await loader(expected.cwd, { projectTrusted: expected.projectTrusted });
-        if (seq !== requestSeq || binding !== expected) return [];
+        if (seq !== requestSeq || !stillBound(expected.ctx, expected)) return [];
         const snapshot = buildRoleTargetSnapshot(copies, expected.nonce, roleTargetContext(undefined, expected));
         return roleTargetsForCompletion(snapshot, prefix);
       } catch {
@@ -409,7 +408,8 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
         ui.notify("Cannot prove the trusted session and workspace for /agent; no agent was dispatched.", "error");
         return;
       }
-      const expected = ensureHandlerBinding(identity);
+      const expected = ensureHandlerBinding(identity, ctx);
+      const selectionEpoch = permissionEpoch(expected.sessionId, expected.cwd, expected.projectTrusted);
       if (modeBlocked(ctx, expected)) return;
 
       try {
@@ -439,6 +439,10 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
           return;
         }
         const choice = await ui.select("/agent — choose an agent role", rows.map(row => row.label));
+        if (permissionEpoch(expected.sessionId, expected.cwd) !== selectionEpoch) {
+          ui.notify("Permission changed while selecting; run /agent again.", "warning");
+          return;
+        }
         if (!stillBound(ctx, expected)) {
           ui.notify("Session, workspace or trust changed; run /agent again.", "warning");
           return;
@@ -479,7 +483,15 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
         selected = exact;
       }
 
+      if (permissionEpoch(expected.sessionId, expected.cwd) !== selectionEpoch) {
+        ui.notify("Permission changed during selection; run /agent again.", "warning");
+        return;
+      }
       const taskRaw = await ui.input(`Task for ${selected.name} (${selected.displayLabel.split(" · ")[0]})`, "Describe the task for the background agent");
+      if (permissionEpoch(expected.sessionId, expected.cwd) !== selectionEpoch) {
+        ui.notify("Permission changed while entering the task; run /agent again.", "warning");
+        return;
+      }
       if (!stillBound(ctx, expected)) {
         ui.notify("Session, workspace or trust changed; run /agent again.", "warning");
         return;
@@ -533,17 +545,29 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
         hostModel: hostModelLabel(ctx.model),
       }), "info");
 
-      const decision = await ui.select(
-        `Dispatch ${previewTarget.name} (${previewTarget.displayLabel.split(" · ")[0]}) in background? Default is Cancel.`,
-        [CONFIRM_CANCEL, CONFIRM_DISPATCH],
-      );
-      if (!stillBound(ctx, expected)) {
-        ui.notify("Session, workspace or trust changed during confirmation; dispatch blocked.", "warning");
-        return;
-      }
-      if (decision !== CONFIRM_DISPATCH) {
-        ui.notify("Dispatch cancelled; no agent was dispatched.", "info");
-        return;
+      // New-scope full YOLO removes only the redundant dispatch approval
+      // prompt. Explicit role selection, task entry, preview and every
+      // post-selection/post-confirm revalidation and authorization check stay
+      // unchanged; legacy narrow values and non-YOLO modes still ask.
+      const permission = resolvePermission({
+        sessionId: expected.sessionId,
+        project: expected.cwd,
+        projectTrusted: expected.projectTrusted,
+      });
+      const approvedEpoch = selectionEpoch;
+      if (!isFullYolo(permission)) {
+        const decision = await ui.select(
+          `Dispatch ${previewTarget.name} (${previewTarget.displayLabel.split(" · ")[0]}) in background? Default is Cancel.`,
+          [CONFIRM_CANCEL, CONFIRM_DISPATCH],
+        );
+        if (!stillBound(ctx, expected)) {
+          ui.notify("Session, workspace or trust changed during confirmation; dispatch blocked.", "warning");
+          return;
+        }
+        if (decision !== CONFIRM_DISPATCH) {
+          ui.notify("Dispatch cancelled; no agent was dispatched.", "info");
+          return;
+        }
       }
 
       // Strict post-confirm revalidation: version, permissions, session, trust, mode.
@@ -568,6 +592,18 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
         try { currentMode = deps.getSessionMode?.(expected.sessionId) ?? "normal"; }
         catch { currentMode = "corrupt"; }
         if (currentMode !== "normal") return `session mode changed to ${currentMode} before dispatch`;
+        if (permissionEpoch(expected.sessionId, expected.cwd) !== approvedEpoch) {
+          return "permission authorization changed after selection; run /agent again";
+        }
+        const livePermission = resolvePermission({
+          sessionId: currentIdentity.sessionId,
+          project: currentIdentity.cwd,
+          projectTrusted: currentIdentity.projectTrusted,
+        });
+        if (livePermission.mode !== permission.mode || livePermission.source !== permission.source ||
+            livePermission.legacy !== permission.legacy) {
+          return "permission mode or trust changed before dispatch; run /agent again";
+        }
         try {
           const copies = syncLoader(expected.cwd, { projectTrusted: expected.projectTrusted });
           const currentSnapshot = buildRoleTargetSnapshot(copies, expected.nonce, roleTargetContext(ctx, expected));

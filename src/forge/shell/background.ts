@@ -3,11 +3,16 @@
  *
  * A background task exists only after the current user explicitly approved the
  * exact command in a live confirmation dialog (spec: bound-shell-and-accelerate-search,
- * "当次授权的后台命令管理"). Approval is bound to project, session, worker
- * attempt, call id, command, real cwd, effective environment fingerprint and
- * the authorization generation; it is consumed exactly once and cannot start a
- * second time. Commands run under the executor's process supervisor via the
- * injected `launch` callback — never `&` shell operators.
+ * "当次授权的后台命令管理"), except under the new-scope YOLO permission mode
+ * (redesign-permission-modes), which auto-approves all valid enabled tool
+ * operations including background commands without a dialog. Legacy narrow
+ * YOLO/readOnly values and every non-YOLO mode still require per-run
+ * confirmation; session approval memory never substitutes for it. Approval is
+ * bound to project, session, worker attempt, call id, command, real cwd,
+ * effective environment fingerprint and the authorization generation; it is
+ * consumed exactly once and cannot start a second time. Commands run under the
+ * executor's process supervisor via the injected `launch` callback — never `&`
+ * shell operators.
  *
  * State is stored per bound (pi, manager) runtime and per owning
  * project/session. Listing and stopping only ever touch tasks owned by the
@@ -15,13 +20,18 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
 import { canonicalClaimPath } from "../ledger.js";
+import { isFullYolo, permissionEpoch, type ResolvedPermission } from "../permission-mode.js";
+import { resolveOwnerPermission } from "../permission-gate.js";
+import { currentTrust } from "../../current-trust.js";
 import { hasUnconfirmedShell } from "./execution.js";
 import { sanitizeProgressScope, sanitizeProgressWorker, startProgress } from "./progress.js";
 import { t } from "../../i18n.js";
 import type {
   BackgroundAuthorizationInput,
   BackgroundManagerPort,
+  BackgroundPermissionOwner,
   BackgroundRequesterSnapshot,
 } from "./background-contract.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -33,7 +43,15 @@ export interface BackgroundLaunchInput {
 }
 
 export interface BackgroundLaunchHandle {
-  done: Promise<{ exitCode: number | null; reason?: string; unknown?: boolean }>;
+  done: Promise<{
+    exitCode: number | null;
+    reason?: string;
+    unknown?: boolean;
+    stopRequested?: boolean;
+    rootExited?: boolean;
+  }>;
+  /** Best-effort stop request for an already-running (promoted) handle. */
+  stop?: (reason?: string) => void;
 }
 
 export type BackgroundRequestContext = {
@@ -47,14 +65,35 @@ export type BackgroundRequestContext = {
   /** Owning agent/parent abort signal (worker or main session budget). */
   ownerSignal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** Internal terminal state notification (not a completion claim). */
+  onSettled?: (view: BackgroundTaskView) => void;
   /**
    * Actually start the supervised process. Must resolve only after a real
-   * spawn receipt (spec: 用持有进程的执行器，不返回伪成功).
+   * spawn receipt (spec: 用持有进程的执行器,不返回伪成功).
    */
-  launch: (stop: AbortSignal, output: (chunk: string) => void) => Promise<BackgroundLaunchHandle>;
+  launch: (stop: AbortSignal, output: (chunk: string) => void, beforeSpawn: () => void,
+    verifiedSpawnCwd: () => string) => Promise<BackgroundLaunchHandle>;
 };
 
-export type BackgroundTaskStatus = "running" | "stopping" | "completed" | "stopped" | "error" | "unknown";
+/** A foreground command that reached its wait deadline and continues as a tracked task. */
+export interface PromotedBackgroundRequest {
+  id: string;
+  command: string;
+  cwd: string;
+  seconds: number;
+  worker?: string;
+  /** Owning agent/parent abort signal; the tool-call signal is no longer relevant after promotion. */
+  ownerSignal?: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+  startedAt?: number;
+  /** Owning call signal is detached after adoption; background cancellation now owns control. */
+  handle: BackgroundLaunchHandle;
+  /** Wire the continued process output into the promoted task's bounded tail. */
+  attachOutput?: (output: (chunk: string) => void) => void;
+  onSettled?: (view: BackgroundTaskView) => void;
+}
+
+export type BackgroundTaskStatus = "running" | "stopping" | "completed" | "stopped" | "error" | "unknown" | "lost";
 
 export interface BackgroundTaskView {
   id: string;
@@ -75,8 +114,12 @@ export interface BackgroundTaskView {
   outputTail: string[];
   outputTruncated: boolean;
   outputLineCount: number;
-  /** True when an unverified stop still holds a shared background seat. */
+  /** True when a shared background seat could not be released. */
   occupancyRetained: boolean;
+  /** A best-effort stop/control request was issued (not proof of termination). */
+  stopRequested?: boolean;
+  /** The host observed the root task process exit (not a whole-tree stop proof). */
+  rootExitObserved?: boolean;
 }
 
 export interface StopBackgroundResult {
@@ -114,12 +157,22 @@ interface BackgroundTask {
   exitCode?: number | null;
   reason?: string;
   stopReason?: string;
+  stopRequested: boolean;
+  rootExitObserved: boolean;
   timedOut: boolean;
   timeoutTimer?: ReturnType<typeof setTimeout>;
   done?: Promise<void>;
   notified: boolean;
+  lifecycleNotified: boolean;
   progressHandle?: { output: () => void; stop: () => void };
+  onSettled?: (view: BackgroundTaskView) => void;
   detach: Array<() => void>;
+}
+
+function notifyLifecycle(task: BackgroundTask): void {
+  if (task.lifecycleNotified) return;
+  task.lifecycleNotified = true;
+  try { task.onSettled?.(viewOf(task)); } catch { /* lifecycle observation must not throw */ }
 }
 
 interface BackgroundRequestRecord {
@@ -134,6 +187,8 @@ interface BackgroundRequestRecord {
   auth?: BackgroundAuthorizationInput;
   /** Set when a pending confirmation is cancelled (revocation, attempt change, lifecycle). */
   cancelApproval?: (reason: string) => void;
+  /** Re-read the original owner only while the approval dialog is open. */
+  permissionChanged?: () => boolean;
   rejectionReason?: string;
 }
 
@@ -282,17 +337,19 @@ function requestTaskStop(
   if (task.status === "running") {
     task.status = "stopping";
     task.stopReason ??= reason;
+    task.stopRequested = true;
     if (options.clearTimer !== false) clearTaskTimer(task);
     try { task.stop.abort(); } catch { /* ignore */ }
     return true;
   }
   if (task.status === "stopping") {
     task.stopReason ??= reason;
+    task.stopRequested = true;
     if (options.clearTimer !== false) clearTaskTimer(task);
     try { task.stop.abort(); } catch { /* ignore */ }
     return true;
   }
-  // Unknown stop is never retried by stale PID; occupancy stays protected.
+  // Terminal/unknown/lost states are never retried by stale PID.
   return false;
 }
 
@@ -407,39 +464,27 @@ function disposeRuntime(runtime: BackgroundRuntime, options: { forceReleaseSeats
     if (live) {
       task.status = "stopping";
       task.stopReason ??= "runtime disposed";
+      task.stopRequested = true;
       clearTaskTimer(task);
       try { task.stop.abort(); } catch { /* ignore */ }
       task.progressHandle?.stop();
-      if (!options.forceReleaseSeats) {
-        // Disposal is not proof of stop: keep the shared seat until the real
-        // executor confirms (or the manager tears down).
-        task.status = "unknown";
-        task.endedAt ??= Date.now();
-        task.reason ??= "runtime disposed before stop was confirmed";
-        task.occupancyRetained = true;
-        notifyOnce(runtime, task);
-      }
     }
-    if (options.forceReleaseSeats) {
-      if (!task.seatReleased) {
-        try { task.releaseSeat(); } catch { /* ignore */ }
-        task.seatReleased = true;
-      }
-      task.occupancyRetained = false;
-      if (live) {
-        task.status = "unknown";
-        task.endedAt ??= Date.now();
-        task.reason ??= "runtime disposed before stop was confirmed";
-      }
-      task.notified = true;
-    } else if (task.status === "unknown" || live) {
-      task.occupancyRetained = true;
-      if (!task.seatReleased) task.occupancyRetained = true;
-    } else if (!task.seatReleased) {
-      // Already terminal and confirmed: safe to release a leftover seat.
+    if (live || task.status === "unknown" || task.status === "lost") {
+      // Disposal is a bounded reconciliation point, not proof of stop. Record
+      // the observed uncertainty, release the shared seat so later work is
+      // not permanently blocked, and notify once.
+      task.status = task.status === "lost" ? "lost" : "unknown";
+      task.endedAt ??= Date.now();
+      task.reason ??= "runtime disposed before the root exit was observed";
+      if (!options.forceReleaseSeats) notifyLifecycle(task);
+      notifyOnce(runtime, task);
+    }
+    if (!task.seatReleased) {
       try { task.releaseSeat(); } catch { /* ignore */ }
       task.seatReleased = true;
     }
+    task.occupancyRetained = false;
+    if (options.forceReleaseSeats) task.notified = true;
     task.detach.splice(0).forEach(detach => { try { detach(); } catch { /* ignore */ } });
   }
   cancelPendingRequests(runtime, "runtime disposed");
@@ -483,6 +528,8 @@ function viewOf(task: BackgroundTask): BackgroundTaskView {
     outputTruncated: task.outputLineCount > task.outputLines.length,
     outputLineCount: task.outputLineCount,
     occupancyRetained: task.occupancyRetained && !task.seatReleased,
+    ...(task.stopRequested ? { stopRequested: true } : {}),
+    ...(task.rootExitObserved ? { rootExitObserved: true } : {}),
   };
 }
 
@@ -536,17 +583,20 @@ export function stopBackgroundTask(
   if (!runtime || !task) return { ok: false, reason: "task not found for this session" };
   if (task.status === "running") {
     requestTaskStop(runtime, task, "stopped by user");
-    return { ok: true, status: task.status };
+    return { ok: true, status: task.status, reason: "stop requested; root exit not yet observed" };
   }
   if (task.status === "stopping") {
-    return { ok: true, status: task.status };
+    return { ok: true, status: task.status, reason: "stop already requested; root exit not yet observed" };
   }
   if (task.status === "unknown") {
     return {
       ok: false,
       status: "unknown",
-      reason: "stop is unconfirmed; occupancy is retained and no stale PID is killed",
+      reason: "task state is unknown and no live stop handle is available",
     };
+  }
+  if (task.status === "lost") {
+    return { ok: false, status: "lost", reason: "task was lost; no live stop handle is available" };
   }
   return { ok: false, status: task.status, reason: `task already ${task.status}` };
 }
@@ -568,6 +618,12 @@ export function recheckBackgroundAuthorizations(manager?: BackgroundManagerPort)
       let result;
       try {
         result = runtime.manager.validateBackgroundAuthorization({ ...record.auth, requireActive: true });
+        // A host-only denial may disappear before the user answers. Once
+        // observed, cancel permanently rather than trusting a later restoration.
+        if (result.ok && record.permissionChanged?.()) {
+          record.cancelApproval("permission authorization changed during confirmation");
+          continue;
+        }
       } catch (error) {
         result = { ok: false as const, code: "identity" as const, reason: error instanceof Error ? error.message : String(error) };
       }
@@ -600,7 +656,17 @@ export function formatBackgroundTaskDetails(view: BackgroundTaskView): string {
   lines.push(`${t("Elapsed / budget", "已用 / 时限")}: ${formatElapsed(view.elapsedMs)} / ${view.seconds}s`);
   if (view.exitCode !== undefined) lines.push(`${t("Exit code", "退出码")}: ${view.exitCode === null ? "?" : view.exitCode}`);
   if (view.reason) lines.push(`${t("Reason", "原因")}: ${view.reason}`);
-  if (view.occupancyRetained) lines.push(t("Stop was not confirmed; the shared background seat is retained.", "停止未确认；共享后台席位仍被占用。"));
+  if (view.stopRequested) {
+    lines.push(t(
+      `Stop requested: yes; root exit observed: ${view.rootExitObserved ? "yes" : "no"}.`,
+      `已请求停止：是；已观察到根进程退出：${view.rootExitObserved ? "是" : "否"}。`,
+    ));
+  }
+  lines.push(t(
+    "Lifecycle tracks the root command/task only; detached descendants may still be running and no whole-tree stop proof is claimed.",
+    "生命周期仅记录根命令/任务；脱离跟踪的后代可能仍在运行，不声称整树停写证明。",
+  ));
+  if (view.occupancyRetained) lines.push(t("The shared background seat could not be released.", "共享后台席位未能释放。"));
   lines.push("");
   lines.push(t(`Output summary (last ${view.outputTail.length} line(s), bounded):`, `输出摘要（最近 ${view.outputTail.length} 行，有界）：`));
   if (view.outputTail.length === 0) lines.push(t("(no output yet)", "（暂无输出）"));
@@ -613,7 +679,9 @@ function statusLabel(view: BackgroundTaskView): string {
   const base = view.status;
   if (view.status === "error" && view.reason === "timeout") return t("timed out", "已超时");
   if (view.status === "stopped" && view.reason) return `${t("stopped", "已停止")} (${view.reason})`;
-  if (view.status === "unknown") return t("unknown (stop not confirmed)", "未知（停止未确认）");
+  if (view.status === "stopping") return t("stopping (stop requested; root exit not yet observed)", "停止中（已请求停止；尚未观察到根进程退出）");
+  if (view.status === "unknown") return t("unknown (root exit not observed)", "未知（未观察到根进程退出）");
+  if (view.status === "lost") return t("lost", "已丢失");
   return base;
 }
 
@@ -746,6 +814,51 @@ function approvalDetail(
   ].join("\n");
 }
 
+type BackgroundPermissionSnapshot = {
+  epoch: symbol;
+  projectTrusted: boolean;
+  resolved: ResolvedPermission;
+  autoApproved: boolean;
+};
+
+/**
+ * Resolve the effective permission for a background request from the live
+ * owning context. Workers must use the AgentManager root owner's live trust,
+ * never the Worker execution/worktree cwd; main requests use this ctx's own
+ * project trust. Trust is re-read on every call so revoking it cannot leave a
+ * cached full-YOLO auto-approval or queued launch authorization behind.
+ */
+function backgroundPermissionSnapshot(
+  ctx: ExtensionContext,
+  manager: BackgroundManagerPort,
+  worker: string | undefined,
+  identity: { sessionId: string; project: string },
+): BackgroundPermissionSnapshot {
+  const owner: BackgroundPermissionOwner | undefined = worker
+    ? manager.resolveBackgroundPermissionOwner?.({ ctx, worker })
+    : { ...identity, projectTrusted: canonicalProject(ctx) === identity.project && currentTrust(ctx) };
+  if (!owner?.sessionId || !owner.project) {
+    throw new Error("Background denied: Worker permission owner is unavailable; refusing Worker-identity fallback");
+  }
+  const { sessionId, project } = owner;
+  const projectTrusted = owner.isProjectTrusted ? owner.isProjectTrusted() === true : owner.projectTrusted === true;
+  const epoch = permissionEpoch(sessionId, project, projectTrusted);
+  const resolved = resolveOwnerPermission({ sessionId, project, projectTrusted });
+  return { epoch, projectTrusted, resolved, autoApproved: isFullYolo(resolved) };
+}
+
+function backgroundPermissionChanged(
+  initial: BackgroundPermissionSnapshot,
+  current: BackgroundPermissionSnapshot,
+): boolean {
+  return initial.epoch !== current.epoch ||
+    initial.projectTrusted !== current.projectTrusted ||
+    initial.autoApproved !== current.autoApproved ||
+    initial.resolved.mode !== current.resolved.mode ||
+    initial.resolved.source !== current.resolved.source ||
+    initial.resolved.legacy !== current.resolved.legacy;
+}
+
 function authorizationFromRequester(
   ctx: ExtensionContext,
   worker: string | undefined,
@@ -859,7 +972,7 @@ function notifyOnce(runtime: BackgroundRuntime, task: BackgroundTask): void {
       if (canonicalProject(ctx) !== task.project) continue;
       const notify = ctx.ui?.notify;
       if (typeof notify !== "function") continue;
-      const kind = task.status === "unknown" || task.status === "error" ? "warning" : "info";
+      const kind = task.status === "unknown" || task.status === "lost" || task.status === "error" ? "warning" : "info";
       notify.call(ctx.ui, completionMessage(view), kind);
       return;
     } catch {
@@ -887,7 +1000,7 @@ async function settle(
   handle: BackgroundLaunchHandle,
   progressHandle: { stop: () => void },
 ): Promise<void> {
-  let outcome: { exitCode: number | null; reason?: string; unknown?: boolean } | undefined;
+  let outcome: (BackgroundLaunchHandle["done"] extends Promise<infer T> ? T : never) | undefined;
   let thrown: unknown;
   try {
     outcome = await handle.done;
@@ -896,64 +1009,61 @@ async function settle(
   }
   try {
     if (thrown !== undefined) {
-      // Lost contact with the executor: never claim stopped.
-      task.status = "unknown";
-      task.reason = `executor lost contact: ${thrown instanceof Error ? thrown.message : String(thrown)}`;
-      task.occupancyRetained = true;
+      // Lost contact with the executor: report lost visibly, never claim stopped.
+      task.status = "lost";
+      task.reason = `executor lost contact: ${sanitizePrivateText(thrown instanceof Error ? thrown.message : String(thrown), 300)}`;
     } else if (!outcome || typeof outcome !== "object") {
-      task.status = "unknown";
+      task.status = "lost";
       task.reason = "executor returned no outcome";
-      task.occupancyRetained = true;
     } else {
       task.exitCode = outcome.exitCode;
+      task.rootExitObserved = outcome.unknown !== true;
       const timedOut = task.timedOut || outcome.reason === "timeout";
       if (outcome.unknown === true) {
+        // A bounded stop request did not observe the root exit. Expose that
+        // truth without retaining a seat or claiming whole-tree failure.
         task.status = "unknown";
         task.reason = timedOut
-          ? "timeout; stop not confirmed"
-          : (task.stopReason ?? outcome.reason ?? "stop not confirmed");
-        task.occupancyRetained = true;
+          ? "timeout; root exit not observed after bounded stop request"
+          : `${task.stopReason ?? outcome.reason ?? "stop requested"}; root exit not observed after bounded stop request`;
+      } else if (timedOut) {
+        task.status = "error";
+        task.reason = "timeout";
+      } else if (task.stopReason) {
+        task.status = "stopped";
+        task.reason = task.stopReason;
+      } else if (outcome.reason === "cancelled") {
+        task.status = "stopped";
+        task.reason = "cancelled";
+      } else if (outcome.reason === "failed") {
+        task.status = "error";
+        task.reason = "failed";
+      } else if (outcome.reason) {
+        task.status = "stopped";
+        task.reason = outcome.reason;
+      } else if (outcome.exitCode === 0) {
+        task.status = "completed";
+        task.reason = undefined;
       } else {
-        task.occupancyRetained = false;
-        if (timedOut) {
-          task.status = "error";
-          task.reason = "timeout";
-        } else if (task.stopReason) {
-          task.status = "stopped";
-          task.reason = task.stopReason;
-        } else if (outcome.reason === "cancelled") {
-          task.status = "stopped";
-          task.reason = "cancelled";
-        } else if (outcome.reason === "failed") {
-          task.status = "error";
-          task.reason = "failed";
-        } else if (outcome.reason) {
-          task.status = "stopped";
-          task.reason = outcome.reason;
-        } else if (outcome.exitCode === 0) {
-          task.status = "completed";
-          task.reason = undefined;
-        } else {
-          task.status = "error";
-          task.reason = undefined;
-        }
-        if (!task.seatReleased) {
-          try { task.releaseSeat(); } catch { /* ignore */ }
-          task.seatReleased = true;
-        }
+        task.status = "error";
+        task.reason = undefined;
       }
     }
   } finally {
+    task.occupancyRetained = false;
     task.endedAt = Date.now();
     flushOutput(task);
     clearTaskTimer(task);
     try { progressHandle.stop(); } catch { /* ignore */ }
-    if (task.occupancyRetained) {
-      // Unknown stop: retain the shared seat until verified or runtime teardown.
-      if (runtime.disposed && !task.seatReleased) task.occupancyRetained = true;
-    }
     const record = runtime.requests.get(task.requestId);
     if (record && record.taskId === task.id) record.state = "terminal";
+    // Reconcile durable worker claims and lifecycle before waking a queued seat
+    // owner; otherwise the next worker could reserve against stale claims.
+    notifyLifecycle(task);
+    if (!task.seatReleased) {
+      try { task.releaseSeat(); } catch { /* ignore */ }
+      task.seatReleased = true;
+    }
     notifyOnce(runtime, task);
   }
 }
@@ -981,9 +1091,6 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
   if (!runtime) throw new Error("Background commands are unavailable: runtime is not bound to this session");
   const manager = runtime.manager;
 
-  if (!ctx.hasUI || typeof ctx.ui?.confirm !== "function") {
-    throw new Error("Background execution requires interactive confirmation; no confirmation UI is available");
-  }
   if (req.signal?.aborted || req.ownerSignal?.aborted) throw new Error("Call was cancelled before approval");
   if (typeof req.command !== "string" || !req.command.trim()) throw new Error("Background command is empty");
   if (typeof req.cwd !== "string" || !req.cwd.trim()) throw new Error("Background cwd is unavailable");
@@ -993,14 +1100,41 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
   if (typeof req.launch !== "function") throw new Error("Background executor is unavailable");
   const callId = typeof req.id === "string" && req.id.trim() ? req.id.trim() : randomUUID();
   const worker = typeof req.worker === "string" && req.worker.trim() ? req.worker.trim() : undefined;
-  let cwdCanonical: string;
+  // Effective permission is resolved per owning session/project with live
+  // project trust (never a process-global variable or cached snapshot). Only
+  // the new-scope full YOLO skips the per-run dialog; legacy narrow values and
+  // all other modes still require it.
+  const initialPermission = backgroundPermissionSnapshot(ctx, manager, worker, identity);
+  const autoApproved = initialPermission.autoApproved;
+  if (!autoApproved && (!ctx.hasUI || typeof ctx.ui?.confirm !== "function")) {
+    throw new Error("Background execution requires interactive confirmation; no confirmation UI is available");
+  }
+  // The execution root may be a Worker worktree, not the permission owner's
+  // project. Follow junctions and also detect replacement at the same real path.
+  const cwd = req.cwd;
+  const executionDirectory = () => {
+    const canonical = canonicalClaimPath(cwd);
+    const resolved = worker ? realpathSync.native(cwd) : cwd;
+    const stat = statSync(resolved, { bigint: true, throwIfNoEntry: false });
+    if ((worker && !stat) || (stat && !stat.isDirectory())) throw new Error("Execution directory unavailable");
+    return { canonical, resolved, dev: stat?.dev, ino: stat?.ino };
+  };
+  let approvedDirectory: ReturnType<typeof executionDirectory>;
   try {
-    cwdCanonical = canonicalClaimPath(req.cwd);
+    approvedDirectory = executionDirectory();
   } catch (error) {
     throw new Error(`Background cwd is invalid: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const cwdCanonical = approvedDirectory.canonical;
+  const verifyDirectory = (phase: string) => {
+    try {
+      const now = executionDirectory();
+      if (req.cwd === cwd && now.canonical === cwdCanonical && now.resolved === approvedDirectory.resolved &&
+          now.dev === approvedDirectory.dev && now.ino === approvedDirectory.ino) return approvedDirectory.resolved;
+    } catch { /* inaccessible directories also invalidate approval */ }
+    throw new Error(`Background execution was not started: directory changed ${phase}`);
+  };
   const command = req.command;
-  const cwd = req.cwd;
   const seconds = req.seconds;
   const envPrint = envDigest(req.env);
   const digest = requestDigest({
@@ -1108,13 +1242,20 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
     const askedAt = Date.now();
     let confirmation: { approved: boolean; timedOut: boolean; cancelled: boolean };
     try {
-      confirmation = await confirmWithDeadline(
-        ctx,
-        req,
-        approvalDetail({ command, cwd, seconds, callId }, requester),
-        approvalAbort.signal,
-      );
+      record.permissionChanged = () => identityOf(ctx)?.ownerKey !== identity.ownerKey ||
+        backgroundPermissionChanged(initialPermission, backgroundPermissionSnapshot(ctx, manager, worker, identity));
+      // Full YOLO bypasses only the interactive dialog; every pass-1/pass-2
+      // admission, identity and authorization invariant below still runs.
+      confirmation = autoApproved
+        ? { approved: true, timedOut: false, cancelled: false }
+        : await confirmWithDeadline(
+            ctx,
+            req,
+            approvalDetail({ command, cwd, seconds, callId }, requester),
+            approvalAbort.signal,
+          );
     } finally {
+      delete record.permissionChanged;
       try { detachPendingOwner?.(); } catch { /* ignore */ }
     }
     if (record.rejectionReason) {
@@ -1129,7 +1270,7 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
           : "user rejected";
       throw new Error(`Background execution was not started: ${why}`);
     }
-    if (Date.now() - askedAt > approvalTimeoutMs) {
+    if (!autoApproved && Date.now() - askedAt > approvalTimeoutMs) {
       record.state = "rejected";
       throw new Error("Background execution was not started: approval expired");
     }
@@ -1148,17 +1289,7 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
       record.state = "rejected";
       throw new Error("Background execution was not started: environment changed after approval");
     }
-    let cwdCanonicalNow: string;
-    try {
-      cwdCanonicalNow = canonicalClaimPath(req.cwd);
-    } catch {
-      record.state = "rejected";
-      throw new Error("Background execution was not started: directory changed after approval");
-    }
-    if (cwdCanonicalNow !== cwdCanonical) {
-      record.state = "rejected";
-      throw new Error("Background execution was not started: directory changed after approval");
-    }
+    verifyDirectory("after approval");
     const liveIdentity = identityOf(ctx);
     if (!liveIdentity || liveIdentity.ownerKey !== identity.ownerKey) {
       record.state = "rejected";
@@ -1168,6 +1299,13 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
     if (!auth.ok) {
       record.state = "rejected";
       throw new Error(`Background approval is no longer valid (${auth.code}): ${auth.reason}`);
+    }
+    // Re-read live project trust / permission mode immediately before launch:
+    // revoking trust during confirmation or auto-approval must not reuse YOLO.
+    const livePermission = backgroundPermissionSnapshot(ctx, manager, worker, identity);
+    if (backgroundPermissionChanged(initialPermission, livePermission)) {
+      record.state = "rejected";
+      throw new Error("Background execution was not started: permission authorization changed after approval");
     }
     const seat = manager.admitBackgroundCommand({
       ctx,
@@ -1214,11 +1352,15 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
       releaseSeat: seat.release,
       seatReleased: false,
       occupancyRetained: false,
+      stopRequested: false,
+      rootExitObserved: false,
+      onSettled: req.onSettled,
       outputLines: [],
       outputPartial: "",
       outputLineCount: 0,
       timedOut: false,
       notified: false,
+      lifecycleNotified: false,
       detach: [],
     };
 
@@ -1261,7 +1403,21 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
     }
 
     try {
-      const handle = await req.launch(task.stop.signal, chunk => handleOutputChunk(task, chunk));
+      const handle = await req.launch(task.stop.signal, chunk => handleOutputChunk(task, chunk), () => {
+        if (req.signal?.aborted || req.ownerSignal?.aborted || task.stop.signal.aborted) {
+          throw new Error("Background launch cancelled before process spawn");
+        }
+        if (identityOf(ctx)?.ownerKey !== identity.ownerKey) {
+          throw new Error("Background execution was not started: owning session or project changed before spawn");
+        }
+        const finalAuth = manager.validateBackgroundAuthorization({ ...task.auth, requireActive: true });
+        if (!finalAuth.ok) throw new Error(`Background authorization changed before spawn (${finalAuth.code}): ${finalAuth.reason}`);
+        const finalPermission = backgroundPermissionSnapshot(ctx, manager, worker, identity);
+        if (backgroundPermissionChanged(initialPermission, finalPermission)) {
+          throw new Error("Background execution was not started: permission authorization changed before spawn");
+        }
+        verifyDirectory("before spawn");
+      }, () => verifyDirectory("before spawn"));
       if (!handle || typeof handle.done?.then !== "function") {
         throw new Error("Executor did not return a real launch receipt");
       }
@@ -1271,6 +1427,10 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
       let postLaunch: { ok: boolean; code?: string; reason?: string };
       try {
         postLaunch = manager.validateBackgroundAuthorization({ ...task.auth, requireActive: false });
+        if (postLaunch.ok && (identityOf(ctx)?.ownerKey !== identity.ownerKey ||
+            backgroundPermissionChanged(initialPermission, backgroundPermissionSnapshot(ctx, manager, worker, identity)))) {
+          postLaunch = { ok: false, code: "permission", reason: "permission authorization changed during launch" };
+        }
       } catch (error) {
         postLaunch = { ok: false, code: "identity", reason: error instanceof Error ? error.message : String(error) };
       }
@@ -1286,34 +1446,183 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
       record.state = "live";
       return task.id;
     } catch (error) {
-      // Launch failed before a real start: release the seat unless a
-      // foreground shell in the workspace is still unconfirmed.
+      // Launch failed before a real start: no process exists, so release the
+      // seat and do not create a ghost task. Missing whole-tree proof never
+      // retains a sticky seat.
       clearTaskTimer(task);
       task.detach.splice(0).forEach(detach => { try { detach(); } catch { /* ignore */ } });
       try { progressHandle.stop(); } catch { /* ignore */ }
-      let unconfirmed = false;
-      try { unconfirmed = hasUnconfirmedShell(cwd); } catch { unconfirmed = true; }
-      if (unconfirmed) {
-        task.status = "unknown";
-        task.endedAt = Date.now();
-        task.reason = "launch failed with unconfirmed foreground shell state";
-        task.occupancyRetained = true;
-        task.notified = true; // no launch receipt was returned; do not notify a ghost completion
-        runtime.tasks.set(task.id, task);
-        record.state = "terminal";
-      } else {
-        if (!task.seatReleased) {
-          try { task.releaseSeat(); } catch { /* ignore */ }
-          task.seatReleased = true;
-        }
-        record.state = "rejected";
+      if (!task.seatReleased) {
+        try { task.releaseSeat(); } catch { /* ignore */ }
+        task.seatReleased = true;
       }
+      task.occupancyRetained = false;
+      record.state = "rejected";
       throw error instanceof Error ? error : new Error(String(error));
     }
   } catch (error) {
     if (record.state === "pending" || record.state === "launching") record.state = "rejected";
     throw error;
   }
+}
+
+/**
+ * Adopt an already-running foreground process at its wait deadline. This creates
+ * the tracked task view and wires stop/output/owner cancellation to the live
+ * handle without launching again or asking for a second approval.
+ */
+export async function adoptBackground(ctx: ExtensionContext, req: PromotedBackgroundRequest): Promise<string> {
+  if (!ctx || typeof ctx !== "object") throw new Error("Background commands are unavailable: missing extension context");
+  const identity = identityOf(ctx);
+  if (!identity) throw new Error("Background commands are unavailable: session or project identity is missing");
+  const runtime = resolveRuntime(ctx, { claim: true });
+  if (!runtime) throw new Error("Background commands are unavailable: runtime is not bound to this session");
+  if (!req || typeof req !== "object") throw new Error("Background adoption is unavailable: missing request");
+  if (!req.handle || typeof req.handle.done?.then !== "function") {
+    throw new Error("Background adoption is unavailable: missing running handle");
+  }
+  if (typeof req.command !== "string" || !req.command.trim()) throw new Error("Background command is empty");
+  if (typeof req.cwd !== "string" || !req.cwd.trim()) throw new Error("Background cwd is unavailable");
+  if (typeof req.seconds !== "number" || !Number.isFinite(req.seconds) || req.seconds <= 0) {
+    throw new Error("Background budget must be a positive number of seconds");
+  }
+  const callId = typeof req.id === "string" && req.id.trim() ? req.id.trim() : randomUUID();
+  if (runtime.requests.has(callId)) {
+    throw new Error("Background adoption id was already used; duplicate adoption rejected");
+  }
+  const worker = typeof req.worker === "string" && req.worker.trim() ? req.worker.trim() : undefined;
+  const manager = runtime.manager;
+  let cwdCanonical: string;
+  try {
+    cwdCanonical = canonicalClaimPath(req.cwd);
+  } catch (error) {
+    throw new Error(`Background cwd is invalid: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (req.ownerSignal?.aborted) throw new Error("Call was cancelled before background adoption");
+
+  const admit = manager.adoptBackgroundCommand
+    ? manager.adoptBackgroundCommand.bind(manager)
+    : manager.admitBackgroundCommand.bind(manager);
+  const admission = admit({ ctx, ...(worker ? { worker } : {}), cwd: req.cwd, requestId: callId });
+  if (!admission.ok) {
+    throw new Error(`Background adoption denied (${admission.code}): ${admission.reason}`);
+  }
+  const requester = admission.requester;
+  const authInput = authorizationFromRequester(ctx, worker, requester);
+  const taskAuth = manager.validateBackgroundAuthorization({ ...authInput, requireActive: true });
+  if (!taskAuth.ok) {
+    try { admission.release(); } catch { /* ignore */ }
+    throw new Error(`Background approval is no longer valid (${taskAuth.code}): ${taskAuth.reason}`);
+  }
+
+  const taskId = makeTaskId(runtime, callId);
+  const startedAt = typeof req.startedAt === "number" && Number.isFinite(req.startedAt) ? req.startedAt : Date.now();
+  const workerLabel = worker ? sanitizeProgressWorker(worker) : undefined;
+  const command = req.command;
+  const cwd = req.cwd;
+  const seconds = req.seconds;
+  const digest = requestDigest({
+    ownerKey: identity.ownerKey,
+    ...(worker ? { worker } : {}),
+    command,
+    cwdCanonical,
+    seconds,
+    env: envDigest(req.env),
+  });
+  const record: BackgroundRequestRecord = {
+    taskId,
+    ownerKey: identity.ownerKey,
+    ...(worker ? { worker } : {}),
+    digest,
+    state: "launching",
+    sessionId: identity.sessionId,
+    project: identity.project,
+    auth: authInput,
+  };
+  runtime.requests.set(callId, record);
+
+  const task: BackgroundTask = {
+    id: taskId,
+    requestId: callId,
+    command,
+    commandSummary: summarizeCommand(command),
+    cwd,
+    cwdCanonical,
+    project: requester.project,
+    seconds,
+    startedAt,
+    status: "running",
+    ownerKey: identity.ownerKey,
+    sessionId: identity.sessionId,
+    ...(worker ? { worker } : {}),
+    ...(workerLabel ? { workerLabel } : {}),
+    ancestors: [...requester.ancestors],
+    auth: authInput,
+    ctx,
+    stop: new AbortController(),
+    releaseSeat: admission.release,
+    seatReleased: false,
+    occupancyRetained: false,
+    stopRequested: false,
+    rootExitObserved: false,
+    outputLines: [],
+    outputPartial: "",
+    outputLineCount: 0,
+    timedOut: false,
+    notified: false,
+    lifecycleNotified: false,
+    onSettled: req.onSettled,
+    detach: [],
+  };
+  const progressHandle = startProgress(ctx, {
+    id: callId,
+    kind: "build",
+    seconds,
+    ...(workerLabel ? { worker: workerLabel } : {}),
+    scope: sanitizeProgressScope(cwd, ctx.cwd),
+    background: true,
+  });
+  task.progressHandle = progressHandle;
+
+  const requestStopFromSignal = () => {
+    try { req.handle.stop?.(task.stopReason ?? "cancelled"); } catch { /* best-effort control request */ }
+  };
+  task.stop.signal.addEventListener("abort", requestStopFromSignal, { once: true });
+  if (task.stop.signal.aborted) requestStopFromSignal();
+  task.detach.push(() => task.stop.signal.removeEventListener("abort", requestStopFromSignal));
+
+  try {
+    req.attachOutput?.(chunk => handleOutputChunk(task, chunk));
+  } catch { /* output wiring is best-effort */ }
+
+  // Owner/parent cancellation remains observable for the adopted task.
+  try {
+    const detachOwner = manager.onOwnerStopped((ownerId, reason) => {
+      if (!worker) return;
+      if (ownerId === worker || task.ancestors.includes(ownerId)) {
+        requestTaskStop(runtime, task, `parent cancelled (${reason})`);
+      }
+    });
+    task.detach.push(detachOwner);
+  } catch { /* listener is best-effort */ }
+  if (req.ownerSignal) {
+    const onOwnerAbort = () => requestTaskStop(runtime, task, "parent cancelled");
+    if (req.ownerSignal.aborted) onOwnerAbort();
+    else {
+      req.ownerSignal.addEventListener("abort", onOwnerAbort, { once: true });
+      task.detach.push(() => req.ownerSignal!.removeEventListener("abort", onOwnerAbort));
+    }
+  }
+
+  // The foreground process really exists: expose the task immediately and let
+  // its original handle settle the task later. There is no fresh foreground
+  // timer; explicit stop/cancel and owner cancellation still control it.
+  runtime.tasks.set(task.id, task);
+  task.done = settle(runtime, task, req.handle, progressHandle).finally(() => {
+    task.detach.splice(0).forEach(detach => { try { detach(); } catch { /* ignore */ } });
+  });
+  record.state = "live";
+  return task.id;
 }
 
 /** Await every live task's settlement (bounded by callers). */
@@ -1350,18 +1659,28 @@ async function shutdownRuntime(runtime: BackgroundRuntime, reason: string): Prom
     if (!settled) {
       for (const task of runtime.tasks.values()) {
         if (task.status === "running" || task.status === "stopping") {
+          // Bounded shutdown reconciliation: report that the root exit was not
+          // observed after the stop request, release the seat, and never claim
+          // whole-tree termination.
           task.status = "unknown";
+          task.stopRequested = true;
+          task.rootExitObserved = false;
           task.endedAt ??= Date.now();
-          task.reason ??= `shutdown did not confirm stop (${reason})`;
-          task.occupancyRetained = true;
+          task.reason ??= `shutdown did not observe root exit after bounded stop request (${reason})`;
+          task.occupancyRetained = false;
           clearTaskTimer(task);
           try { task.progressHandle?.stop(); } catch { /* ignore */ }
+          if (!task.seatReleased) {
+            try { task.releaseSeat(); } catch { /* ignore */ }
+            task.seatReleased = true;
+          }
+          notifyLifecycle(task);
           notifyOnce(runtime, task);
         }
       }
     }
-    // Dispose conservatively: settled tasks already released; unknown stops
-    // retain their shared seats in the manager.
+    // Disposal always releases seats; missing whole-tree proof never leaves a
+    // permanent shared seat behind.
     runtime.dispose({ forceReleaseSeats: false });
   })();
   await runtime.shuttingDown;

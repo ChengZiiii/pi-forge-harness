@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(here, '../..');
-export const BENCH_ARCHIVE = path.join(repoRoot, 'archive', '2026-12-22-search', 'bench');
+export const BENCH_ARCHIVE = process.env.PI_FORGE_BENCH_ROOT || path.join(repoRoot, 'archive', '2026-12-22-search', 'bench');
 export const SAMPLES_DIR = path.join(BENCH_ARCHIVE, 'samples');
 export const RESULTS_DIR = path.join(BENCH_ARCHIVE, 'results');
 

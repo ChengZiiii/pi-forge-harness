@@ -19,10 +19,33 @@ process.once('message', ({ shell, args, env, input }) => {
   child.once('exit', code => { process.exitCode = code ?? 1; });
 });`;
 
+/**
+ * Platform mechanism that can prove every descendant of an arbitrary command
+ * stopped writing. A POSIX process group is not sufficient: descendants can
+ * escape with setsid() and keep writing after the group is empty. Likewise a
+ * Windows Job Object tracks only Windows processes; arbitrary shell command
+ * text can invoke WSL (`wsl.exe`, WindowsApps aliases) or another broker whose
+ * Linux/remote descendants live outside the Job. "enforced-boundary" is reserved
+ * for a future genuinely enforced boundary; current spawnShell paths report
+ * "none" even while retaining the Job for Windows-side cleanup.
+ */
+export type ShellTreeProof = "enforced-boundary" | "none";
+
 export interface ShellProcess {
   child: ChildProcess;
   started: Promise<void>;
+  /**
+   * Cleanup capability only: false means a Windows Job or POSIX process group
+   * can terminate/reap tracked processes; true means the taskkill fallback is
+   * used. This is not a whole-tree proof.
+   */
   degraded: boolean;
+  /**
+   * Manager-consumable whole-tree proof, separate from cleanup capability.
+   * "none" means `empty()` only reports backend membership/group state and
+   * cannot prove that delegated writers stopped.
+   */
+  treeProof: ShellTreeProof;
   terminate(): void;
   empty(): boolean;
   dispose(): void;
@@ -63,7 +86,11 @@ export function spawnShell(command: string, cwd: string, env: NodeJS.ProcessEnv,
           });
           host.send(payload, error => { if (error) reject(error); });
         });
-        return { child, started, degraded: false, terminate: owned.terminate, empty: owned.empty, dispose: owned.close };
+        // The Job remains in use for termination and Windows-process cleanup,
+        // but an empty Job cannot prove that arbitrary command text did not
+        // delegate a writer outside it (for example into WSL). Never claim a
+        // whole-tree proof without an enforced boundary covering all writers.
+        return { child, started, degraded: false, treeProof: "none", terminate: owned.terminate, empty: owned.empty, dispose: owned.close };
       } catch (error) {
         child?.kill(); owned.close(); throw error;
       }
@@ -81,7 +108,7 @@ export function spawnShell(command: string, cwd: string, env: NodeJS.ProcessEnv,
   child.stdin?.on("error", () => {});
   child.stdin?.end(payload.input);
   return {
-    child, started, degraded,
+    child, started, degraded, treeProof: "none",
     terminate() {
       if (!child.pid) return;
       if (degraded) {

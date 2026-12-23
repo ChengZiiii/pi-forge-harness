@@ -1,5 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAcceptReviewer } from "../src/forge/workflows/accept-review.js";
+
+let isolatedAgentDir: string;
+
+beforeAll(() => {
+  isolatedAgentDir = mkdtempSync(join(tmpdir(), "pi-forge-accept-review-trust-"));
+  vi.stubEnv("PI_CODING_AGENT_DIR", isolatedAgentDir);
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(isolatedAgentDir, { recursive: true, force: true });
+});
 
 function setup(options: { mode?: string; checkFailure?: string; stateChange?: "generation" | "mode"; noReconciler?: boolean; autoWake?: boolean } = {}) {
   const state = {
@@ -22,6 +37,8 @@ function setup(options: { mode?: string; checkFailure?: string; stateChange?: "g
   const confirm = vi.fn(async (title: string, body: string) => { confirms.push({ title, body }); return true; });
   const ctx = {
     hasUI: true,
+    cwd: isolatedAgentDir,
+    isProjectTrusted: () => true,
     sessionManager: { getSessionId: () => "session-1" },
     ui: { input: inputs, confirm },
   } as any;
@@ -109,8 +126,16 @@ describe("trusted interactive acceptance review", () => {
       queueGoalWake: vi.fn(),
       autoWakeEnabled: () => true,
     });
-    const ctx = { hasUI: true, sessionManager: { getSessionId: () => "s" }, ui: { input: vi.fn(), confirm: vi.fn() } } as any;
+    const ctx = { hasUI: true, cwd: isolatedAgentDir, isProjectTrusted: () => true, sessionManager: { getSessionId: () => "s" }, ui: { input: vi.fn(), confirm: vi.fn() } } as any;
     await expect(reviewer("obj", "t1", ctx)).rejects.toThrow("Task has no reviewable report and criteria");
     expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("refuses acceptance when the current owner project is not trusted", async () => {
+    const t = setup();
+    await expect(t.reviewer("obj", "t1", { ...t.ctx, isProjectTrusted: () => false })).rejects.toThrow("Trusted interactive review unavailable");
+    expect(t.inputs).not.toHaveBeenCalled();
+    expect(t.confirm).not.toHaveBeenCalled();
+    expect(t.accept).not.toHaveBeenCalled();
   });
 });

@@ -269,6 +269,13 @@ export function parseToolResult(endRecord, toolName) {
     fastPath: typeof fastPathSource?.fastPath === 'string' ? fastPathSource.fastPath : (rawDetails?.fastPath ?? null),
     fastPathReason: typeof fastPathSource?.fastPathReason === 'string' ? fastPathSource.fastPathReason : (rawDetails?.fastPathReason ?? null),
     fastPathStats,
+    nativeSearchStarts: details?.nativeSearchStarts,
+    visited: details?.visited,
+    scanned: details?.scanned,
+    read: details?.read,
+    native: typeof details?.native === 'boolean' ? details.native : undefined,
+    fallbackReason: typeof details?.fallbackReason === 'string' ? details.fallbackReason : null,
+    skippedReasons: details?.skippedReasons && typeof details.skippedReasons === 'object' ? details.skippedReasons : null,
     outputBytes: typeof details?.outputBytes === 'number'
       ? details.outputBytes
       : Buffer.byteLength(text),
@@ -809,11 +816,13 @@ export function rgVersion(rgPath = resolveRgPath()) {
 }
 
 function applyDirectScopeFlags(out, args) {
-  // Forge search defaults: hidden=true, follow=true; max file size 8 MiB;
-  // .git is always excluded.
+  // Forge ordinary search defaults: hidden=true, follow=true (native rg runs
+  // only after the host proves the tree is link-free, so --follow is a no-op
+  // on these link-free fixtures); there is no fixed 8 MiB size skip. Ignore
+  // discovery flags mirror the native path, and .git is always excluded.
   if (args.hidden !== false) out.push('--hidden');
   if (args.follow !== false) out.push('--follow');
-  out.push('--max-filesize', '8M');
+  out.push('--no-require-git', '--no-ignore-exclude');
   out.push(GIT_EXCLUSION_GLOB);
 }
 
@@ -994,6 +1003,13 @@ export function compactResult(result) {
     fastPath: result.fastPath ?? null,
     fastPathReason: result.fastPathReason ?? null,
     fastPathStats: result.fastPathStats ?? null,
+    nativeSearchStarts: result.nativeSearchStarts ?? null,
+    visited: result.visited ?? null,
+    scanned: result.scanned ?? null,
+    read: result.read ?? null,
+    native: result.native ?? null,
+    fallbackReason: result.fallbackReason ?? null,
+    skippedReasons: result.skippedReasons ?? null,
     pathsSample: (result.paths || []).slice(0, 8),
     entriesSample: entries.slice(0, 8),
     isError: result.isError,
@@ -1046,4 +1062,58 @@ export function compactRun(run) {
 
 export function readJsonlSafe(file) {
   return readJsonlFile(file);
+}
+
+// 1.1 same-caliber baseline probe: version, exact argv, ignore sources and
+// path/size set digest only (never collects user body bytes).
+// Obtain argv from real child-process observations, not an expected template.
+export function observedNativeArgs(spawns) {
+  const calls = spawns.filter(e => ['rg', 'rg.exe'].includes(path.basename(e.command).toLowerCase()))
+  return { enumerate: calls.find(e => e.args.includes('--files'))?.args ?? null,
+    match: calls.find(e => e.args.includes('--json'))?.args ?? null }
+}
+
+export function nativeBaselineProbe({ root, outFile, spawns = [], baselineJsonPath = path.join(repoRoot, 'archive/2026-12-22-search/bench/baseline-0.5.0.json') }) {
+  const version = spawnSync('rg', ['--version'], { encoding: 'utf8' });
+  const walk = (dir, rel = '') => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const rows = [];
+    for (const entry of entries) {
+      if (entry.name === '.git') continue;
+      const full = path.join(dir, entry.name);
+      const item = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) rows.push(...walk(full, item));
+      else if (entry.isFile()) rows.push(`${item}:${statSync(full).size}`);
+    }
+    return rows;
+  };
+  const rows = walk(root);
+  const setDigest = sha256(rows.join('\n'));
+  const ignoreSources = ['.gitignore', '.ignore', '.rgignore'].filter(name => existsSync(path.join(root, name)));
+  let baseline = null;
+  try { if (existsSync(baselineJsonPath)) baseline = JSON.parse(readFileSync(baselineJsonPath, 'utf8')); } catch { /* optional */ }
+  const probe = {
+    schema: 'pi-forge-native-project-bench/baseline-probe@1',
+    capturedAt: new Date().toISOString(),
+    rgVersion: version.status === 0 ? version.stdout.trim().split('\n')[0] : null,
+    rgVersionExit: version.status,
+    argv: observedNativeArgs(spawns),
+    maxFileBytesNative: null,
+    maxFileBytesControlledFallback: 8 * 1024 * 1024,
+    ignoreSources,
+    globalIgnoreSources: [
+      path.join(process.env[process.platform === 'win32' ? 'USERPROFILE' : 'HOME'] || '', '.gitconfig'),
+      path.join(process.env.XDG_CONFIG_HOME || path.join(process.env[process.platform === 'win32' ? 'USERPROFILE' : 'HOME'] || '', '.config'), 'git', 'ignore'),
+    ].filter(p => existsSync(p)).map(p => path.basename(p)),
+    setDigest,
+    fileCount: rows.length,
+    baseline050: baseline && baseline.ok ? {
+      version: baseline.packageVersion,
+      fileCount: baseline.fileCount,
+      aggregateSha256: baseline.aggregateSha256,
+    } : null,
+    note: 'only version/argv/ignore names and path:size set digest; no user body bytes',
+  };
+  if (outFile) writeFileSync(outFile, JSON.stringify(probe, null, 2) + '\n');
+  return probe;
 }

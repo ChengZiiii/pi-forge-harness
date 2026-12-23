@@ -1,13 +1,23 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
+import { saveGlobalPermissionMode, saveProjectPermissionMode } from "../src/forge/permission-settings.js";
+import { clearTrustedProjectRoot, setTrustedProjectRoot } from "../src/project-trust.js";
 import { AgentManager } from "../src/agent-manager.js";
+import { createAgentTool } from "../src/tools/agent.js";
+import { resolveOwnerPermission } from "../src/forge/permission-gate.js";
 import type { AgentRecord } from "../src/types.js";
-import { ForgeLedger } from "../src/forge/ledger.js";
+import { ForgeLedger, canonicalClaimPath } from "../src/forge/ledger.js";
+import { clearSessionPermissionState, setSessionApprovalMemory, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
 import { registerAgents } from "../src/agent-types.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { boundedBash } from "../src/forge/shell/tool.js";
 
 vi.mock("../src/agent-runner.js", () => ({
+  getDefaultMaxTurns: () => 10,
+  normalizeMaxTurns: (value: number) => value,
   runAgent: vi.fn(),
   resumeAgent: vi.fn(),
   AgentRunnerError: class AgentRunnerError extends Error {
@@ -77,7 +87,7 @@ describe("durable manager dispatch", () => {
       const attempt = ledger.getAttempt(id);
       if (kind === "write") {
         expect(attempt.stopped).toBe(1);
-        expect(attempt.stop_evidence).toContain("all observed");
+        expect(attempt.stop_evidence).toContain("observed");
         const next = manager.spawn(mockPi, { cwd: dir } as any, "test-writer", "next", { description: "next" });
         await manager.getRecord(next)!.promise;
       } else {
@@ -137,6 +147,514 @@ describe("durable manager dispatch", () => {
       expect(ledger.getAttempt(id).stopped).toBe(1);
     } finally { manager?.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
+});
+
+describe("AgentManager queued permission revalidation", () => {
+  let dir: string;
+  let agentDir: string;
+  let manager: AgentManager | undefined;
+  let originalAgentDirEnv: string | undefined;
+  const sessionId = "queue-session";
+
+  const runningResult = () => ({
+    responseText: "done", session: mockSession(), aborted: false, steered: false,
+  });
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "forge-queue-perm-"));
+    agentDir = mkdtempSync(path.join(tmpdir(), "forge-queue-perm-agent-"));
+    originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    clearSessionPermissionState(sessionId);
+    vi.mocked(runAgent).mockReset();
+  });
+
+  afterEach(() => {
+    vi.mocked(runAgent).mockReset();
+    clearSessionPermissionState(sessionId);
+    manager?.dispose();
+    manager = undefined;
+    if (originalAgentDirEnv == null) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+    rmSync(agentDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function queueWithPendingFirst() {
+    let resolveFirst!: (value: any) => void;
+    let calls = 0;
+    vi.mocked(runAgent).mockImplementation((() => {
+      calls++;
+      if (calls > 1) return Promise.resolve(runningResult());
+      return new Promise(resolve => { resolveFirst = resolve; });
+    }) as any);
+    manager = new AgentManager();
+    manager.setMaxConcurrent(1);
+    return {
+      get calls() { return calls; },
+      cancelFirst() {
+        resolveFirst(runningResult());
+      },
+    };
+  }
+
+  it.each(["host denial", "persisted denial", "project mode round trip"])("rejects a queued request after %s", async change => {
+    const projectKey = canonicalClaimPath(dir);
+    writeFileSync(path.join(agentDir, "forgeharness.json"), JSON.stringify({
+      permission: {
+        version: 2,
+        global: "standard",
+        projects: { [projectKey]: { mode: "yolo" } },
+      },
+    }));
+    let trusted = true;
+    const ctx = {
+      cwd: dir,
+      sessionManager: { getSessionId: () => sessionId },
+      isProjectTrusted: () => trusted,
+    } as any;
+    const run = queueWithPendingFirst();
+    const first = manager!.spawn(mockPi, ctx, "general-purpose", "run", { description: "run", isBackground: true });
+    const queued = manager!.spawn(mockPi, ctx, "general-purpose", "queued", { description: "queued", isBackground: true });
+    const queuedPromise = manager!.getRecord(queued)!.promise!;
+    expect(manager!.getRecord(queued)!.status).toBe("queued");
+    if (change === "host denial") trusted = false;
+    else if (change === "persisted denial") new ProjectTrustStore(agentDir).set(dir, false);
+    else {
+      expect(saveProjectPermissionMode(dir, "standard", ctx)).toBe(true);
+      expect(saveProjectPermissionMode(dir, "yolo", ctx)).toBe(true);
+    }
+    run.cancelFirst();
+    await manager!.getRecord(first)!.promise;
+    const rejection = await queuedPromise.then(() => undefined, (error: unknown) => error);
+    expect(rejection).toBeInstanceOf(Error);
+    expect(String((rejection as Error).message)).toMatch(change === "project mode round trip" ? /authorization epoch changed/ : /project trust changed/);
+    expect(manager!.getRecord(queued)!.status).toBe("error");
+    expect(run.calls).toBe(1);
+  });
+
+  it("rechecks owner trust for a running interactive Worker dispatched during persisted denial", async () => {
+    let hostTrust = true;
+    const model = { provider: "test", id: "offline", name: "Offline", reasoning: true };
+    const ctx = {
+      cwd: dir, mode: "tui", hasUI: true, isProjectTrusted: () => hostTrust,
+      sessionManager: { getSessionId: () => sessionId }, model, modelRegistry: { getAvailable: () => [model] },
+    } as any;
+    expect(saveGlobalPermissionMode("yolo")).toBe(true);
+    expect(saveProjectPermissionMode(dir, "readOnly", ctx)).toBe(true);
+    const store = new ProjectTrustStore(agentDir);
+    store.set(dir, false);
+    const run = queueWithPendingFirst();
+    const tool = createAgentTool({ pi: mockPi, manager, liveWidgets: {}, agentActivity: new Map() } as any);
+    const pending = tool.execute("call", {
+      subagent_type: "general-purpose", prompt: "run", description: "run", run_in_background: false,
+    }, undefined, undefined, ctx);
+    try {
+      await vi.waitFor(() => expect(run.calls).toBe(1));
+      const owner = vi.mocked(runAgent).mock.calls[0][3]!.permissionOwner!;
+      expect(owner).toMatchObject({ sessionId, project: dir, projectTrusted: false });
+      expect(resolveOwnerPermission(owner).mode).toBe("yolo");
+      store.set(dir, true);
+      expect(resolveOwnerPermission(owner).mode).toBe("readOnly");
+      hostTrust = false;
+      expect(resolveOwnerPermission(owner).mode).toBe("yolo");
+      store.set(dir, null);
+      hostTrust = true;
+      expect(resolveOwnerPermission(owner).mode).toBe("readOnly");
+      store.set(dir, false);
+      expect(resolveOwnerPermission(owner).mode).toBe("yolo");
+    } finally {
+      if (run.calls) run.cancelFirst();
+      await pending;
+      registerAgents(new Map());
+    }
+  });
+
+  it("keeps queued project YOLO when only the global default changes", async () => {
+    const ctx = { cwd: dir, sessionManager: { getSessionId: () => sessionId }, isProjectTrusted: () => true } as any;
+    setTrustedProjectRoot(dir);
+    try {
+      expect(saveProjectPermissionMode(dir, "yolo")).toBe(true);
+      const run = queueWithPendingFirst();
+      const first = manager!.spawn(mockPi, ctx, "general-purpose", "run", { description: "run", isBackground: true });
+      const queued = manager!.spawn(mockPi, ctx, "general-purpose", "queued", { description: "queued", isBackground: true });
+      const record = manager!.getRecord(queued)!;
+      expect(record.status).toBe("queued");
+      expect(saveGlobalPermissionMode("readOnly")).toBe(true);
+      run.cancelFirst();
+      await manager!.getRecord(first)!.promise;
+      await record.promise;
+      expect(record.status).toBe("completed");
+      expect(run.calls).toBe(2);
+    } finally {
+      clearTrustedProjectRoot();
+    }
+  });
+
+  it("rejects a queued request when its permission epoch/mode changes while it waits", async () => {
+    const ctx = {
+      cwd: dir,
+      sessionManager: { getSessionId: () => sessionId },
+    } as any;
+    setSessionPermissionOverride(sessionId, "yolo");
+    const run = queueWithPendingFirst();
+    const first = manager!.spawn(mockPi, ctx, "general-purpose", "run", { description: "run", isBackground: true });
+    const queued = manager!.spawn(mockPi, ctx, "general-purpose", "queued", { description: "queued", isBackground: true });
+    const queuedPromise = manager!.getRecord(queued)!.promise!;
+    expect(manager!.getRecord(queued)!.status).toBe("queued");
+    setSessionPermissionOverride(sessionId, "readOnly");
+    run.cancelFirst();
+    await manager!.getRecord(first)!.promise;
+    const rejection = await queuedPromise.then(() => undefined, (error: unknown) => error);
+    expect(rejection).toBeInstanceOf(Error);
+    expect(String((rejection as Error).message)).toMatch(/permission authorization epoch changed|permission mode changed after queueing/i);
+    expect(manager!.getRecord(queued)!.status).toBe("error");
+    expect(run.calls).toBe(1);
+  });
+
+  it("does not treat a session approval-memory toggle as a permission mode change", async () => {
+    const ctx = {
+      cwd: dir,
+      sessionManager: { getSessionId: () => sessionId },
+    } as any;
+    setSessionApprovalMemory(sessionId, false);
+    let resolveFirst!: (value: any) => void;
+    let calls = 0;
+    vi.mocked(runAgent).mockImplementation((() => {
+      calls++;
+      if (calls === 1) return new Promise(resolve => { resolveFirst = resolve; });
+      return Promise.resolve(runningResult());
+    }) as any);
+    manager = new AgentManager();
+    manager.setMaxConcurrent(1);
+    const first = manager.spawn(mockPi, ctx, "general-purpose", "run", { description: "run", isBackground: true });
+    const queued = manager.spawn(mockPi, ctx, "general-purpose", "queued", { description: "queued", isBackground: true });
+    const queuedPromise = manager.getRecord(queued)!.promise!;
+    expect(manager.getRecord(queued)!.status).toBe("queued");
+    // Approval memory is not part of the mode/source/legacy/epoch guard.
+    setSessionApprovalMemory(sessionId, true);
+    resolveFirst(runningResult());
+    await manager.getRecord(first)!.promise;
+    await queuedPromise;
+    expect(manager.getRecord(queued)!.status).toBe("completed");
+    expect(calls).toBe(2);
+  });
+});
+
+// Synthetic evidence pins the dormant manager validation gate. Current Bash
+// execution never emits this token: Windows Job emptiness only proves Job
+// membership, not that arbitrary command text did not delegate a writer.
+describe("durable manager trusted foreground Bash settlement", () => {
+  const bashEvidence = (attemptId: string, toolCallId = "bash-1", overrides: Record<string, unknown> = {}) => ({
+    attemptId, toolCallId, owner: "forge", foreground: true, bounded: true, terminal: "settled",
+    unknown: false, degraded: false, treeReclaimed: false, treeProof: "none",
+    rootExitObserved: true,
+    exitCode: 0, toolError: false,
+    ...overrides,
+  } as any);
+
+  async function runCase(
+    script: (options: any, helpers: { evidence: (toolCallId?: string, overrides?: Record<string, unknown>) => any; cwd: string }) => void | Promise<void>,
+  ) {
+    const dir = mkdtempSync(path.join(tmpdir(), "forge-manager-bash-"));
+    const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
+    ledger.createRun({ runId: "r", project: dir, parentSession: "p" });
+    const generation = ledger.acquireControl("r", "owner");
+    const manager = new AgentManager();
+    manager.setPersistence(ledger, "r", generation);
+    registerAgents(new Map([["bash-worker", { name: "bash-worker", builtinToolNames: ["read", "write", "bash"], extensions: false, skills: false } as any]]));
+    try {
+      vi.mocked(runAgent).mockImplementation(async (_ctx, _type, _prompt, options: any) => {
+        const session = { sessionId: options.agentId, dispose: vi.fn() } as any;
+        options.onBeforePrompt(session);
+        const binding = options.trustedBash;
+        await script(options, {
+          cwd: dir,
+          evidence: (toolCallId = "bash-1", overrides = {}) =>
+            bashEvidence(binding?.attemptId ?? "", toolCallId, overrides),
+        });
+        return { responseText: "done", session, aborted: false, steered: false } as any;
+      });
+      const id = manager.spawn(mockPi, { cwd: dir } as any, "bash-worker", "work", { description: "work" });
+      await manager.getRecord(id)!.promise;
+      return ledger.getAttempt(id);
+    } finally {
+      vi.mocked(runAgent).mockReset();
+      registerAgents(new Map());
+      manager.dispose();
+      ledger.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("clears this attempt's Bash protection on exact trusted Forge foreground root-exit settlement with truthful treeProof none", async () => {
+    const attempt = await runCase((options, { evidence }) => {
+      options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      options.trustedBash.onSettlement(evidence("bash-1"));
+      options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    });
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+  });
+
+  it("accepts a degraded but root-exit-observed settlement without claiming whole-tree proof", async () => {
+    const attempt = await runCase((options, { evidence }) => {
+      options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      options.trustedBash.onSettlement(evidence("bash-1", { degraded: true }));
+      options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    });
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+  });
+
+  it("accepts a bounded stop settlement when root exit was observed and records stopRequested", async () => {
+    const attempt = await runCase((options, { evidence }) => {
+      options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      options.trustedBash.onSettlement(evidence("bash-1", { exitCode: 1, toolError: true, stopRequested: true }));
+      options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    });
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+  });
+
+  it("accepts a non-zero exit as terminal stop evidence without claiming command success", async () => {
+    const attempt = await runCase((options, { evidence }) => {
+      options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      options.trustedBash.onSettlement(evidence("bash-1", { exitCode: 7, toolError: true }));
+      options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    });
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+  });
+
+  it("accepts a post-processing tool error as terminal root-exit settlement with no whole-tree claim", async () => {
+    const attempt = await runCase((options, { evidence }) => {
+      options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      options.trustedBash.onSettlement(evidence("bash-1", { exitCode: 0, toolError: true }));
+      options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    });
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+  });
+
+  it.each([
+    ["missing evidence / third-party same-name Bash", (o: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Unbounded or external tool observed: bash/],
+    ["attempt mismatch", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { attemptId: "other-attempt" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /does not match the current attempt/],
+    ["tool call mismatch", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-other"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /did not match an active Bash call/],
+    ["background receipt rather than foreground settlement", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { foreground: false }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["unknown supervision outcome", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { unknown: true }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["root exit not observed", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { rootExitObserved: false }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["missing root exit observation", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { rootExitObserved: undefined }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["cancelled outcome without confirmed root exit", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { unknown: true, rootExitObserved: false }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["process tree not confirmed reclaimed", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { treeReclaimed: false, treeProof: "enforced-boundary" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["treeReclaimed true without enforced-boundary proof", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { treeReclaimed: true, treeProof: "none" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["unknown platform tree proof", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { treeProof: "posix-group" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["legacy windows-job token is not accepted as proof", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { treeProof: "windows-job" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["missing platform tree proof", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { treeProof: undefined }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["command-success terminal label instead of settlement", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { terminal: "completed" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["missing terminal status", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { terminal: undefined }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["missing exit code", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { exitCode: null }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["non-integer exit code", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { exitCode: 7.5 }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["missing tool error flag", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { toolError: undefined }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["non-boolean tool error flag", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1", { toolError: "true" }));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Untrusted foreground Bash settlement evidence/],
+    ["duplicate trusted settlement", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Duplicate trusted foreground Bash settlement/],
+    ["tool call not ended", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+    }, /Tool calls still active/],
+    ["another active tool remains", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.onToolActivity({ type: "start", toolName: "read", toolCallId: "read-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Tool calls still active/],
+    ["sequential tool call identity reuse", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Duplicate tool call identity in attempt: bash-1/],
+    ["late replayed settlement after end", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+    }, /did not match an active Bash call/],
+    ["earlier ended external tool's sticky uncertainty", (o: any, h: any) => {
+      o.onToolActivity({ type: "start", toolName: "webfetch", toolCallId: "web-1" });
+      o.onToolActivity({ type: "end", toolName: "webfetch", toolCallId: "web-1" });
+      o.onToolActivity({ type: "start", toolName: "bash", toolCallId: "bash-1" });
+      o.trustedBash.onSettlement(h.evidence("bash-1"));
+      o.onToolActivity({ type: "end", toolName: "bash", toolCallId: "bash-1" });
+    }, /Unbounded or external tool observed: webfetch/],
+  ])("keeps protection for %s", async (_label, script, expected) => {
+    const attempt = await runCase(script as any);
+    expect(attempt.stopped).toBe(0);
+    expect(String(attempt.observation_reason)).toMatch(expected);
+  });
+
+  it.skipIf(process.platform !== "win32")("settles observed root exit for a real boundedBash on a native Windows shell without claiming whole-tree proof", async () => {
+    const attempt = await runCase(async (options, { cwd }) => {
+      const toolCtx = {
+        cwd, hasUI: false, tools: [{ name: "bash" }],
+        sessionManager: { getSessionId: () => "worker-sdk-order", getSessionFile: () => undefined },
+      } as any;
+      const tool = boundedBash(cwd, { parent: toolCtx, worker: "worker", trustedBash: options.trustedBash });
+      options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "call-real" });
+      const result = await tool.execute("call-real", { command: "printf real-sdk-order" }, undefined, undefined, toolCtx);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({ treeProof: "none", treeReclaimed: false, rootExitObserved: true });
+      options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "call-real" });
+    });
+    // Root exit settles the foreground call; arbitrary Bash still makes no
+    // whole-tree writer-quiescence claim.
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+  });
+
+  it.skipIf(process.platform === "win32")("settles root exit when a detached POSIX descendant escapes, without claiming whole-tree proof", async () => {
+    const attempt = await runCase(async (options, { cwd }) => {
+      const childCode = [
+        'const fs=require("node:fs");',
+        'fs.appendFileSync("marker","x");',
+        'let n=0;',
+        'const t=setInterval(()=>{fs.appendFileSync("marker","x");if(++n>=200){clearInterval(t);process.exit(0);}},20);',
+      ].join("");
+      const parentScript = [
+        'const { spawn } = require("node:child_process");',
+        'const { writeFileSync } = require("node:fs");',
+        `const child = spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { detached: true, stdio: "ignore" });`,
+        'writeFileSync("descendant.pid", String(child.pid));',
+        "child.unref();",
+      ].join("\n");
+      writeFileSync(path.join(cwd, "detached.js"), parentScript);
+      const toolCtx = {
+        cwd, hasUI: false,
+        sessionManager: { getSessionId: () => "worker-posix-detached", getSessionFile: () => undefined },
+      } as any;
+      const pidFile = path.join(cwd, "descendant.pid");
+      let childPid: number | undefined;
+      const readChildPid = () => {
+        try {
+          const pid = Number(readFileSync(pidFile, "utf8"));
+          return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+        } catch { return undefined; }
+      };
+      const cleanup = () => {
+        childPid ??= readChildPid();
+        if (childPid !== undefined) {
+          try { process.kill(childPid, "SIGKILL"); } catch { /* already exited */ }
+        }
+      };
+      try {
+        options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "call-detached" });
+        const tool = boundedBash(cwd, { parent: toolCtx, worker: "worker", trustedBash: options.trustedBash });
+        const result = await tool.execute(
+          "call-detached", { command: "node detached.js", timeout: 5 }, undefined, undefined, toolCtx,
+        );
+        // Capture the escaped descendant PID before any fallible assertion so
+        // cleanup in finally can always kill it; the wait is bounded.
+        for (let i = 0; i < 50 && !existsSync(pidFile); i++) await delay(20);
+        childPid = readChildPid();
+        options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "call-detached" });
+        expect(result.structuredContent).toMatchObject({ status: "completed", exit_code: 0 });
+        const marker = path.join(cwd, "marker");
+        for (let i = 0; i < 100 && !(existsSync(marker) && readFileSync(marker).length > 0); i++) await delay(20);
+        expect(childPid).toBeDefined();
+        const before = readFileSync(marker).length;
+        expect(before).toBeGreaterThan(0);
+        await delay(250);
+        expect(readFileSync(marker).length).toBeGreaterThan(before);
+      } finally {
+        cleanup();
+      }
+    });
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.stop_evidence).toContain("observed");
+    expect(String(attempt.stop_evidence)).not.toMatch(/whole-tree.*(?:proven|enforced)/i);
+  }, 8000);
 });
 
 describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)", () => {
@@ -814,5 +1332,113 @@ describe("AgentManager — stable spawn-time completion promises (#327)", () => 
     resolveWorktree({ path: "/tmp/wt", branch: "agent-test" });
     await Promise.resolve();
     expect(runAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentManager permission ownership", () => {
+  it("maps each Worker gate to the owning main session/project, walking nested parents to the root", async () => {
+    const mainCtx = {
+      cwd: "/main/project",
+      sessionManager: { getSessionId: () => "main-session" },
+      isProjectTrusted: () => true,
+    } as any;
+    const workerCtx = {
+      cwd: "/worker/project",
+      sessionManager: { getSessionId: () => "worker-session" },
+      isProjectTrusted: () => true,
+    } as any;
+    const nestedCtx = {
+      cwd: "/nested/project",
+      sessionManager: { getSessionId: () => "nested-session" },
+      isProjectTrusted: () => true,
+    } as any;
+
+    registerAgents(new Map([
+      ["perm-parent", { name: "perm-parent", description: "parent", builtinToolNames: ["read"], extensions: false, skills: false } as any],
+      ["perm-child", { name: "perm-child", description: "child", builtinToolNames: ["read"], extensions: false, skills: false } as any],
+    ]));
+    const manager = new AgentManager();
+    try {
+      const seen: Array<{ type: string; owner: unknown }> = [];
+      let childId: string | undefined;
+      let nestedId: string | undefined;
+      let childRecord: AgentRecord | undefined;
+      let nestedRecord: AgentRecord | undefined;
+      let spawnedNested = false;
+
+      vi.mocked(runAgent).mockImplementation(async (_ctx, type, _prompt, options: any) => {
+        seen.push({ type, owner: options.permissionOwner });
+        if (type === "perm-parent") {
+          childId = manager.spawn(mockPi, workerCtx, "perm-child", "child", { description: "child", isBackground: true });
+          childRecord = manager.getRecord(childId)!;
+        } else if (type === "perm-child" && !spawnedNested) {
+          // Guard before spawn(): startAgent can invoke the nested mock
+          // synchronously before spawn() returns its id.
+          spawnedNested = true;
+          nestedId = manager.spawn(mockPi, nestedCtx, "perm-child", "nested", { description: "nested", isBackground: true });
+          nestedRecord = manager.getRecord(nestedId)!;
+        }
+        const session = { sessionId: options.agentId, dispose: vi.fn() } as any;
+        options.onBeforePrompt?.(session);
+        return { responseText: "done", session, aborted: false, steered: false } as any;
+      });
+
+      const parentId = manager.spawn(mockPi, mainCtx, "perm-parent", "parent", { description: "parent", isBackground: true });
+      await manager.getRecord(parentId)!.promise;
+      expect(childId).toBeDefined();
+      await childRecord!.promise;
+      expect(nestedId).toBeDefined();
+      await nestedRecord!.promise;
+
+      expect(seen.map(item => item.type).sort()).toEqual(["perm-child", "perm-child", "perm-parent"]);
+      for (const item of seen) {
+        const owner = item.owner as any;
+        expect(owner, item.type).toMatchObject({
+          sessionId: "main-session",
+          project: "/main/project",
+          projectTrusted: true,
+        });
+        expect(owner.isProjectTrusted(), item.type).toBe(true);
+      }
+    } finally {
+      vi.mocked(runAgent).mockReset();
+      registerAgents(new Map());
+      manager.dispose();
+    }
+  });
+
+  it("returns an empty owner instead of adopting Worker identity when a parent context is missing", () => {
+    let mainTrusted = true;
+    const mainCtx = {
+      cwd: "/main/project",
+      sessionManager: { getSessionId: () => "main-session" },
+      isProjectTrusted: () => mainTrusted,
+    } as any;
+    const workerCtx = {
+      cwd: "/worker/project",
+      sessionManager: { getSessionId: () => "worker-session" },
+      isProjectTrusted: () => true,
+    } as any;
+    const manager = new AgentManager();
+    try {
+      const permissionOwnerFor = (manager as any).permissionOwnerFor.bind(manager) as
+        (record: Partial<AgentRecord>, fallback: any) => { sessionId?: string; project?: string; projectTrusted?: boolean; isProjectTrusted?: () => boolean };
+      // No parent: use the explicit spawn/root fallback context with live trust.
+      const rootOwner = permissionOwnerFor({ id: "root" }, mainCtx);
+      expect(rootOwner).toMatchObject({
+        sessionId: "main-session",
+        project: "/main/project",
+        projectTrusted: true,
+      });
+      expect(rootOwner.isProjectTrusted?.()).toBe(true);
+      mainTrusted = false;
+      expect(rootOwner.isProjectTrusted?.()).toBe(false);
+      // Incomplete parent chain must not fall back to the Worker's own ctx.
+      expect(permissionOwnerFor({ id: "orphan", parentId: "missing-parent" }, workerCtx)).toEqual({});
+      (manager as any).agents.set("parent", { id: "parent", parentId: "missing-root" });
+      expect(permissionOwnerFor({ id: "child", parentId: "parent" }, workerCtx)).toEqual({});
+    } finally {
+      manager.dispose();
+    }
   });
 });

@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentConfig, AgentRecord } from "../src/types.js";
-import type { DesktopBinding, DesktopConfirmRequest, DesktopController, DesktopToolDefinition, DesktopToolSet } from "../src/forge/desktop/index.js";
+import { registerDesktop, type DesktopBinding, type DesktopConfirmRequest, type DesktopController, type DesktopToolDefinition, type DesktopToolSet } from "../src/forge/desktop/index.js";
+import { clearSessionPermissionState, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
 
 vi.mock("../src/agent-runner.js", () => ({
   runAgent: vi.fn(),
@@ -34,6 +35,7 @@ function role(name: string, overrides: Partial<AgentConfig> = {}): AgentConfig {
     name,
     description: `${name} description`,
     builtinToolNames: ["read", "write", "bash"],
+    toolsSpecified: false,
     extensions: false,
     skills: false,
     systemPrompt: "work",
@@ -240,6 +242,48 @@ describe("AgentManager worker desktop wiring", () => {
     expect(explicitDeny.options.desktopToolsFor!(desktopInput(explicitDeny.id, "desk-worker", { agentConfig: { ...getAgentConfig("desk-worker")!, disallowedTools: ["computer"] } }))?.map((e) => e.name)).toEqual(["computer_status"]);
   });
 
+  it.each([
+    { extra: [] },
+    { extra: ["computer", "computer_status"] },
+  ])("revokes existing and pending desktop access when the same builtins become explicit (stale: $extra)", async ({ extra }) => {
+    const active = await start("desk-worker");
+    const stale = { toolNames: ["read", "write", "bash", ...extra] };
+    active.options.desktopToolsFor!(desktopInput(active.id, "desk-worker", stale));
+    const binding = controller.bindings.at(-1)!;
+    expect(binding.checkEligible().ok).toBe(true);
+    const pending = await start("desk-worker");
+    const captured = desktopInput(pending.id, "desk-worker", stale);
+    registerAgents(new Map([["desk-worker", role("desk-worker", { toolsSpecified: true })]]));
+    expect(binding.checkEligible().ok).toBe(false);
+    expect(pending.options.desktopToolsFor!(captured)).toBeUndefined();
+  });
+
+  it("revokes live and pending desktop access when fresh denials leave only read tools", async () => {
+    const active = await start("desk-worker");
+    active.options.desktopToolsFor!(desktopInput(active.id, "desk-worker"));
+    const binding = controller.bindings.at(-1)!;
+    const pending = await start("desk-worker");
+    const captured = desktopInput(pending.id, "desk-worker");
+    registerAgents(new Map([["desk-worker", role("desk-worker", { disallowedTools: ["write"] })]]));
+    expect(binding.checkEligible().ok).toBe(true);
+    registerAgents(new Map([["desk-worker", role("desk-worker", { disallowedTools: ["write", "bash"] })]]));
+    expect(binding.checkEligible().ok).toBe(false);
+    expect(pending.options.desktopToolsFor!(captured)).toBeUndefined();
+  });
+
+  it.each([true, false])("uses root trust (%s), not Worker trust, for nested project roles", async trusted => {
+    registerAgents(new Map([
+      ["desk-worker", role("desk-worker")],
+      ["project-worker", role("project-worker", { source: "project" })],
+    ]));
+    const root = await start("desk-worker", mainContext({ trusted }).ctx);
+    const worker = mainContext({ sessionId: "worker", trusted: !trusted });
+    worker.ctx.cwd = "/tmp/worktree";
+    const nested = () => activeAgentStorage.run(root.id, () => spawn("project-worker", worker.ctx));
+    if (!trusted) expect(nested).toThrow(/role "project-worker" not found/);
+    else expect(manager.getRecord(nested())?.roleSnapshot?.source).toBe("project");
+  });
+
   it("respects the global computer-use switch for worker tools and eligibility", async () => {
     const { id, options, record } = await start("desk-worker");
     const tools = options.desktopToolsFor!(desktopInput(id, "desk-worker"));
@@ -253,6 +297,21 @@ describe("AgentManager worker desktop wiring", () => {
     if (!denied.ok) expect(denied.reason).toMatch(/disabled in settings/i);
     expect(options.desktopToolsFor!(desktopInput(id, "desk-worker"))?.map((entry) => entry.name)).toEqual(["computer_status"]);
     expect(record.id).toBe(id);
+  });
+
+  it("uses the root permission owner for third-level desktop scope and consent", async () => {
+    const root = await start("desk-worker");
+    const intermediate = mainContext({ sessionId: "intermediate", trusted: false });
+    intermediate.ctx.cwd = "/tmp/intermediate";
+    const parent = await activeAgentStorage.run(root.id, () => start("desk-worker", intermediate.ctx));
+    const child = await activeAgentStorage.run(parent.id, () => start("desk-worker", mainContext({ sessionId: "child" }).ctx));
+    child.options.desktopToolsFor!(desktopInput(child.id, "desk-worker"));
+    const binding = controller.bindings.at(-1)!;
+    expect(binding.mainSessionId).toBe("main-session");
+    expect(binding.root).toBe(main.ctx.cwd);
+    expect(await binding.confirm({ kind: "path", permission: "driver", title: "check", detail: "", timeoutMs: 5000 })).toBe(true);
+    expect(main.confirmCalls).toHaveLength(1);
+    expect(intermediate.confirmCalls).toHaveLength(0);
   });
 
   it("blocks nested workers when the parent role explicitly disables desktop tools", async () => {
@@ -326,6 +385,49 @@ describe("AgentManager worker desktop wiring", () => {
     expect(binding.checkEligible().ok).toBe(true);
     manager.abort(id);
     expect(binding.checkEligible().ok).toBe(false);
+  });
+
+  it("never probes a nonstandard Worker driver after a canceled switch leaves the controller on standard fallback", async () => {
+    const sid = main.ctx.sessionManager.getSessionId();
+    const owners = new Set([sid]);
+    const handlers = new Map<string, Function>();
+    const getPermission = vi.fn((id: string) => ({ mode: owners.has(id) ? "yolo" : "standard", legacy: false }));
+    const probe = vi.fn(async () => { throw new Error("unexpected driver probe"); });
+    const desktop = registerDesktop({
+      on: (event: string, handler: Function) => handlers.set(event, handler), registerTool: vi.fn(),
+    } as any, { getPermission, probe, resolveInput: { env: { OPENCODE_CUA_DRIVER_CMD: process.execPath }, cwd: dir } });
+    manager.setDesktopController(desktop, { getSessionMode: getMode });
+    setSessionPermissionOverride(sid, "yolo");
+    try {
+      const { id, options } = await start("desk-worker");
+      const tools = options.desktopToolsFor!(desktopInput(id, "desk-worker"));
+      // The extension removes its owner before the switch is canceled; no new session_start follows.
+      owners.delete(sid);
+      await handlers.get("session_before_switch")!({}, main.ctx);
+      const result = await tools!.find(t => t.name === "computer")!.tool.execute("id", { action: "list_windows" });
+      expect(getPermission).toHaveBeenCalledWith(sid, main.ctx.cwd);
+      expect(probe).not.toHaveBeenCalled();
+      expect(result.content[0].text).toContain("not confirmed; not probed");
+      expect(main.confirmCalls).toHaveLength(0);
+    } finally {
+      clearSessionPermissionState(sid);
+      await desktop.shutdown();
+    }
+  });
+
+  it("auto-approves only operation permissions under full YOLO", async () => {
+    const sid = main.ctx.sessionManager.getSessionId();
+    setSessionPermissionOverride(sid, "yolo");
+    try {
+      const { id, options } = await start("desk-worker");
+      options.desktopToolsFor!(desktopInput(id, "desk-worker"));
+      const request = { kind: "permission" as const, permission: "computer", title: "check", detail: "", timeoutMs: 5000 };
+      const binding = controller.bindings.at(-1)!;
+      expect(await binding.confirm(request)).toBe(true);
+      expect(await binding.confirm({ ...request, kind: "path" })).toBe(false);
+      expect(await binding.confirm({ ...request, permission: "desktop:driver-path" })).toBe(false);
+      expect(main.confirmCalls).toHaveLength(0);
+    } finally { clearSessionPermissionState(sid); }
   });
 
   it("routes driver path confirmations to the owning main UI, serializes concurrent prompts and matches answers", async () => {

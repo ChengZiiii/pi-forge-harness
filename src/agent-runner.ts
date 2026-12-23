@@ -11,14 +11,20 @@
  */
 
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { searchPermission, type SearchPurpose } from "./forge/permission-policy.js";
+import {
+  permissionOwnerFromContext,
+  registerPermissionGate,
+  type PermissionOwner,
+} from "./forge/permission-gate.js";
 import { forgeSearchEnabled, runForgeSearch } from "./forge/tools/index.js";
-import { boundedBash } from "./forge/shell/tool.js";
+import { boundedBash, isWebProjectEnvHost, type TrustedBashBinding } from "./forge/shell/tool.js";
 import { startProgress } from "./forge/shell/progress.js";
 import {
   type HarnessAttempt,
@@ -429,6 +435,8 @@ export interface ToolActivity {
   type: "start" | "end";
   toolName: string;
   toolCallId?: string;
+  /** SDK result error bit for terminal tool lifecycle events. */
+  error?: boolean;
 }
 
 export interface ResourceQuotas {
@@ -448,6 +456,7 @@ export interface RunOptions {
   modelInput?: string;
   /** Expected effective role snapshot captured by the manager. */
   roleSnapshot?: {
+    deniedTools?: readonly string[];
     model?: string;
     modelMode?: string;
     provider?: string;
@@ -460,12 +469,18 @@ export interface RunOptions {
   scopedFiles?: ReturnType<typeof prepareScopedFiles>;
   /** Trusted host approval seam for external search roots; absent means deny. */
   searchApproval?: (resources: string[], signal?: AbortSignal, purpose?: SearchPurpose) => Promise<boolean>;
+  /** Owning main session/project whose permission policy governs this Worker. */
+  permissionOwner?: PermissionOwner;
   inheritContext?: boolean;
   thinkingLevel?: ThinkingLevel;
   cwd?: string;
+  /** Git top level returned by createWorktree, not the caller's launch directory. */
+  worktreeSourceRoot?: string;
   onToolActivity?: (activity: ToolActivity) => void;
+  /** Internal trusted sink for Forge-owned foreground bounded Bash terminal evidence. */
+  trustedBash?: TrustedBashBinding;
   onTextDelta?: (delta: string, fullText: string) => void;
-  onSessionCreated?: (session: AgentSession) => void;
+  onSessionCreated?: (session: AgentSession) => void | Promise<void>;
   /** Called after all subscriptions are installed, immediately before the first prompt. */
   onBeforePrompt?: (session: AgentSession) => void | Promise<void>;
   /** Session-scoped messaging bridge for an injectable child reply port. */
@@ -760,6 +775,23 @@ export async function runAgent(
     signal: options.signal?.aborted ? undefined : options.signal, id: options.agentId, ctx,
   };
   const remainingMs = () => lease.deadline - performance.now();
+  // Resolve permission per owning main session/project; never the Worker's own
+  // transient session id or execution cwd/worktree. `ctx` is the spawn/main
+  // context for direct callers. Live trust fields are preserved through the
+  // fixed policy owner for gates and nested Worker searches.
+  const permissionOwner = options.permissionOwner ?? permissionOwnerFromContext(ctx);
+  // A detached worktree copies the repository root, even when Pi was launched
+  // in a trusted subdirectory. Its verdict cannot authorize ancestor settings.
+  const effectiveCwd = options.cwd ?? ctx.cwd;
+  const settingsRoot = options.isolation === "worktree" ? options.worktreeSourceRoot : effectiveCwd;
+  const settingsTrusted = () => {
+    try {
+      if (!settingsRoot || !permissionOwner.project) return false;
+      if (relative(realpathSync.native(permissionOwner.project), realpathSync.native(settingsRoot)) !== "") return false;
+      // Both owner factories recheck persisted denials, even when Pi caches a yes.
+      return permissionOwner.isProjectTrusted?.() === true;
+    } catch { return false; }
+  };
 
   // Master switch is fail-closed for Workers: with Forge off there is no
   // harness core instance, no compaction hook, and no dispatch. This throws
@@ -809,7 +841,6 @@ export async function runAgent(
     budget: options.maxTurns,
   });
 
-  const effectiveCwd = options.cwd ?? ctx.cwd;
   const env = buildEnvFromContext(options.pi) ?? {
     isGitRepo: false,
     branch: "",
@@ -822,29 +853,41 @@ export async function runAgent(
   const extensions = false;
   const skills = options.isolated || options.scopedFiles ? false : config.skills;
   const extras: PromptExtras = {};
+  // Only the owning project's current trust verdict may authorize project-local
+  // Worker prompt inputs. In worktree mode settingsTrusted also requires the
+  // verified sourceRoot to stay inside that owner root.
+  const initialTrust = settingsTrusted();
+  const projectMemoryRoot = initialTrust ? settingsRoot : undefined;
 
   if (Array.isArray(skills)) {
-    const loaded = preloadSkills(skills, effectiveCwd);
+    const loaded = preloadSkills(skills, effectiveCwd, { projectTrusted: initialTrust });
     if (loaded.length > 0) extras.skillBlocks = loaded;
   }
 
+  // The effective snapshot includes parent denials absent from getConfig's allowlist.
+  const deniedTools = new Set([...(agentConfig.disallowedTools ?? []), ...(options.roleSnapshot?.deniedTools ?? [])]);
   let toolNames = getToolNamesForType(type);
 
   // Persistent memory
   if (agentConfig?.memory) {
     const existingNames = new Set(toolNames);
-    const denied = agentConfig.disallowedTools ? new Set(agentConfig.disallowedTools) : undefined;
-    const effectivelyHas = (name: string) => existingNames.has(name) && !denied?.has(name);
+    const effectivelyHas = (name: string) => existingNames.has(name) && !deniedTools.has("*") && !deniedTools.has(name);
     const hasWriteTools = effectivelyHas("write") || effectivelyHas("edit");
 
     if (hasWriteTools) {
       const extraNames = getMemoryToolNames(existingNames);
       if (extraNames.length > 0) toolNames = [...toolNames, ...extraNames];
-      extras.memoryBlock = buildMemoryBlock(agentConfig.name, agentConfig.memory, effectiveCwd, agentConfig.maxMemoryLines);
+      extras.memoryBlock = buildMemoryBlock(agentConfig.name, agentConfig.memory, effectiveCwd, agentConfig.maxMemoryLines, {
+        projectTrusted: initialTrust,
+        ...(projectMemoryRoot ? { projectRoot: projectMemoryRoot } : {}),
+      });
     } else {
       const extraNames = getReadOnlyMemoryToolNames(existingNames);
       if (extraNames.length > 0) toolNames = [...toolNames, ...extraNames];
-      extras.memoryBlock = buildReadOnlyMemoryBlock(agentConfig.name, agentConfig.memory, effectiveCwd, agentConfig.maxMemoryLines);
+      extras.memoryBlock = buildReadOnlyMemoryBlock(agentConfig.name, agentConfig.memory, effectiveCwd, agentConfig.maxMemoryLines, {
+        projectTrusted: initialTrust,
+        ...(projectMemoryRoot ? { projectRoot: projectMemoryRoot } : {}),
+      });
     }
   }
 
@@ -855,7 +898,6 @@ export async function runAgent(
   // Reply port eligibility is decided on the original, final tool surface
   // BEFORE any reply tool is injected. Read-only, strict scopes, empty tools,
   // fixed explicit tool lists and denials never gain a reply capability.
-  const deniedTools = new Set(agentConfig.disallowedTools ?? []);
   const recallGranted = () => !!getAgentConfig(type)?.builtinToolNames?.includes(SESSION_SEARCH_TOOL_NAME)
     && !options.isolated && !options.scopedFiles && options.pi.getActiveTools?.().includes(SESSION_SEARCH_TOOL_NAME);
   toolNames = toolNames.filter(name => name !== SESSION_SEARCH_TOOL_NAME || recallGranted());
@@ -900,9 +942,8 @@ export async function runAgent(
     // Exclude tools the agent denies via disallowedTools, matching the active-tool
     // filter below (Lines 614-634). Otherwise an opted-in agent that denies a ctx_*
     // tool would still get the context-mode prompt/log for a tool the session removes.
-    const denied = agentConfig?.disallowedTools ? new Set(agentConfig.disallowedTools) : undefined;
     const injectable = ctxInjection.toolAllowList.filter(
-      (t) => allowed.has(t) && !toolNames.includes(t) && !denied?.has(t),
+      (t) => allowed.has(t) && !toolNames.includes(t) && !deniedTools.has("*") && !deniedTools.has(t),
     );
     if (injectable.length > 0) {
       systemPrompt = `${systemPrompt}\n\n${ctxInjection.systemPromptAddition}`;
@@ -912,8 +953,7 @@ export async function runAgent(
   }
 
   if (options.scopedFiles) {
-    const denied = new Set(agentConfig.disallowedTools ?? []);
-    toolNames = toolNames.filter(name => ["read", "write", "edit"].includes(name) && !denied.has(name));
+    toolNames = toolNames.filter(name => ["read", "write", "edit"].includes(name) && !deniedTools.has(name));
   }
 
   if (options.messaging) {
@@ -942,9 +982,15 @@ export async function runAgent(
     const role = getAgentConfig(type);
     const current = getConfig(type, options.parentConfig, options.partitions);
     return JSON.stringify([role?.enabled !== false && !!role, current.builtinToolNames, current.extensions,
+      role?.toolsSpecified ?? role?.builtinToolNames !== undefined,
       role?.disallowedTools, role?.computerUse, current.skills, forgeSearchEnabled()]);
   };
   const initialAuthorization = authorization();
+  const verifyAuthorization = () => {
+    if (authorization() !== initialAuthorization) {
+      throw new AgentRunnerError("Worker permissions or tool ownership changed", "unknown");
+    }
+  };
   let refresh: SessionHarnessRef["refresh"];
   const extensionOwners = new Map<string, unknown>();
   if (!options.signal?.aborted && (extensionSelection === true || Array.isArray(extensionSelection))) {
@@ -997,9 +1043,18 @@ export async function runAgent(
     }
   }
 
+  const compactionHooks = createCompactionController(false);
+  const attachCompactionHooks = compactionHooks.attach;
+  // Pi otherwise creates a separate, trusted-by-default manager for the loader.
+  const currentTrust = settingsTrusted();
+  if (currentTrust !== initialTrust) {
+    throw new AgentRunnerError("Worker project trust changed during prompt setup", "unknown");
+  }
+  const settingsManager = SettingsManager.create(effectiveCwd, agentDir, { projectTrusted: currentTrust });
   const loader = new DefaultResourceLoader({
     cwd: effectiveCwd,
     agentDir,
+    settingsManager,
     noExtensions: extensions === false,
     noSkills,
     noPromptTemplates: true,
@@ -1007,7 +1062,15 @@ export async function runAgent(
     noContextFiles: true,
     // Inline factories still load under noExtensions (probe-verified): the
     // shared core hook plus admitted trusted extension tools, nothing else.
-    extensionFactories: [createHarnessExtension(workerRuntime, harnessKey, createCompactionController(false)), ...workerExtensionFactories],
+    // The core attach also registers the Worker's explicit tool_call gate with
+    // the owning main session/project captured above.
+    extensionFactories: [createHarnessExtension(workerRuntime, harnessKey, {
+      ...compactionHooks,
+      attach: (pi: ExtensionAPI) => {
+        attachCompactionHooks?.(pi);
+        registerPermissionGate(pi, { surface: "worker", owner: permissionOwner });
+      },
+    }), ...workerExtensionFactories],
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
   });
@@ -1021,7 +1084,10 @@ export async function runAgent(
   // queue checks and execution. Fixed references are verified against the
   // host's fresh available set; conflicts and unsupported levels block dispatch.
   const selectModel = () => {
-    const currentSettings = loadSettings(effectiveCwd);
+    // Forge model defaults belong to the main owner, not the detached Pi settings tree.
+    const currentSettings = loadSettings(permissionOwner.project, {
+      projectTrusted: !!permissionOwner.project && permissionOwner.isProjectTrusted?.() === true,
+    });
     const parentThinking =
       (ctx as { thinkingLevel?: ThinkingLevel }).thinkingLevel ??
       options.pi.getThinkingLevel?.();
@@ -1117,11 +1183,28 @@ export async function runAgent(
       async execute(id: string, params: any, signal?: AbortSignal) {
         const attempt = workerRuntime.currentAttempt(harnessKey);
         if (!attempt) throw new Error("Worker search attempt expired");
+        // `project: effectiveCwd` remains the real file-validation root; the
+        // fixed owning policy owner (with live trust) drives permission-mode
+        // resolution instead of the Worker execution worktree/cwd.
         const access = searchPermission({
-          project: effectiveCwd, sessionId: lease.ctx.sessionManager?.getSessionId?.() ?? "",
+          project: effectiveCwd,
+          sessionId: permissionOwner.sessionId ?? lease.ctx.sessionManager?.getSessionId?.() ?? "",
           principal: JSON.stringify([type, workerRuntime.id, attempt.generation]),
-          action: name === "grep" ? "grep" : "glob", ask: options.searchApproval,
+          action: name === "grep" ? "grep" : "glob",
+          query: {
+            pattern: params.pattern,
+            path: params.path ?? ".",
+            include: params.glob ?? "",
+            literal: params.literal === true,
+            caseSensitive: params.ignoreCase !== true,
+            hidden: params.hidden !== false,
+            follow: params.follow !== false,
+            limit: params.limit ?? null,
+            context: name === "grep" ? params.context ?? null : null,
+          },
+          ask: options.searchApproval,
           owner: signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal,
+          permissionOwner,
         });
         const timeoutMs = Math.min(30_000, remainingMs());
         if (!(timeoutMs > 0)) throw new Error("Worker search budget exhausted");
@@ -1162,7 +1245,7 @@ export async function runAgent(
         isReadOnly,
         toolsSpecified,
         scopedFiles: Boolean(options.scopedFiles),
-      }) ?? [];
+      })?.filter(entry => !deniedTools.has(entry.name)) ?? [];
     } catch (error) {
       logger.warn("Worker desktop tool construction failed; continuing without desktop tools", {
         error: error instanceof Error ? error.message : String(error),
@@ -1170,12 +1253,26 @@ export async function runAgent(
       desktopTools = [];
     }
   }
-  const settingsManager = SettingsManager.create(effectiveCwd, agentDir);
-  configureWorkerCompaction(settingsManager, model, agentDir);
   const bashTools = permitted.includes("bash") ? [boundedBash(effectiveCwd, {
     get parent() { return lease.ctx; }, get worker() { return lease.id; },
     get ownerSignal() { return lease.signal; }, remainingMs,
-    shellPath: settingsManager.getShellPath(), commandPrefix: settingsManager.getShellCommandPrefix(),
+    permissionOwner,
+    trustedBash: options.trustedBash,
+    // Read shell settings live through the Worker's SettingsManager, like the
+    // main-session Bash reader. Pi Web-origin hosts keep their project
+    // environment cleanup in Worker sessions too; TUI/native hosts do not.
+    get shellSettings() {
+      // One verdict per invocation for both path and prefix. Pi drops project
+      // overrides on revocation and reloads them on restored trust.
+      const trusted = settingsTrusted();
+      if (settingsManager.isProjectTrusted() !== trusted) {
+        settingsManager.setProjectTrusted(trusted);
+        // Pi rebuilds merged settings on transitions, dropping in-memory overrides.
+        configureWorkerCompaction(settingsManager, model, agentDir);
+      }
+      return settingsManager;
+    },
+    webProjectEnv: isWebProjectEnvHost(options.pi),
   })] : [];
   const recallTools = permitted.includes(SESSION_SEARCH_TOOL_NAME) ? [createSessionSearchTool({ allowedTools: () => permitted })] : [];
   for (const tool of recallTools) {
@@ -1237,6 +1334,7 @@ export async function runAgent(
       model: `${model.provider}/${model.id}`,
       quotas,
     }), lease);
+    verifyAuthorization();
     const startDecision = normalizeHookResponse(hookResult);
     if (startDecision.action === "block") {
       throw new AgentRunnerError(startDecision.reason ?? "Blocked by hook", "aborted", {
@@ -1247,6 +1345,14 @@ export async function runAgent(
   }
 
   const effectivePrompt = buildEffectivePrompt(ctx, prompt, options);
+
+  // Loader and start hooks may have yielded while the owner changed trust.
+  const sessionTrust = settingsTrusted();
+  if (sessionTrust !== initialTrust) {
+    throw new AgentRunnerError("Worker project trust changed during prompt setup", "unknown");
+  }
+  if (sessionTrust !== initialTrust) settingsManager.setProjectTrusted(sessionTrust);
+  configureWorkerCompaction(settingsManager, model, agentDir);
 
   // Session creation is NOT under the model circuit breaker: bad cwd / invalid
   // config must not trip a global spawn freeze. Model failures are counted on
@@ -1270,8 +1376,8 @@ export async function runAgent(
     );
   }
   const verify = () => {
-    if (authorization() !== initialAuthorization ||
-        customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
+    verifyAuthorization();
+    if (customTools.some(tool => session.getToolDefinition(tool.name)?.execute !== tool.execute) ||
         [...extensionOwners].some(([name, execute]) => session.getToolDefinition(name)?.execute !== execute)) {
       throw new AgentRunnerError("Worker permissions or tool ownership changed", "unknown");
     }
@@ -1334,17 +1440,13 @@ export async function runAgent(
   );
 
   // Tool filtering
-  const disallowedSet = agentConfig?.disallowedTools
-    ? new Set(agentConfig.disallowedTools)
-    : undefined;
-
   const allowedChildTools = new Set(sessionToolNames);
   const activeTools = session.getActiveToolNames().filter((t) =>
-    allowedChildTools.has(t) && (!EXCLUDED_TOOL_NAMES.has(t) || (replyPort?.name === t)) && !disallowedSet?.has(t),
+    allowedChildTools.has(t) && (!EXCLUDED_TOOL_NAMES.has(t) || (replyPort?.name === t)) && !deniedTools.has(t),
   );
   if (replyPort && !activeTools.includes(replyPort.name)) activeTools.push(replyPort.name);
   for (const entry of desktopTools) {
-    if (!activeTools.includes(entry.name) && !disallowedSet?.has(entry.name)) activeTools.push(entry.name);
+    if (!activeTools.includes(entry.name) && !deniedTools.has(entry.name)) activeTools.push(entry.name);
   }
   if (!replyPort) {
     const filtered = activeTools.filter(t => t !== REPLY_TOOL_NAME);
@@ -1443,7 +1545,11 @@ export async function runAgent(
     dispose();
   };
 
-  options.onSessionCreated?.(session);
+  if (options.onSessionCreated) {
+    const created = options.onSessionCreated(session);
+    if (created) await waitForWorker(created, lease);
+    verify();
+  }
 
   // Turn tracking and quotas
   let turnCount = 0;
@@ -1542,7 +1648,7 @@ export async function runAgent(
     }
 
     if (event.type === "tool_execution_end") {
-      options.onToolActivity?.({ type: "end", toolName: event.toolName, toolCallId: event.toolCallId });
+      options.onToolActivity?.({ type: "end", toolName: event.toolName, toolCallId: event.toolCallId, error: event.isError === true });
     }
 
     if (event.type === "message_end" && event.message.role === "assistant") {
@@ -1637,6 +1743,9 @@ export async function runAgent(
       if (aborted || options.signal?.aborted) throw Object.assign(new Error("Cancelled before dispatch"), { name: "AbortError" });
       if (options.onBeforePrompt) await waitForWorker(Promise.resolve(options.onBeforePrompt(session)), lease);
       if (aborted || options.signal?.aborted) throw Object.assign(new Error("Cancelled before dispatch"), { name: "AbortError" });
+      if (settingsTrusted() !== initialTrust) {
+        throw new AgentRunnerError("Worker project trust changed before prompt dispatch", "unknown");
+      }
       // Re-check fresh availability, snapshot and the session's actual model
       // and reasoning immediately before the first model request. A silent
       // host switch or downgrade disposes the session with zero requests.
@@ -1677,6 +1786,9 @@ export async function runAgent(
         session.dispose();
         throw error;
       }
+      // Startup hooks may replace an inherited tool surface with an identical
+      // explicit list. Do not yield between this authorization check and dispatch.
+      verify();
       await promptWithCircuitBreaker(session, effectivePrompt);
       gatedResponseText = collector.getText().trim() || getLastAssistantText(session);
       soft = !aborted && !options.signal?.aborted ? getLastAssistantError(session) : undefined;

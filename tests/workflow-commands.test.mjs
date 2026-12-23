@@ -5,6 +5,10 @@ import { registerHooks } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProjectTrustStore } from '@earendil-works/pi-coding-agent';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -77,7 +81,8 @@ function fixture(options = {}) {
     tick: () => ({}), accept: async () => ({}), dispatch: () => [],
     handoff: (sid, object, target) => { const current = states.get(object); if (!current || current.session !== sid) throw Error('mismatch'); current.session = target; current.generation++; states.set(object, structuredClone(current)); return structuredClone(current); },
   };
-  const ctx = { sessionManager: { getSessionId: () => 'session' }, hasUI: true, isProjectTrusted: () => true, ui: { notify: (s, level) => notices.push([s, level]), confirm: async () => true } };
+  let hostTrusted = true;
+  const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => 'session' }, hasUI: true, isProjectTrusted: () => hostTrusted, setHostTrusted: value => { hostTrusted = value; }, ui: { notify: (s, level) => notices.push([s, level]), confirm: async () => true } };
   registerWorkflowCommands(pi, workflows, undefined, options.executionChanged, undefined, options.manualAccept);
   return { commands, tools, states, notices, ctx, modes, workflows };
 }
@@ -114,6 +119,55 @@ test('plan handoff requires trusted confirmation and moves ownership', async () 
   assert.equal(confirms.length, 1); assert.match(confirms[0][0], /handoff/);
   assert.equal(f.states.get('x').session, 'target-session');
   assert.equal(f.states.get('x').generation, 1);
+});
+
+test('cancelled plan handoff does not exit Plan Mode or mutate workflow', async () => {
+  const f = fixture(); f.states.set('x', base());
+  f.modes.set('session', { mode: 'plan', epoch: 4, selectedObject: 'x' });
+  f.ctx.ui.confirm = async () => false;
+  await f.commands.get('plan').handler('handoff x target-session', f.ctx);
+  assert.deepEqual(f.modes.get('session'), { mode: 'plan', epoch: 4, selectedObject: 'x' });
+  assert.equal(f.states.get('x').session, 'session');
+  assert.equal(f.states.get('x').generation, 0);
+  assert.deepEqual(JSON.parse(f.notices.at(-1)[0]), { cancelled: true });
+});
+
+test('persisted project denial overrides cached host trust for workflow approval', async () => {
+  const prior = process.env.PI_CODING_AGENT_DIR;
+  const agentDir = mkdtempSync(join(tmpdir(), 'pi-forge-trust-denial-'));
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    const f = fixture();
+    const plan = renderPlan({ goal: 'denied approval', context: 'context', approach: 'approach', tasks: ['task'], risks: 'risk', acceptance: ['done'], checks: [{ kind: 'contains', file: 'proof', text: 'yes' }] }, '2026-01-01');
+    f.states.set('x', { ...base(), plan });
+    assert.equal(f.ctx.isProjectTrusted(), true, 'the host still reports its cached trust verdict');
+    new ProjectTrustStore(agentDir).set(f.ctx.cwd, false);
+    await assert.rejects(call(f, 'plan_approve_run', { object: 'x' }), /Trusted project required/);
+    assert.equal(f.states.get('x').generation, 0);
+    assert.equal(f.states.get('x').executionAuthorization, undefined);
+  } finally {
+    if (prior === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = prior;
+    rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('trust revoked while plan approval is awaiting confirmation prevents approval', async () => {
+  const prior = process.env.PI_CODING_AGENT_DIR;
+  const agentDir = mkdtempSync(join(tmpdir(), 'pi-forge-trust-revoked-'));
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    const f = fixture();
+    const plan = renderPlan({ goal: 'revoked approval', context: 'context', approach: 'approach', tasks: ['task'], risks: 'risk', acceptance: ['done'], checks: [{ kind: 'contains', file: 'proof', text: 'yes' }] }, '2026-01-01');
+    f.states.set('x', { ...base(), plan });
+    f.ctx.ui.confirm = async () => { new ProjectTrustStore(agentDir).set(f.ctx.cwd, false); return true; };
+    await assert.rejects(call(f, 'plan_approve_run', { object: 'x' }), /Trusted project required/);
+    assert.equal(f.states.get('x').generation, 0);
+    assert.equal(f.states.get('x').executionAuthorization, undefined);
+    assert.equal(f.states.get('x').plan.match(/^status: (\w+)/m)[1], 'draft');
+  } finally {
+    if (prior === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = prior;
+    rmSync(agentDir, { recursive: true, force: true });
+  }
 });
 
 test('registers the complete governance tool surface', () => {

@@ -4,21 +4,41 @@ import {
   getPromptCompressionLevel,
   setPromptCompressionLevel,
 } from "../agent-registry.js";
-import { t } from "../i18n.js";
+import { getLanguage, t } from "../i18n.js";
 import { showCompactionSettingsMenu } from "../forge/compaction-settings.js";
 import { showPermissionModeMenu } from "../forge/permission-settings.js";
-import { resolveProjectTrust } from "../project-trust.js";
+import { currentTrust } from "../current-trust.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { SettingsGetters, SettingsSetters } from "../settings.js";
 import { saveAndEmitChanged } from "../settings.js";
-import type { JoinMode, PromptCompressionLevel } from "../types.js";
+import type { PromptCompressionLevel } from "../types.js";
 import {
   buildSettingEntries,
+  displayJoinMode,
+  groupMenuLabel,
+  JOIN_REPORT_OPTIONS,
+  SETTINGS_GROUPS,
+  type SettingsGroupId,
+  type SettingsSaveOptions,
   type SettingsUiDeps,
 } from "./settings-schema.js";
 import { buildSettingsSnapshot } from "./settings-snapshot.js";
 
 type Ctx = ExtensionCommandContext;
+
+function sessionIdOf(ctx: Ctx): string | undefined {
+  try {
+    const id = ctx.sessionManager?.getSessionId?.();
+    return typeof id === "string" && id.length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface ShowSettingsOptions {
+  /** False once the originating session/overview snapshot is stale. */
+  isAlive?: () => boolean;
+}
 
 export async function showSettings(
   ctx: ExtensionCommandContext,
@@ -27,57 +47,113 @@ export async function showSettings(
   scheduler: SubagentScheduler,
   getters: SettingsGetters,
   setters: SettingsSetters,
+  options: ShowSettingsOptions = {},
 ): Promise<void> {
-  const deps: SettingsUiDeps = {
-    pi, manager, scheduler, getters, setters,
-    notifyApplied: (c, message, settingId) => notifyApplied(c, pi, manager, getters, message, settingId),
+  const initialSessionId = sessionIdOf(ctx);
+  const initialCwd = ctx.cwd;
+  const isCurrent = (): boolean => {
+    if (options.isAlive && options.isAlive() !== true) return false;
+    if (sessionIdOf(ctx) !== initialSessionId) return false;
+    if (ctx.cwd !== initialCwd) return false;
+    return true;
   };
 
-  const entries = buildSettingEntries({
-    openCoordination: (c, d) => showCoordinationMenu(c, d.pi, d.manager, d.getters, d.setters),
-    openCompression: (c, d) => showPromptCompressionMenu(c, d.pi, d.manager, d.getters),
-    openCompaction: (c) => showCompactionSettingsMenu(c, {
-      modelRegistry: c.modelRegistry,
-      getSessionModel: () => c.model,
-      getWindowTokens: () => c.getContextUsage()?.contextWindow ?? c.model?.contextWindow,
-      getHostSettings: () => {
-        const host = pi.getSettings().compaction;
-        return { ...host, ...host?.modelOverrides?.[c.model?.provider + "/" + c.model?.id] };
-      },
-    }),
-    openPermissionMode: (c) => showPermissionModeMenu(c),
-  });
+  const deps: SettingsUiDeps = {
+    pi, manager, scheduler, getters, setters,
+    isCurrent,
+    notifyApplied: (c, message, settingId, saveOptions) => {
+      if (!isCurrent()) return;
+      notifyApplied(c, pi, manager, getters, message, settingId, saveOptions);
+    },
+  };
 
-  const labels = entries.map((e) => e.label(deps));
-  const byLabel = new Map(labels.map((label, index) => [label, entries[index].id]));
-  const choice = await ctx.ui.select(t("Settings", "设置"), labels);
-  if (!choice) return;
+  const submenus = {
+    openCoordination: (c: Ctx, d: SettingsUiDeps) => showCoordinationMenu(c, d.pi, d.manager, d.getters, d.setters, d.isCurrent),
+    openCompression: (c: Ctx, d: SettingsUiDeps) => showAgentBrevityMenu(c, d.pi, d.manager, d.getters, d.isCurrent),
+    openCompaction: (c: Ctx, d: SettingsUiDeps) => {
+      if (!d.isCurrent()) return Promise.resolve();
+      return showCompactionSettingsMenu(c, {
+        modelRegistry: c.modelRegistry,
+        getSessionModel: () => c.model,
+        getWindowTokens: () => c.getContextUsage()?.contextWindow ?? c.model?.contextWindow,
+        getHostSettings: () => {
+          const host = pi.getSettings().compaction;
+          return { ...host, ...host?.modelOverrides?.[c.model?.provider + "/" + c.model?.id] };
+        },
+        isCurrent: d.isCurrent,
+      });
+    },
+    openPermissionMode: (c: Ctx, d: SettingsUiDeps) => showPermissionModeMenu(c, d.isCurrent),
+  };
 
-  // Dispatch on stable descriptor id, never on label text.
-  const selectedId = byLabel.get(choice);
-  const entry = selectedId ? entries.find((candidate) => candidate.id === selectedId) : undefined;
-  if (!entry) {
-    ctx.ui.notify(
-      t("Invalid settings option — please select again.", "无效的设置选项，请重新选择。"),
-      "warning",
+  // Regenerate entries and localized label maps on EVERY navigation round so a
+  // language switch (or any state change between rounds) can never leave a
+  // stale label mapped to a stale action. Dispatch is on stable ids only.
+  while (true) {
+    if (!isCurrent()) return;
+    const categories = SETTINGS_GROUPS.map((group) => ({ group, label: groupMenuLabel(group) }));
+    const selectedCategory = await ctx.ui.select(t("Settings", "设置"), categories.map((c) => c.label));
+    if (!isCurrent()) return;
+    if (!selectedCategory) return;
+    // Rebuild the label map after the await so a language switch (or any
+    // concurrent state change) during the prompt rejects a stale response.
+    const freshCategoryByLabel = new Map(
+      SETTINGS_GROUPS.map((group) => [groupMenuLabel(group), group as SettingsGroupId]),
     );
-    return;
+    const group = freshCategoryByLabel.get(selectedCategory);
+    if (!group) {
+      ctx.ui.notify(
+        t("Invalid settings option — please select again.", "无效的设置选项，请重新选择。"),
+        "warning",
+      );
+      continue;
+    }
+
+    const groupEntries = buildSettingEntries(submenus).filter((entry) => entry.group === group);
+
+    // Single-entry groups (General = language, Context compaction = its atomic
+    // menu) are direct entries: selecting the category runs that entry instead
+    // of opening a pointless one-item page. An edit returns to the category
+    // list, which redraws with freshly generated labels.
+    if (groupEntries.length === 1) {
+      await groupEntries[0].edit(ctx, deps);
+      if (!isCurrent()) return;
+      continue;
+    }
+
+    // Group page loop: Esc returns to the category list; after an edit the
+    // page redraws with freshly regenerated entries and localized labels.
+    while (true) {
+      if (!isCurrent()) return;
+      const pageLabel = groupMenuLabel(group);
+      const pageEntries = buildSettingEntries(submenus).filter((entry) => entry.group === group);
+      const labels = pageEntries.map((entry) => entry.label(deps, ctx));
+      const choice = await ctx.ui.select(pageLabel, labels);
+      if (!isCurrent()) return;
+      if (!choice) break;
+
+      // Re-generate entries and labels after the await so stale responses from
+      // before a language/state change are rejected instead of dispatched.
+      const freshEntries = buildSettingEntries(submenus).filter((entry) => entry.group === group);
+      const freshByLabel = new Map(
+        freshEntries.map((entry) => [entry.label(deps, ctx), entry.id]),
+      );
+      const selectedId = freshByLabel.get(choice);
+      const entry = selectedId
+        ? freshEntries.find((candidate) => candidate.id === selectedId)
+        : undefined;
+      if (!entry) {
+        ctx.ui.notify(
+          t("Invalid settings option — please select again.", "无效的设置选项，请重新选择。"),
+          "warning",
+        );
+        continue;
+      }
+      await entry.edit(ctx, deps);
+      if (!isCurrent()) return;
+    }
   }
-  await entry.edit(ctx, deps);
 }
-
-interface JoinOption {
-  mode: JoinMode;
-  en: string;
-  zh: string;
-}
-
-const JOIN_MODE_OPTIONS: readonly JoinOption[] = [
-  { mode: "smart", en: "auto-group 2+ agents in the same turn (default)", zh: "同一轮中 2 个及以上代理自动汇合（默认）" },
-  { mode: "async", en: "always notify individually", zh: "始终逐个通知" },
-  { mode: "group", en: "always group background agents", zh: "始终汇总后台代理" },
-  { mode: "swarm", en: "dynamic collaborative group (agents can join at runtime)", zh: "动态协作组（代理可在运行时加入）" },
-];
 
 export async function showCoordinationMenu(
   ctx: ExtensionCommandContext,
@@ -85,34 +161,56 @@ export async function showCoordinationMenu(
   manager: AgentManager,
   getters: SettingsGetters,
   setters: SettingsSetters,
+  isCurrent: () => boolean = () => true,
 ): Promise<void> {
   while (true) {
-    const currentJoin = getters.getDefaultJoinMode();
-    const options = JOIN_MODE_OPTIONS.map(({ mode, en, zh }) => {
+    if (!isCurrent()) return;
+    const promptLanguage = getLanguage();
+    const currentJoin = displayJoinMode(getters.getDefaultJoinMode());
+    const options = JOIN_REPORT_OPTIONS.map(({ mode, en, zh }) => {
       const label = t(
-        `JOIN: ${mode} — ${en}${mode === currentJoin ? " ◀ current" : ""}`,
-        `汇合：${mode} — ${zh}${mode === currentJoin ? " ◀ 当前" : ""}`,
+        `Background agent reporting: ${mode} — ${en}${mode === currentJoin ? " ◀ current" : ""}`,
+        `后台代理结果汇报方式：${mode} — ${zh}${mode === currentJoin ? " ◀ 当前" : ""}`,
       );
       return { mode, label };
     });
-    const byLabel = new Map(options.map((option) => [option.label, option.mode]));
     const value = await ctx.ui.select(
-      t("Coordination (join mode)", "协作（汇合模式）"),
+      t("Background agent reporting", "后台代理结果汇报方式"),
       options.map((option) => option.label),
     );
+    if (!isCurrent()) return;
     if (!value) return;
-
-    const mode = byLabel.get(value);
-    if (!mode) {
+    if (getLanguage() !== promptLanguage) {
       ctx.ui.notify(
-        t("Unexpected coordination option — please select again.", "无效的协作选项，请重新选择。"),
+        t("Settings changed — please select again.", "设置已变化，请重新选择。"),
         "warning",
       );
       continue;
     }
-    if (mode === currentJoin) {
+
+    // Resolve against freshly rendered labels so a stale response from before a
+    // concurrent state change cannot match an old option or initial value.
+    const freshJoin = displayJoinMode(getters.getDefaultJoinMode());
+    const freshOptions = JOIN_REPORT_OPTIONS.map(({ mode, en, zh }) => ({
+      mode,
+      label: t(
+        `Background agent reporting: ${mode} — ${en}${mode === freshJoin ? " ◀ current" : ""}`,
+        `后台代理结果汇报方式：${mode} — ${zh}${mode === freshJoin ? " ◀ 当前" : ""}`,
+      ),
+    }));
+    const mode = freshOptions.find((option) => option.label === value)?.mode;
+    if (!mode) {
       ctx.ui.notify(
-        t(`Join mode already ${mode}.`, `汇合模式已经是 ${mode}。`),
+        t("Unexpected reporting option — please select again.", "无效的汇报方式选项，请重新选择。"),
+        "warning",
+      );
+      continue;
+    }
+    if (mode === freshJoin) {
+      // Covers a stored legacy "group": it is marked smart and re-picking
+      // smart writes nothing, keeping the original value on disk intact.
+      ctx.ui.notify(
+        t(`Reporting mode already ${mode}.`, `汇报方式已经是 ${mode}。`),
         "info",
       );
       continue;
@@ -123,60 +221,74 @@ export async function showCoordinationMenu(
       pi,
       manager,
       getters,
-      t(`Join mode set to ${mode}`, `汇合模式已设为 ${mode}`),
+      t(`Background agent reporting set to ${mode}`, `后台代理结果汇报方式已设为 ${mode}`),
       "coordination",
     );
+    // A successful choice is a completed edit: return to the parent settings
+    // page, which redraws with the new current value.
+    return;
   }
 }
 
-// ── Prompt compression submenu ───────────────────────────────────────────
+// ── Built-in agent instruction brevity submenu (formerly prompt compression) ──
 
-async function showPromptCompressionMenu(
+async function showAgentBrevityMenu(
   ctx: ExtensionCommandContext,
   pi: ExtensionAPI,
   manager: AgentManager,
   getters: SettingsGetters,
+  isCurrent: () => boolean = () => true,
 ): Promise<void> {
   while (true) {
-    const current = getPromptCompressionLevel();
+    if (!isCurrent()) return;
+    const promptLanguage = getLanguage();
     const levels: Array<{ level: PromptCompressionLevel; en: string; zh: string }> = [
-      { level: "minimal", en: "minimal — least compression; most explicit guidance", zh: "minimal — 压缩最少，指导最明确" },
+      { level: "minimal", en: "minimal — least concise; most explicit guidance", zh: "minimal — 最不精简，指导最明确" },
       { level: "balanced", en: "balanced — concise guidance (default)", zh: "balanced — 简明指导（默认）" },
       { level: "aggressive", en: "aggressive — shortest guidance; reduced protocol detail", zh: "aggressive — 最短指导，精简协议细节" },
     ];
-    const options = levels.map(({ level, en, zh }) => ({
-      level,
-      label: t(
-        `${en}${level === current ? " ◀ current" : ""}`,
-        `${zh}${level === current ? " ◀ 当前" : ""}`,
-      ),
-    }));
+    const buildOptions = () => {
+      const active = getPromptCompressionLevel();
+      return levels.map(({ level, en, zh }) => ({
+        level,
+        label: t(
+          `${en}${level === active ? " ◀ current" : ""}`,
+          `${zh}${level === active ? " ◀ 当前" : ""}`,
+        ),
+      }));
+    };
+    const options = buildOptions();
     const compareLabel = t("📊 Scope and template-size comparison", "📊 范围与模板大小对照");
-    const byLabel = new Map<string, PromptCompressionLevel | "compare">(
-      options.map((option) => [option.label, option.level]),
-    );
-    byLabel.set(compareLabel, "compare");
     const value = await ctx.ui.select(
-      t("Prompt compression level", "提示词压缩级别"),
+      t("Built-in agent instruction brevity", "内置代理指令精简程度"),
       [...options.map((option) => option.label), compareLabel],
     );
+    if (!isCurrent()) return;
     if (!value) return;
-    const selected = byLabel.get(value);
-    if (selected === "compare") {
-      await showCompressionComparison(ctx);
+    if (getLanguage() !== promptLanguage) {
+      ctx.ui.notify(
+        t("Settings changed — please select again.", "设置已变化，请重新选择。"),
+        "warning",
+      );
       continue;
     }
+    if (value === compareLabel) {
+      await showBrevityComparison(ctx);
+      continue;
+    }
+    const freshOptions = buildOptions();
+    const selected = freshOptions.find((option) => option.label === value)?.level;
     if (!selected) {
       ctx.ui.notify(
-        t("Unexpected prompt compression option — please select again.", "无效的提示词压缩选项，请重新选择。"),
+        t("Unexpected brevity option — please select again.", "无效的精简程度选项，请重新选择。"),
         "warning",
       );
       continue;
     }
     const level = selected;
-    if (level === current) {
+    if (level === getPromptCompressionLevel()) {
       ctx.ui.notify(
-        t(`Prompt compression already set to ${level}.`, `提示词压缩已经是 ${level}。`),
+        t(`Built-in agent instruction brevity already ${level}.`, `内置代理指令精简程度已经是 ${level}。`),
         "info",
       );
       continue;
@@ -187,20 +299,21 @@ async function showPromptCompressionMenu(
       pi,
       manager,
       getters,
-      t(`Prompt compression set to ${level}`, `提示词压缩已设为 ${level}`),
+      t(`Built-in agent instruction brevity set to ${level}`, `内置代理指令精简程度已设为 ${level}`),
       "promptCompression",
     );
     return;
   }
 }
 
-async function showCompressionComparison(ctx: Ctx): Promise<void> {
+async function showBrevityComparison(ctx: Ctx): Promise<void> {
   const rule = "─".repeat(83);
   const table = t(
-    `# Prompt Compression — Scope and Template Size
+    `# Built-in Agent Instruction Brevity — Scope and Template Size
 
-Selects static instruction variants. It does not compact conversation history,
-inherited context, task prompts, custom-agent bodies, memory, skills, or tool schemas.
+Selects static instruction variants for built-in agents. It does not compact
+conversation history, inherited context, task prompts, custom-agent bodies,
+memory, skills, or tool schemas.
 
 Character counts below compare isolated templates, not complete model requests.
 They are not tokenizer measurements. Do not add rows together: one agent run uses
@@ -227,12 +340,12 @@ Provider input tokens depend on the model tokenizer, prompt caching, selected ag
 turn count, inherited context, memory, skills, and tool schemas. Measure real runs
 with provider-reported input usage or runner telemetry.
 
-PRECEDENCE: per-agent prompt_compression > global setting > balanced
+PRECEDENCE: per-agent prompt_compression > effective setting (trusted project over global) > balanced.
 `,
-    `# 提示词压缩 — 范围与模板大小
+    `# 内置代理指令精简程度 — 范围与模板大小
 
-只选择静态指令变体，不会压缩会话历史、继承上下文、任务提示、自定义代理正文、
-记忆、技能或工具 schema。
+只为内置代理选择静态指令变体，不会压缩会话历史、继承上下文、任务提示、
+自定义代理正文、记忆、技能或工具 schema。
 
 下方字符数比较的是孤立模板，不是完整模型请求，也不是分词器测量值。
 不要把各行相加：一次代理运行只用一份代理提示，交接行仅在 handoff: true 时生效。
@@ -257,10 +370,10 @@ ${rule}
 提供商输入 token 取决于模型分词器、提示缓存、所选代理、轮次数、继承上下文、
 记忆、技能和工具 schema。请用提供商报告的输入用量或运行器遥测测量真实运行。
 
-优先级：单个代理 prompt_compression > 全局设置 > balanced
+优先级：单个代理 prompt_compression > 生效设置（可信项目覆盖全局）> balanced。
 `,
   );
-  await ctx.ui.editor(t("Prompt Compression Scope", "提示词压缩范围"), table);
+  await ctx.ui.editor(t("Instruction Brevity Scope", "指令精简范围"), table);
 }
 
 export function notifyApplied(
@@ -270,16 +383,17 @@ export function notifyApplied(
   getters: SettingsGetters,
   successMessage: string,
   settingId?: string,
+  options?: SettingsSaveOptions,
 ): void {
   const snapshot = buildSettingsSnapshot(manager, getters);
   const cwd = typeof ctx.cwd === "string" ? ctx.cwd : process.cwd();
-  const projectTrusted = resolveProjectTrust(ctx);
+  const projectTrusted = currentTrust(ctx);
   const { message, level } = saveAndEmitChanged(
     snapshot,
     successMessage,
     (event, payload) => pi.events.emit(event, payload),
     cwd,
-    { settingId, projectTrusted },
+    { settingId, projectTrusted, projectPatch: options?.projectPatch },
   );
   ctx.ui.notify(message, level);
 }

@@ -127,8 +127,14 @@ let manager: AgentManager;
 let runs: RunHandle[];
 let generation = 0;
 
+let agentDir = "";
+let originalAgentDirEnv: string | undefined;
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "forge-bg-admit-"));
+  agentDir = mkdtempSync(join(tmpdir(), "forge-bg-admit-agent-"));
+  originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
   mkdirSync(join(dir, "src", "a", "sub"), { recursive: true });
   mkdirSync(join(dir, "src", "ab"), { recursive: true });
   ledger = new ForgeLedger(join(dir, "ledger.sqlite"));
@@ -151,6 +157,9 @@ afterEach(() => {
   registerAgents(new Map());
   manager.dispose();
   ledger.close();
+  if (originalAgentDirEnv == null) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+  rmSync(agentDir, { recursive: true, force: true });
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -339,34 +348,135 @@ describe("AgentManager background admission", () => {
     void ui;
   });
 
-  it("fails closed on unconfirmed foreground shell state for admission and worker settlement protection", async () => {
+  it("removes the sticky foreground-shell probe and releases workspace claims on trusted root-exit settlement", async () => {
     const { ctx } = makeCtx(dir);
+    // Compatibility setter no longer blocks admission or settlement forever.
     manager.setUnconfirmedShellProbe(() => true);
-    expect(manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "probe-true" })).toMatchObject({ ok: false, code: "unconfirmed" });
-    manager.setUnconfirmedShellProbe(() => { throw new Error("probe failed"); });
-    expect(manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "probe-throw" })).toMatchObject({ ok: false, code: "unconfirmed" });
+    const probeSeat = manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "probe-noop" });
+    expect(probeSeat.ok).toBe(true);
+    if (probeSeat.ok) probeSeat.release();
 
-    // Worker settlement: with an unconfirmed foreground shell in its
-    // workspace, the attempt is retained instead of being declared stopped,
-    // and its automatic unknown-write protection remains visible to admission.
-    manager.setUnconfirmedShellProbe(() => true);
     const workerId = manager.spawn({} as any, ctx, "bg-worker" as any, "auto-work", {
-      description: "auto with unconfirmed shell",
+      description: "auto shell settlement",
       taskId: "task-shell-1",
     });
     await waitFor(() => runs.length === 1, "auto worker to run");
+    const trustedBash = runs[0].options.trustedBash;
     runs[0].options.onToolActivity?.({ type: "start", toolName: "bash", toolCallId: "call-bash" });
+    trustedBash.onSettlement({
+      attemptId: trustedBash.attemptId,
+      toolCallId: "call-bash",
+      owner: "forge",
+      foreground: true,
+      bounded: true,
+      terminal: "settled",
+      unknown: false,
+      degraded: false,
+      treeReclaimed: false,
+      treeProof: "none",
+      rootExitObserved: true,
+      exitCode: 0,
+      toolError: false,
+    });
     runs[0].options.onToolActivity?.({ type: "end", toolName: "bash", toolCallId: "call-bash" });
     runs[0].resolve();
     await manager.getRecord(workerId)!.promise;
     const attempt = ledger.getAttempt(workerId);
+    expect(attempt.stopped).toBe(1);
+    expect(attempt.observation_reason ?? "").not.toMatch(/foreground shell/i);
+    expect(attempt.stop_evidence).toContain("observed");
+    const later = manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "after-settlement" });
+    expect(later.ok).toBe(true);
+    if (later.ok) later.release();
+  });
+
+  it("tracks background Bash task identity and reconciles a late exact settlement after the Worker resolves", async () => {
+    const { ctx } = makeCtx(dir);
+    const workerId = manager.spawn({} as any, ctx, "bg-worker" as any, "bg-life", { description: "bg lifecycle" });
+    await waitFor(() => runs.length === 1, "worker to run");
+    const binding = runs[0].options.trustedBash;
+    runs[0].options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "call-bg" });
+    binding.onBackgroundTask({ phase: "started", toolCallId: "call-bg", taskId: "bg-1", status: "running" });
+    runs[0].options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "call-bg" });
+    runs[0].resolve();
+    await manager.getRecord(workerId)!.promise;
+    let attempt = ledger.getAttempt(workerId);
     expect(attempt.stopped).toBe(0);
-    expect(attempt.observation_reason).toMatch(/foreground shell/i);
-    // Clear only the foreground probe: the retained automatic attempt still
-    // conflicts with a new background command in the same workspace.
-    manager.setUnconfirmedShellProbe(() => false);
-    const conflict = manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "after-retain" });
-    expect(conflict).toMatchObject({ ok: false, code: "conflict" });
+    expect(String(attempt.observation_reason)).toMatch(/Background Bash task\(s\) still running: bg-1/);
+
+    // Late exact terminal lifecycle reconciles the already-resolved attempt.
+    binding.onBackgroundTask({
+      phase: "settled", toolCallId: "call-bg", taskId: "bg-1", status: "completed",
+      exitCode: 0, rootExitObserved: true,
+    });
+    await waitFor(() => ledger.getAttempt(workerId).stopped === 1, "late background reconciliation");
+    attempt = ledger.getAttempt(workerId);
+    expect(attempt.stop_evidence).toContain("Background Bash task lifecycle settled");
+  });
+
+  it("keeps a lost background Bash task visible and releases its workspace claims", async () => {
+    const { ctx } = makeCtx(dir);
+    const claim = join(dir, "src", "a", "sub", "file");
+    const workerId = manager.spawn({} as any, ctx, "bg-worker" as any, "bg-lost", {
+      description: "lost background",
+      claims: [{ path: claim, mode: "write" }],
+    });
+    await waitFor(() => runs.length === 1, "worker to run");
+    const binding = runs[0].options.trustedBash;
+    runs[0].options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "call-bg" });
+    binding.onBackgroundTask({ phase: "started", toolCallId: "call-bg", taskId: "bg-lost", status: "running" });
+    runs[0].options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "call-bg" });
+    binding.onBackgroundTask({
+      phase: "settled", toolCallId: "call-bg", taskId: "bg-lost", status: "lost",
+      reason: "executor lost contact: pipe lost", rootExitObserved: false,
+    });
+    runs[0].resolve();
+    await manager.getRecord(workerId)!.promise;
+    const attempt = ledger.getAttempt(workerId);
+    expect(attempt.stopped).toBe(0);
+    expect(attempt.claims_released).toBe(1);
+    expect(attempt.observation_state).toBe("unknown");
+    expect(attempt.stop_evidence).toBeNull();
+    expect(String(attempt.observation_reason)).toMatch(/bg-lost lost: executor lost contact/i);
+    expect(String(attempt.observation_reason)).toMatch(/not reported completed/i);
+    expect(String(attempt.observation_reason)).toMatch(/recovery:/i);
+
+    // Lost is reported but must not leave this Worker's claims blocking later work.
+    const nextId = manager.spawn({} as any, ctx, "bg-worker" as any, "next", {
+      description: "next protected",
+      claims: [{ path: claim, mode: "write" }],
+    });
+    await waitFor(() => runs.length === 2, "next worker after lost claims released");
+    expect(manager.getRecord(nextId)?.status).toBe("running");
+    runs[1].resolve();
+    await manager.getRecord(nextId)!.promise;
+  });
+
+  it("does not mis-account mismatched or duplicate background Bash lifecycle events", async () => {
+    const { ctx } = makeCtx(dir);
+    const mismatchId = manager.spawn({} as any, ctx, "bg-worker" as any, "bg-mismatch", { description: "mismatch" });
+    await waitFor(() => runs.length === 1, "mismatch worker to run");
+    const mismatch = runs[0].options.trustedBash;
+    runs[0].options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "call-m1" });
+    mismatch.onBackgroundTask({ phase: "started", toolCallId: "call-m1", taskId: "bg-m1", status: "running" });
+    mismatch.onBackgroundTask({ phase: "settled", toolCallId: "call-m1", taskId: "bg-other", status: "completed" });
+    runs[0].options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "call-m1" });
+    runs[0].resolve();
+    await manager.getRecord(mismatchId)!.promise;
+    expect(ledger.getAttempt(mismatchId).stopped).toBe(0);
+    expect(String(ledger.getAttempt(mismatchId).observation_reason)).toMatch(/did not match a tracked task/i);
+
+    const duplicateId = manager.spawn({} as any, ctx, "bg-worker" as any, "bg-duplicate", { description: "duplicate" });
+    await waitFor(() => runs.length === 2, "duplicate worker to run");
+    const duplicate = runs[1].options.trustedBash;
+    runs[1].options.onToolActivity({ type: "start", toolName: "bash", toolCallId: "call-d1" });
+    duplicate.onBackgroundTask({ phase: "started", toolCallId: "call-d1", taskId: "bg-d1", status: "running" });
+    duplicate.onBackgroundTask({ phase: "started", toolCallId: "call-d1", taskId: "bg-d2", status: "running" });
+    runs[1].options.onToolActivity({ type: "end", toolName: "bash", toolCallId: "call-d1" });
+    runs[1].resolve();
+    await manager.getRecord(duplicateId)!.promise;
+    expect(ledger.getAttempt(duplicateId).stopped).toBe(0);
+    expect(String(ledger.getAttempt(duplicateId).observation_reason)).toMatch(/Duplicate trusted background Bash task identity/i);
   });
 
   it("passes the abort signal to searchApproval's confirmation dialog", async () => {

@@ -19,13 +19,16 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { ForgeLedger, canonicalClaimPath, runIdFor, type Claim } from "./forge/ledger.js";
 import { clearSessionGrants } from "./forge/permission-policy.js";
+import { registerPermissionGate } from "./forge/permission-gate.js";
+import { resolvePermission } from "./forge/permission-mode.js";
+import { currentTrust } from "./current-trust.js";
 import { ForgeRuntime } from "./forge/runtime.js";
 import {
   HARNESS_COMPACTION_HOOK,
   HarnessRuntime,
   type HarnessEffectiveView,
 } from "./forge/harness-runtime.js";
-import { clearTrustedProjectRoot, resolveProjectTrust, setTrustedProjectRoot } from "./project-trust.js";
+import { clearTrustedProjectRoot, setTrustedProjectRoot } from "./project-trust.js";
 import { WakeCoordinator } from "./forge/reconcile-wake.js";
 import { WorkflowReconciler } from "./forge/reconcile.js";
 import { registerWorkflows } from "./forge/workflows/index.js";
@@ -183,7 +186,7 @@ function acquireMainHarness(pi: ExtensionAPI): MainHarnessClaim {
     const settings = (() => {
       try {
         const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
-        const raw = loadSettings(cwd, { projectTrusted: ctx?.isProjectTrusted?.() === true });
+        const raw = loadSettings(cwd, { projectTrusted: ctx ? currentTrust(ctx) : false });
         // Whitelist: the same persisted governance values other Forge
         // surfaces consume — copied into a plain read-only snapshot.
         const snapshot: Record<string, string | number | boolean> = {};
@@ -345,8 +348,43 @@ export default async function (pi: ExtensionAPI) {
   });
   registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds(),
     (object, taskId, ctx) => reviewAccept(object, taskId, ctx));
-  const desktop = registerDesktop(pi, { getSessionMode: sessionId => workflows.getMode(sessionId).mode, isEnabled: isComputerUseEnabled });
+  const desktopOwners = new Map<string, { ctx: ExtensionContext; project: string }>();
+  pi.on("session_start", (_event, ctx) => {
+    try {
+      const sessionId = ctx.sessionManager?.getSessionId?.();
+      if (!sessionId || !ctx.cwd) return;
+      desktopOwners.set(sessionId, { ctx, project: ctx.cwd });
+    } catch { /* missing owner leaves path approval fail-closed */ }
+  });
+  pi.on("session_before_switch", (_event, ctx) => {
+    try {
+      const sessionId = ctx.sessionManager?.getSessionId?.();
+      if (sessionId) desktopOwners.delete(sessionId);
+    } catch { /* owner map remains conservative */ }
+  });
+  const desktop = registerDesktop(pi, {
+    getSessionMode: sessionId => workflows.getMode(sessionId).mode,
+    isEnabled: isComputerUseEnabled,
+    getPermission: (sessionId, project) => {
+      if (!sessionId || !project) return { mode: "standard", legacy: false };
+      try {
+        const owner = desktopOwners.get(sessionId);
+        if (!owner || owner.project !== project || owner.ctx.sessionManager?.getSessionId?.() !== sessionId || owner.ctx.cwd !== project) {
+          return { mode: "standard", legacy: false };
+        }
+        const trusted = currentTrust(owner.ctx);
+        const effective = resolvePermission({ sessionId, project, projectTrusted: trusted });
+        return { mode: effective.mode, legacy: effective.legacy };
+      } catch {
+        return { mode: "standard", legacy: false };
+      }
+    },
+  });
   registerForgeTools(pi);
+  // Explicit central tool_call permission gate for the main session. It passes
+  // standard/legacy/full-YOLO calls through, auto-allows only provable reads in
+  // readOnly, and never overrides Plan Mode/role/CU denies.
+  registerPermissionGate(pi, { surface: "main" });
   // ---- Register custom notification renderer ----
   pi.registerMessageRenderer<NotificationDetails>(
     "subagent-notification",
@@ -838,11 +876,11 @@ export default async function (pi: ExtensionAPI) {
     }
     const project = canonicalClaimPath(ctx.cwd);
     const dataRoot = process.env.PI_FORGE_DATA_DIR || path.join(homedir(), ".pi", "forge", "v1");
-    const trustedProject = resolveProjectTrust(ctx);
+    const trustedProject = currentTrust(ctx);
     setTrustedProjectRoot(trustedProject ? ctx.cwd : undefined);
     const epoch = runtime.begin(sessionId, project, dataRoot);
     try {
-      // Apply settings with the host's trust verdict (global-only when untrusted).
+      // Use global settings only when either the host or the trust store denies the project.
       applySettingsFor(ctx.cwd, trustedProject);
       await reloadCustomAgents(ctx.cwd, { projectTrusted: trustedProject });
       mkdirSync(dataRoot, { recursive: true });
@@ -1451,6 +1489,103 @@ export default async function (pi: ExtensionAPI) {
   // ---- Forge diagnostics and recovery (read-only by default) ----
   const forgeDataRoot = () => process.env.PI_FORGE_DATA_DIR || path.join(homedir(), ".pi", "forge", "v1");
   const forgeLedgerPath = () => path.join(forgeDataRoot(), "ledger.sqlite");
+  const hasTrustedOwnerContext = (ctx: any): boolean => {
+    const ownerCtx = currentCtx;
+    if (!ctx || !ownerCtx) return false;
+    try {
+      const sessionId = ownerCtx.sessionManager?.getSessionId?.();
+      const status = runtime.status();
+      return Boolean(
+        sessionId
+        && ctx.sessionManager?.getSessionId?.() === sessionId
+        && status.sessionId === sessionId
+        && ctx.cwd === ownerCtx.cwd
+        && canonicalClaimPath(ctx.cwd) === status.project
+        && currentTrust(ctx)
+        && currentTrust(ownerCtx),
+      );
+    } catch { return false; }
+  };
+  type RecoveryBinding = {
+    sessionId: string;
+    project: string;
+    runId: string;
+    runtimeEpoch: number;
+    controller?: { runId: string; owner: string; generation: number };
+  };
+  const captureRecoveryBinding = (ctx: any): RecoveryBinding => {
+    if (!hasTrustedOwnerContext(ctx) || !currentTrust(ctx)) {
+      throw new Error("Forge diagnostics and recovery require a trusted current owner session");
+    }
+    const sessionId = ctx.sessionManager?.getSessionId?.();
+    const project = canonicalClaimPath(ctx.cwd);
+    const status = runtime.status();
+    if (!sessionId || status.sessionId !== sessionId || status.project !== project) {
+      throw new Error("Session/project identity unavailable");
+    }
+    return {
+      sessionId,
+      project,
+      runId: runIdFor(project, sessionId),
+      runtimeEpoch: status.epoch,
+      controller: control ? { ...control } : undefined,
+    };
+  };
+  const assertRecoveryIdentity = (
+    ctx: any,
+    binding: RecoveryBinding,
+    expectedEpoch: number,
+    expectedController: RecoveryBinding["controller"],
+  ): void => {
+    if (!hasTrustedOwnerContext(ctx) || !currentTrust(ctx)) {
+      throw new Error("Recovery authorization changed during confirmation");
+    }
+    try {
+      const status = runtime.status();
+      const sessionId = ctx.sessionManager?.getSessionId?.();
+      const project = canonicalClaimPath(ctx.cwd);
+      if (
+        sessionId !== binding.sessionId
+        || project !== binding.project
+        || runIdFor(project, sessionId) !== binding.runId
+        || status.epoch !== expectedEpoch
+        || status.sessionId !== binding.sessionId
+        || status.project !== binding.project
+        || (control?.runId ?? undefined) !== expectedController?.runId
+        || (control?.owner ?? undefined) !== expectedController?.owner
+        || (control?.generation ?? undefined) !== expectedController?.generation
+      ) throw new Error("Recovery ownership changed during confirmation");
+    } catch (error) {
+      if (error instanceof Error && /Recovery /.test(error.message)) throw error;
+      throw new Error("Recovery ownership changed during confirmation");
+    }
+  };
+  const assertRecoveryController = (
+    ctx: any,
+    ledger: ForgeLedger,
+    binding: RecoveryBinding,
+    expectedEpoch: number,
+    expectedController: RecoveryBinding["controller"],
+    expectedOwner: string | null,
+    expectedGeneration: number,
+    runtimeBound = false,
+  ): void => {
+    assertRecoveryIdentity(ctx, binding, expectedEpoch, expectedController);
+    const info = ledger.runInfo(binding.runId);
+    if (
+      !info
+      || info.project !== binding.project
+      || info.parent_session !== binding.sessionId
+      || info.owner !== expectedOwner
+      || Number(info.generation) !== expectedGeneration
+    ) throw new Error("Recovery controller generation changed during confirmation");
+    if (runtimeBound) {
+      const status = runtime.status();
+      if (status.runId !== binding.runId || status.owner !== expectedOwner || status.generation !== expectedGeneration) {
+        throw new Error("Recovery runtime controller changed");
+      }
+    }
+  };
   const currentRunId = (ctx: any) => {
     const sid = ctx?.sessionManager?.getSessionId?.();
     if (!sid) return undefined;
@@ -1506,7 +1641,7 @@ export default async function (pi: ExtensionAPI) {
         platform: process.platform,
         hasUI: Boolean(ctx?.hasUI),
         trustSignal: typeof ctx?.isProjectTrusted === "function",
-        projectTrusted: typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() === true : false,
+        projectTrusted: Boolean(ctx && currentTrust(ctx)),
         verifiedHost: "runtime checks Pi 1.10.0 host/SDK at test time; no version is asserted from model input",
       },
       note: "Read-only diagnostics. No model calls, driver actions, control changes or lock releases were performed.",
@@ -1522,9 +1657,13 @@ export default async function (pi: ExtensionAPI) {
         try { ctx.ui?.notify?.(typeof value === "string" ? value : JSON.stringify(value, null, 2), level); } catch { /* headless */ }
       };
       try {
+        if (action !== "recovery" && action !== "status") throw new Error("Usage: /forge status | /forge recovery ...");
+        if (!hasTrustedOwnerContext(ctx)) {
+          throw new Error("Forge diagnostics and recovery require a trusted current owner session");
+        }
         if (action === "status") { reply(buildForgeStatus(ctx)); return; }
-        if (action !== "recovery") throw new Error("Usage: /forge status | /forge recovery ...");
         const sub = tokens[1] || "plan";
+        if (sub !== "plan" && !ctx?.hasUI) throw new Error("Recovery requires a trusted interactive session");
         if (sub === "plan") {
           const status = buildForgeStatus(ctx);
           reply({
@@ -1537,31 +1676,30 @@ export default async function (pi: ExtensionAPI) {
           });
           return;
         }
-        if (!ctx?.hasUI || typeof (ctx as any).isProjectTrusted !== "function" || (ctx as any).isProjectTrusted() !== true) {
-          throw new Error("Recovery requires a trusted interactive session");
-        }
-        const sessionId = ctx.sessionManager?.getSessionId?.();
-        const runId = currentRunId(ctx);
-        if (!sessionId || !runId) throw new Error("Session/run identity unavailable");
+        const binding = captureRecoveryBinding(ctx);
+        const { sessionId, project, runId } = binding;
         if (!forgeLedger) {
+          assertRecoveryIdentity(ctx, binding, binding.runtimeEpoch, binding.controller);
           mkdirSync(forgeDataRoot(), { recursive: true });
+          assertRecoveryIdentity(ctx, binding, binding.runtimeEpoch, binding.controller);
           forgeLedger = new ForgeLedger(forgeLedgerPath());
         }
         const ledger = forgeLedger;
         if (sub === "writer") {
           const dispatchId = tokens[2], evidence = tokens.slice(3).join(" ");
           if (!dispatchId || !evidence) throw new Error("Usage: /forge recovery writer <dispatchId> <independent stop evidence>");
-          if (!control || control.runId !== runId) throw new Error("Current controller must be active to confirm writer stop; recover control first");
+          if (!binding.controller || binding.controller.runId !== runId) throw new Error("Current controller must be active to confirm writer stop; recover control first");
           const row = ledger.getAttempt(dispatchId);
           if (row.run_id !== runId) throw new Error("Attempt does not belong to this session run");
           if (row.stopped === 1) throw new Error("Writer stop is already confirmed; recovery never auto-accepts or replays");
+          assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, binding.controller.owner, binding.controller.generation);
           const yes = await ctx.ui.confirm(
             `Forge writer recovery: ${dispatchId}`,
             `Run: ${runId}\nDispatch: ${dispatchId}\nTask: ${String(row.task_id)}\nState: ${String(row.state)}\n\nConfirm you independently verified this writer and all descendants/external processes stopped writing. This records stopped=1 with your evidence only; the task remains unaccepted and is not redispatched.`,
           );
           if (!yes) { reply({ cancelled: true }); return; }
-          if (ctx.sessionManager?.getSessionId?.() !== sessionId) throw new Error("Session changed during confirmation");
-          ledger.confirmStopped(dispatchId, evidence);
+          assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, binding.controller.owner, binding.controller.generation);
+          ledger.confirmStopped(dispatchId, evidence, runId, binding.controller.generation);
           reply({ recovered: "writer-stop-confirmed", dispatchId, accepted: false, stopEvidence: evidence, note: "Not auto-accepted; reconcile and accept separately." });
           return;
         }
@@ -1570,29 +1708,43 @@ export default async function (pi: ExtensionAPI) {
           if (!oldOwner || !Number.isSafeInteger(oldGen) || !evidence) throw new Error("Usage: /forge recovery control <oldOwner> <oldGeneration> <independent evidence>");
           const info = ledger.runInfo(runId);
           if (!info) throw new Error("Run is not present in the ledger");
+          if (info.project !== project || info.parent_session !== sessionId) throw new Error("Run scope does not match the current session/project");
           if (info.owner !== oldOwner || Number(info.generation) !== oldGen) throw new Error("Stale owner or generation; refresh /forge status before recovery");
+          assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, oldOwner, oldGen);
           const yes = await ctx.ui.confirm(
             `Forge control recovery: ${runId}`,
             `Run: ${runId}\nSession: ${sessionId}\nOld owner: ${oldOwner}\nOld generation: ${oldGen}\n\nEvidence required: ${evidence}\n\nConfirm you independently verified the old owner process is gone and cannot act. This uses compare-and-swap and fences old writers as unknown; desktop locks are untouched.`,
           );
           if (!yes) { reply({ cancelled: true }); return; }
-          if (ctx.sessionManager?.getSessionId?.() !== sessionId) throw new Error("Session changed during confirmation");
+          assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, oldOwner, oldGen);
           const newOwner = randomUUID();
           const generation = ledger.recoverControl(runId, oldOwner, oldGen, newOwner, evidence);
+          const recoveredController = { runId, owner: newOwner, generation };
           // Bind this live runtime to the recovered control without stealing if
           // another process already advanced/acquired the run.
-          const project = canonicalClaimPath(ctx.cwd);
+          assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, newOwner, generation);
           const epoch = runtime.begin(sessionId, project, forgeDataRoot());
+          assertRecoveryController(ctx, ledger, binding, epoch, binding.controller, newOwner, generation);
           ledger.openRun({ runId, project, parentSession: sessionId });
-          control = { runId, owner: newOwner, generation };
+          assertRecoveryController(ctx, ledger, binding, epoch, binding.controller, newOwner, generation);
+          control = recoveredController;
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation);
           runtime.bind(epoch, { runId, owner: newOwner, generation, ledgerOpen: true });
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           workflows.attach(ledger, runId, generation, sessionId);
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           manager.clearPersistence();
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           manager.setPersistence(ledger, runId, generation);
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           if (!runtime.markReady(epoch)) throw new Error("Runtime could not become ready after recovery");
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           workflowReconciler ??= new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           workflowReconciler.reconcileReadOnly();
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           manager.enableDispatch();
+          assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           workflowReconciler.admitReady();
           reply({
             recovered: "control", runId, owner: newOwner, generation, evidence,

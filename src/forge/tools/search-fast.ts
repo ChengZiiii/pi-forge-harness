@@ -357,7 +357,7 @@ class FastWorkerPool {
       for (let i = 0; i < need; i++) {
         const worker = new Worker(FAST_WORKER_SOURCE, {
           eval: true,
-          execArgv: process.execArgv.filter(arg => !arg.startsWith("--input-type")),
+          execArgv: process.execArgv.filter(arg => !arg.startsWith("--input-type") && !/^--max[-_]old[-_]space[-_]size=/.test(arg)),
         })
         worker.unref()
         const entry: PoolWorker = { worker, pending: new Map(), seq: 0, task: null, dead: false, reader: "js" }

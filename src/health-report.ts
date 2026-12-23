@@ -27,6 +27,16 @@ import {
   computeDispatchHistogram,
   type DispatchHistogram,
 } from "./dispatch-history.js";
+import { planAccelerationSync } from "./forge/shell/accelerate.js";
+import {
+  BUILD_DEFAULT_SECONDS,
+  BUILD_MAX_SECONDS,
+  ORDINARY_DEFAULT_SECONDS,
+  ORDINARY_MAX_SECONDS,
+  SEARCH_DEFAULT_SECONDS,
+  SEARCH_MAX_SECONDS,
+} from "./forge/shell/policy.js";
+import { forgeSearchEnabled } from "./forge/tools/index.js";
 import type { SubagentScheduler } from "./schedule.js";
 import type { SettingsGetters } from "./settings.js";
 import type { SwarmCoordinator } from "./swarm-join.js";
@@ -35,11 +45,114 @@ import type { AgentStatus } from "./types.js";
 /** Number of recent errors to surface in the health report. */
 const RECENT_ERRORS_LIMIT = 5;
 
+/** Canonical provable shape probed for search acceleration availability (no tree reads). */
+const ACCELERATION_PROBE_COMMAND = "grep -raFqsU -- needle .";
+
+export type BashRegistrar = "forge" | "other" | "unknown";
+export type BashBackgroundApproval = "explicit" | "full-yolo" | "unknown";
+
+export interface BashCapacitySnapshot {
+  active: number;
+  max: number;
+  running: number;
+  starting: number;
+  commands: number;
+}
+
+export interface BashAccelerationObservation {
+  searchEnabled?: boolean;
+  available?: boolean;
+  backend?: string | null;
+  failureReason?: string;
+  blockedByShellSettings?: boolean;
+}
+
+export interface BashBackgroundObservation {
+  capacity?: BashCapacitySnapshot;
+  tasks?: ReadonlyArray<{ status: string }>;
+  approval?: BashBackgroundApproval;
+  permissionMode?: string;
+  permissionSource?: string;
+  interactiveConfirm?: boolean | null;
+  failureReasons?: string[];
+}
+
+/**
+ * Observed Bash takeover/runtime facts supplied by a host adapter. Every field
+ * is optional; absent fields are reported as unknown instead of guessed.
+ * Callers MUST NOT place environment variable values in any field.
+ */
+export interface BashHealthObservation {
+  /** Current owner label of the `bash` tool definition (e.g. "forge", "builtin"). */
+  source?: string;
+  /** Tool-registry source path for the current definition, when the host exposes it. */
+  sourcePath?: string;
+  registrar?: BashRegistrar;
+  /** Whether `bash` is active in the host tool selection (declared to the model). */
+  enabled?: boolean | null;
+  /** Whether Pi Web project-environment cleanup applies to Forge's taken-over Bash. */
+  webProjectEnv?: boolean;
+  /** Source/ownership/enablement failure or non-takeover reasons (sanitized text). */
+  failureReasons?: string[];
+  acceleration?: BashAccelerationObservation;
+  background?: BashBackgroundObservation;
+  /** Working directory for the read-only acceleration availability probe. */
+  cwd?: string;
+}
+
+export interface BashHealthSection {
+  source: string;
+  sourcePath?: string;
+  registrar: BashRegistrar;
+  enabled: boolean | null;
+  webProjectEnv?: boolean;
+  failureReasons: string[];
+  timeouts: {
+    search: { defaultSeconds: number; maxSeconds: number };
+    ordinary: { defaultSeconds: number; maxSeconds: number };
+    build: { defaultSeconds: number; maxSeconds: number };
+  };
+  background: {
+    available: boolean;
+    approval: BashBackgroundApproval;
+    permissionMode?: string;
+    permissionSource?: string;
+    interactiveConfirm: boolean | null;
+    capacity: BashCapacitySnapshot | null;
+    tasks: {
+      observed: boolean;
+      total: number;
+      running: number;
+      stopping: number;
+      completed: number;
+      stopped: number;
+      error: number;
+      unknown: number;
+      lost: number;
+    };
+    failureReasons: string[];
+  };
+  acceleration: {
+    searchEnabled: boolean;
+    available: boolean;
+    backend: string | null;
+    blockedByShellSettings: boolean;
+    failureReason?: string;
+  };
+}
+
 export interface HealthReportDeps {
   manager: AgentManager;
   scheduler: SubagentScheduler;
   swarmJoin?: SwarmCoordinator | null;
   getters: SettingsGetters;
+  /**
+   * Observed Bash source/enablement/background/acceleration facts. When
+   * omitted, limits are read from the real shell policy, background capacity
+   * from the manager and acceleration from the read-only planner; source
+   * ownership remains explicitly unknown rather than guessed.
+   */
+  bash?: BashHealthObservation;
   /**
    * Override for tests — when omitted, reads the live global circuit
    * breaker. Accepts a plain object so tests can supply a deterministic
@@ -83,6 +196,7 @@ export interface HealthReport {
     sessionUsage: { spawnedAgents: number; totalTurns: number };
     sessionLimits: { maxAgentsPerSession?: number; maxTotalTurnsPerSession?: number };
   };
+  bash: BashHealthSection;
   settings: {
     defaultMaxTurns: number | null;
     graceTurns: number;
@@ -122,6 +236,198 @@ const EMPTY_STATUS_COUNTS: Record<AgentStatus, number> = {
   stopped: 0,
   error: 0,
 };
+
+/**
+ * Keep acceleration refusal reasons diagnostic without ever echoing PATH
+ * entries or environment values. Known planner reasons map to fixed text;
+ * anything unfamiliar collapses to a generic label.
+ */
+function sanitizeAccelerationReason(reason: string | undefined): string {
+  if (!reason) return "acceleration unavailable";
+  const environment = "environment suspect:";
+  if (reason.startsWith(environment)) {
+    const inner = reason.slice(environment.length).trim();
+    if (inner.startsWith("BASH_ENV")) return "environment suspect: BASH_ENV is set";
+    if (inner.startsWith("exported grep function")) return "environment suspect: exported grep function";
+    if (inner.startsWith("GREP_OPTIONS")) return "environment suspect: GREP_OPTIONS is set";
+    if (inner.startsWith("grep entry in cwd")) return "environment suspect: grep entry in cwd";
+    if (inner.startsWith("grep shim earlier on PATH")) return "environment suspect: grep shim earlier on PATH than pinned grep";
+    if (inner.startsWith("pinned grep dir not reachable")) return "pinned grep dir not reachable on PATH";
+    return "environment suspect";
+  }
+  switch (reason) {
+    case "non-Windows host: MSYS grep -U/-a semantics not applicable":
+      return "non-Windows host";
+    case "rg not found on PATH":
+      return "rg not found on PATH";
+    case "pinned GNU grep not found in Git install":
+      return "pinned GNU grep not found in Git install";
+    case "backend unavailable":
+      return "backend unavailable";
+    case "shape outside provable subset":
+      return "shape outside provable subset";
+    default:
+      return "acceleration unavailable";
+  }
+}
+
+function readBackgroundCapacity(manager: AgentManager): BashCapacitySnapshot | null {
+  try {
+    const read = (manager as unknown as { getBackgroundCapacity?: () => BashCapacitySnapshot }).getBackgroundCapacity;
+    if (typeof read !== "function") return null;
+    const capacity = read.call(manager);
+    if (!capacity || typeof capacity !== "object") return null;
+    return {
+      active: typeof capacity.active === "number" ? capacity.active : 0,
+      max: typeof capacity.max === "number" ? capacity.max : 0,
+      running: typeof capacity.running === "number" ? capacity.running : 0,
+      starting: typeof capacity.starting === "number" ? capacity.starting : 0,
+      commands: typeof capacity.commands === "number" ? capacity.commands : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildBashBackground(
+  observation: BashBackgroundObservation | undefined,
+  manager: AgentManager,
+): BashHealthSection["background"] {
+  const capacity = observation?.capacity ?? readBackgroundCapacity(manager);
+  const approval: BashBackgroundApproval = observation?.approval ?? "unknown";
+  const interactiveConfirm = observation?.interactiveConfirm === undefined
+    ? null
+    : observation.interactiveConfirm;
+  const tasks = {
+    observed: observation?.tasks !== undefined,
+    total: observation?.tasks?.length ?? 0,
+    running: 0,
+    stopping: 0,
+    completed: 0,
+    stopped: 0,
+    error: 0,
+    unknown: 0,
+    lost: 0,
+  };
+  for (const task of observation?.tasks ?? []) {
+    const status = task?.status;
+    if (status === "running" || status === "stopping" || status === "completed" ||
+        status === "stopped" || status === "error" || status === "unknown" || status === "lost") {
+      tasks[status] += 1;
+    }
+  }
+  const failureReasons = [...(observation?.failureReasons ?? [])];
+  const capacityFull = capacity !== null && capacity.max > 0 && capacity.active >= capacity.max;
+  if (capacity === null) failureReasons.push("background capacity is unavailable");
+  else if (capacityFull) failureReasons.push(`background capacity is full (${capacity.active}/${capacity.max})`);
+  if (approval === "explicit" && interactiveConfirm === false) {
+    failureReasons.push("background execution requires interactive confirmation; no confirmation UI is available");
+  }
+  const available = capacity !== null
+    && !capacityFull
+    && !(approval === "explicit" && interactiveConfirm === false);
+  return {
+    available,
+    approval,
+    ...(observation?.permissionMode !== undefined ? { permissionMode: observation.permissionMode } : {}),
+    ...(observation?.permissionSource !== undefined ? { permissionSource: observation.permissionSource } : {}),
+    interactiveConfirm,
+    capacity,
+    tasks,
+    failureReasons,
+  };
+}
+
+function buildBashAcceleration(
+  observation: BashAccelerationObservation | undefined,
+  cwd: string | undefined,
+): BashHealthSection["acceleration"] {
+  const searchEnabled = observation?.searchEnabled ?? forgeSearchEnabled();
+  const blockedByShellSettings = observation?.blockedByShellSettings === true;
+  if (blockedByShellSettings) {
+    return {
+      searchEnabled,
+      available: false,
+      backend: null,
+      blockedByShellSettings: true,
+      failureReason: "shell path or command prefix is configured",
+    };
+  }
+  if (!searchEnabled) {
+    return {
+      searchEnabled: false,
+      available: false,
+      backend: null,
+      blockedByShellSettings: false,
+      failureReason: "Forge search tools are disabled",
+    };
+  }
+  if (observation && observation.available !== undefined) {
+    const available = observation.available === true;
+    return {
+      searchEnabled,
+      available,
+      backend: available ? (observation.backend ?? null) : null,
+      blockedByShellSettings: false,
+      ...(available ? {} : { failureReason: sanitizeAccelerationReason(observation.failureReason) }),
+    };
+  }
+  try {
+    const plan = planAccelerationSync(ACCELERATION_PROBE_COMMAND, cwd ?? process.cwd());
+    if (plan.accelerated) {
+      return {
+        searchEnabled,
+        available: true,
+        backend: plan.backend ?? null,
+        blockedByShellSettings: false,
+      };
+    }
+    return {
+      searchEnabled,
+      available: false,
+      backend: null,
+      blockedByShellSettings: false,
+      failureReason: sanitizeAccelerationReason(plan.refused),
+    };
+  } catch {
+    return {
+      searchEnabled,
+      available: false,
+      backend: null,
+      blockedByShellSettings: false,
+      failureReason: "acceleration probe failed",
+    };
+  }
+}
+
+function buildBashSection(deps: HealthReportDeps): BashHealthSection {
+  const observation = deps.bash ?? {};
+  const failureReasons = [...(observation.failureReasons ?? [])];
+  const registrar: BashRegistrar = observation.registrar ?? "unknown";
+  const source = observation.source ?? (registrar === "forge" ? "forge" : "unknown");
+  const enabled = observation.enabled === undefined ? null : observation.enabled;
+  if (source === "unknown" && failureReasons.length === 0) {
+    failureReasons.push("bash source is not observable from this context");
+  }
+  if (enabled === false && failureReasons.length === 0) {
+    failureReasons.push("bash is not active in the host tool selection");
+  }
+  return {
+    source,
+    ...(observation.sourcePath !== undefined ? { sourcePath: observation.sourcePath } : {}),
+    registrar,
+    enabled,
+    ...(observation.webProjectEnv !== undefined ? { webProjectEnv: observation.webProjectEnv } : {}),
+    failureReasons,
+    timeouts: {
+      search: { defaultSeconds: SEARCH_DEFAULT_SECONDS, maxSeconds: SEARCH_MAX_SECONDS },
+      ordinary: { defaultSeconds: ORDINARY_DEFAULT_SECONDS, maxSeconds: ORDINARY_MAX_SECONDS },
+      build: { defaultSeconds: BUILD_DEFAULT_SECONDS, maxSeconds: BUILD_MAX_SECONDS },
+    },
+    background: buildBashBackground(observation.background, deps.manager),
+    acceleration: buildBashAcceleration(observation.acceleration, observation.cwd),
+  };
+}
 
 /**
  * Build a health report snapshot from the current runtime state. Cheap
@@ -235,6 +541,7 @@ export function buildHealthReport(deps: HealthReportDeps): HealthReport {
           : {}),
       },
     },
+    bash: buildBashSection(deps),
     settings: {
       defaultMaxTurns: defaultMaxTurns ?? null,
       graceTurns,
@@ -319,6 +626,45 @@ export function formatHealthReport(r: HealthReport): string {
     limitParts.push(`${t("turns", "轮次")}≤${r.agents.sessionLimits.maxTotalTurnsPerSession}`);
   }
   push(`  ${t("session limits", "会话限额")}: ${limitParts.length === 0 ? t("unlimited", "不限") : limitParts.join(", ")}`);
+  push("");
+
+  push(t("## Bash / Shell", "## Bash / Shell（Shell 工具）"));
+  const bash = r.bash;
+  push(`  ${t("source", "来源")}        : ${bash.source}${bash.sourcePath ? ` (${bash.sourcePath})` : ""}`);
+  push(`  ${t("registrar", "注册方")}     : ${bash.registrar}`);
+  push(`  ${t("enabled", "启用状态")}    : ${bash.enabled === null ? t("unknown", "未知") : bash.enabled ? t("yes", "是") : t("no", "否")}`);
+  if (bash.webProjectEnv !== undefined) {
+    push(`  ${t("web project env cleanup", "Pi Web 项目环境清理")} : ${bash.webProjectEnv ? t("applied", "已应用") : t("not applied", "未应用")}`);
+  }
+  const timeouts = bash.timeouts;
+  push(`  ${t("timeouts", "时限")}      : search ${timeouts.search.defaultSeconds}s/${timeouts.search.maxSeconds}s; ordinary ${timeouts.ordinary.defaultSeconds}s/${timeouts.ordinary.maxSeconds}s; build ${timeouts.build.defaultSeconds}s/${timeouts.build.maxSeconds}s (${t("default/max", "默认/上限")})`);
+  const background = bash.background;
+  const capacityText = background.capacity === null
+    ? t("n/a", "无")
+    : `${background.capacity.active}/${background.capacity.max} (running ${background.capacity.running}, starting ${background.capacity.starting}, commands ${background.capacity.commands})`;
+  const tasksText = background.tasks.observed
+    ? `${background.tasks.total} (running ${background.tasks.running}, stopping ${background.tasks.stopping}, completed ${background.tasks.completed}, stopped ${background.tasks.stopped}, error ${background.tasks.error}, unknown ${background.tasks.unknown}, lost ${background.tasks.lost})`
+    : t("not observed", "未观测");
+  const approvalText = background.approval === "full-yolo"
+    ? t("full YOLO auto-approval", "full YOLO 自动批准")
+    : background.approval === "explicit"
+      ? t("explicit confirmation per run", "每次运行需显式确认")
+      : t("unknown", "未知");
+  const permissionText = background.permissionMode
+    ? `; ${t("permission", "权限")}: ${background.permissionMode}${background.permissionSource ? ` (${background.permissionSource})` : ""}`
+    : "";
+  push(`  ${t("background", "后台")}    : ${background.available ? t("available", "可用") : t("unavailable", "不可用")}; ${t("approval", "批准")}: ${approvalText}; ${t("interactive confirm", "交互确认")}: ${background.interactiveConfirm === null ? t("unknown", "未知") : background.interactiveConfirm ? t("yes", "是") : t("no", "否")}${permissionText}; ${t("capacity", "容量")}: ${capacityText}; ${t("session tasks", "会话任务")}: ${tasksText}`);
+  const acceleration = bash.acceleration;
+  const accelerationText = acceleration.available
+    ? `${t("available", "可用")}${acceleration.backend ? ` (${acceleration.backend})` : ""}`
+    : `${t("unavailable", "不可用")}${acceleration.failureReason ? ` — ${acceleration.failureReason}` : ""}`;
+  push(`  ${t("acceleration", "加速")}  : ${accelerationText}; ${t("search tools", "搜索工具")}: ${acceleration.searchEnabled ? t("enabled", "已启用") : t("disabled", "已关闭")}; ${t("shell settings block", "Shell 设置阻断")}: ${acceleration.blockedByShellSettings ? t("yes", "是") : t("no", "否")}`);
+  const bashReasons = [
+    ...bash.failureReasons,
+    ...background.failureReasons.map(reason => `background: ${reason}`),
+  ];
+  push(`  ${t("failure reasons", "失败原因")}: ${bashReasons.length === 0 ? t("(none)", "（无）") : ""}`);
+  for (const reason of bashReasons) push(`    - ${reason}`);
   push("");
 
   push(t("## Settings", "## 设置"));

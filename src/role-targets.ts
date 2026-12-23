@@ -35,6 +35,7 @@ export interface RoleTarget {
   contentHash: string;
   revision: string;
   digest?: string;
+  configDigest?: string;
   model?: string;
   modelMode?: string;
   provider?: string;
@@ -158,6 +159,7 @@ export function buildRoleTargetSnapshot(
       let status: RoleTargetStatus;
       let reason: string | undefined;
       let digest: string | undefined;
+      let configDigest: string | undefined;
       let model: string | undefined;
       let modelMode: string | undefined;
       let provider: string | undefined;
@@ -209,6 +211,7 @@ export function buildRoleTargetSnapshot(
           });
           status = "effective";
           digest = snapshot.digest;
+          configDigest = snapshot.configDigest;
           model = snapshot.model;
           modelMode = snapshot.modelMode;
           provider = snapshot.provider;
@@ -254,6 +257,7 @@ export function buildRoleTargetSnapshot(
         contentHash: copy.contentHash,
         revision,
         ...(digest ? { digest } : {}),
+        ...(configDigest ? { configDigest } : {}),
         ...(model ? { model } : {}),
         ...(modelMode ? { modelMode } : {}),
         ...(provider ? { provider } : {}),

@@ -1,17 +1,21 @@
 /**
- * Unit tests for the inline Coordination submenu (JOIN mode only).
+ * Unit tests for the inline Background agent reporting submenu (three JOIN
+ * choices only).
  *
  * Legacy orchestrationMode is read-only compatibility: it is not offered,
- * not written back, and forged ORCH values do nothing.
+ * not written back, and forged ORCH values do nothing. The legacy persisted
+ * defaultJoinMode "group" is only DISPLAYED as smart and re-picking smart
+ * writes nothing (no migration, no unrelated write-back).
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@earendil-works/pi-ai", () => ({}));
 vi.mock("@earendil-works/pi-coding-agent", () => ({
-  getAgentDir: vi.fn(() => "/tmp/pi-coordination-test-agent-dir"),
+  getAgentDir: vi.fn(() => process.env.PI_CODING_AGENT_DIR),
+  ProjectTrustStore: class { get() { return null; } },
   defineTool: <T>(tool: { name: string } & T) => tool,
 }));
 vi.mock("../src/agent-runner.js", () => ({
@@ -40,6 +44,13 @@ import { getDefaultJoinMode, getOrchestrationMode, setDefaultJoinMode, setOrches
 import { resetLanguage, setLanguage } from "../src/i18n.js";
 import type { SettingsGetters, SettingsSetters } from "../src/settings.js";
 import { showCoordinationMenu } from "../src/ui/settings-menu.js";
+
+const REPORT_LABELS: Record<string, string> = {
+  smart: "Background agent reporting: smart — Automatic grouping",
+  async: "Background agent reporting: async — Individual notifications",
+  group: "Background agent reporting: group — always group background agents",
+  swarm: "Background agent reporting: swarm — Dynamic group",
+};
 
 function fakeManager(): AgentManager {
   return {
@@ -113,7 +124,7 @@ describe("showCoordinationMenu", () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("surfaces only the four JOIN modes with the current marker and no ORCH entries", async () => {
+  it("surfaces only the three reporting modes with the current marker and no group/ORCH entries", async () => {
     const ctx = fakeCtx(projectDir, []);
     const pi = fakePi();
     const { getters, setters } = fakeAccessors();
@@ -122,40 +133,82 @@ describe("showCoordinationMenu", () => {
 
     expect(ctx.ui.select).toHaveBeenCalledTimes(1);
     const [prompt, options] = ctx.ui.select.mock.calls[0];
-    expect(prompt).toBe("Coordination (join mode)");
-    expect(options).toHaveLength(4);
-    expect(options).toContain("JOIN: smart — auto-group 2+ agents in the same turn (default) ◀ current");
-    expect(options).toContain("JOIN: async — always notify individually");
-    expect(options).toContain("JOIN: group — always group background agents");
-    expect(options).toContain("JOIN: swarm — dynamic collaborative group (agents can join at runtime)");
-    expect(options.join("\n")).not.toContain("ORCH");
+    expect(prompt).toBe("Background agent reporting");
+    expect(options).toHaveLength(3);
+    expect(options).toContain(`${REPORT_LABELS.smart} ◀ current`);
+    expect(options).toContain(REPORT_LABELS.async);
+    expect(options).toContain(REPORT_LABELS.swarm);
+    const joined = options.join("\n");
+    expect(joined).not.toContain("ORCH");
+    expect(joined).not.toContain(": group");
     expect(setters.setDefaultJoinMode).not.toHaveBeenCalled();
   });
 
-  it("calls setDefaultJoinMode once and persists to the canonical project file", async () => {
-    setDefaultJoinMode("smart");
-    const ctx = fakeCtx(projectDir, ["JOIN: group — always group background agents", undefined]);
+  it("marks a stored legacy group as smart without listing or migrating it", async () => {
+    setDefaultJoinMode("group");
+    const ctx = fakeCtx(projectDir, [`${REPORT_LABELS.smart} ◀ current`, undefined]);
+    const pi = fakePi();
+    const { getters, setters } = fakeAccessors();
+
+    await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
+
+    const [prompt, options] = ctx.ui.select.mock.calls[0];
+    expect(prompt).toBe("Background agent reporting");
+    // Legacy group is displayed as the smart row's current marker…
+    expect(options).toContain(`${REPORT_LABELS.smart} ◀ current`);
+    expect(options.join("\n")).not.toContain(": group");
+    // …and re-picking the marked smart row writes nothing.
+    expect(setters.setDefaultJoinMode).not.toHaveBeenCalled();
+    expect(pi.events.emit).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Reporting mode already smart.", "info");
+    expect(getDefaultJoinMode()).toBe("group");
+  });
+
+  it("switching away from a stored legacy group persists only the new JOIN value", async () => {
+    setDefaultJoinMode("group");
+    const ctx = fakeCtx(projectDir, [REPORT_LABELS.swarm, undefined]);
     const pi = fakePi();
     const { getters, setters } = fakeAccessors();
 
     await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
 
     expect(setters.setDefaultJoinMode).toHaveBeenCalledTimes(1);
-    expect(setters.setDefaultJoinMode).toHaveBeenCalledWith("group");
-    expect(getDefaultJoinMode()).toBe("group");
+    expect(setters.setDefaultJoinMode).toHaveBeenCalledWith("swarm");
+    expect(getDefaultJoinMode()).toBe("swarm");
     expect(pi.events.emit).toHaveBeenCalledWith(
       "subagents:settings_changed",
       expect.objectContaining({ persisted: true }),
     );
     const written = JSON.parse(readFileSync(join(projectDir, ".pi", "forgeharness.json"), "utf-8"));
-    expect(written.defaultJoinMode).toBe("group");
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Join mode set to group", "info");
+    expect(written.defaultJoinMode).toBe("swarm");
+    expect(written.group).toBeUndefined();
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Background agent reporting set to swarm", "info");
+  });
+
+  it("calls setDefaultJoinMode once and persists to the canonical project file", async () => {
+    setDefaultJoinMode("smart");
+    const ctx = fakeCtx(projectDir, [REPORT_LABELS.swarm, undefined]);
+    const pi = fakePi();
+    const { getters, setters } = fakeAccessors();
+
+    await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
+
+    expect(setters.setDefaultJoinMode).toHaveBeenCalledTimes(1);
+    expect(setters.setDefaultJoinMode).toHaveBeenCalledWith("swarm");
+    expect(getDefaultJoinMode()).toBe("swarm");
+    expect(pi.events.emit).toHaveBeenCalledWith(
+      "subagents:settings_changed",
+      expect.objectContaining({ persisted: true }),
+    );
+    const written = JSON.parse(readFileSync(join(projectDir, ".pi", "forgeharness.json"), "utf-8"));
+    expect(written.defaultJoinMode).toBe("swarm");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Background agent reporting set to swarm", "info");
   });
 
   it("preserves legacy orchestrationMode without writing it back", async () => {
     mkdirSync(join(projectDir, ".pi"), { recursive: true });
     writeFileSync(join(projectDir, ".pi", "forgeharness.json"), JSON.stringify({ orchestrationMode: "crew", defaultJoinMode: "smart" }), "utf8");
-    const ctx = fakeCtx(projectDir, ["JOIN: swarm — dynamic collaborative group (agents can join at runtime)", undefined]);
+    const ctx = fakeCtx(projectDir, [REPORT_LABELS.swarm, undefined]);
     const pi = fakePi();
     const { getters, setters } = fakeAccessors();
 
@@ -165,6 +218,68 @@ describe("showCoordinationMenu", () => {
     expect(written.defaultJoinMode).toBe("swarm");
     expect(written.orchestrationMode).toBe("crew");
     expect(getOrchestrationMode()).toBe("auto");
+  });
+
+  it("browse and re-pick of a legacy group project writes nothing and keeps files byte-identical", async () => {
+    const globalDir = mkdtempSync(join(tmpdir(), "pi-coord-global-"));
+    const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = globalDir;
+    try {
+      mkdirSync(join(projectDir, ".pi"), { recursive: true });
+      const projectFile = join(projectDir, ".pi", "forgeharness.json");
+      const legacyBytes = JSON.stringify(
+        { maxConcurrent: 4, defaultJoinMode: "group", orchestrationMode: "crew" },
+        null,
+        2,
+      );
+      writeFileSync(projectFile, legacyBytes, "utf8");
+      setDefaultJoinMode("group");
+      const ctx = fakeCtx(projectDir, [`${REPORT_LABELS.smart} ◀ current`, undefined]);
+      const pi = fakePi();
+      const { getters, setters } = fakeAccessors();
+
+      await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
+
+      expect(setters.setDefaultJoinMode).not.toHaveBeenCalled();
+      expect(readFileSync(projectFile, "utf8")).toBe(legacyBytes);
+      expect(existsSync(join(globalDir, "forgeharness.json"))).toBe(false);
+      expect(getDefaultJoinMode()).toBe("group");
+    } finally {
+      process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+      rmSync(globalDir, { recursive: true, force: true });
+    }
+  });
+
+  it("explicitly switching from legacy group writes only defaultJoinMode to the project file", async () => {
+    const globalDir = mkdtempSync(join(tmpdir(), "pi-coord-global-"));
+    const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = globalDir;
+    try {
+      mkdirSync(join(projectDir, ".pi"), { recursive: true });
+      const projectFile = join(projectDir, ".pi", "forgeharness.json");
+      writeFileSync(
+        projectFile,
+        JSON.stringify({ maxConcurrent: 4, defaultJoinMode: "group", orchestrationMode: "crew" }),
+        "utf8",
+      );
+      setDefaultJoinMode("group");
+      const ctx = fakeCtx(projectDir, [REPORT_LABELS.swarm, undefined]);
+      const pi = fakePi();
+      const { getters, setters } = fakeAccessors();
+
+      await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
+
+      expect(setters.setDefaultJoinMode).toHaveBeenCalledWith("swarm");
+      expect(JSON.parse(readFileSync(projectFile, "utf8"))).toEqual({
+        maxConcurrent: 4,
+        defaultJoinMode: "swarm",
+        orchestrationMode: "crew",
+      });
+      expect(existsSync(join(globalDir, "forgeharness.json"))).toBe(false);
+    } finally {
+      process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+      rmSync(globalDir, { recursive: true, force: true });
+    }
   });
 
   it("ignores forged ORCH responses and warns without mutating", async () => {
@@ -178,15 +293,15 @@ describe("showCoordinationMenu", () => {
     await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
 
     expect(setters.setDefaultJoinMode).not.toHaveBeenCalled();
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Unexpected coordination option — please select again.", "warning");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Unexpected reporting option — please select again.", "warning");
     expect(pi.events.emit).not.toHaveBeenCalled();
     expect(ctx.ui.select).toHaveBeenCalledTimes(2);
   });
 
-  it("skips the setter when the user picks the current JOIN mode", async () => {
+  it("skips the setter when the user picks the current reporting mode", async () => {
     setDefaultJoinMode("smart");
     const ctx = fakeCtx(projectDir, [
-      "JOIN: smart — auto-group 2+ agents in the same turn (default) ◀ current",
+      `${REPORT_LABELS.smart} ◀ current`,
       undefined,
     ]);
     const pi = fakePi();
@@ -196,42 +311,53 @@ describe("showCoordinationMenu", () => {
 
     expect(setters.setDefaultJoinMode).not.toHaveBeenCalled();
     expect(pi.events.emit).not.toHaveBeenCalled();
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Join mode already smart.", "info");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Reporting mode already smart.", "info");
   });
 
-  it("re-reads the active mode on each loop iteration", async () => {
+  it("returns after a successful reporting-mode choice without reopening the picker", async () => {
     setDefaultJoinMode("smart");
     const ctx = fakeCtx(projectDir, [
-      "JOIN: group — always group background agents",
-      "JOIN: async — always notify individually",
-      undefined,
+      REPORT_LABELS.swarm,
+      REPORT_LABELS.async,
     ]);
     const pi = fakePi();
     const { getters, setters } = fakeAccessors();
 
     await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
 
-    expect(ctx.ui.select).toHaveBeenCalledTimes(3);
-    const first = ctx.ui.select.mock.calls[0][1] as string[];
-    const second = ctx.ui.select.mock.calls[1][1] as string[];
-    expect(first).toContain("JOIN: smart — auto-group 2+ agents in the same turn (default) ◀ current");
-    expect(second).toContain("JOIN: group — always group background agents ◀ current");
-    expect(second).not.toContain("JOIN: smart — auto-group 2+ agents in the same turn (default) ◀ current");
-    expect(getDefaultJoinMode()).toBe("async");
-    expect(pi.events.emit).toHaveBeenCalledTimes(2);
+    expect(ctx.ui.select).toHaveBeenCalledTimes(1);
+    expect(getDefaultJoinMode()).toBe("swarm");
+    expect(pi.events.emit).toHaveBeenCalledTimes(1);
   });
 
-  it("accepts all four JOIN modes", async () => {
+  it("rejects a stale reporting label after a language switch during selection", async () => {
+    setDefaultJoinMode("smart");
+    const ctx = fakeCtx(projectDir, []);
+    ctx.ui.select.mockImplementationOnce(async () => {
+      setLanguage("zh");
+      return REPORT_LABELS.swarm;
+    });
+    const pi = fakePi();
+    const { getters, setters } = fakeAccessors();
+
+    await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
+
+    expect(setters.setDefaultJoinMode).not.toHaveBeenCalled();
+    expect(pi.events.emit).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "warning");
+    expect(ctx.ui.select).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts all three reporting modes", async () => {
     const pi = fakePi();
     const { getters, setters } = fakeAccessors();
     const labels: Record<string, string> = {
-      smart: "JOIN: smart — auto-group 2+ agents in the same turn (default)",
-      async: "JOIN: async — always notify individually",
-      group: "JOIN: group — always group background agents",
-      swarm: "JOIN: swarm — dynamic collaborative group (agents can join at runtime)",
+      async: REPORT_LABELS.async,
+      swarm: REPORT_LABELS.swarm,
+      smart: REPORT_LABELS.smart,
     };
-    for (const mode of ["async", "group", "swarm", "smart"] as const) {
-      setDefaultJoinMode(mode === "smart" ? "group" : "smart");
+    for (const mode of ["async", "swarm", "smart"] as const) {
+      setDefaultJoinMode(mode === "smart" ? "async" : "smart");
       const ctx = fakeCtx(projectDir, [labels[mode], undefined]);
       await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
       expect(setters.setDefaultJoinMode).toHaveBeenLastCalledWith(mode);
@@ -247,8 +373,8 @@ describe("showCoordinationMenu", () => {
     await showCoordinationMenu(ctx as any, pi as any, fakeManager(), getters, setters);
 
     const [prompt, options] = ctx.ui.select.mock.calls[0];
-    expect(prompt).toBe("协作（汇合模式）");
-    expect(options).toContain("汇合：smart — 同一轮中 2 个及以上代理自动汇合（默认） ◀ 当前");
+    expect(prompt).toBe("后台代理结果汇报方式");
+    expect(options).toContain("后台代理结果汇报方式：smart — 自动汇总 ◀ 当前");
     expect(options.join("\n")).not.toContain("ORCH");
   });
 });

@@ -178,10 +178,22 @@ describe("settings language and global-only routing", () => {
     const { pi, emitted } = wirePi((payload) => tracker.onSettingsChanged(payload));
     const manager = fakeManager();
     const { getters, setters } = fakeAccessors();
-    const ctx = fakeCtx(projectDir, ["Language (current: English)", "中文"]);
+    // General is a direct entry (no one-item sub-page); the language picker
+    // title carries the current value and the global scope.
+    const ctx = fakeCtx(projectDir, ["General (global)", "中文"]);
 
     await showSettings(ctx as any, manager, pi, {} as any, getters, setters);
 
+    expect(ctx.ui.select.mock.calls[0][0]).toBe("Settings");
+    expect(ctx.ui.select.mock.calls[0][1]).toEqual([
+      "General (global)",
+      "Permissions & desktop (session / trusted project / global)",
+      "Context compaction (global)",
+      "Subagent runs (project)",
+      "Interface & display (project)",
+      "Advanced (project)",
+    ]);
+    expect(ctx.ui.select.mock.calls[1][0]).toBe("Language (current: English) · global");
     expect(getLanguage()).toBe("zh");
     expect(setters.setLanguage).toHaveBeenCalledWith("zh");
     expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({
@@ -205,10 +217,12 @@ describe("settings language and global-only routing", () => {
     writeFileSync(globalCanonical(), JSON.stringify({ language: "zh" }));
     const { pi, emitted } = wirePi();
     const { getters, setters } = fakeAccessors();
-    const ctx = fakeCtx(projectDir, ["语言（当前：中文）", "English"]);
+    const ctx = fakeCtx(projectDir, ["通用（全局）", "English"]);
 
     await showSettings(ctx as any, fakeManager(), pi, {} as any, getters, setters);
 
+    expect(ctx.ui.select.mock.calls[0][0]).toBe("设置");
+    expect(ctx.ui.select.mock.calls[1][0]).toBe("语言（当前：中文） · 全局");
     expect(getLanguage()).toBe("en");
     expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({ language: "en" });
     expect(emitted).toContainEqual({
@@ -221,9 +235,10 @@ describe("settings language and global-only routing", () => {
   it("cancel, invalid value, and reselecting the current language write nothing and emit nothing", async () => {
     writeFileSync(globalCanonical(), JSON.stringify({ language: "en" }));
     const cases: Array<{ selections: Array<string | undefined>; notify: string }> = [
-      { selections: ["Language (current: English)", undefined], notify: "" },
-      { selections: ["Language (current: English)", "中文 "], notify: "Invalid language option — please select again." },
-      { selections: ["Language (current: English)", "English"], notify: "Language already English." },
+      { selections: ["General (global)", undefined], notify: "" },
+      { selections: ["General (global)", "中文 "], notify: "Invalid language option — please select again." },
+      { selections: ["General (global)", "English"], notify: "Language already English." },
+      { selections: ["通用（全局）"], notify: "Invalid settings option — please select again." },
     ];
     for (const item of cases) {
       const before = readFileSync(globalCanonical(), "utf8");
@@ -245,7 +260,7 @@ describe("settings language and global-only routing", () => {
     const corrupt = readFileSync(globalCanonical());
     const { pi, emitted } = wirePi();
     const { getters, setters } = fakeAccessors();
-    const ctx = fakeCtx(projectDir, ["Language (current: English)", "中文"]);
+    const ctx = fakeCtx(projectDir, ["General (global)", "中文"]);
 
     await showSettings(ctx as any, fakeManager(), pi, {} as any, getters, setters);
 
@@ -254,7 +269,7 @@ describe("settings language and global-only routing", () => {
     expect(existsSync(projectCanonical())).toBe(false);
     expect(emitted).toContainEqual({
       event: "subagents:settings_changed",
-      payload: { settings: { language: "zh" }, persisted: false },
+      payload: { settings: {}, persisted: false },
     });
     expect(ctx.ui.notify).toHaveBeenCalledWith(
       "语言已设为 中文（仅本会话生效；持久化失败）",
@@ -274,7 +289,7 @@ describe("settings language and global-only routing", () => {
     const before = readFileSync(projectLegacy(), "utf8");
     const { pi, emitted } = wirePi();
     const { getters, setters } = fakeAccessors();
-    const ctx = fakeCtx(projectDir, ["Computer use (current: disabled)"], false);
+    const ctx = fakeCtx(projectDir, ["Permissions & desktop (session / trusted project / global)", "Computer use (current: disabled · global)"], false);
 
     await showSettings(ctx as any, fakeManager(), pi, {} as any, getters, setters);
 

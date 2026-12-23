@@ -6,6 +6,10 @@ import { waitForPromiseOrAbort } from "../abort-wait.js";
 import type { AgentManager } from "../agent-manager.js";
 import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
 import { resolveDispatchRole } from "../effective-roles.js";
+import { loadAgentSourceCopiesSync } from "../custom-agents.js";
+import { isFullYolo, permissionEpoch, resolvePermission } from "../forge/permission-mode.js";
+import { currentTrust } from "../current-trust.js";
+import { t } from "../i18n.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { getAgentConfig, getAvailableTypes, isValidType, resolveType } from "../agent-types.js";
 import type { BatchOrchestrator } from "../batch-orchestrator.js";
@@ -656,7 +660,8 @@ Guidelines:
       let subagentType: string;
       let preStartCheck: (() => string | void) | undefined;
       let canResume: ((record: AgentRecord) => boolean) | undefined;
-      if (piCtx.mode === "tui" && piCtx.hasUI) {
+      const interactive = piCtx.mode === "tui" && piCtx.hasUI;
+      if (interactive) {
         const current = resolveDispatchRole(pi, piCtx, rawType);
         if (!current.name) {
           return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${current.roles.map(r => r.name).join(", ")}`);
@@ -667,7 +672,14 @@ Guidelines:
         canResume = current.canResume;
       } else {
         // Preserve the existing RPC, print and worker dispatch path.
-        await reloadCustomAgents(piCtx.cwd, { projectTrusted: piCtx.isProjectTrusted?.() === true });
+        const cwd = piCtx.cwd;
+        const trusted = currentTrust(piCtx);
+        await reloadCustomAgents(cwd, { projectTrusted: trusted });
+        preStartCheck = () => {
+          if (piCtx.cwd !== cwd || currentTrust(piCtx) !== trusted) return "Workspace or trust changed before Agent start.";
+        };
+        const blocked = preStartCheck();
+        if (blocked) return textResult(blocked);
         if (typeof rawType !== "string" || !rawType.trim() || !isValidType(rawType)) {
           return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${getAvailableTypes().join(", ")}`);
         }
@@ -811,6 +823,61 @@ Guidelines:
         );
       }
 
+      // A role can override run_in_background. Only the resolved ordinary
+      // spawn owns this decision, never estimates, schedules or resumes.
+      if (params.run_in_background === true || runInBackground) {
+        const sessionId = piCtx.sessionManager?.getSessionId?.();
+        const project = piCtx.cwd;
+        const projectTrusted = currentTrust(piCtx);
+        const owner = { sessionId, project, projectTrusted };
+        const permission = resolvePermission(owner);
+        if (!runInBackground && permission.mode === "readOnly" && !permission.legacy) {
+          return textResult("The role forces foreground execution, which readOnly does not permit.");
+        }
+        if (runInBackground) {
+          if (!sessionId || signal?.aborted) return textResult("Background Agent: no active session or request cancelled.");
+          const epoch = permissionEpoch(sessionId, project, projectTrusted);
+          const roleCheck = preStartCheck;
+          const snapshot = JSON.stringify([params, customConfig, piCtx.model?.provider, piCtx.model?.id]);
+          preStartCheck = () => {
+            const current = resolvePermission(owner);
+            if (piCtx.cwd !== project || piCtx.sessionManager.getSessionId() !== sessionId ||
+                currentTrust(piCtx) !== projectTrusted || permissionEpoch(sessionId, project) !== epoch ||
+                current.mode !== permission.mode || current.source !== permission.source || current.legacy !== permission.legacy ||
+                JSON.stringify([params, getAgentConfig(subagentType), piCtx.model?.provider, piCtx.model?.id]) !== snapshot) {
+              return "Background Agent request or authorization changed; submit the task again.";
+            }
+            const blocked = roleCheck();
+            if (blocked || interactive) return blocked;
+            // RPC/print use the legacy registry. Reload a read-only view without
+            // mutating that registry or accepting a replacement role on dequeue.
+            const copies = loadAgentSourceCopiesSync(project, { projectTrusted });
+            const latest = [...copies.project, ...copies.global].find(copy => copy.name === subagentType);
+            if (latest ? JSON.stringify(latest.config) !== JSON.stringify(customConfig) : !customConfig?.isDefault) {
+              return "Background Agent role changed before dispatch.";
+            }
+          };
+          if (!isFullYolo(permission)) {
+            if (!piCtx.hasUI || !piCtx.ui?.confirm) return textResult("Background Agent requires interactive approval.");
+            const deadline = AbortSignal.timeout(60_000);
+            const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+            const selectedModel = model ?? piCtx.model;
+            const detail = JSON.stringify({ role: subagentType, project, model: selectedModel && `${selectedModel.provider}/${selectedModel.id}`,
+              isolated, inheritContext, maxTurns: effectiveMaxTurns, description: params.description, task: params.prompt }, null, 2);
+            try {
+              const approved = await waitForPromiseOrAbort(piCtx.ui.confirm(
+                t("Start this background Agent?", "启动此后台子代理？"), detail, { signal: active, timeout: 60_000 },
+              ), active);
+              if (approved !== true || active.aborted) return textResult("Background Agent not approved.");
+            } catch {
+              return textResult("Background Agent approval cancelled or unavailable.");
+            }
+          }
+          const blocked = preStartCheck();
+          if (blocked) return textResult(blocked);
+        }
+      }
+
       // Orchestration dispatch: single / swarm / crew fan-out
       // — runs before the background/foreground branch so the dispatch can
       // spawn N background agents (or N foreground-awaited background agents)
@@ -837,7 +904,7 @@ Guidelines:
       });
       if (dispatch.kind !== "single") {
         return await runOrchestratedDispatch(dispatch, {
-          ...(preStartCheck ? { preStartCheck } : {}),
+          preStartCheck,
           detailBase,
           subagentType,
           displayName,
@@ -871,7 +938,7 @@ Guidelines:
         // Build spawn options upfront so we can mutate the same object after
         // spawn returns — the manager stores this reference internally.
         const spawnOptions = {
-          ...(preStartCheck ? { preStartCheck } : {}),
+          preStartCheck,
           ...buildSpawnOptions({
             description: params.description as string,
             model,
@@ -1000,7 +1067,7 @@ Guidelines:
       let record: AgentRecord;
       try {
         record = await manager.spawnAndWait(pi, piCtx, subagentType, params.prompt, {
-          ...(preStartCheck ? { preStartCheck } : {}),
+          preStartCheck,
           ...buildSpawnOptions({
             description: params.description as string,
             model,

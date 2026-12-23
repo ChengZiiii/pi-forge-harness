@@ -12,7 +12,6 @@ import type { AgentManager } from "./agent-manager.js";
 import { randomUUID } from "node:crypto";
 import type { CoordinatorMessaging } from "./messaging/service.js";
 import {
-  isFreeModelsOnly,
   isShowAgentTopWidget,
   setShowAgentTopWidget,
 } from "./agent-registry.js";
@@ -633,9 +632,10 @@ async function runSettingsCategory(
     const entries: MenuEntry[] = [
       {
         id: "settings",
-        label: isFreeModelsOnly()
-          ? t("Settings (free-only ON, session semantics)", "设置（free-only ON，会话语义）")
-          : t("Settings", "设置"),
+        // Free-models-only stays a session-only backend state; its toggle and
+        // this entry annotation are hidden from the settings UI (0.7.0
+        // organize-agents-settings), so the entry reads plainly in both hosts.
+        label: t("Settings", "设置"),
       },
       { id: "schedules", label: t("Schedules", "定时任务") },
       { id: "back", label: t("Back", "返回") },
@@ -644,7 +644,7 @@ async function runSettingsCategory(
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "settings") {
-      await showSettings(ctx, deps.manager, deps.pi, deps.scheduler, deps.settingsGetters, deps.settingsSetters);
+      await showSettings(ctx, deps.manager, deps.pi, deps.scheduler, deps.settingsGetters, deps.settingsSetters, { isAlive: alive });
     } else if (action === "schedules") {
       if (!deps.settingsGetters.isSchedulingEnabled()) {
         ctx.ui.notify(t("Scheduling is currently disabled; enable it in Settings if needed. Viewing does not enable it.", "定时任务当前已关闭；如需启用请在设置中调整，本次查看不会自动开启。"), "info");
@@ -702,6 +702,7 @@ async function runDiagnosticsCategory(
     if (!action || action === "back") return "back";
     if (action === "health") {
       await showHealth(ctx, {
+        pi: deps.pi,
         manager: deps.manager,
         scheduler: deps.scheduler,
         swarmJoin: deps.swarmJoin ?? null,

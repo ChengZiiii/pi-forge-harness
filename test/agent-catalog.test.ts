@@ -122,6 +122,7 @@ describe("live effective roles", () => {
   it.each([true, false])("forwards a fresh role guard to the actual spawn boundary (background=%s)", async background => {
     const f = fixture();
     role("project", "Guarded");
+    f.ctx.ui.confirm = vi.fn(async () => true);
     const spawn = background ? f.manager.spawn : f.manager.spawnAndWait;
     spawn.mockImplementation(() => { throw new Error("captured"); });
     await f.tool.execute("call", { subagent_type: "Guarded", description: "test", prompt: "test", run_in_background: background }, undefined, undefined, f.ctx);
@@ -130,6 +131,18 @@ describe("live effective roles", () => {
     expect(options.preStartCheck()).toBeUndefined();
     role("project", "Guarded", "enabled: false");
     expect(options.preStartCheck()).toMatch(/changed|unavailable/);
+  });
+  it.each(["rpc", "tui"])("asks once and rejects a role edit during background approval in %s", async mode => {
+    const f = fixture(false, mode);
+    role("project", "Guarded", "run_in_background: true");
+    f.ctx.ui.confirm = vi.fn(async () => {
+      role("project", "Guarded", "enabled: false");
+      return true;
+    });
+    await f.tool.execute("call", { subagent_type: "Guarded", description: "test", prompt: "test" }, undefined, undefined, f.ctx);
+    expect(f.ctx.ui.confirm).toHaveBeenCalledOnce();
+    expect(f.manager.spawn).not.toHaveBeenCalled();
+    expect(f.manager.spawnAndWait).not.toHaveBeenCalled();
   });
   it("does not resume a session under a different winning role or a changed source", async () => {
     const f = fixture();

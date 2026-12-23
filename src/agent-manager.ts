@@ -17,7 +17,10 @@ export const activeAgentStorage = new AsyncLocalStorage<string>();
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
+import type { TrustedBackgroundTaskEvent, TrustedForegroundBashSettlement } from "./forge/shell/tool.js";
 import { searchPrompt } from "./forge/permission-policy.js";
+import { isFullYolo, permissionEpoch, resolvePermission, type ResolvedPermission } from "./forge/permission-mode.js";
+import { currentTrust } from "./current-trust.js";
 import { getAllTypes, getAgentConfig, getConfig, isValidType } from "./agent-types.js";
 import {
   revalidateRoleSnapshot,
@@ -146,7 +149,7 @@ export interface SpawnOptions {
   /** Called on streaming text deltas from the assistant response. */
   onTextDelta?: (delta: string, fullText: string) => void;
   /** Called when the agent session is created (for accessing session stats). */
-  onSessionCreated?: (session: AgentSession) => void;
+  onSessionCreated?: (session: AgentSession) => void | Promise<void>;
   /** Called at the end of each agentic turn with the cumulative count. */
   onTurnEnd?: (turnCount: number) => void;
   /** Called once per assistant message_end with that message's usage delta. */
@@ -180,6 +183,8 @@ export interface SpawnOptions {
    * creating an attempt or session.
    */
   preStartCheck?: () => string | void;
+  /** Bind an interactive selection to each registry snapshot, independent of task overrides. */
+  expectedRoleIdentity?: { source: RoleSnapshot["source"]; configDigest: string };
 }
 
 interface CompletionGate {
@@ -209,6 +214,27 @@ interface WorkerDesktopRun {
   released: boolean;
 }
 
+function currentDesktopTools(
+  input: Pick<WorkerDesktopRun["toolInput"], "toolNames" | "toolsSpecified" | "isReadOnly" | "scopedFiles">,
+  role: NonNullable<ReturnType<typeof getAgentConfig>>,
+  disallowedTools: string[],
+): string[] {
+  const explicit = role.toolsSpecified ?? role.builtinToolNames !== undefined;
+  const toolNames = explicit ? input.toolNames.filter(name => role.builtinToolNames?.includes(name)) : input.toolNames;
+  // Match the runner's read-only floor after fresh denials; never widen the captured scope.
+  const isReadOnly = input.isReadOnly || toolNames.every(name =>
+    disallowedTools.includes(name) || ["read", "grep", "find", "ls", "session_search"].includes(name),
+  );
+  return selectWorkerDesktopTools({
+    computerUse: role.computerUse !== false,
+    toolNames,
+    toolsSpecified: input.toolsSpecified || explicit,
+    disallowedTools,
+    isReadOnly,
+    scopedFiles: input.scopedFiles,
+  }).filter(name => (!desktopServerDisabled() && isComputerUseEnabled()) || name === "computer_status");
+}
+
 export type DispatchGuardResult = { ok: boolean; reason?: string } | string | undefined | boolean;
 
 interface BackgroundAttemptHistory {
@@ -228,6 +254,49 @@ interface BackgroundRoleObservation {
   fingerprint?: string;
   bashAllowed: boolean;
   reason?: string;
+}
+
+interface DurableAttemptState {
+  ledger: ForgeLedger;
+  runId: string;
+  generation: number;
+  childId?: string;
+  started: boolean;
+  readOnly: boolean;
+  background: boolean;
+  active: Map<string, string>;
+  uncertainty?: string;
+  resolved: boolean;
+  roleSnapshot?: RoleSnapshot;
+  /** Internal per-attempt identity bound to trusted foreground Bash settlement. */
+  trustedAttemptId: string;
+  /** Every started toolCallId in this attempt; reuse is permanently ambiguous. */
+  seenToolCallIds: Set<string>;
+  /** toolCallIds of active Bash calls with verified Forge foreground settlement. */
+  trustedBashSettlements: Set<string>;
+  /** Exact trusted root-exit evidence for each Bash call, persisted only after matched end. */
+  bashSettlementEvidence: Map<string, TrustedForegroundBashSettlement>;
+  /** Background Bash tasks started from this attempt, keyed by toolCallId. */
+  backgroundBashTasks: Map<string, { taskId: string; status: string; reason?: string; stopRequested?: boolean; rootExitObserved?: boolean }>;
+  /** True while uncertainty came only from terminal lost/unknown background task states. */
+  terminalBackgroundUncertaintyOnly: boolean;
+  settled: boolean;
+}
+
+type LivePermissionOwner = {
+  sessionId?: string;
+  project?: string;
+  projectTrusted?: boolean;
+  isProjectTrusted?: () => boolean;
+};
+
+interface QueuedPermissionSnapshot {
+  ownerKey?: string;
+  sessionId: string;
+  project: string;
+  projectTrusted: boolean;
+  epoch?: symbol;
+  permission: ResolvedPermission;
 }
 
 export class AgentManager {
@@ -282,6 +351,8 @@ export class AgentManager {
 
   private persistence?: { ledger: ForgeLedger; runId: string; generation: number };
   private deliveries = new Map<string, { runId: string; receiptId: string; toolName: string; token: string }>();
+  /** Permission/owner snapshot captured when a background Worker is queued. */
+  private queuedPermissions = new Map<string, QueuedPermissionSnapshot>();
   /** Shared background capacity seats held by approved background commands. */
   private backgroundCommandSeats = new Map<string, { requestId: string; worker?: string; cwd?: string }>();
   private backgroundSeatSeq = 0;
@@ -298,7 +369,6 @@ export class AgentManager {
     autoTask: boolean;
   }>();
   private ownerStopListeners = new Set<(ownerId: string, reason: string) => void>();
-  private unconfirmedShellProbe?: (cwd: string) => boolean;
   /** Per-record attempt tokens; a resumed/replaced worker ID gets a new token. */
   private attemptTokens = new WeakMap<object, string>();
   private attemptTokenSeq = 0;
@@ -324,20 +394,215 @@ export class AgentManager {
     p.ledger.ack(delivery.receiptId, delivery.runId);
     this.deliveries.delete(message.toolCallId);
   }
-  private durable = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; childId?: string; started: boolean; readOnly: boolean; background: boolean; active: Map<string, string>; uncertainty?: string; resolved: boolean; roleSnapshot?: RoleSnapshot }>();
+  private durable = new Map<string, DurableAttemptState>();
+
+  private noteUncertainty(d: DurableAttemptState, message: string): void {
+    d.uncertainty ??= message;
+    d.terminalBackgroundUncertaintyOnly = false;
+  }
+
+  private noteTerminalBackgroundUncertainty(d: DurableAttemptState, message: string): void {
+    if (d.uncertainty !== undefined) return;
+    d.uncertainty = message;
+    d.terminalBackgroundUncertaintyOnly = true;
+  }
 
   private trackDurableTool(id: string, activity: ToolActivity): void {
     const d = this.durable.get(id);
     if (!d) return;
     const safe = ["read", "grep", "find", "ls", "write", "edit"].includes(activity.toolName);
-    if (!safe) d.uncertainty ??= `Unbounded or external tool observed: ${activity.toolName}`;
-    if (!activity.toolCallId) { d.uncertainty ??= `Tool event lacks call identity: ${activity.toolName}`; return; }
+    const bash = activity.toolName === "bash";
+    if (!safe && !bash) this.noteUncertainty(d, `Unbounded or external tool observed: ${activity.toolName}`);
+    if (!activity.toolCallId) { this.noteUncertainty(d, `Tool event lacks call identity: ${activity.toolName}`); return; }
     if (activity.type === "start") {
-      if (d.active.has(activity.toolCallId)) d.uncertainty ??= "Duplicate tool start event";
+      if (bash) {
+        try { d.ledger.recordBashLifecycle(id, { toolCallId: activity.toolCallId, phase: "started", status: "running" }); }
+        catch { /* lifecycle diagnostics must not block tool execution */ }
+      }
+      if (d.seenToolCallIds.has(activity.toolCallId)) {
+        this.noteUncertainty(d, `Duplicate tool call identity in attempt: ${activity.toolCallId}`);
+      } else {
+        d.seenToolCallIds.add(activity.toolCallId);
+      }
+      if (d.active.has(activity.toolCallId)) this.noteUncertainty(d, "Duplicate tool start event");
       d.active.set(activity.toolCallId, activity.toolName);
     } else {
-      if (d.active.get(activity.toolCallId) !== activity.toolName) d.uncertainty ??= "Unmatched tool end event";
-      else d.active.delete(activity.toolCallId);
+      const activeName = d.active.get(activity.toolCallId);
+      if (activeName !== activity.toolName) {
+        // The SDK can emit an error end without an execution-start when a
+        // tool_call gate explicitly blocked it. It is a no-launch observation,
+        // not evidence of an external writer; unmarked/missing ends stay unknown.
+        if (!(bash && activity.error === true && activeName === undefined)) {
+          this.noteUncertainty(d, "Unmatched tool end event");
+        } else {
+          try {
+            d.ledger.recordBashLifecycle(id, {
+              toolCallId: activity.toolCallId,
+              phase: "settled",
+              status: "rejected",
+              rootExitObserved: false,
+              reason: "tool call ended with SDK error before execution-start",
+            });
+          } catch { /* diagnostic only */ }
+        }
+      } else {
+        d.active.delete(activity.toolCallId);
+        // A tool end notification alone never proves a Bash call stopped
+        // writing. A Forge-owned foreground root exit settlement or a tracked
+        // background-task lifecycle receipt accounts for this exact call.
+        if (bash) {
+          const evidence = d.bashSettlementEvidence.get(activity.toolCallId);
+          if (evidence) {
+            d.bashSettlementEvidence.delete(activity.toolCallId);
+            try {
+              d.ledger.recordBashLifecycle(id, {
+                toolCallId: activity.toolCallId,
+                phase: "settled",
+                status: evidence.toolError ? "failed" : "completed",
+                exitCode: evidence.exitCode,
+                rootExitObserved: true,
+                reason: evidence.stopRequested ? "stop requested; root exit observed" : undefined,
+              });
+            } catch { /* diagnostic only; attempt settlement remains authoritative */ }
+          } else if (!d.backgroundBashTasks.has(activity.toolCallId)) {
+            this.noteUncertainty(d, `Unbounded or external tool observed: ${activity.toolName}`);
+          }
+        }
+      }
+    }
+  }
+
+  private observeTrustedBashSettlement(id: string, d: DurableAttemptState, evidence: TrustedForegroundBashSettlement): void {
+    if (this.durable.get(id) !== d || d.settled) return;
+    if (!evidence || typeof evidence !== "object" || evidence.attemptId !== d.trustedAttemptId) {
+      this.noteUncertainty(d, "Trusted foreground Bash settlement does not match the current attempt");
+      return;
+    }
+    if (
+      evidence.owner !== "forge" ||
+      evidence.foreground !== true ||
+      evidence.bounded !== true ||
+      evidence.terminal !== "settled" ||
+      evidence.unknown !== false ||
+      evidence.rootExitObserved !== true ||
+      typeof evidence.degraded !== "boolean" ||
+      (evidence.treeProof !== "none" && evidence.treeProof !== "enforced-boundary") ||
+      typeof evidence.treeReclaimed !== "boolean" ||
+      (evidence.treeProof === "enforced-boundary" && evidence.treeReclaimed !== true) ||
+      (evidence.treeProof === "none" && evidence.treeReclaimed === true) ||
+      typeof evidence.exitCode !== "number" ||
+      !Number.isInteger(evidence.exitCode) ||
+      typeof evidence.toolError !== "boolean"
+    ) {
+      this.noteUncertainty(d, "Untrusted foreground Bash settlement evidence");
+      return;
+    }
+    if (typeof evidence.toolCallId !== "string" || !evidence.toolCallId) {
+      this.noteUncertainty(d, "Trusted foreground Bash settlement lacks tool call identity");
+      return;
+    }
+    // A replayed/terminated call identity, even if reused after an end event,
+    // can never become trusted again in this attempt.
+    if (d.active.get(evidence.toolCallId) !== "bash") {
+      this.noteUncertainty(d, "Trusted foreground Bash settlement did not match an active Bash call");
+      return;
+    }
+    if (d.trustedBashSettlements.has(evidence.toolCallId)) {
+      this.noteUncertainty(d, "Duplicate trusted foreground Bash settlement");
+      return;
+    }
+    d.trustedBashSettlements.add(evidence.toolCallId);
+    d.bashSettlementEvidence.set(evidence.toolCallId, structuredClone(evidence));
+  }
+
+  private observeBackgroundTask(id: string, d: DurableAttemptState, event: TrustedBackgroundTaskEvent): void {
+    if (this.durable.get(id) !== d) return;
+    if (!event || typeof event !== "object" ||
+        typeof event.toolCallId !== "string" || !event.toolCallId ||
+        typeof event.taskId !== "string" || !event.taskId ||
+        typeof event.status !== "string") {
+      this.noteUncertainty(d, "Untrusted background Bash lifecycle evidence");
+      return;
+    }
+    if (event.phase === "started") {
+      if (d.backgroundBashTasks.has(event.toolCallId)) {
+        this.noteUncertainty(d, `Duplicate trusted background Bash task identity: ${event.toolCallId}`);
+        return;
+      }
+      if (d.settled || d.active.get(event.toolCallId) !== "bash") {
+        this.noteUncertainty(d, "Trusted background Bash task start did not match an active Bash call");
+        return;
+      }
+      d.backgroundBashTasks.set(event.toolCallId, {
+        taskId: event.taskId,
+        status: event.status,
+      });
+      return;
+    }
+    if (event.phase !== "settled") {
+      this.noteUncertainty(d, "Untrusted background Bash lifecycle phase");
+      return;
+    }
+    const tracked = d.backgroundBashTasks.get(event.toolCallId);
+    if (!tracked || tracked.taskId !== event.taskId) {
+      // A stale/foreign terminal event is diagnosed for this attempt only and
+      // never attributed to another call.
+      this.noteUncertainty(d, "Background Bash task settlement did not match a tracked task");
+      return;
+    }
+    const alreadyTerminal = tracked.status !== "running" && tracked.status !== "stopping";
+    if (alreadyTerminal) {
+      this.noteUncertainty(d, `Duplicate background Bash task settlement: ${event.taskId}`);
+      return;
+    }
+    tracked.status = event.status;
+    tracked.reason = event.reason;
+    tracked.stopRequested = event.stopRequested;
+    tracked.rootExitObserved = event.rootExitObserved;
+    if (event.status === "lost" || event.status === "unknown") {
+      this.noteTerminalBackgroundUncertainty(d, `Background Bash task ${event.taskId} ${event.status}${event.reason ? `: ${event.reason}` : ""}`);
+    }
+    // A Worker may finish before an independently running background task.
+    // Reconcile its durable attempt once the observed lifecycle becomes
+    // terminal, without re-dispatching or claiming whole-tree quiescence.
+    if (d.settled) this.reconcileSettledBackgroundTasks(id, d);
+  }
+
+  private terminalBackgroundEvidence(tasks: Array<{ taskId: string; status: string; reason?: string }>): string {
+    return tasks.map(task =>
+      `Background Bash task ${task.taskId} ${task.status}${task.reason ? `: ${task.reason}` : ""}`).join("; ") +
+      "; affected task was not reported completed; recovery: inspect the child session, processes and claimed paths before retrying; no whole-tree stop proof claimed";
+  }
+
+  private reconcileSettledBackgroundTasks(id: string, d: DurableAttemptState): void {
+    const tasks = [...d.backgroundBashTasks.values()];
+    const active = tasks.filter(task => task.status === "running" || task.status === "stopping");
+    const uncertain = tasks.filter(task => task.status === "lost" || task.status === "unknown");
+    if (active.length > 0) {
+      try {
+        d.ledger.retainForObservation(id, `Background Bash task(s) still running: ${active.map(task => task.taskId).join(", ")}`);
+      } catch { /* persistence failure already handled elsewhere */ }
+      return;
+    }
+    if (uncertain.length > 0) {
+      if (d.terminalBackgroundUncertaintyOnly && d.active.size === 0) {
+        try {
+          d.ledger.releaseClaims(id, this.terminalBackgroundEvidence(uncertain));
+          this.activeAttemptClaims.delete(id);
+        } catch { /* unresolved durable state stays visible for reconciliation */ }
+      } else {
+        try {
+          d.ledger.retainForObservation(id, d.uncertainty ?? uncertain.map(task =>
+            `Background Bash task ${task.taskId} ${task.status}${task.reason ? `: ${task.reason}` : ""}`).join("; "));
+        } catch { /* visible diagnostic is retained */ }
+      }
+      return;
+    }
+    if (!d.uncertainty && d.active.size === 0) {
+      try {
+        d.ledger.confirmStopped(id, "Background Bash task lifecycle settled; root task states observed, no whole-tree stop proof claimed");
+        this.activeAttemptClaims.delete(id);
+      } catch { /* unresolved durable state stays for reconciliation */ }
     }
   }
 
@@ -346,10 +611,12 @@ export class AgentManager {
   }
   clearPersistence(): void { this.persistence = undefined; this.deliveries.clear(); }
 
-  /** Inject the foreground shell uncertainty probe (owned by forge/shell/execution). */
-  setUnconfirmedShellProbe(probe: ((cwd: string) => boolean) | undefined): void {
-    this.unconfirmedShellProbe = probe;
-  }
+  /**
+   * Compatibility no-op: the legacy sticky foreground-shell workspace lock
+   * was removed. Foreground root exit settles precisely; background stop/cancel
+   * reports observed state through task lifecycle instead of a permanent probe.
+   */
+  setUnconfirmedShellProbe(_probe: ((cwd: string) => boolean) | undefined): void {}
 
   /** Observe explicit/owner cancellation so dependent background commands can stop. */
   onOwnerStopped(listener: (ownerId: string, reason: string) => void): () => void {
@@ -554,6 +821,20 @@ export class AgentManager {
     })).digest("hex");
   }
 
+  /**
+   * Live owning permission owner for a background request. Worker requests
+   * walk to the root main context so trust comes from that owner, not the
+   * Worker execution/worktree cwd; main requests use the supplied context.
+   */
+  resolveBackgroundPermissionOwner(input: { ctx: ExtensionContext; worker?: string }): LivePermissionOwner {
+    if (input.worker) {
+      const record = this.agents.get(input.worker);
+      if (!record) return {};
+      return this.permissionOwnerFor(record, input.ctx);
+    }
+    return this.permissionOwnerFor({ id: "" } as AgentRecord, input.ctx);
+  }
+
   /** Revalidate requester identity, role and Bash permission without reserving anything. */
   inspectBackgroundRequester(ctx: ExtensionContext, worker?: string): BackgroundRequesterInspection {
     try {
@@ -732,15 +1013,53 @@ export class AgentManager {
         reason: `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`,
       };
     }
-    try {
-      if (this.unconfirmedShellProbe?.(input.cwd)) {
-        return { ok: false, code: "unconfirmed", reason: "an unconfirmed foreground shell may still be writing in this workspace" };
-      }
-    } catch {
-      return { ok: false, code: "unconfirmed", reason: "foreground shell state could not be verified" };
-    }
     const conflict = this.backgroundConflict(cwdCanonical, input.worker);
     if (conflict) return { ok: false, code: "conflict", reason: conflict };
+    const seatId = `bg-seat-${++this.backgroundSeatSeq}`;
+    this.backgroundCommandSeats.set(seatId, {
+      requestId: input.requestId,
+      ...(input.worker ? { worker: input.worker } : {}),
+      cwd: cwdCanonical,
+    });
+    let released = false;
+    const release = () => {
+      if (released) return false;
+      released = true;
+      const removed = this.backgroundCommandSeats.delete(seatId);
+      if (removed) this.drainQueue();
+      return removed;
+    };
+    return { ok: true, seatId, requester, release };
+  }
+
+  /**
+   * Adopt an already-running foreground command that reached its wait deadline.
+   * It reserves a shared seat for conflict/visibility but does not re-run the
+   * approval dialog or treat capacity as a reason to kill already-running work.
+   */
+  adoptBackgroundCommand(input: { ctx: ExtensionContext; worker?: string; cwd: string; requestId: string }): BackgroundCommandAdmission {
+    const inspect = this.inspectBackgroundRequester(input.ctx, input.worker);
+    if (!inspect.ok) return inspect;
+    const requester = inspect.value;
+    let cwdCanonical: string;
+    try {
+      cwdCanonical = canonicalClaimPath(input.cwd);
+    } catch (error) {
+      return { ok: false, code: "identity", reason: `background cwd is invalid: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    let cwdAllowed = AgentManager.pathInside(cwdCanonical, requester.project);
+    if (!cwdAllowed && input.worker) {
+      const worktree = this.agents.get(input.worker)?.worktree?.path;
+      if (worktree) {
+        try {
+          const worktreeCanonical = canonicalClaimPath(worktree);
+          cwdAllowed = AgentManager.pathInside(cwdCanonical, worktreeCanonical);
+        } catch { /* invalid worktree path cannot authorize a cwd */ }
+      }
+    }
+    if (!cwdAllowed) {
+      return { ok: false, code: "identity", reason: "background cwd is outside the owning project" };
+    }
     const seatId = `bg-seat-${++this.backgroundSeatSeq}`;
     this.backgroundCommandSeats.set(seatId, {
       requestId: input.requestId,
@@ -911,6 +1230,7 @@ export class AgentManager {
   private finishDurable(record: AgentRecord): void {
     const d = this.durable.get(record.id);
     if (!d) return;
+    d.settled = true;
     try {
       if (!d.started) {
         const state = d.ledger.getAttempt(record.id).state;
@@ -919,24 +1239,31 @@ export class AgentManager {
         return;
       }
       d.ledger.recordResult(record.id, d.generation, d.childId!, record.id, JSON.stringify({ id: record.id, type: record.type, description: record.description, status: record.status, result: record.result, error: record.error, outcome: record.outcome, outcomeReason: record.outcomeReason, background: d.background }));
-      // A worker cannot be declared cleanly stopped while a foreground shell
-      // in its workspace still has an unverified stop (spec: 未知停写保留保护).
-      let shellUnconfirmed = false;
-      const workspace = record.worktree?.path ?? this.agentContexts.get(record.id)?.ctx?.cwd;
-      if (workspace) {
-        try { shellUnconfirmed = this.unconfirmedShellProbe?.(workspace) === true; }
-        catch { shellUnconfirmed = true; }
-      }
+      const backgroundActive = [...d.backgroundBashTasks.values()]
+        .filter(task => task.status === "running" || task.status === "stopping");
       const reason = !d.resolved
         ? "Runner did not resolve normally"
         : record.abortController?.signal.aborted || record.status === "aborted" || record.status === "stopped"
           ? "Worker was cancelled or interrupted"
-          : shellUnconfirmed
-            ? "Foreground shell stop could not be confirmed in the worker workspace"
-            : d.uncertainty ?? (d.active.size ? `Tool calls still active: ${[...d.active.keys()].join(", ")}` : undefined);
-      if (reason) d.ledger.retainForObservation(record.id, reason);
-      else {
-        d.ledger.confirmStopped(record.id, "Runner resolved without cancellation; all observed ordinary file tool calls ended and no external tool was observed");
+          : d.uncertainty
+            ?? (backgroundActive.length
+              ? `Background Bash task(s) still running: ${backgroundActive.map(task => task.taskId).join(", ")}`
+              : d.active.size ? `Tool calls still active: ${[...d.active.keys()].join(", ")}` : undefined);
+      if (reason) {
+        const terminalBackground = [...d.backgroundBashTasks.values()]
+          .filter(task => task.status === "lost" || task.status === "unknown");
+        if (d.terminalBackgroundUncertaintyOnly && terminalBackground.length > 0 &&
+            backgroundActive.length === 0 && d.active.size === 0) {
+          // The background task is visibly lost/unknown and was not reported
+          // completed. Release its resource claims, but keep the attempt
+          // unknown so acceptance/rework/automatic redispatch stays denied.
+          d.ledger.releaseClaims(record.id, this.terminalBackgroundEvidence(terminalBackground));
+          this.activeAttemptClaims.delete(record.id);
+        } else {
+          d.ledger.retainForObservation(record.id, reason);
+        }
+      } else {
+        d.ledger.confirmStopped(record.id, "Runner resolved without cancellation; root Bash exits and background task lifecycles observed, no whole-tree stop proof claimed");
         this.activeAttemptClaims.delete(record.id);
       }
     } catch (error) {
@@ -1002,16 +1329,99 @@ export class AgentManager {
     try { this.desktopController?.releaseDriverSession(run.driverSessionId); } catch { /* best-effort */ }
   }
 
-  private mainContextFor(record: AgentRecord, fallback: ExtensionContext): ExtensionContext {
-    let current: AgentRecord | undefined = record;
+  private rootPermissionContext(record: Pick<AgentRecord, "id" | "parentId">, fallback: ExtensionContext): ExtensionContext | undefined {
+    let current: Pick<AgentRecord, "id" | "parentId"> | undefined = record;
+    let ownerCtx: ExtensionContext | undefined = fallback;
     const visited = new Set<string>();
     while (current?.parentId && !visited.has(current.id)) {
       visited.add(current.id);
+      const parent = this.agents.get(current.parentId);
       const parentCtx = this.agentContexts.get(current.parentId)?.ctx;
-      if (parentCtx) return parentCtx;
-      current = this.agents.get(current.parentId);
+      if (!parent || !parentCtx) return undefined;
+      ownerCtx = parentCtx;
+      current = parent;
     }
-    return fallback;
+    return current?.parentId ? undefined : ownerCtx;
+  }
+
+  /**
+   * Owning main session/project for a Worker's permission resolution. Walk the
+   * parent chain to the root; an incomplete chain returns an empty owner
+   * (global rules only) rather than ever adopting the Worker's own transient
+   * session id.
+   */
+  private permissionOwnerFor(record: Pick<AgentRecord, "id" | "parentId">, fallback: ExtensionContext): LivePermissionOwner {
+    const ownerCtx = this.rootPermissionContext(record, fallback);
+    if (!ownerCtx) return {};
+    let sessionId: string | undefined;
+    try {
+      const id = ownerCtx?.sessionManager?.getSessionId?.();
+      if (typeof id === "string" && id.length > 0) sessionId = id;
+    } catch {
+      /* missing owner session identity leaves only persisted scopes */
+    }
+    const project = typeof ownerCtx?.cwd === "string" && ownerCtx.cwd.length > 0 ? ownerCtx.cwd : undefined;
+    if (!project) return { ...(sessionId ? { sessionId } : {}) };
+    // Preserve the root owner's live project-trust signal; never use the
+    // Worker/execution cwd (or a worktree) as the policy project.
+    return {
+      ...(sessionId ? { sessionId } : {}),
+      project,
+      projectTrusted: currentTrust(ownerCtx),
+      isProjectTrusted: () => ownerCtx.cwd === project && currentTrust(ownerCtx),
+    };
+  }
+
+  private permissionSnapshotFor(record: AgentRecord, fallback: ExtensionContext): QueuedPermissionSnapshot {
+    const owner = this.permissionOwnerFor(record, fallback);
+    const sessionId = owner.sessionId ?? "";
+    const project = owner.project ?? "";
+    // Bind both the decision and its epoch to the same live owner project.
+    // A worktree's settings source is not a permission owner.
+    const projectTrusted = owner.isProjectTrusted?.() === true;
+    const permission = resolvePermission({ sessionId, project, projectTrusted });
+    return {
+      ownerKey: this.ownerKey(fallback),
+      sessionId,
+      project,
+      projectTrusted,
+      ...(sessionId ? { epoch: permissionEpoch(sessionId, project, projectTrusted) } : {}),
+      permission,
+    };
+  }
+
+  private queuedPermissionError(id: string, fallback: ExtensionContext): string | undefined {
+    const snapshot = this.queuedPermissions.get(id);
+    if (!snapshot) return undefined;
+    const record = this.agents.get(id);
+    if (!record) return "queued Worker record is no longer available";
+    const currentOwnerKey = this.ownerKey(fallback);
+    const storedOwnerKey = this.agentOwners.get(id);
+    if (!currentOwnerKey || !storedOwnerKey || currentOwnerKey !== storedOwnerKey || currentOwnerKey !== snapshot.ownerKey) {
+      return "Worker owner changed after queueing; queued request will not start";
+    }
+    const current = this.permissionOwnerFor(record, fallback);
+    if ((current.sessionId ?? "") !== snapshot.sessionId || (current.project ?? "") !== snapshot.project) {
+      return "permission owner session or project changed after queueing; queued request will not start";
+    }
+    const liveTrust = current.isProjectTrusted ? current.isProjectTrusted() === true : current.projectTrusted === true;
+    if ((current.projectTrusted === true) !== snapshot.projectTrusted || liveTrust !== snapshot.projectTrusted) {
+      return "project trust changed after queueing; queued request will not start";
+    }
+    if (snapshot.sessionId && permissionEpoch(snapshot.sessionId, snapshot.project) !== snapshot.epoch) {
+      return "permission authorization epoch changed after queueing; queued request will not start";
+    }
+    const resolved = resolvePermission({
+      sessionId: snapshot.sessionId,
+      project: snapshot.project,
+      projectTrusted: snapshot.projectTrusted,
+    });
+    if (resolved.mode !== snapshot.permission.mode ||
+        resolved.source !== snapshot.permission.source ||
+        resolved.legacy !== snapshot.permission.legacy) {
+      return "permission mode changed after queueing; queued request will not start";
+    }
+    return undefined;
   }
 
   private workerDesktopEligibility(
@@ -1031,7 +1441,7 @@ export class AgentManager {
       if (denied) return { ok: false, reason: `Forge runtime not ready: ${denied}` };
       if (!isComputerUseEnabled()) return { ok: false, reason: "computer use is disabled in settings; enable it in /agents -> Settings -> Computer use" };
       const main = run.mainCtx;
-      if (!main) return { ok: false, reason: "owning main session is unavailable" };
+      if (!main || this.rootPermissionContext(record, run.spawnCtx) !== main) return { ok: false, reason: "owning main session is unavailable" };
       let mainSessionId = "";
       try { mainSessionId = main.sessionManager.getSessionId(); } catch { /* fail closed */ }
       if (!run.mainSessionId || mainSessionId !== run.mainSessionId) return { ok: false, reason: "owning main session changed" };
@@ -1045,17 +1455,11 @@ export class AgentManager {
       const parentConfig = parent && typeof getAgentConfig === "function" ? getAgentConfig(parent.type) : undefined;
       if (parentConfig?.enabled === false || parentConfig?.computerUse === false) return { ok: false, reason: "parent role forbids desktop tools" };
       const disallowed = [
+        ...(record.roleSnapshot?.deniedTools ?? []),
         ...(freshConfig.disallowedTools ?? []),
         ...(parentConfig?.disallowedTools ?? []),
       ];
-      const tools = selectWorkerDesktopTools({
-        computerUse: freshConfig.computerUse !== false,
-        toolNames: fallback.toolNames,
-        toolsSpecified: fallback.toolsSpecified,
-        disallowedTools: disallowed,
-        isReadOnly: fallback.isReadOnly,
-        scopedFiles: fallback.scopedFiles,
-      }).filter((name) => (!desktopServerDisabled() && isComputerUseEnabled()) || name === "computer_status");
+      const tools = currentDesktopTools(fallback, freshConfig, disallowed);
       if (!tools.includes("computer")) return { ok: false, reason: `role "${record.type}" or its tool restrictions do not allow computer use` };
       return { ok: true, tools };
     } catch {
@@ -1079,20 +1483,15 @@ export class AgentManager {
     const parentConfig = parent && typeof getAgentConfig === "function" ? getAgentConfig(parent.type) : undefined;
     if (parentConfig?.enabled === false || parentConfig?.computerUse === false) return undefined;
     const disallowed = [
+      ...(record.roleSnapshot?.deniedTools ?? []),
       ...(input.agentConfig?.disallowedTools ?? []),
       ...(freshConfig.disallowedTools ?? []),
       ...(parentConfig?.disallowedTools ?? []),
     ];
-    const selected = selectWorkerDesktopTools({
-      computerUse: true,
-      toolNames: input.toolNames,
-      toolsSpecified: input.toolsSpecified,
-      disallowedTools: disallowed,
-      isReadOnly: input.isReadOnly,
-      scopedFiles: input.scopedFiles,
-    }).filter((name) => (!desktopServerDisabled() && isComputerUseEnabled()) || name === "computer_status");
+    const selected = currentDesktopTools(input, freshConfig, disallowed);
     if (selected.length === 0) return undefined;
-    const mainCtx = this.mainContextFor(record, ctx);
+    const mainCtx = this.rootPermissionContext(record, ctx);
+    if (!mainCtx) return undefined;
     const mode = this.desktopGetSessionMode?.(mainCtx.sessionManager?.getSessionId?.() ?? "");
     if (mode === "plan" || mode === "corrupt") return undefined;
     let mainSessionId = "";
@@ -1169,6 +1568,8 @@ export class AgentManager {
     const main = run.mainCtx;
     const initial = this.workerDesktopEligibility(record, run, run.toolInput);
     if (!initial.ok) return false;
+    // Capture the request identity before it waits in the owner's confirmation queue.
+    const operation = request.kind === "permission" && request.permission !== "desktop:driver-path";
     const deadline = Date.now() + Math.max(1, request.timeoutMs);
     const cancellation = new AbortController();
     const forwardAbort = (source: AbortSignal | undefined) => {
@@ -1196,6 +1597,17 @@ export class AgentManager {
       const eligible = this.workerDesktopEligibility(record, run, run.toolInput);
       if (!eligible.ok) return false;
       try {
+        // Match the controller even when its owner lookup fell back to standard
+        // after a canceled switch: YOLO never authorizes a new executable.
+        const resolved = resolvePermission({
+          sessionId: run.mainSessionId,
+          project: typeof main.cwd === "string" && main.cwd.trim() ? main.cwd : undefined,
+          projectTrusted: currentTrust(main),
+        });
+        if (isFullYolo(resolved)) {
+          return operation && !signal.aborted && Date.now() <= deadline &&
+            this.workerDesktopEligibility(record, run, run.toolInput).ok;
+        }
         if (main.hasUI !== true || typeof main.ui?.confirm !== "function") return false;
         const remaining = Math.max(1, deadline - Date.now());
         const pending = main.ui.confirm(request.title, request.detail, { timeout: remaining, signal });
@@ -1450,14 +1862,20 @@ export class AgentManager {
     parentRecord?: AgentRecord,
     runtime?: { pi?: ExtensionAPI; ctx?: ExtensionContext },
   ): RoleSnapshot | undefined {
-    if (!this.roleRegistryReady()) return undefined;
+    const expected = options.expectedRoleIdentity;
+    if (!this.roleRegistryReady()) {
+      if (expected) throw new Error(`role registry unavailable for "${type}"`);
+      return undefined;
+    }
     let parent: ParentRestrictions | undefined;
     if (parentRecord) {
       let pconfig: import("./types.js").AgentConfig | undefined;
       try { pconfig = typeof getAgentConfig === "function" ? getAgentConfig(parentRecord.type) : undefined; } catch { pconfig = undefined; }
-      const deniedTools = [...(pconfig?.disallowedTools ?? [])];
+      const deniedTools = [...new Set([...(parentRecord.roleSnapshot?.deniedTools ?? []), ...(pconfig?.disallowedTools ?? [])])];
       parent = {
-        ...(pconfig ? { allowedTools: pconfig.builtinToolNames } : {}),
+        allowedTools: parentRecord.roleSnapshot?.tools.filter(name =>
+          !pconfig?.builtinToolNames || pconfig.builtinToolNames.includes("*") || pconfig.builtinToolNames.includes(name),
+        ) ?? pconfig?.builtinToolNames,
         ...(deniedTools.length ? { deniedTools } : {}),
         ...(pconfig?.extensions !== undefined ? { extensions: pconfig.extensions } : {}),
         ...(pconfig?.skills !== undefined ? { skills: pconfig.skills } : {}),
@@ -1480,13 +1898,12 @@ export class AgentManager {
     };
     const parentOut = Object.keys(parent).length ? parent : undefined;
 
+    // Role visibility and model settings share the same root permission owner.
+    const owner = ctx ? this.permissionOwnerFor({ id: "", parentId: parentRecord?.id }, ctx) : undefined;
+    const projectTrusted = owner?.projectTrusted === true;
     let hostModelOverride: string | undefined;
     try {
-      const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : undefined;
-      if (cwd) {
-        const projectTrusted = typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() === true : false;
-        hostModelOverride = loadSettings(cwd, { projectTrusted }).subagentModel;
-      }
+      if (owner) hostModelOverride = loadSettings(owner.project, { projectTrusted }).subagentModel;
     } catch { hostModelOverride = undefined; }
     const registry = ctx?.modelRegistry;
     const availableModels = registry
@@ -1507,13 +1924,17 @@ export class AgentManager {
       ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
     };
     try {
-      return resolveRole({
+      const snapshot = resolveRole({
         role: type,
-        sources: { ...this.trustedRoleSources(), projectTrusted: true },
+        sources: { ...this.trustedRoleSources(), projectTrusted },
         ...(parentOut ? { parent: parentOut } : {}),
         ...(host ? { host } : {}),
         ...(Object.keys(task).length ? { task } : {}),
       });
+      if (expected && (snapshot.source !== expected.source || !snapshot.configDigest || snapshot.configDigest !== expected.configDigest)) {
+        throw new Error(`role identity changed for "${type}"; run /agent again to reselect`);
+      }
+      return snapshot;
     } catch (error) {
       if (error instanceof RoleResolutionError) throw new Error(error.message);
       throw error;
@@ -1665,6 +2086,7 @@ export class AgentManager {
     if (willQueue) {
       record.status = "queued";
       record.waitReason = `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`;
+      this.queuedPermissions.set(id, this.permissionSnapshotFor(record, ctx));
       this.queue.push({ id, args });
       return id;
     }
@@ -1709,6 +2131,7 @@ export class AgentManager {
   }
 
   private releaseQueuedRequest(id: string, state: string, reason: string): void {
+    this.queuedPermissions.delete(id);
     const q = this.queuedRequests.get(id);
     if (!q) return;
     this.queuedRequests.delete(id);
@@ -1796,7 +2219,13 @@ export class AgentManager {
     );
     this.queuedRequests.delete(id);
     d.ledger.checkpoint(d.runId, d.generation, taskId, `reserved:${id}`, JSON.stringify({ dispatchId: id, attempt: options.attempt ?? 1 }));
-    this.durable.set(id, { ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(), resolved: false, uncertainty: undefined, ...(roleSnapshot ? { roleSnapshot: roleSnapshot as RoleSnapshot } : {}) });
+    this.durable.set(id, {
+      ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(),
+      resolved: false, uncertainty: undefined, trustedAttemptId: randomUUID(),
+      seenToolCallIds: new Set(), trustedBashSettlements: new Set(), bashSettlementEvidence: new Map(), backgroundBashTasks: new Map(),
+      terminalBackgroundUncertaintyOnly: false, settled: false,
+      ...(roleSnapshot ? { roleSnapshot: roleSnapshot as RoleSnapshot } : {}),
+    });
     // Track live claims for background-command admission (spec: bound-shell —
     // 冲突准入双向复核). The entry is removed when the attempt is confirmed
     // stopped; unresolved observations keep their protection.
@@ -1854,6 +2283,7 @@ export class AgentManager {
     // BEFORE state mutation so a throw doesn't leave the record half-running.
     // Now async to avoid blocking the spawn pipeline during `git worktree add`.
     let worktreeCwd: string | undefined;
+    let worktreeSourceRoot: string | undefined;
     if (options.isolation === "worktree") {
       let wt: Awaited<ReturnType<typeof createWorktree>>;
       try { wt = await createWorktree(ctx.cwd, id); }
@@ -1870,6 +2300,7 @@ export class AgentManager {
       }
       record.worktree = wt;
       worktreeCwd = wt.path;
+      worktreeSourceRoot = wt.sourceRoot;
     }
 
     // Abort may have won during worktree setup (status stopped / signal aborted).
@@ -1888,10 +2319,20 @@ export class AgentManager {
     // established. Queued items never hold files; role/claims are revalidated here.
     let prepared: { scopedFiles?: ReturnType<typeof prepareScopedFiles> };
     try {
+      // Worktree creation yields after dequeue. Recheck the caller's live
+      // authorization before acquiring claims or starting the Worker.
+      if (record.worktree) {
+        const blocked = options.preStartCheck?.();
+        if (blocked) throw new Error(blocked);
+      }
       prepared = this.reserveDurable(id, type, prompt, options, worktreeCwd ?? ctx.cwd, { pi, ctx });
     } catch (error) {
       detach(); releaseSlot();
       this.releaseQueuedRequest(id, "rejected", error instanceof Error ? error.message : String(error));
+      if (record.worktree) {
+        try { await cleanupWorktree(ctx.cwd, record.worktree, options.description); }
+        catch { /* preserve the admission error */ }
+      }
       throw error;
     }
     const scopedFiles = prepared.scopedFiles;
@@ -1910,7 +2351,12 @@ export class AgentManager {
     // after their caller has finished, so consulting ambient state here would
     // lose or misattribute the relationship.
     const parentRecord = record.parentId ? this.agents.get(record.parentId) : undefined;
-    const parentConfig = parentRecord ? getConfig(parentRecord.type) : undefined;
+    const rawParent = parentRecord ? getConfig(parentRecord.type) : undefined;
+    const inherited = parentRecord?.roleSnapshot?.tools;
+    const parentConfig = rawParent && inherited ? {
+      ...rawParent,
+      builtinToolNames: rawParent.builtinToolNames.filter(name => inherited.includes(name)),
+    } : rawParent;
 
     // Resolve partitions from child record for partitioned state
     const childPartitions = record.invocation?.partitions;
@@ -1927,6 +2373,7 @@ export class AgentManager {
         quotas: options.maxSpendTokens ? { maxTokens: options.maxSpendTokens } : undefined,
         isolated: options.isolated,
         scopedFiles,
+        permissionOwner: this.permissionOwnerFor(record, ctx),
         desktopToolsFor: (input) => this.createWorkerDesktopTools(id, record, ctx, input),
         searchApproval: async (resources, signal, purpose) => {
           if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
@@ -1946,6 +2393,7 @@ export class AgentManager {
         resumeSessionFile: options.resumeSessionFile,
         isolation: options.isolation ?? (options.resumeSessionFile ? "resume" : undefined),
         cwd: worktreeCwd,
+        worktreeSourceRoot,
         signal: record.abortController!.signal,
         hooks: this.hooks,
         spawnedAt: record.spawnedAt,
@@ -1957,6 +2405,14 @@ export class AgentManager {
           if (activity.type === "end") record.toolUses++;
           options.onToolActivity?.(activity);
         },
+        trustedBash: (() => {
+          const d = this.durable.get(id);
+          return d ? {
+            attemptId: d.trustedAttemptId,
+            onSettlement: (evidence: TrustedForegroundBashSettlement) => this.observeTrustedBashSettlement(id, d, evidence),
+            onBackgroundTask: (event: TrustedBackgroundTaskEvent) => this.observeBackgroundTask(id, d, event),
+          } : undefined;
+        })(),
         onTurnEnd: (turnCount) => {
           const previous = this.lastTurnCounts.get(id) ?? 0;
           const delta = Math.max(0, turnCount - previous);
@@ -2004,7 +2460,7 @@ export class AgentManager {
         onSessionCreated: (session) => {
           record.session = session;
           this.messaging?.onSessionCreated(id, session);
-          options.onSessionCreated?.(session);
+          return options.onSessionCreated?.(session);
         },
         messaging: this.messaging ? { createReplyTool: (input: ReplyEligibility) => this.messaging!.createReplyTool(input) } : undefined,
       });
@@ -2204,6 +2660,11 @@ export class AgentManager {
           dequeueError = error instanceof Error ? error.message : String(error);
         }
       }
+      if (!dequeueError) {
+        // Recheck the permission snapshot (owner, project trust, epoch and
+        // resolved mode) and Worker owner immediately before any queued start.
+        dequeueError = this.queuedPermissionError(next.id, next.args.ctx);
+      }
       if (dequeueError) {
         head++;
         record.status = "error";
@@ -2217,6 +2678,7 @@ export class AgentManager {
         this.rejectCompletion(next.id, new Error(dequeueError));
         continue;
       }
+      this.queuedPermissions.delete(next.id);
       head++;
       const slot = { held: true };
       this.startingBackground++;
@@ -2452,6 +2914,7 @@ export class AgentManager {
     this.agentContexts.delete(id);
     this.lastTurnCounts.delete(id);
     this.completionGates.delete(id);
+    this.queuedPermissions.delete(id);
     try { this.messaging?.onRemoved(id); } catch { /* ignore */ }
     // Notify external observers (e.g. index.ts) so they can purge agentActivity
     this.onRecordRemoved?.(id);
@@ -2597,6 +3060,7 @@ export class AgentManager {
   dispose() {
     clearInterval(this.cleanupInterval);
     this.queue = [];
+    this.queuedPermissions.clear();
     this.ownerStopListeners.clear();
     this.activeAttemptClaims.clear();
     this.backgroundCommandSeats.clear();

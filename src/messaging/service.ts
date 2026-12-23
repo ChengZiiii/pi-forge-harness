@@ -11,7 +11,11 @@ import { Type } from "@sinclair/typebox";
 import type { ExtensionAPI, ExtensionContext, AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ForgeLedger } from "../forge/ledger.js";
 import { canonicalClaimPath } from "../forge/ledger.js";
-import { resolveProjectTrust } from "../project-trust.js";
+import { currentTrust } from "../current-trust.js";
+import { resolveDispatchRole } from "../effective-roles.js";
+import { isFullYolo, permissionEpoch, resolvePermission, type ResolvedPermission } from "../forge/permission-mode.js";
+import { t } from "../i18n.js";
+import { waitForPromiseOrAbort } from "../abort-wait.js";
 import {
   buildEnvelopeText,
   COORDINATOR_MESSAGE_TYPE,
@@ -70,6 +74,12 @@ interface MessagePayload {
   message: string;
   inReplyTo?: string;
   resumeIfEnded?: boolean;
+}
+
+interface ContinuationApproval {
+  ok: boolean;
+  reason?: string;
+  revalidate?: () => string | undefined;
 }
 
 interface AgentBinding {
@@ -216,7 +226,7 @@ export class CoordinatorMessaging {
     if (!binding.childSessionId) return "subagent session is not bound";
     const sid = hostCtx?.sessionManager?.getSessionId?.();
     if (typeof sid !== "string" || sid !== binding.childSessionId) return "reply is not bound to the active child session";
-    if (resolveProjectTrust(hostCtx) !== true) return "child project trust could not be verified";
+    if (currentTrust(hostCtx) !== true) return "child project trust could not be verified";
     try {
       if (typeof hostCtx?.cwd === "string" && canonicalClaimPath(hostCtx.cwd) !== h.projectRoot) return "reply project does not match the bound coordinator";
     } catch { return "reply project cannot be verified"; }

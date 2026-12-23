@@ -320,6 +320,8 @@ export interface CompactionValidationOptions {
   endpoint?: CompactionEndpointInfo;
   /** Resolution failure from resolveSummaryEndpoint(); blocks independent targets. */
   endpointError?: string;
+  /** Optional stale-session guard checked immediately before persistence. */
+  isCurrent?: () => boolean;
 }
 
 export interface CompactionValidationResult {
@@ -818,6 +820,18 @@ export async function saveCompactionSettings(
 ): Promise<SaveCompactionResult> {
   const validation = await validateCompactionSettingsAsync(settings, options);
   if (!validation.ok) return { ...validation, persisted: false };
+  if (options.isCurrent && !options.isCurrent()) {
+    return {
+      ...validation,
+      ok: false,
+      persisted: false,
+      diagnostics: [...validation.diagnostics, {
+        code: "persistence_failed",
+        severity: "error",
+        message: "Settings session changed before persistence; nothing was saved.",
+      }],
+    };
+  }
   if (!writeCompactionFile(validation.settings)) {
     return {
       ...validation,
@@ -881,6 +895,19 @@ export async function updateCompactionSettings(
   patch: CompactionSettingsPatch,
   options: CompactionValidationOptions = {},
 ): Promise<SaveCompactionResult> {
+  if (options.isCurrent && !options.isCurrent()) {
+    const validation = validateCompactionSettings({}, options);
+    return {
+      ...validation,
+      ok: false,
+      persisted: false,
+      diagnostics: [...validation.diagnostics, {
+        code: "persistence_failed",
+        severity: "error",
+        message: "Settings session changed before persistence; nothing was saved.",
+      }],
+    };
+  }
   const current = readCompactionSettings();
   const merged: Record<string, unknown> = { ...current };
   for (const key of Object.keys(patch)) {
@@ -925,6 +952,8 @@ export interface CompactionMenuEnvironment {
   getSessionModel?: () => SessionModelInfo | undefined;
   getHostSettings?: () => HostCompactionSettings | undefined;
   getWindowTokens?: () => number | undefined;
+  /** Guards UI continuations and async persistence after session changes. */
+  isCurrent?: () => boolean;
 }
 
 export type CompactionMenuItemId =
@@ -1182,6 +1211,7 @@ async function commitCompactionPatch(
   env: CompactionMenuEnvironment,
   patch: CompactionSettingsPatch,
 ): Promise<boolean> {
+  if (env.isCurrent && !env.isCurrent()) return false;
   const session = env.getSessionModel?.();
   const windowTokens = env.getWindowTokens?.() ?? session?.contextWindow;
   const options: CompactionValidationOptions = {
@@ -1190,9 +1220,11 @@ async function commitCompactionPatch(
     host: env.getHostSettings?.(),
     ...(windowTokens !== undefined ? { windowTokens } : {}),
     maxOutputTokens: session?.maxTokens,
+    isCurrent: env.isCurrent,
   };
 
   let result = await updateCompactionSettings(patch, options);
+  if (env.isCurrent && !env.isCurrent()) return false;
   const consentError = result.diagnostics.find(
     (diagnostic) => diagnostic.code === "cross_provider_consent_required",
   );
@@ -1215,6 +1247,7 @@ async function commitCompactionPatch(
         `将使用模型 ${target.modelRef} 生成摘要。${originZh} 仅压缩历史会发送给 ${target.provider}；聊天模型、思考档位和工具保持不变。发送前若目标不可用，将回退到会话模型。`,
       ),
     );
+    if (env.isCurrent && !env.isCurrent()) return false;
     if (!approved) {
       ctx.ui.notify(
         t(
@@ -1226,8 +1259,10 @@ async function commitCompactionPatch(
       return false;
     }
     result = await updateCompactionSettings({ ...patch, crossProviderConsent: target }, options);
+    if (env.isCurrent && !env.isCurrent()) return false;
   }
 
+  if (env.isCurrent && !env.isCurrent()) return false;
   if (!result.ok) {
     const firstError = result.diagnostics.find((diagnostic) => diagnostic.severity === "error");
     ctx.ui.notify(
@@ -1283,6 +1318,7 @@ export async function showCompactionSettingsMenu(
   env: CompactionMenuEnvironment = {},
 ): Promise<void> {
   while (true) {
+    if (env.isCurrent && !env.isCurrent()) return;
     const settings = readCompactionSettings();
     const session = env.getSessionModel?.();
     const host = env.getHostSettings?.() ?? {};
@@ -1684,6 +1720,7 @@ export async function showCompactionSettingsMenu(
           "将移除全部 Forge 压缩覆盖；压缩重新继承 Pi 宿主设置。",
         ),
       );
+      if (env.isCurrent && !env.isCurrent()) return;
       if (!approved) continue;
       if (resetCompactionSettings()) {
         ctx.ui.notify(

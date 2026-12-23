@@ -8,7 +8,7 @@ import { checkVersions } from './version-check.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
 const extension = process.env.PI_FORGE_DIST ? path.resolve(process.env.PI_FORGE_DIST) : path.resolve(here, '../../src/index.ts');
-const root = mkdtempSync(path.join(here, '.search-matrix-'));
+const root = mkdtempSync(path.join(process.env.PI_FORGE_SCOPE_TEMP || here, '.search-matrix-'));
 const logs = p => { try { return readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
 try {
   const where = spawnSync('where.exe', ['rg.exe'], { encoding: 'utf8', windowsHide: true });
@@ -88,7 +88,7 @@ try {
       assert.deepEqual(calls.map(e => e.toolName), ['grep', 'find']);
       for (const call of calls) {
         const text = JSON.stringify(call.result);
-        if (decision) { assert.equal(call.isError, false); assert.match(text, /secret\.txt/); assert.match(text, /\.hidden\.txt/); assert(text.includes(`forge search: ${call.toolName === 'find' ? 'builtin-js' : engine}`), text); }
+        if (decision) { assert.equal(call.isError, false); assert.match(text, /secret\.txt/); assert.match(text, /\.hidden\.txt/); assert(text.includes(`forge search: ${engine}`), text); }
         else { assert.equal(call.isError, true); assert.match(text, /external search denied/i); assert(!text.includes('matrix-needle external')); }
       }
       const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);

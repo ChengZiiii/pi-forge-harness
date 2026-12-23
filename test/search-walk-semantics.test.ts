@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative, resolve, sep } from "node:path"
+import { lstat, readFile, realpath } from "node:fs/promises"
 import { runForgeSearch } from "../src/forge/tools/index.js"
+import { NativeSearchProcess } from "../src/forge/tools/search-native.js"
 import { authorizedSearch } from "../src/forge/tools/search-authorized.js"
 import { SearchResults } from "../src/forge/tools/search-results.js"
-import { clearSessionGrants, searchPermission } from "../src/forge/permission-policy.js"
+import { clearSessionGrants, clearSessionOrdinaryGrants, searchPermission } from "../src/forge/permission-policy.js"
+import { setSessionPermissionOverride } from "../src/forge/permission-mode.js"
 
 const fsSpy = vi.hoisted(() => ({
   opened: [] as string[],
@@ -39,7 +42,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   }
 })
 
-vi.mock("../src/forge/permission-mode.js", () => ({ readPermissionMode: mode }))
+vi.mock("../src/forge/permission-mode.js", async original => ({
+  ...await original<typeof import("../src/forge/permission-mode.js")>(),
+  resolvePermission: () => {
+    const value = mode()
+    return value === "session"
+      ? { mode: "standard", source: "global", legacy: true, sessionMemory: true }
+      : value === "standard"
+        ? { mode: "standard", source: "global", legacy: false, sessionMemory: false }
+        : { mode: value, source: "global", legacy: false, sessionMemory: false }
+  },
+  clearSessionPermissionState: () => {},
+}))
 
 const norm = (p: string) => resolve(p).toLowerCase()
 const wasOpened = (p: string) => fsSpy.opened.some((opened) => norm(opened) === norm(p))
@@ -77,6 +91,7 @@ beforeEach(() => {
   fsSpy.beforeOpen.clear()
   fsSpy.afterOpen.clear()
   mode.mockReturnValue("standard")
+  setSessionPermissionOverride("walk-mode", undefined)
   base = mkdtempSync(join(tmpdir(), "forge-walk-"))
   root = join(base, "project")
   home = join(base, "home")
@@ -138,7 +153,7 @@ describe("grep glob intersects ignore rules", () => {
     expect(metadataFingerprints(narrowAsks)).toHaveLength(2)
     expect(wasOpened(join(root, "nested", "skip.tmp"))).toBe(false)
     expect(wasOpened(join(root, "ignored.tmp"))).toBe(false)
-    expect(wasOpened(join(root, "nested", "keep.tmp"))).toBe(true)
+    expect(wasOpened(join(root, "nested", "keep.tmp"))).toBe(engine === "builtin-js")
     expect(wasOpened(join(root, "nested", "global.txt"))).toBe(false)
     expect(wasOpened(join(root, "ignored-dir", "hit.ts"))).toBe(false)
 
@@ -173,7 +188,7 @@ describe("grep glob intersects ignore rules", () => {
     expect(metadataFingerprints(asks)).toEqual(metadataFingerprints(baseAsks))
     expect(wasOpened(join(root, "nestedrepo", "global.txt"))).toBe(false)
     expect(wasOpened(join(root, "nestedrepo", "skip.log"))).toBe(false)
-    expect(wasOpened(join(root, "global.txt"))).toBe(true)
+    expect(wasOpened(join(root, "global.txt"))).toBe(engine === "builtin-js")
   })
 
   it("keeps find filename scope with no ignore metadata reads and early enumeration", async () => {
@@ -222,6 +237,57 @@ describe("grep glob intersects ignore rules", () => {
   })
 })
 
+describe("search approval lifetime", () => {
+  it("discards partial matches when permission expires during cleanup", async () => {
+    const body = join(base, "secret.txt")
+    writeFileSync(body, "needle private text\n")
+    const access = searchPermission({ project: root, sessionId: "walk-mode", principal: "main", action: "grep", ask: async () => true })
+    const check = access.assert.checkAuthorization
+    access.assert.checkAuthorization = signal => {
+      if (signal.aborted) clearSessionOrdinaryGrants("walk-mode")
+      check(signal)
+    }
+    const run = runForgeSearch("grep", { pattern: "needle", path: body, limit: 1 }, root, "walk", access.assert, access.signal, { engine: "builtin-js" })
+    await expect(run).rejects.toMatchObject({ result: { output: [], content: expect.not.stringContaining("private text") } })
+    expect(bytesRead(body)).toBeGreaterThan(0)
+  })
+
+  it.each(["ordinary", "trust", "metadata-only", "after-open"] as const)("rechecks access after %s changes", async change => {
+    mode.mockReturnValue("session")
+    const dir = change === "metadata-only" ? root : join(base, "outside")
+    mkdirSync(dir, { recursive: true })
+    const body = join(dir, "secret.txt")
+    writeFileSync(body, "needle\n")
+    writeFileSync(join(home, ".gitconfig"), "")
+    let trusted = true
+    const prompts: string[] = []
+    const revoke = () => clearSessionOrdinaryGrants("walk-mode")
+    const access = searchPermission({
+      project: root, sessionId: "walk-mode", principal: "main", action: "grep",
+      permissionOwner: { sessionId: "walk-mode", project: root, isProjectTrusted: () => trusted },
+      ask: async (_resources, _signal, purpose) => {
+        prompts.push(purpose)
+        if (purpose === "git-config") {
+          if (change === "trust") trusted = false
+          else if (change !== "after-open") revoke()
+        }
+        return true
+      },
+    })
+    if (change === "after-open") fsSpy.afterOpen.set(norm(body), revoke)
+    const run = runForgeSearch("grep", { pattern: "needle", path: dir }, root, "walk", access.assert, access.signal, { engine: "builtin-js", fastPath: false })
+    if (change === "metadata-only") {
+      expect((await run).output).toHaveLength(1)
+      expect(prompts).toEqual(["git-config"])
+    } else {
+      await expect(run).rejects.toThrow(/denied|authorization changed/i)
+      expect(prompts).toEqual(["directory", "git-config"])
+      expect(wasOpened(body)).toBe(change === "after-open")
+      expect(bytesRead(body)).toBe(0)
+    }
+  })
+})
+
 describe("follow:false rejects linked roots and parent segments before access", () => {
   function buildLinkTree() {
     const outside = join(base, "outside")
@@ -262,6 +328,25 @@ describe("follow:false rejects linked roots and parent segments before access", 
       }
     })
   }
+
+  it("reads zero body bytes when an external file target is denied", async () => {
+    const outside = join(base, "outside")
+    mkdirSync(outside)
+    const secret = join(outside, "secret.txt")
+    writeFileSync(secret, "needle must not be read\n")
+    fsSpy.opened.length = 0
+    fsSpy.bytes.clear()
+    const asks: any[] = []
+    const error = await runForgeSearch("grep", { pattern: "needle", path: secret }, root, "walk-denied", async (raw: any) => {
+      asks.push(raw)
+      if (raw.action === "external_directory") throw new Error("denied")
+    }, undefined, { engine: "auto" }).then(() => null, (caught) => caught)
+    expect(error).not.toBeNull()
+    expect(error.result.metadata).toMatchObject({ status: "failed", complete: false, read: 0, matches: 0 })
+    expect(externalRequests(asks)).toContainEqual(expect.objectContaining({ purpose: "file", resources: [secret] }))
+    expect(wasOpened(secret)).toBe(false)
+    expect(bytesRead(secret)).toBe(0)
+  })
 
   it("still searches an unlinked explicit root with follow:false", async () => {
     mkdirSync(join(root, "normal"))
@@ -338,11 +423,10 @@ describe("follow:false rejects linked roots and parent segments before access", 
     writeFileSync(join(aliasRoot, "sub", "file.txt"), "needle\n")
     symlinkSync(join(aliasRoot, "sub"), join(aliasRoot, "alias"), "junction")
     const alias = await search("grep", { pattern: "needle", follow: true }, [], "auto", aliasRoot)
-    expect(paths(alias)).toEqual([join("alias", "file.txt")])
+    expect(paths(alias)).toEqual([join("sub", "file.txt")])
     expect(alias.metadata).toMatchObject({ duplicates: 1, complete: true })
 
-    // The walker sorts names before inspection, so the representative hard-link
-    // path is lexicographic regardless of creation or directory enumeration order.
+    // Parallel native traversal can report either hard-link representative.
     for (const [label, original, duplicate] of [
       ["orig-first", "orig.txt", "hard.txt"],
       ["hard-first", "hard.txt", "orig.txt"],
@@ -353,8 +437,8 @@ describe("follow:false rejects linked roots and parent segments before access", 
       linkSync(join(hardRoot, original), join(hardRoot, duplicate))
       for (const engine of ["auto", "builtin-js"] as const) {
         const hard = await search("grep", { pattern: "needle" }, [], engine, hardRoot)
-        expect(paths(hard)).toEqual(["hard.txt"])
-        expect(hard.metadata).toMatchObject({ duplicates: 1, read: 1, complete: true })
+        expect(paths(hard)).toEqual([expect.stringMatching(/^(hard|orig)\.txt$/)])
+        expect(hard.metadata).toMatchObject({ duplicates: 1, read: engine === "auto" ? 0 : 1, native: engine === "auto", complete: true })
       }
     }
 
@@ -368,23 +452,22 @@ describe("follow:false rejects linked roots and parent segments before access", 
   })
 })
 
-describe("read-before-change replacement and byte identity", () => {
-  it("fails before reading replacement bytes and commits no target result", async () => {
+describe("ordinary concurrent replacement", () => {
+  it("reports what rg actually reads without reopening the replacement in the host", async () => {
     const target = join(root, "target.txt")
-    const other = join(root, "other.txt")
     writeFileSync(target, "needle original\n")
-    writeFileSync(other, "needle other\n")
-    fsSpy.beforeOpen.set(norm(target), () => {
-      fsSpy.beforeOpen.delete(norm(target))
-      renameSync(target, target + ".old")
+    const original = NativeSearchProcess.prototype.launch
+    const launch = vi.spyOn(NativeSearchProcess.prototype, "launch").mockImplementationOnce(function (this: NativeSearchProcess, ...args) {
+      renameSync(target, join(base, "old"))
       writeFileSync(target, "needle replaced\n")
+      return original.apply(this, args)
     })
-    const asks: any[] = []
-    const error = await failure("grep", { pattern: "needle" }, asks)
-    expect(error.result.metadata).toMatchObject({ status: "failed", complete: false, matches: 0 })
-    expect(error.message).toMatch(/Search target changed before read/)
-    expect(error.result.output).toEqual([])
-    expect(bytesRead(target)).toBe(0)
+    try {
+      const result = await search("grep", { pattern: "needle" }, [])
+      expect(result.metadata).toMatchObject({ native: true, complete: true, matches: 1, read: 0 })
+      expect(result.output).toMatchObject([{ text: "needle replaced\n" }])
+      expect(wasOpened(target)).toBe(false)
+    } finally { launch.mockRestore() }
   })
 
   it("detects a path replaced after open before any target bytes are accepted", async () => {
@@ -396,7 +479,7 @@ describe("read-before-change replacement and byte identity", () => {
       symlinkSync(root, target, "junction")
     })
     const asks: any[] = []
-    const error = await failure("grep", { pattern: "needle" }, asks)
+    const error = await failure("grep", { pattern: "needle" }, asks, "builtin-js")
     expect(error.result.metadata).toMatchObject({ status: "failed", complete: false, matches: 0 })
     expect(error.message).toMatch(/Search target changed/)
     expect(error.result.output).toEqual([])

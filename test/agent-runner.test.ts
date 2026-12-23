@@ -89,6 +89,7 @@ import {
   setMaxEndHookRevisions,
 } from "../src/agent-runner.js";
 import { getAgentConfig, getConfig, getToolNamesForType } from "../src/agent-types.js";
+import { clearSessionPermissionState, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
 import { HookRegistry } from "../src/hooks.js";
 
 function createSession(finalText: string): {
@@ -539,6 +540,54 @@ describe("agent-runner final output capture", () => {
     expect(bindOrder).toBeLessThan(promptOrder);
   });
 
+  it("attaches the Worker permission gate to the owning main session without losing compaction hooks", async () => {
+    const { session } = createSession("done");
+    createAgentSession.mockResolvedValue({ session });
+    setSessionPermissionOverride("owner-gate", "readOnly");
+    try {
+      await runAgent(ctx, "Explore", "go", {
+        pi,
+        permissionOwner: { sessionId: "owner-gate", project: "/main/project" },
+      });
+      const loaderOptions = defaultResourceLoaderCtor.mock.calls.at(-1)![0] as any;
+      const core = loaderOptions.extensionFactories[0];
+      const factory = typeof core === "function" ? core : core.factory;
+      const handlers = new Map<string, Array<(event: any, context: any) => Promise<any> | any>>();
+      const tools = [
+        { name: "read", sourceInfo: { source: "builtin", path: "builtin:read" } },
+        { name: "write", sourceInfo: { source: "builtin", path: "builtin:write" } },
+        { name: "grep", sourceInfo: { source: "sdk", path: "<sdk:grep>" } },
+        { name: "bash", sourceInfo: { source: "sdk", path: "<sdk:bash>" } },
+        { name: "session_search", sourceInfo: { source: "sdk", path: "<sdk:session_search>" } },
+        { name: "mcp__fs__read_file", sourceInfo: { source: "user", path: "/mcp/ext.js" }, annotations: { readOnlyHint: true } },
+      ];
+      const recordingPi = {
+        on(event: string, handler: (event: any, context: any) => Promise<any> | any) {
+          const list = handlers.get(event) ?? [];
+          list.push(handler);
+          handlers.set(event, list);
+          return () => {};
+        },
+        getAllTools: () => tools,
+      };
+      await factory(recordingPi);
+
+      expect(handlers.get("session_before_compact")).toHaveLength(1);
+      const gateHandlers = handlers.get("tool_call") ?? [];
+      expect(gateHandlers).toHaveLength(1);
+      const gate = gateHandlers[0];
+      // Worker event ctx has its own session/cwd; the gate must use the fixed owner.
+      const workerCtx = { cwd: "/worker/project", sessionManager: { getSessionId: () => "worker-session" } };
+      await expect(gate({ type: "tool_call", toolCallId: "c1", toolName: "read", input: {} }, workerCtx)).resolves.toBeUndefined();
+      await expect(gate({ type: "tool_call", toolCallId: "c2", toolName: "grep", input: {} }, workerCtx)).resolves.toBeUndefined();
+      await expect(gate({ type: "tool_call", toolCallId: "c3", toolName: "write", input: {} }, workerCtx)).resolves.toMatchObject({ block: true });
+      await expect(gate({ type: "tool_call", toolCallId: "c4", toolName: "bash", input: { run_in_background: true } }, workerCtx)).resolves.toBeUndefined();
+      await expect(gate({ type: "tool_call", toolCallId: "c5", toolName: "mcp__fs__read_file", input: {} }, workerCtx)).resolves.toMatchObject({ block: true });
+    } finally {
+      clearSessionPermissionState("owner-gate");
+    }
+  });
+
   it("passes effective cwd and agentDir to the loader and settings manager", async () => {
     const { session } = createSession("CONFIGURED");
     createAgentSession.mockResolvedValue({ session });
@@ -549,8 +598,9 @@ describe("agent-runner final output capture", () => {
     expect(defaultResourceLoaderCtor).toHaveBeenCalledWith(expect.objectContaining({
       cwd: "/tmp/worktree",
       agentDir: "/mock/agent-dir",
+      settingsManager: settingsManagerCreate.mock.results[0].value,
     }));
-    expect(settingsManagerCreate).toHaveBeenCalledWith("/tmp/worktree", "/mock/agent-dir");
+    expect(settingsManagerCreate).toHaveBeenCalledWith("/tmp/worktree", "/mock/agent-dir", { projectTrusted: false });
     expect(sessionManagerInMemory).toHaveBeenCalledWith("/tmp/worktree");
     expect(createAgentSession).toHaveBeenCalledWith(expect.objectContaining({
       cwd: "/tmp/worktree",

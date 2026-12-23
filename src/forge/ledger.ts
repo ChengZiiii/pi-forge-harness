@@ -14,8 +14,8 @@ export type Claim = { path: string; mode: "read" | "write" | "exclusive" };
 export type RunScope = { runId: string; project: string; parentSession: string };
 export type Reservation = { runId: string; taskId: string; attempt: number; dispatchId: string; generation: number; requestId?: string; requestDigest?: string };
 
-/** Current durable schema version. Version 0 is an unversioned legacy ledger. Version 2 adds bidirectional message audit and continuation claims. */
-export const LEDGER_SCHEMA_VERSION = 2;
+/** Current durable schema version. Version 3 separates resource-claim release from attempt stop eligibility. */
+export const LEDGER_SCHEMA_VERSION = 3;
 
 /** Resolve existing ancestors so symlinks and Windows aliases share a lock namespace. */
 export function canonicalClaimPath(input: string): string {
@@ -137,8 +137,9 @@ export class ForgeLedger {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, project TEXT NOT NULL, parent_session TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, owner TEXT);
-      CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, scope_root TEXT, unknown_write INTEGER NOT NULL DEFAULT 0, auto_task INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,task_id,attempt));
+      CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, claims_released INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, bash_evidence TEXT NOT NULL DEFAULT '[]', unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, scope_root TEXT, unknown_write INTEGER NOT NULL DEFAULT 0, auto_task INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,task_id,attempt));
       CREATE TABLE IF NOT EXISTS claims(dispatch_id TEXT NOT NULL REFERENCES attempts(dispatch_id), path TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(dispatch_id,path));
+      CREATE TABLE IF NOT EXISTS bash_lifecycle(dispatch_id TEXT NOT NULL REFERENCES attempts(dispatch_id), tool_call_id TEXT NOT NULL, task_id TEXT, phase TEXT NOT NULL, status TEXT NOT NULL, exit_code INTEGER, root_exit_observed INTEGER NOT NULL DEFAULT 0, reason TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(dispatch_id,tool_call_id));
       CREATE TABLE IF NOT EXISTS receipts(receipt_id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL UNIQUE REFERENCES attempts(dispatch_id), result TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS wakes(run_id TEXT NOT NULL REFERENCES runs(run_id), wake_id TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER, reason TEXT, updated_at INTEGER, PRIMARY KEY(run_id,wake_id));
       CREATE TABLE IF NOT EXISTS tasks(run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(run_id,task_id));
@@ -165,6 +166,8 @@ export class ForgeLedger {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
       }
     };
+    ensureColumn("attempts", "claims_released", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn("attempts", "bash_evidence", "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn("attempts", "stop_evidence", "TEXT");
     ensureColumn("attempts", "observation_reason", "TEXT");
     ensureColumn("attempts", "observation_state", "TEXT");
@@ -490,6 +493,12 @@ export class ForgeLedger {
       if (result.changes !== 1) throw new Error("stale generation or unknown run");
       // A controller change is not evidence that a child stopped writing.
       this.db.prepare("UPDATE attempts SET state='unknown', unknown_since=COALESCE(unknown_since,?) WHERE run_id=? AND state IN ('reserved','running')").run(Date.now(), runId);
+      const orphaned = this.db.prepare("SELECT DISTINCT dispatch_id FROM bash_lifecycle WHERE phase='started' AND dispatch_id IN (SELECT dispatch_id FROM attempts WHERE run_id=?)").all(runId) as Array<{ dispatch_id: string }>;
+      for (const row of orphaned) {
+        this.db.prepare("UPDATE bash_lifecycle SET phase='settled',status='lost',reason='host restarted before task settlement',root_exit_observed=0,updated_at=? WHERE dispatch_id=? AND phase='started'").run(this.now(), row.dispatch_id);
+        this.db.prepare("UPDATE attempts SET claims_released=1,observation_reason=COALESCE(observation_reason,'tracked background task lost on host restart'),observation_state='unknown' WHERE dispatch_id=?").run(row.dispatch_id);
+        this.db.prepare("DELETE FROM claims WHERE dispatch_id=?").run(row.dispatch_id);
+      }
       this.settleConsumedWakes(runId);
       this.controls.set(runId, { owner: this.controls.get(runId)!.owner, generation: expected + 1 });
       return expected + 1;
@@ -564,7 +573,7 @@ export class ForgeLedger {
       }
       const previous: any = this.db.prepare("SELECT state,stopped FROM attempts WHERE run_id=? AND task_id=? ORDER BY attempt DESC LIMIT 1").get(identity.runId, identity.taskId);
       if (previous && (!previous.stopped || !["reported", "not-started"].includes(previous.state))) throw new Error("previous attempt requires reconciliation");
-      const activeRows: any[] = this.db.prepare("SELECT a.dispatch_id,a.scope_root,a.unknown_write,a.auto_task,c.path,c.mode FROM attempts a LEFT JOIN claims c USING(dispatch_id) WHERE a.stopped=0").all();
+      const activeRows: any[] = this.db.prepare("SELECT a.dispatch_id,a.scope_root,a.unknown_write,a.auto_task,c.path,c.mode FROM attempts a LEFT JOIN claims c USING(dispatch_id) WHERE a.stopped=0 AND a.claims_released=0").all();
       const active = new Map<string, { scopeRoot: string | null; unknownWrite: boolean; autoTask: boolean; claims: Array<{ path: string; mode: string }> }>();
       for (const row of activeRows) {
         let entry = active.get(row.dispatch_id);
@@ -689,6 +698,45 @@ export class ForgeLedger {
       this.db.prepare("UPDATE attempts SET accepted=1,evidence=?,accepted_by_run=?,accepted_by_generation=? WHERE dispatch_id=?").run(JSON.stringify(evidence), controllerRun, generation, dispatchId);
       this.updateRequestState(r.run_id, r.request_id, "accepted");
     });
+  }
+  /** Release scheduling/resource claims without declaring the attempt stopped or rework-eligible. */
+  releaseClaims(dispatchId: string, evidence: string, controllerRunId?: string, generation?: number): void {
+    this.writable(); text(evidence, "claim release evidence");
+    this.tx(() => {
+      const r = this.row(dispatchId);
+      if (controllerRunId !== undefined) {
+        if (generation === undefined) throw new Error("controller generation required");
+        this.authorizeAttempt(r, generation, controllerRunId, false);
+      } else this.controller(r.run_id);
+      if (r.claims_released === 1) return;
+      this.db.prepare("UPDATE attempts SET claims_released=1,observation_reason=COALESCE(observation_reason,?),observation_state='unknown' WHERE dispatch_id=?").run(evidence, dispatchId);
+      this.db.prepare("DELETE FROM claims WHERE dispatch_id=?").run(dispatchId);
+      this.db.prepare("UPDATE request_intents SET state='lost',reason=?,updated_at=? WHERE run_id=? AND request_id=? AND state NOT IN ('accepted','reported')").run(evidence, this.now(), r.run_id, r.request_id);
+    });
+  }
+  /** Persist exact, per-call observed root-exit evidence. */
+  recordBashLifecycle(dispatchId: string, input: { toolCallId: string; phase: "started" | "settled"; status: string; taskId?: string; exitCode?: number | null; rootExitObserved?: boolean; reason?: string }): void {
+    this.writable(); text(input.toolCallId, "Bash tool call id"); text(input.status, "Bash status");
+    this.tx(() => {
+      const r = this.row(dispatchId); this.current(r, r.current_generation);
+      const prior = this.db.prepare("SELECT * FROM bash_lifecycle WHERE dispatch_id=? AND tool_call_id=?").get(dispatchId, input.toolCallId) as any;
+      if (prior?.phase === "settled") throw new Error("Bash lifecycle already settled");
+      this.db.prepare(`INSERT INTO bash_lifecycle(dispatch_id,tool_call_id,task_id,phase,status,exit_code,root_exit_observed,reason,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(dispatch_id,tool_call_id) DO UPDATE SET task_id=COALESCE(excluded.task_id,bash_lifecycle.task_id),phase=excluded.phase,status=excluded.status,exit_code=excluded.exit_code,root_exit_observed=excluded.root_exit_observed,reason=excluded.reason,updated_at=excluded.updated_at`).run(
+        dispatchId, input.toolCallId, input.taskId ?? null, input.phase, input.status, input.exitCode ?? null, input.rootExitObserved ? 1 : 0, input.reason ?? null, this.now());
+      if (input.phase === "settled" && input.rootExitObserved) {
+        const evidence = (JSON.parse(String(r.bash_evidence ?? "[]")) as Array<{
+          toolCallId: string; taskId?: string; status?: string; exitCode?: number | null; rootExitObserved?: boolean;
+        }>);
+        if (!evidence.some(item => item.toolCallId === input.toolCallId)) {
+          evidence.push({ toolCallId: input.toolCallId, taskId: input.taskId, status: input.status, exitCode: input.exitCode ?? null, rootExitObserved: true });
+          this.db.prepare("UPDATE attempts SET bash_evidence=? WHERE dispatch_id=?").run(JSON.stringify(evidence), dispatchId);
+        }
+      }
+    });
+  }
+  bashLifecycle(dispatchId: string): ReadonlyArray<Record<string, unknown>> {
+    return this.db.prepare("SELECT tool_call_id,task_id,phase,status,exit_code,root_exit_observed,reason,updated_at FROM bash_lifecycle WHERE dispatch_id=? ORDER BY updated_at,rowid").all(dispatchId) as Array<Record<string, unknown>>;
   }
   /** Caller must have independently verified actual writes have stopped. */
   confirmStopped(dispatchId: string, evidence = "caller verified stopped", controllerRunId?: string, generation?: number): void {

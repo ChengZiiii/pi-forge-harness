@@ -60,6 +60,14 @@ export type BackgroundAuthorizationResult =
   | { ok: true }
   | { ok: false; code: "dispatch" | "identity" | "revoked"; reason: string };
 
+/** Live permission owner for a background request (root owner for Worker requests). */
+export type BackgroundPermissionOwner = {
+  sessionId?: string;
+  project?: string;
+  projectTrusted?: boolean;
+  isProjectTrusted?: () => boolean;
+};
+
 export type BackgroundCapacitySnapshot = {
   active: number;
   max: number;
@@ -82,7 +90,20 @@ export interface BackgroundManagerPort {
     cwd: string;
     requestId: string;
   }): BackgroundCommandAdmission;
+  /**
+   * Adopt an already-running foreground command that reached its wait deadline.
+   * Implementations must revalidate owner/cwd identity but must not run a new
+   * approval dialog or start a second process.
+   */
+  adoptBackgroundCommand?(input: {
+    ctx: ExtensionContext;
+    worker?: string;
+    cwd: string;
+    requestId: string;
+  }): BackgroundCommandAdmission;
   validateBackgroundAuthorization(input: BackgroundAuthorizationInput): BackgroundAuthorizationResult;
+  /** Live owning permission owner; Worker requests resolve to the root main context. */
+  resolveBackgroundPermissionOwner?(input: { ctx: ExtensionContext; worker?: string }): BackgroundPermissionOwner | undefined;
   onOwnerStopped(listener: (ownerId: string, reason: string) => void): () => void;
   getBackgroundCapacity(): BackgroundCapacitySnapshot;
 }

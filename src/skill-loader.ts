@@ -86,7 +86,11 @@ function buildRootIndex(root: string): RootSkillIndex | undefined {
   return { skillDirs, nonSkillDirs };
 }
 
-export function preloadSkills(skillNames: string[], cwd: string): PreloadedSkill[] {
+export function preloadSkills(
+  skillNames: string[],
+  cwd: string,
+  options: { projectTrusted?: boolean } = {},
+): PreloadedSkill[] {
   // Shared context: caches are lazily built on first access and reused
   // across all skill names, eliminating redundant readdirSync calls while
   // preserving early-exit (roots beyond the first match are never visited).
@@ -97,14 +101,19 @@ export function preloadSkills(skillNames: string[], cwd: string): PreloadedSkill
 
   return skillNames.map((name) => ({
     name,
-    content: loadSkillContent(name, cwd, ctx),
+    content: loadSkillContent(name, cwd, ctx, options.projectTrusted === true),
   }));
 }
 
-function getSkillRoots(cwd: string): string[] {
+function getSkillRoots(cwd: string, projectTrusted: boolean): string[] {
+  const projectRoots = projectTrusted
+    ? [
+        join(cwd, ".pi", "skills"), // project — Pi standard
+        join(cwd, ".agents", "skills"), // project — Agent Skills spec
+      ]
+    : [];
   return [
-    join(cwd, ".pi", "skills"), // project — Pi standard
-    join(cwd, ".agents", "skills"), // project — Agent Skills spec
+    ...projectRoots,
     join(getAgentDir(), "skills"), // user — Pi standard
     join(homedir(), ".agents", "skills"), // user — Agent Skills spec
     join(homedir(), ".pi", "skills"), // legacy global, pre-Pi
@@ -115,11 +124,12 @@ function loadSkillContent(
   name: string,
   cwd: string,
   ctx: SkillLoaderContext,
+  projectTrusted: boolean,
 ): string {
   if (isUnsafeName(name)) {
     return `(Skill "${name}" skipped: name contains path traversal characters)`;
   }
-  for (const root of getSkillRoots(cwd)) {
+  for (const root of getSkillRoots(cwd, projectTrusted)) {
     const content = findInRoot(root, name, ctx);
     if (content !== undefined) return content;
   }

@@ -1,6 +1,7 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { canonicalClaimPath, type ForgeLedger } from "../ledger.js";
+import { currentTrust } from "../../current-trust.js";
 import { runCheck } from "../tools/run-check.js";
 import { isAbsolute } from "node:path";
 export const MAX_FROZEN_CHECKS = 24;
@@ -23,9 +24,11 @@ export type WorkflowDependencies = {
   /** Trusted host verifier, never connected to model text; must enforce expiration and one-time use transactionally. */
   verifyDecision?: (decision: Decision) => boolean;
   /** Must run the exact frozen checks and return evidence; no implementation means fail closed. */
-  runChecks?: (checks: readonly PlanCheck[]) => Promise<Array<{ pass: boolean; evidence: string }>>;
+  runChecks?: (checks: readonly PlanCheck[], signal?: AbortSignal, beforeShell?: () => string) => Promise<Array<{ pass: boolean; evidence: string }>>;
   /** Verify a snapshot loaded from a trusted transactional store. */
   verifySnapshot?: (state: WorkflowState) => boolean;
+  /** Resolve live project trust against the attached workflow owner, not a worker cwd. */
+  isProjectTrusted?: (owner: ExtensionContext, project: string) => boolean;
   now?: () => number;
 };
 export function digestPlan(plan: string): string { return createHash("sha256").update(plan).digest("hex"); }
@@ -80,8 +83,27 @@ export function goalPlanReady(state: WorkflowState): boolean {
 export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDependencies = {}) {
   const states = new Map<string, WorkflowState>();
   const modes = new Map<string, PlanModeState>();
-  let attached: { ledger: ForgeLedger; runId: string; generation: number; session: string; project: string } | undefined;
+  let attached: { ledger: ForgeLedger; runId: string; generation: number; session: string; project: string; owner?: ExtensionContext } | undefined;
+  const ownerContexts = new Map<string, ExtensionContext>();
   const normalMode = (): PlanModeState => ({ mode: "normal", epoch: 0 });
+  pi.on("session_start", (_event, ctx) => {
+    try {
+      const session = ctx.sessionManager?.getSessionId?.();
+      if (session) {
+        ownerContexts.set(session, ctx);
+        if (attached?.session === session) attached.owner = ctx;
+      }
+    } catch { /* missing owner fails closed at the check boundary */ }
+  });
+  pi.on("session_before_switch", (_event, ctx) => {
+    try {
+      const session = ctx.sessionManager?.getSessionId?.();
+      if (session) {
+        ownerContexts.delete(session);
+        if (attached?.session === session) attached.owner = undefined;
+      }
+    } catch { /* keep any prior owner only until the session is replaced */ }
+  });
   const readMode = (session: string): PlanModeState => {
     if (attached) {
       if (session !== attached.session) return normalMode();
@@ -103,18 +125,36 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (scope.project !== attached.project || canonicalClaimPath(scope.project) !== attached.project) throw new Error("workflow project changed during checks");
     }
   };
+  const requireTrustedOwner = () => {
+    try {
+      const owner = attached?.owner ?? (attached ? ownerContexts.get(attached.session) : undefined);
+      if (!attached || !owner || owner.sessionManager?.getSessionId?.() !== attached.session || canonicalClaimPath(owner.cwd) !== attached.project) {
+        throw new Error("frozen shell check refused: attached workflow owner is unavailable or changed");
+      }
+      const trusted = dependencies.isProjectTrusted?.(owner, attached.project) ?? currentTrust(owner);
+      if (!trusted) throw new Error("frozen shell check refused: attached workflow project is not currently trusted");
+      const scope = attached.ledger.workflowScope(attached.runId, attached.generation, attached.session);
+      if (scope.project !== attached.project || canonicalClaimPath(scope.project) !== attached.project) throw new Error("workflow project changed during checks");
+      return attached.project;
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("frozen shell check refused:")) throw error;
+      throw new Error("frozen shell check refused: attached workflow owner or trust could not be verified");
+    }
+  };
   const checkPlan = async (before: WorkflowState, checks: PlanCheck[], signal?: AbortSignal) => {
     if (!checks.length) return [];
     if (signal?.aborted) throw new Error("frozen checks cancelled; result is not acceptable");
     if (checks.length > MAX_FROZEN_CHECKS) throw new Error(`frozen checks exceed limit (${MAX_FROZEN_CHECKS})`);
     const plannedMs = checks.reduce((total, check) => total + (check.kind === "shell" ? Math.min(Math.max(1, check.timeoutSec ?? 120), 600) * 1000 : 0), 0);
     if (plannedMs > MAX_TOTAL_CHECK_MS) throw new Error(`frozen shell check budget exceeds ${MAX_TOTAL_CHECK_MS / 1000}s`);
+    const hasShell = checks.some(check => check.kind === "shell");
+    const project = hasShell ? requireTrustedOwner() : attached?.project;
     if (dependencies.runChecks) {
-      const results = await (dependencies.runChecks as (checks: readonly PlanCheck[], signal?: AbortSignal) => Promise<Array<{ pass: boolean; evidence: string }>>)(structuredClone(checks), signal);
+      const results = await dependencies.runChecks(structuredClone(checks), signal, hasShell ? requireTrustedOwner : undefined);
       if (signal?.aborted) throw new Error("frozen checks cancelled; result is not acceptable");
       return results;
     }
-    if (!attached || !isAbsolute(attached.project) || canonicalClaimPath(attached.project) !== attached.project) throw new Error("frozen checks unavailable: no canonical project binding");
+    if (!project || !isAbsolute(project) || canonicalClaimPath(project) !== project) throw new Error("frozen checks unavailable: no canonical project binding");
     const results: Array<{ pass: boolean; evidence: string }> = [];
     const started = Date.now();
     for (const check of checks) {
@@ -128,7 +168,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       signal?.addEventListener("abort", onAbort, { once: true });
       timer.unref?.();
       try {
-        const result = await runCheck(check, attached.project, controller.signal);
+        const result = await runCheck(check, project, controller.signal, requireTrustedOwner);
         if (signal?.aborted || controller.signal.aborted) throw new Error("frozen check total time budget exhausted or cancelled; result is not acceptable");
         results.push({ pass: result.ok, evidence: result.detail });
       } finally { signal?.removeEventListener("abort", onAbort); clearTimeout(timer); }
@@ -272,7 +312,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     attach(ledger: ForgeLedger, runId: string, generation: number, sessionId: string) {
       ledger.workflowSnapshot(runId, generation, sessionId);
       const scope = ledger.workflowScope(runId, generation, sessionId);
-      attached = { ledger, runId, generation, session: sessionId, project: scope.project };
+      attached = { ledger, runId, generation, session: sessionId, project: scope.project, owner: ownerContexts.get(sessionId) };
       // Restore only this session's explicit row; a missing row is normal, never inferred from drafts.
       readMode(sessionId);
     },

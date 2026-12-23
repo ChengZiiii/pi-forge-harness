@@ -120,20 +120,20 @@ describe("budget warning messages (R3 action hints)", () => {
       .toContain("Agents will stop soon");
   });
 
-  it("every spend warning names raise/deny actions; at the cap it names the abort", () => {
+  it("describes per-agent token thresholds as warning-only at every threshold", () => {
     for (const thresholdPct of [50, 80, 100]) {
       const message = spendBudgetWarningMessage({
         thresholdPct,
         perAgentTokenLimit: 10_000,
         agentCount: 3,
       });
-      expect(message).toMatch(/raise the per-agent token cap/i);
-      expect(message).toMatch(/deny further/i);
+      expect(message).toMatch(/warning only/i);
+      expect(message).not.toMatch(/abort|stop the agent|deny further/i);
     }
     expect(spendBudgetWarningMessage({ thresholdPct: 100, perAgentTokenLimit: 10_000, agentCount: 3 }))
-      .toContain("aborts at the cap");
+      .toContain("reached 100% of the warning threshold");
     expect(spendBudgetWarningMessage({ thresholdPct: 80, perAgentTokenLimit: 10_000, agentCount: 3 }))
-      .toContain("80% used (3 agent(s) capped at 10000 tokens)");
+      .toContain("80% of the warning threshold (3 agent(s), 10000 tokens)");
   });
 });
 

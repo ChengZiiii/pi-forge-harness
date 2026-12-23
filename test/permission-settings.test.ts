@@ -1,11 +1,10 @@
 /**
- * permission-settings tests — global permission mode persistence and the
- * bilingual Settings submenu (task 3.1).
+ * permission-settings tests — three-layer permission resolution, v2 section
+ * persistence and the bilingual Settings submenu (redesign-permission-modes).
  *
  * Isolation mirrors test/language-settings.test.ts: PI_CODING_AGENT_DIR points
- * at a per-test temp dir so global forgeharness.json reads/writes never touch
- * the real user config. permission-policy is mocked to observe teardown calls
- * without importing the real grant store.
+ * at a per-test temp dir and permission-policy is mocked to observe grant
+ * teardown without importing the real grant store.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,43 +12,66 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@earendil-works/pi-ai", () => ({}));
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  getAgentDir: vi.fn(() => globalDirAgentDir),
-  defineTool: <T>(tool: { name: string } & T) => tool,
-}));
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
+import { currentTrust } from "../src/current-trust.js";
 vi.mock("../src/logger.js", () => ({ logger: { warn: vi.fn() } }));
 vi.mock("../src/forge/permission-policy.js", () => ({
   clearSessionGrants: vi.fn(),
+  clearSessionApprovals: vi.fn(),
+  clearSessionOrdinaryGrants: vi.fn(),
   invalidatePermissionGrants: vi.fn(),
 }));
 
-import { clearSessionGrants, invalidatePermissionGrants } from "../src/forge/permission-policy.js";
+import {
+  clearSessionApprovals,
+  clearSessionGrants,
+  clearSessionOrdinaryGrants,
+  invalidatePermissionGrants,
+} from "../src/forge/permission-policy.js";
 import {
   isPermissionMode,
-  readPermissionMode,
-  savePermissionMode,
+  resolvePermission,
+  saveGlobalPermissionMode,
+  saveProjectPermissionMode,
   showPermissionModeMenu,
   type PermissionMode,
 } from "../src/forge/permission-settings.js";
+import {
+  clearSessionPermissionState,
+  getSessionPermissionOverride,
+  permissionEpoch,
+  setSessionApprovalMemory,
+  setSessionPermissionOverride,
+} from "../src/forge/permission-mode.js";
+import { canonicalClaimPath } from "../src/forge/ledger.js";
 import { resetLanguage, setLanguage } from "../src/i18n.js";
+import { clearTrustedProjectRoot, setTrustedProjectRoot } from "../src/project-trust.js";
 import { loadSettings, saveSettings } from "../src/settings.js";
 
 let globalDirAgentDir: string;
 let projectDir: string;
+let projectKey: string;
 let originalAgentDirEnv: string | undefined;
 
 const globalCanonical = () => join(globalDirAgentDir, "forgeharness.json");
 const projectCanonical = () => join(projectDir, ".pi", "forgeharness.json");
+const readGlobal = () => JSON.parse(readFileSync(globalCanonical(), "utf8"));
 
 beforeEach(() => {
   globalDirAgentDir = mkdtempSync(join(tmpdir(), "pi-perm-global-"));
   projectDir = mkdtempSync(join(tmpdir(), "pi-perm-project-"));
+  projectKey = canonicalClaimPath(projectDir);
   originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = globalDirAgentDir;
   resetLanguage();
+  setLanguage("en");
+  clearTrustedProjectRoot();
+  clearSessionPermissionState("session-abc");
 });
 
 afterEach(() => {
+  clearSessionPermissionState("session-abc");
+  clearTrustedProjectRoot();
   resetLanguage();
   if (originalAgentDirEnv == null) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
@@ -58,321 +80,583 @@ afterEach(() => {
   rmSync(projectDir, { recursive: true, force: true });
 });
 
-function fakeCtx(projectTrusted = true) {
+function fakeCtx(projectTrusted = true, sessionId: string | null = "session-abc") {
   const selections: Array<string | undefined> = [];
   const select = vi.fn(async () => selections.shift());
   const notify = vi.fn();
-  const ctx = {
+  const ctx: any = {
     cwd: projectDir,
     isProjectTrusted: () => projectTrusted,
-    sessionManager: { getSessionId: () => "session-abc" },
+    sessionManager: sessionId === null ? undefined : { getSessionId: () => sessionId },
     ui: { select, notify },
   };
   return {
     ctx,
     select,
     notify,
-    /** Queue the next picker answers (undefined = cancel). */
+    /** Queue the next picker answers (undefined = cancel/back). */
     answer: (...choices: Array<string | undefined>) => selections.push(...choices),
   };
 }
 
-const optionLabel = (mode: PermissionMode, current: PermissionMode, zh = false): string => {
-  const en: Record<PermissionMode, string> = {
-    standard: "Standard — ask for every ordinary external access (default)",
-    session: "Session trust — same scope is asked once per session",
-    readOnly: "Auto-approve read-only — Forge external search may read sensitive files (as YOLO)",
-    yolo: "YOLO — auto-approve Forge external search; may read sensitive files (as read-only)",
-  };
-  const zhText: Record<PermissionMode, string> = {
-    standard: "标准 — 普通外部访问逐次询问（默认）",
-    session: "会话信任 — 相同范围每次会话只问一次",
-    readOnly: "自动批准只读操作 — Forge 外部搜索可能读取敏感文件（同 YOLO）",
-    yolo: "YOLO — 自动批准 Forge 外部搜索；可能读取敏感文件（同自动只读）",
-  };
-  const marker = zh ? " ◀ 当前" : " ◀ current";
-  return `${zh ? zhText[mode] : en[mode]}${mode === current ? marker : ""}`;
-};
+const sessionOption = (value: string) => `Session override (${value})…`;
+const projectOption = (value: string) => `Trusted project override (${value})…`;
+const globalOption = (value: string) => `Global default (${value})…`;
+const memoryOption = (on: boolean) => `Session approval memory: ${on ? "on" : "off"} — toggle`;
+const clearOption = "Clear session approvals — revoke approvals remembered in this session";
+const INHERIT_SESSION = "Restore inheritance (clear session override)";
+const INHERIT_PROJECT = "Restore inheritance (use global default)";
 
-const clearLabel = (zh = false) =>
-  zh
-    ? "🧹 清除会话授权 — 撤销本会话已批准的全部授权"
-    : "🧹 Clear session grants — revoke every approval granted in this session";
-
-describe("permission mode persistence", () => {
-  it("defaults to standard when the global file is missing, invalid, or the value is bogus", () => {
-    expect(readPermissionMode()).toBe("standard");
+describe("permission resolution and persistence", () => {
+  it("defaults to standard when global settings are missing, corrupt, or invalid", () => {
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default", legacy: false });
     writeFileSync(globalCanonical(), "{broken");
-    expect(readPermissionMode()).toBe("standard");
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default" });
     writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "LITERAL_YOLO" }));
-    expect(readPermissionMode()).toBe("standard");
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: 3 }));
-    expect(readPermissionMode()).toBe("standard");
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "session" }));
-    expect(readPermissionMode()).toBe("session");
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default" });
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "bogus" } }));
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default", legacy: false });
   });
 
-  it("project files can never override the mode (global-only key)", () => {
+  it("maps legacy flat values without silently widening them", () => {
     writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "session" }));
+    expect(resolvePermission()).toEqual({ mode: "standard", source: "global", legacy: true, sessionMemory: true });
+    for (const legacy of ["readOnly", "yolo"] as const) {
+      writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: legacy }));
+      expect(resolvePermission()).toEqual({ mode: legacy, source: "global", legacy: true, sessionMemory: false });
+    }
+  });
+
+  it("v2 permission section supersedes the legacy flat key", () => {
+    writeFileSync(globalCanonical(), JSON.stringify({
+      permissionMode: "yolo",
+      permission: { version: 2, global: "standard" },
+    }));
+    expect(resolvePermission()).toEqual({ mode: "standard", source: "global", legacy: false, sessionMemory: false });
+  });
+
+  it("resolves session > trusted project > global > default and isolates untrusted projects", () => {
     mkdirSync(join(projectDir, ".pi"), { recursive: true });
-    writeFileSync(projectCanonical(), JSON.stringify({ permissionMode: "yolo", maxConcurrent: 4 }));
-    const merged = loadSettings(projectDir, { projectTrusted: true });
-    // The merged view carries only the global choice; the forged project
-    // value is stripped by filterProjectRaw, never promoted.
-    expect(merged.permissionMode).toBe("session");
-    expect(readPermissionMode()).toBe("session");
+    writeFileSync(projectCanonical(), JSON.stringify({ permission: { version: 2, global: "yolo" } }));
+    // Project file forgery is stripped and can never grant anything.
+    expect(loadSettings(projectDir, { projectTrusted: true }).permission).toBeUndefined();
+    writeFileSync(globalCanonical(), JSON.stringify({
+      permission: { version: 2, global: "readOnly", projects: { [projectKey]: { mode: "yolo" } } },
+    }));
+    expect(resolvePermission({ project: projectDir })).toEqual({
+      mode: "readOnly", source: "global", legacy: false, sessionMemory: false,
+    });
+    expect(resolvePermission({ project: projectDir, projectTrusted: true })).toEqual({
+      mode: "yolo", source: "project", legacy: false, sessionMemory: false,
+    });
+    setTrustedProjectRoot(projectDir);
+    expect(resolvePermission({ project: projectDir })).toMatchObject({ mode: "yolo", source: "project" });
+    setSessionPermissionOverride("session-abc", "standard");
+    expect(resolvePermission({ sessionId: "session-abc", project: projectDir })).toMatchObject({
+      mode: "standard", source: "session",
+    });
+    expect(resolvePermission({ sessionId: "other", project: projectDir })).toMatchObject({
+      mode: "yolo", source: "project",
+    });
   });
 
-  it("savePermissionMode persists to the global file only and preserves unknown fields", () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ maxConcurrent: 8, subagentModel: "p/m", weirdField: { a: 1 } }));
+  it("saveGlobalPermissionMode writes the v2 section, preserves unknown fields and projects, and never writes the legacy key", () => {
+    writeFileSync(globalCanonical(), JSON.stringify({
+      maxConcurrent: 8,
+      weirdField: { a: 1 },
+      permissionMode: "readOnly",
+      permission: { version: 2, projects: { [projectKey]: { mode: "yolo" } } },
+    }));
     mkdirSync(join(projectDir, ".pi"), { recursive: true });
     writeFileSync(projectCanonical(), JSON.stringify({ maxConcurrent: 2 }));
     const projectBefore = readFileSync(projectCanonical());
-
-    for (const mode of ["session", "readOnly", "yolo", "standard"] as const) {
-      expect(savePermissionMode(mode)).toBe(true);
-      expect(readPermissionMode()).toBe(mode);
+    for (const mode of ["standard", "readOnly", "yolo"] as const) {
+      expect(saveGlobalPermissionMode(mode)).toBe(true);
+      expect(resolvePermission()).toMatchObject({ mode, source: "global", legacy: false });
     }
-    const written = JSON.parse(readFileSync(globalCanonical(), "utf8"));
-    expect(written).toEqual({
+    expect(readGlobal()).toEqual({
       maxConcurrent: 8,
-      subagentModel: "p/m",
       weirdField: { a: 1 },
-      permissionMode: "standard",
+      permissionMode: "readOnly",
+      permission: { version: 2, global: "yolo", projects: { [projectKey]: { mode: "yolo" } } },
     });
     expect(readFileSync(projectCanonical()).equals(projectBefore)).toBe(true);
   });
 
-  it("rejects invalid mode values without writing", () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "session", keep: true }));
+  it("patches only one permission layer, preserving unknown fields and unrelated legacy settings", () => {
+    setTrustedProjectRoot(projectDir);
+    const raw = { sessionMaxTurns: 25, permission: { version: 2, future: true, projects: {
+      [projectKey]: { mode: "standard", future: "留存" }, elsewhere: { mode: "future" },
+    } } };
+    writeFileSync(globalCanonical(), "﻿" + JSON.stringify(raw));
+    expect(saveGlobalPermissionMode("readOnly")).toBe(true);
+    expect(saveProjectPermissionMode(projectDir, "yolo")).toBe(true);
+    raw.permission.projects[projectKey]!.mode = "yolo";
+    expect(readGlobal()).toEqual({ ...raw, permission: { ...raw.permission, global: "readOnly" } });
+  });
+
+  it("does not claim a successful edit that would exceed the resolver file limit", () => {
+    const before = JSON.stringify({ data: "a".repeat(1_048_540) });
+    writeFileSync(globalCanonical(), before);
+    expect(saveGlobalPermissionMode("yolo")).toBe(false);
+    expect(readFileSync(globalCanonical(), "utf8")).toBe(before);
+  });
+
+  it("rejects invalid modes and fails closed when the global file is corrupt", () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" }, keep: true }));
     expect(isPermissionMode("yolo")).toBe(true);
+    expect(isPermissionMode("session")).toBe(false);
     expect(isPermissionMode("YOLO")).toBe(false);
-    expect(savePermissionMode("totally" as any)).toBe(false);
-    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({ permissionMode: "session", keep: true });
-  });
+    expect(saveGlobalPermissionMode("totally" as any)).toBe(false);
+    expect(saveGlobalPermissionMode("session" as any)).toBe(false);
+    expect(readGlobal()).toEqual({ permission: { version: 2, global: "standard" }, keep: true });
 
-  it("project saveSettings never writes the permissionMode key", () => {
-    mkdirSync(join(projectDir, ".pi"), { recursive: true });
-    expect(saveSettings({ maxConcurrent: 3, permissionMode: "yolo" } as any, projectDir, { projectTrusted: true })).toBe(true);
-    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({ maxConcurrent: 3 });
-    expect(existsSync(globalCanonical())).toBe(false);
-  });
-
-  it("fails closed when the global file is corrupt (no write, mode unchanged)", () => {
     writeFileSync(globalCanonical(), "{broken");
     const before = readFileSync(globalCanonical());
-    expect(savePermissionMode("yolo")).toBe(false);
-    expect(readPermissionMode()).toBe("standard");
+    expect(saveGlobalPermissionMode("yolo")).toBe(false);
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default" });
     expect(readFileSync(globalCanonical()).equals(before)).toBe(true);
+  });
+
+  it("saveProjectPermissionMode requires trust, keys by canonical path, and supports inherit", () => {
+    expect(saveProjectPermissionMode(projectDir, "yolo")).toBe(false);
+    expect(existsSync(globalCanonical())).toBe(false);
+    setTrustedProjectRoot(projectDir);
+    writeFileSync(globalCanonical(), JSON.stringify({
+      permission: { version: 2, global: "readOnly" },
+      keep: 1,
+    }));
+    expect(saveProjectPermissionMode(projectDir, "yolo")).toBe(true);
+    expect(readGlobal()).toEqual({
+      permission: { version: 2, global: "readOnly", projects: { [projectKey]: { mode: "yolo" } } },
+      keep: 1,
+    });
+    expect(resolvePermission({ project: projectDir })).toMatchObject({ mode: "yolo", source: "project" });
+    expect(saveProjectPermissionMode(projectDir, undefined)).toBe(true);
+    expect(readGlobal()).toEqual({ permission: { version: 2, global: "readOnly" }, keep: 1 });
+    expect(resolvePermission({ project: projectDir })).toMatchObject({ mode: "readOnly", source: "global" });
+  });
+
+  it("invalidates only sessions whose effective project permission changed", () => {
+    const other = mkdtempSync(join(tmpdir(), "pi-perm-other-project-"));
+    try {
+      setTrustedProjectRoot(projectDir);
+      writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+      const projectEpoch = permissionEpoch("session-abc", projectDir);
+      const otherEpoch = permissionEpoch("other-session", other);
+      expect(saveProjectPermissionMode(projectDir, "yolo")).toBe(true);
+      expect(permissionEpoch("session-abc", projectDir)).not.toBe(projectEpoch);
+      expect(permissionEpoch("other-session", other)).toBe(otherEpoch);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("project saveSettings never writes permission keys and global-only merge keeps the global section", () => {
+    mkdirSync(join(projectDir, ".pi"), { recursive: true });
+    expect(saveSettings(
+      { maxConcurrent: 3, permissionMode: "yolo", permission: { version: 2, global: "yolo" } } as any,
+      projectDir,
+      { projectTrusted: true },
+    )).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toEqual({ maxConcurrent: 3 });
+    expect(existsSync(globalCanonical())).toBe(false);
   });
 });
 
 describe("showPermissionModeMenu", () => {
-  it("renders four bilingual options with the current marker plus the clear entry", async () => {
-    setLanguage("en");
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "session" }));
+  it("shows the effective mode, source, each layer and session memory", async () => {
+    setTrustedProjectRoot(projectDir);
+    writeFileSync(globalCanonical(), JSON.stringify({
+      permission: { version: 2, global: "readOnly", projects: { [projectKey]: { mode: "yolo" } } },
+    }));
+    setSessionPermissionOverride("session-abc", "standard");
     const h = fakeCtx();
     h.answer(undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
     expect(h.select).toHaveBeenCalledTimes(1);
     const [prompt, options] = h.select.mock.calls[0];
-    expect(prompt).toContain("All projects and future sessions");
+    expect(prompt).toContain("effective: standard");
+    expect(prompt).toContain("from current session");
+    expect(prompt).toContain("session: standard");
+    expect(prompt).toContain("project: YOLO");
+    expect(prompt).toContain("global: auto-approve read-only");
+    expect(prompt).toContain("memory: off");
     expect(options).toHaveLength(5);
-    expect(options).toContain(optionLabel("session", "session"));
-    expect(options).toContain(optionLabel("standard", "session"));
-    for (const mode of ["standard", "session", "readOnly", "yolo"] as const) {
-      expect(options).toContain(optionLabel(mode, "session"));
-    }
-    expect(options).toContain(clearLabel());
+    expect(options).toContain(sessionOption("standard"));
+    expect(options).toContain(projectOption("YOLO"));
+    expect(options).toContain(globalOption("auto-approve read-only"));
+    expect(options).toContain(memoryOption(false));
+    expect(options).toContain(clearOption);
     expect(invalidatePermissionGrants).not.toHaveBeenCalled();
   });
 
-  it("readOnly and YOLO labels stay short, warn about sensitive files early, and disclose equal scope in English and Chinese", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "standard" }));
+  it("sets and restores a session-only override without touching shared config", async () => {
+    const before = JSON.stringify({ permission: { version: 2, global: "standard" } });
+    writeFileSync(globalCanonical(), before);
+    const h = fakeCtx();
+    h.answer(
+      sessionOption("inherit"),
+      "YOLO",
+      sessionOption("YOLO"),
+      INHERIT_SESSION,
+      undefined,
+    );
 
-    setLanguage("en");
-    const enMenu = fakeCtx();
-    enMenu.answer(undefined);
-    await showPermissionModeMenu(enMenu.ctx as any);
-    const enOptions = enMenu.select.mock.calls[0][1] as string[];
-    const enReadOnly = enOptions.find((label) => label.startsWith("Auto-approve read-only — "));
-    const enYolo = enOptions.find((label) => label.startsWith("YOLO — "));
-    for (const label of [enReadOnly, enYolo]) {
-      expect(label).toContain("Forge external search");
-      expect(label).toContain("may read sensitive files");
-      expect(label).toMatch(/auto-approve/i);
-      expect(label!.length).toBeLessThanOrEqual(85);
-      expect(label!.indexOf("sensitive files")).toBeLessThan(label!.indexOf("(as "));
-    }
-    expect(enReadOnly).toContain("(as YOLO)");
-    expect(enYolo).toContain("(as read-only)");
-    expect(enReadOnly).toBe(optionLabel("readOnly", "standard"));
-    expect(enYolo).toBe(optionLabel("yolo", "standard"));
+    await showPermissionModeMenu(h.ctx);
 
-    setLanguage("zh");
-    const zhMenu = fakeCtx();
-    zhMenu.answer(undefined);
-    await showPermissionModeMenu(zhMenu.ctx as any);
-    const zhOptions = zhMenu.select.mock.calls[0][1] as string[];
-    const zhReadOnly = zhOptions.find((label) => label.startsWith("自动批准只读操作 — "));
-    const zhYolo = zhOptions.find((label) => label.startsWith("YOLO — "));
-    for (const label of [zhReadOnly, zhYolo]) {
-      expect(label).toContain("Forge 外部搜索");
-      expect(label).toContain("可能读取敏感文件");
-      expect(label).toContain("自动批准");
-      expect(label!.indexOf("敏感文件")).toBeLessThan(label!.indexOf("（同"));
-    }
-    expect(zhReadOnly).toContain("（同 YOLO）");
-    expect(zhYolo).toContain("（同自动只读）");
-    expect(zhReadOnly).toBe(optionLabel("readOnly", "standard", true));
-    expect(zhYolo).toBe(optionLabel("yolo", "standard", true));
+    expect(getSessionPermissionOverride("session-abc")).toBeUndefined();
+    expect(clearSessionApprovals).toHaveBeenCalledTimes(2);
+    expect(readFileSync(globalCanonical(), "utf8")).toBe(before);
+    expect(invalidatePermissionGrants).not.toHaveBeenCalled();
+    const secondPrompt = h.select.mock.calls[2][0];
+    expect(secondPrompt).toContain("effective: YOLO");
+    expect(secondPrompt).toContain("from current session");
+    const thirdPrompt = h.select.mock.calls[4][0];
+    expect(thirdPrompt).toContain("effective: standard");
+    expect(thirdPrompt).toContain("from global default");
+    expect(h.notify.mock.calls.some(([m]) => String(m).includes("Session override set to YOLO"))).toBe(true);
+    expect(h.notify.mock.calls.some(([m]) => String(m).includes("Session override cleared"))).toBe(true);
   });
 
-  it("Chinese labels render with 中文 marker and scope note", async () => {
-    setLanguage("zh");
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "readOnly" }));
-    const h = fakeCtx();
+  it("sets and clears a trusted-project override with read-back and grant invalidation", async () => {
+    setTrustedProjectRoot(projectDir);
+    writeFileSync(globalCanonical(), JSON.stringify({
+      permission: { version: 2, global: "standard" },
+      keep: 7,
+    }));
+    const h = fakeCtx(true);
+    h.answer(
+      projectOption("inherit"),
+      "YOLO",
+      projectOption("YOLO"),
+      INHERIT_PROJECT,
+      undefined,
+    );
+
+    await showPermissionModeMenu(h.ctx);
+
+    expect(readGlobal()).toEqual({ permission: { version: 2, global: "standard" }, keep: 7 });
+    expect(invalidatePermissionGrants).toHaveBeenCalledTimes(2);
+    expect(h.select.mock.calls[2][0]).toContain("effective: YOLO");
+    expect(h.select.mock.calls[2][0]).toContain("from trusted project");
+    expect(h.notify.mock.calls.some(([m]) => String(m).includes("Project override set to YOLO"))).toBe(true);
+    expect(h.notify.mock.calls.some(([m]) => String(m).includes("Project override cleared"))).toBe(true);
+  });
+
+  it("hides project overrides for untrusted projects", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    const h = fakeCtx(false);
     h.answer(undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
     const [prompt, options] = h.select.mock.calls[0];
-    expect(prompt).toContain("影响所有项目及后续会话");
-    expect(options).toContain(optionLabel("readOnly", "readOnly", true));
-    expect(options).toContain(optionLabel("standard", "readOnly", true));
-    expect(options).toContain(clearLabel(true));
+    expect(prompt).toContain("project: unavailable (untrusted project)");
+    expect(options).toHaveLength(4);
+    expect(options).not.toContain(projectOption("inherit"));
   });
 
-  it("switching modes saves, invalidates all grants, and shows the cross-project impact note", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "standard", keepMe: 1 }));
+  it("migrates a legacy value only when a layer is explicitly selected", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "readOnly", keepMe: 1 }));
     const h = fakeCtx();
-    h.answer(optionLabel("session", "standard"), undefined);
+    h.answer(globalOption("auto-approve read-only (legacy)"), "standard", undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
-    expect(readPermissionMode()).toBe("session");
-    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({ permissionMode: "session", keepMe: 1 });
+    const [prompt] = h.select.mock.calls[0];
+    expect(prompt).toContain("effective: auto-approve read-only");
+    expect(prompt).toContain("legacy permission value kept at its old scope");
+    expect(readGlobal()).toEqual({
+      permissionMode: "readOnly",
+      keepMe: 1,
+      permission: { version: 2, global: "standard" },
+    });
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "global", legacy: false });
     expect(invalidatePermissionGrants).toHaveBeenCalledTimes(1);
-    expect(clearSessionGrants).not.toHaveBeenCalled();
-    const [message, level] = h.notify.mock.calls.at(-1);
-    expect(level).toBe("info");
-    expect(message).toContain("Permission mode set to session");
-    expect(message).toContain("all projects");
-    expect(message).toContain("revoked");
   });
 
-  it("clear entry calls clearSessionGrants with the host session id and keeps grants elsewhere untouched", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "session" }));
+  it("turns session approval memory on without clearing grants", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
     const h = fakeCtx();
-    h.answer(clearLabel(), undefined);
+    h.answer(memoryOption(false), undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
-    expect(clearSessionGrants).toHaveBeenCalledTimes(1);
-    expect(clearSessionGrants).toHaveBeenCalledWith("session-abc");
+    expect(resolvePermission({ sessionId: "session-abc" }).sessionMemory).toBe(true);
+    expect(clearSessionOrdinaryGrants).not.toHaveBeenCalled();
+    expect(h.notify.mock.calls[0][0]).toContain("Session approval memory on");
+    expect(h.notify.mock.calls[0][0]).toContain("may be reused");
+  });
+
+  it("turning session approval memory off clears ordinary grants but keeps Git metadata dedup", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    setSessionApprovalMemory("session-abc", true);
+    const h = fakeCtx();
+    h.answer(memoryOption(true), undefined);
+
+    await showPermissionModeMenu(h.ctx);
+
+    expect(resolvePermission({ sessionId: "session-abc" }).sessionMemory).toBe(false);
+    expect(clearSessionOrdinaryGrants).toHaveBeenCalledTimes(1);
+    expect(clearSessionOrdinaryGrants).toHaveBeenCalledWith("session-abc");
+    expect(h.notify.mock.calls[0][0]).toContain("Session approval memory off");
+    expect(h.notify.mock.calls[0][0]).toContain("Git ignore metadata dedup still applies");
+  });
+
+  it("clear entry revokes this session's approvals without touching mode or memory", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    setSessionPermissionOverride("session-abc", "yolo");
+    const h = fakeCtx();
+    h.answer(clearOption, undefined);
+
+    await showPermissionModeMenu(h.ctx);
+
+    expect(clearSessionApprovals).toHaveBeenCalledTimes(1);
+    expect(clearSessionApprovals).toHaveBeenCalledWith("session-abc");
+    expect(clearSessionGrants).not.toHaveBeenCalled();
     expect(invalidatePermissionGrants).not.toHaveBeenCalled();
-    expect(readPermissionMode()).toBe("session");
+    expect(getSessionPermissionOverride("session-abc")).toBe("yolo");
     expect(h.notify).toHaveBeenCalledWith(
-      "Session grants cleared; approvals in this session will be re-evaluated.",
+      "Session approvals cleared; later requests in this session will be re-evaluated.",
       "info",
     );
   });
 
-  it("clear entry without a session id warns and never fakes success", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "session" }));
-    const h = fakeCtx();
-    (h.ctx as any).sessionManager = undefined;
-    h.answer(clearLabel(), undefined);
+  it("warns without mutating when no session id exists", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    const h = fakeCtx(true, null);
+    h.answer(sessionOption("inherit"), clearOption, memoryOption(false), undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
-    expect(clearSessionGrants).not.toHaveBeenCalled();
-    expect(invalidatePermissionGrants).not.toHaveBeenCalled();
-    expect(h.notify).toHaveBeenCalledWith(
-      "Cannot clear session grants: no active session id in this context.",
-      "warning",
-    );
+    expect(h.notify.mock.calls.map(([m]) => String(m))).toEqual([
+      "Cannot set a session override: no active session id in this context.",
+      "Cannot clear session approvals: no active session id in this context.",
+      "Cannot change session approval memory: no active session id in this context.",
+    ]);
+    expect(clearSessionApprovals).not.toHaveBeenCalled();
+    expect(clearSessionOrdinaryGrants).not.toHaveBeenCalled();
   });
 
-  it("cancel, unknown option, and re-selecting the current mode write nothing and emit no teardown", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "standard", keep: true }));
+  it("cancel, unknown option and unchanged selections write nothing and emit no teardown", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" }, keep: true }));
     const before = readFileSync(globalCanonical(), "utf8");
 
     const cancelled = fakeCtx();
     cancelled.answer(undefined);
-    await showPermissionModeMenu(cancelled.ctx as any);
+    await showPermissionModeMenu(cancelled.ctx);
     expect(cancelled.select).toHaveBeenCalledTimes(1);
     expect(cancelled.notify).not.toHaveBeenCalled();
 
     const unknown = fakeCtx();
     unknown.answer("YOLO!!!", undefined);
-    await showPermissionModeMenu(unknown.ctx as any);
+    await showPermissionModeMenu(unknown.ctx);
     expect(unknown.notify).toHaveBeenCalledWith(
       "Invalid permission mode option — please select again.",
       "warning",
     );
 
-    const same = fakeCtx();
-    same.answer(optionLabel("standard", "standard"), undefined);
-    await showPermissionModeMenu(same.ctx as any);
-    expect(same.notify).toHaveBeenCalledWith("Permission mode already standard.", "info");
+    const sameGlobal = fakeCtx();
+    sameGlobal.answer(globalOption("standard"), "standard ◀ current", undefined);
+    await showPermissionModeMenu(sameGlobal.ctx);
+    expect(sameGlobal.notify).toHaveBeenCalledWith("Global default already standard.", "info");
+
+    const sameSession = fakeCtx();
+    sameSession.answer(sessionOption("inherit"), `${INHERIT_SESSION} ◀ current`, undefined);
+    await showPermissionModeMenu(sameSession.ctx);
+    expect(sameSession.notify).toHaveBeenCalledWith("Session override already inherits.", "info");
 
     expect(readFileSync(globalCanonical(), "utf8")).toBe(before);
     expect(invalidatePermissionGrants).not.toHaveBeenCalled();
-    expect(clearSessionGrants).not.toHaveBeenCalled();
+    expect(clearSessionOrdinaryGrants).not.toHaveBeenCalled();
   });
 
-  it("a failed save keeps the old mode and grants, and warns", async () => {
+  it("a failed global save keeps the old effective mode and grants, warns and loops", async () => {
     writeFileSync(globalCanonical(), "{broken");
     const h = fakeCtx();
-    h.answer(optionLabel("yolo", "standard"), undefined);
+    h.answer(globalOption("standard (default)"), "YOLO", undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
     expect(invalidatePermissionGrants).not.toHaveBeenCalled();
-    expect(readPermissionMode()).toBe("standard");
-    const [message, level] = h.notify.mock.calls.at(-1);
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default" });
+    const [message, level] = h.notify.mock.calls.at(-1)!;
     expect(level).toBe("warning");
-    expect(message).toContain("Failed to persist permission mode yolo");
-    expect(message).toContain("still standard");
-    // The menu loops back for another pick before cancel.
-    expect(h.select.mock.calls).toHaveLength(2);
+    expect(message).toContain("Failed to persist global default YOLO");
+    expect(message).toContain("effective mode unchanged");
+    expect(h.select.mock.calls).toHaveLength(3);
   });
 
-  it("loops: switch then clear then cancel, invalidating on the switch only", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "standard" }));
+  it("renders Chinese labels, effective/source header and memory status", async () => {
+    setLanguage("zh");
+    writeFileSync(globalCanonical(), JSON.stringify({
+      permission: { version: 2, global: "readOnly", projects: { [projectKey]: { mode: "yolo" } } },
+    }));
+    setTrustedProjectRoot(projectDir);
     const h = fakeCtx();
-    h.answer(
-      optionLabel("readOnly", "standard"),
-      clearLabel(),
-      undefined,
-    );
+    h.answer(undefined);
 
-    await showPermissionModeMenu(h.ctx as any);
+    await showPermissionModeMenu(h.ctx);
 
-    expect(readPermissionMode()).toBe("readOnly");
-    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({ permissionMode: "readOnly" });
+    const [prompt, options] = h.select.mock.calls[0];
+    expect(prompt).toContain("当前生效：YOLO");
+    expect(prompt).toContain("来自可信项目");
+    expect(prompt).toContain("会话覆盖：继承");
+    expect(prompt).toContain("项目覆盖：YOLO");
+    expect(prompt).toContain("全局默认：自动批准只读");
+    expect(prompt).toContain("会话记忆：关");
+    expect(options).toContain("会话覆盖（继承）…");
+    expect(options).toContain("可信项目覆盖（YOLO）…");
+    expect(options).toContain("全局默认（自动批准只读）…");
+    expect(options).toContain("会话批准记忆：关 — 切换");
+    expect(options).toContain("清除会话批准 — 撤销本会话已记录的批准");
+  });
+
+  it("re-reads effective state each loop iteration after a save", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    const h = fakeCtx();
+    h.answer(globalOption("standard"), "YOLO", undefined);
+
+    await showPermissionModeMenu(h.ctx);
+
+    expect(h.select.mock.calls[0][0]).toContain("effective: standard");
+    expect(h.select.mock.calls[2][0]).toContain("effective: YOLO");
+    expect(h.select.mock.calls[2][0]).toContain("from global default");
     expect(invalidatePermissionGrants).toHaveBeenCalledTimes(1);
-    expect(clearSessionGrants).toHaveBeenCalledWith("session-abc");
-    expect(h.select).toHaveBeenCalledTimes(3);
   });
 
-  it("re-reads the current mode each loop iteration (stale marker refresh)", async () => {
-    writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: "standard" }));
+  it("stops without mutation when the session or host liveness changes during selection", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    let sessionId = "session-abc";
+    const session = fakeCtx();
+    session.ctx.sessionManager.getSessionId = () => sessionId;
+    session.select.mockImplementationOnce(async () => {
+      sessionId = "session-other";
+      return clearOption;
+    });
+
+    await showPermissionModeMenu(session.ctx);
+
+    expect(session.select).toHaveBeenCalledTimes(1);
+    expect(clearSessionApprovals).not.toHaveBeenCalled();
+    expect(session.notify).not.toHaveBeenCalled();
+
+    let alive = true;
+    const host = fakeCtx();
+    host.select.mockImplementationOnce(async () => {
+      alive = false;
+      return globalOption("standard");
+    });
+
+    await showPermissionModeMenu(host.ctx, () => alive);
+
+    expect(host.select).toHaveBeenCalledTimes(1);
+    expect(invalidatePermissionGrants).not.toHaveBeenCalled();
+    expect(host.notify).not.toHaveBeenCalled();
+  });
+
+  it("saves the live trusted project even when another session replaced the cached root", async () => {
+    setTrustedProjectRoot(globalDirAgentDir);
     const h = fakeCtx();
-    h.answer(optionLabel("session", "standard"), optionLabel("yolo", "session"), undefined);
+    h.answer(projectOption("inherit"), "auto-approve read-only", undefined);
+    await showPermissionModeMenu(h.ctx);
+    expect(readGlobal().permission.projects[projectKey]).toEqual({ mode: "readOnly" });
+  });
 
-    await showPermissionModeMenu(h.ctx as any);
+  it("rejects a stale project picker and direct writes after persisted denial despite cached trust", async () => {
+    setTrustedProjectRoot(projectDir);
+    const h = fakeCtx();
+    const store = new ProjectTrustStore(globalDirAgentDir);
+    store.set(projectDir, true);
+    h.select.mockResolvedValueOnce(projectOption("inherit")).mockImplementationOnce(async () => {
+      store.set(projectDir, false);
+      return "YOLO";
+    });
+    await showPermissionModeMenu(h.ctx);
+    expect(h.ctx.isProjectTrusted()).toBe(true);
+    expect(h.notify).toHaveBeenCalledWith("Settings changed — please select again.", "warning");
+    expect(h.select.mock.calls.at(-1)?.[0]).toContain("project: unavailable (untrusted project)");
+    expect(h.select.mock.calls.at(-1)?.[1]).not.toContain(projectOption("inherit"));
+    expect(saveProjectPermissionMode(projectDir, "yolo", h.ctx)).toBe(false);
+    expect(saveProjectPermissionMode(projectDir, "yolo")).toBe(false);
+    expect(existsSync(globalCanonical())).toBe(false);
+  });
 
-    const first = h.select.mock.calls[0][1] as string[];
-    const second = h.select.mock.calls[1][1] as string[];
-    expect(first).toContain(optionLabel("standard", "standard"));
-    expect(first).not.toContain(optionLabel("session", "session"));
-    expect(second).toContain(optionLabel("session", "session"));
-    expect(second).not.toContain(optionLabel("standard", "standard"));
-    expect(readPermissionMode()).toBe("yolo");
-    expect(invalidatePermissionGrants).toHaveBeenCalledTimes(2);
+  it("invalidates only the host-untrusted inheritor when another session trusts the same project", () => {
+    setTrustedProjectRoot(projectDir);
+    const trusted = fakeCtx(true, "trusted").ctx;
+    const denied = fakeCtx(false, "denied").ctx;
+    expect(saveProjectPermissionMode(projectDir, "readOnly", trusted)).toBe(true);
+    expect(saveGlobalPermissionMode("standard")).toBe(true);
+    const pinned = permissionEpoch("trusted", projectDir, currentTrust(trusted));
+    const inherited = permissionEpoch("denied", projectDir, currentTrust(denied));
+    expect(saveGlobalPermissionMode("yolo")).toBe(true);
+    expect(saveGlobalPermissionMode("standard")).toBe(true);
+    expect(permissionEpoch("denied", projectDir)).not.toBe(inherited);
+    expect(permissionEpoch("trusted", projectDir)).toBe(pinned);
+  });
+
+  it("invalidates a global round trip when persisted denial makes a stored project override inactive", () => {
+    setTrustedProjectRoot(projectDir);
+    const { ctx } = fakeCtx();
+    expect(saveProjectPermissionMode(projectDir, "readOnly", ctx)).toBe(true);
+    const pinned = permissionEpoch("session-abc", projectDir, currentTrust(ctx));
+    expect(saveGlobalPermissionMode("yolo")).toBe(true);
+    expect(permissionEpoch("session-abc", projectDir)).toBe(pinned);
+    new ProjectTrustStore(globalDirAgentDir).set(projectDir, false);
+    const request = { sessionId: "session-abc", project: projectDir, projectTrusted: currentTrust(ctx) };
+    expect(resolvePermission(request)).toMatchObject({ source: "global", mode: "yolo" });
+    const inherited = permissionEpoch(request.sessionId, request.project, request.projectTrusted);
+    expect(saveGlobalPermissionMode("standard")).toBe(true);
+    expect(saveGlobalPermissionMode("yolo")).toBe(true);
+    expect(resolvePermission(request)).toMatchObject({ source: "global", mode: "yolo" });
+    expect(permissionEpoch(request.sessionId, request.project)).not.toBe(inherited);
+  });
+
+  it("rejects live trust loss even when the cached root still says trusted", async () => {
+    setTrustedProjectRoot(projectDir);
+    const h = fakeCtx();
+    h.select.mockResolvedValueOnce(projectOption("inherit")).mockImplementationOnce(async () => {
+      h.ctx.isProjectTrusted = () => false;
+      return "YOLO";
+    });
+    await showPermissionModeMenu(h.ctx);
+    expect(existsSync(globalCanonical())).toBe(false);
+    expect(h.select.mock.calls.at(-1)?.[1]).not.toContain(projectOption("inherit"));
+  });
+
+  it("rejects a stale picker when another session changed the default", async () => {
+    const h = fakeCtx();
+    h.select.mockResolvedValueOnce(globalOption("standard (default)")).mockImplementationOnce(async () => {
+      saveGlobalPermissionMode("readOnly");
+      return "YOLO";
+    });
+    await showPermissionModeMenu(h.ctx);
+    expect(resolvePermission().mode).toBe("readOnly");
+  });
+
+  it("rejects a stale nested-scope response after a language switch", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "standard" } }));
+    const h = fakeCtx();
+    let calls = 0;
+    h.select.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return sessionOption("inherit");
+      if (calls === 2) {
+        setLanguage("zh");
+        return "YOLO";
+      }
+      return undefined;
+    });
+
+    await showPermissionModeMenu(h.ctx);
+
+    expect(getSessionPermissionOverride("session-abc")).toBeUndefined();
+    expect(clearSessionOrdinaryGrants).not.toHaveBeenCalled();
+    expect(h.notify).toHaveBeenCalledWith("设置已变化，请重新选择。", "warning");
+    expect(h.select).toHaveBeenCalledTimes(3);
   });
 });

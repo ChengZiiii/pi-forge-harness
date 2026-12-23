@@ -332,8 +332,12 @@ try {
     onEvent(event) {
       if (event.type !== 'extension_ui_request') return;
       if (event.method === 'confirm') {
-        confirmsSeen.push({ id: event.id, title: event.title, message: event.message, policy: confirmPolicy });
-        try { proc.respond(event, { confirmed: confirmPolicy === 'allow' }); } catch { /* best effort */ }
+        // The Agent dispatch has a separate permission gate. Approve only
+        // this fixture's dispatch so denial is exercised on the actual Bash call.
+        const dispatch = confirmPolicy === 'deny' && event.message?.includes('worker-build-bg2-target');
+        const policy = dispatch ? 'allow' : confirmPolicy;
+        confirmsSeen.push({ id: event.id, title: event.title, message: event.message, policy });
+        try { proc.respond(event, { confirmed: policy === 'allow' }); } catch { /* best effort */ }
       } else if (['input', 'editor'].includes(event.method)) {
         try { proc.respond(event, { cancelled: true }); } catch { /* best effort */ }
       }
@@ -450,13 +454,14 @@ try {
     const dur = Date.now() - t0;
     const ticks = readTicks(silenceLog).filter(r => r.kind === 'TICK');
     const hardstop = readTicks(silenceLog).some(r => r.kind === 'HARDSTOP');
-    const timeoutSeen = childRequests.filter(r => r.marker === 'silence').some(r => (r.toolTexts ?? []).some(t => /timeout/i.test(t)));
-    // Product bound: the worker's ordinary 120s default fires with no events;
-    // the leaf's own 300s hard stop must NOT be what ended it.
-    const bounded = !hardstop && ticks.length > 0 && dur <= SILENT_WINDOW_MS + 15000 && timeoutSeen;
-    if (!bounded) observe('worker-silence-no-bound', `worker silent bash ran ${dur}ms; ticks=${ticks.length} hardstop=${hardstop} timeoutSeen=${timeoutSeen} — worker total-duration timer not active`);
+    const silence = childRequests.filter(r => r.marker === 'silence');
+    const receipt = silence.flatMap(r => r.toolTexts).find(t => t.startsWith(`bg-${silence[0].id}-b0-`));
+    // At the default deadline the foreground wait ends with a task ID,
+    // not a terminal timeout. The silent leaf has a distinct 300s hard stop.
+    const bounded = !hardstop && ticks.length > 0 && dur >= SILENT_WINDOW_MS && dur <= SILENT_WINDOW_MS + 15000 && !!receipt;
+    assert(bounded, `worker deadline: ${dur}ms ticks=${ticks.length} hardstop=${hardstop} receipt=${receipt}`);
     assert(events.length > 0, 'worker silence produced events');
-    summary.scenarios.workerSilence = { ms: dur, ticks: ticks.length, hardstop, timeoutSeen, bounded };
+    summary.scenarios.workerSilence = { ms: dur, ticks: ticks.length, hardstop, receipt, bounded };
   }
 
   netPhase = 'worker-terminate';
@@ -519,7 +524,7 @@ try {
       return hit && hit.tools.includes('bash') ? hit : null;
     }, 'allow background worker child request', { timeout: 60000 });
     const allowConfirm = await waitFor(() => {
-      const hit = confirmsSeen.slice(confirmsBeforeAllow).find(c => c.policy === 'allow');
+      const hit = confirmsSeen.slice(confirmsBeforeAllow).find(c => c.policy === 'allow' && c.message?.split('\n').includes(`Call: ${allowChild.id}-b0`));
       return hit || null;
     }, 'confirm dialog for allowed background build', { timeout: 60000 });
     const allowStarts = await waitFor(() => {
@@ -559,7 +564,7 @@ try {
       return hit ? hit : null;
     }, 'deny background worker child request', { timeout: 60000 });
     const denyConfirm = await waitFor(() => {
-      const hit = confirmsSeen.slice(confirmsBeforeDeny).find(c => c.policy === 'deny');
+      const hit = confirmsSeen.slice(confirmsBeforeDeny).find(c => c.policy === 'deny' && c.message?.split('\n').includes(`Call: ${denyChild.id}-b0`));
       return hit || null;
     }, 'confirm dialog for denied background build', { timeout: 60000 });
     const expectDenyCall = `${denyChild.id}-b0`;

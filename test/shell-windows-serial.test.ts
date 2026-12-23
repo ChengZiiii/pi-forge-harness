@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { canonicalClaimPath } from "../src/forge/ledger.js";
 import {
   __resetWindowsShellSerialForTests,
@@ -20,7 +20,12 @@ vi.mock("../src/forge/shell/process.js", () => ({
   shellExitCode: (code: number | null) => code,
 }));
 
-import { boundedBash } from "../src/forge/shell/tool.js";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { ProjectTrustStore, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { acquireWindowsShellSerialSlot } from "../src/forge/shell/win-serial.js";
+import * as serial from "../src/forge/shell/win-serial.js";
+import { clearSessionPermissionState, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
+import { bindBash, boundedBash } from "../src/forge/shell/tool.js";
 import {
   __resetBackgroundForTests,
   backgroundCompletions,
@@ -34,6 +39,7 @@ interface TreeOptions {
   error?: Error;
   empty?: boolean;
   degraded?: boolean;
+  treeProof?: "none";
 }
 
 function makeTree(options: TreeOptions = {}) {
@@ -60,6 +66,7 @@ function makeTree(options: TreeOptions = {}) {
     child,
     started,
     degraded: options.degraded ?? false,
+    treeProof: options.treeProof ?? "none",
     terminate,
     empty,
     dispose,
@@ -136,6 +143,60 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
     __resetProgressForTests();
     delete process.env[WINDOWS_BASH_SERIAL_ENV];
     vi.useRealTimers();
+  });
+
+  it.each(["trusted", "revoked", "readOnly"])("rechecks the Worker root after the serial queue: %s", async change => {
+    const root = mkdtempSync(join(tmpdir(), "forge-worker-fence-"));
+    const cwd = join(root, "worktree"), agent = join(root, "agent"), sessionId = randomUUID();
+    vi.stubEnv("PI_CODING_AGENT_DIR", agent);
+    process.env[WINDOWS_BASH_SERIAL_ENV] = "host";
+    const slot = await acquireWindowsShellSerialSlot("host", { deadline: performance.now() + 5000 });
+    try {
+      mkdirSync(join(cwd, ".pi"), { recursive: true });
+      mkdirSync(agent);
+      writeFileSync(join(agent, "settings.json"), JSON.stringify({ shellCommandPrefix: "printf global" }));
+      writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ shellCommandPrefix: "printf project", shellPath: "project-bash" }));
+      const settings = SettingsManager.create(cwd, agent);
+      const store = new ProjectTrustStore(agent);
+      store.set(root, true);
+      const permissionOwner = { sessionId, project: root, isProjectTrusted: () => store.get(root) === true };
+      const parent = { cwd: root, sessionManager: { getSessionId: () => sessionId } } as any;
+      const tool = boundedBash(cwd, {
+        parent, worker: "w", permissionOwner,
+        get shellSettings() {
+          settings.setProjectTrusted(permissionOwner.isProjectTrusted());
+          return settings;
+        },
+      });
+      const tree = makeTree({ started: "resolved" });
+      spawnShell.mockReturnValueOnce(tree.tree);
+      const pending = tool.execute("worker", { command: "printf body" }, undefined, undefined, {
+        cwd, sessionManager: { getSessionId: () => "child", getSessionFile: () => undefined }, isProjectTrusted: () => true,
+      } as any);
+      await flush();
+      expect(settings.getShellPath()).toBe("project-bash");
+      expect(spawnShell).not.toHaveBeenCalled();
+      if (change === "revoked") store.set(root, false);
+      if (change === "readOnly") setSessionPermissionOverride(sessionId, "readOnly");
+      slot.release();
+      if (change === "readOnly") {
+        await expect(pending).resolves.toMatchObject({
+          isError: true, details: { shell: { launchFailure: { message: expect.stringMatching(/permission revoked|readOnly/i) } } },
+        });
+        expect(spawnShell).not.toHaveBeenCalled();
+      } else {
+        await vi.waitFor(() => expect(spawnShell).toHaveBeenCalledOnce());
+        tree.finish();
+        await pending;
+        expect(spawnShell.mock.calls[0][0]).toBe(`printf ${change === "trusted" ? "project" : "global"}\nprintf body`);
+        expect(spawnShell.mock.calls[0][3]).toBe(change === "trusted" ? "project-bash" : undefined);
+      }
+    } finally {
+      slot.release();
+      clearSessionPermissionState(sessionId);
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps normal concurrency by default (off)", async () => {
@@ -334,7 +395,7 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
     await expect(next.done).resolves.toMatchObject({ exitCode: 0, serial: { mode: "startup" } });
   });
 
-  it("host mode keeps an unconfirmed stop slot until tree emptiness verifies", async () => {
+  it("host mode releases an unobserved-stop slot without sticky unconfirmed state", async () => {
     vi.useFakeTimers();
     const env = { [WINDOWS_BASH_SERIAL_ENV]: "host" };
     const cwd = join(tmpdir(), `forge-serial-unknown-${randomUUID()}`);
@@ -347,18 +408,18 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
     cancel.abort();
     await vi.advanceTimersByTimeAsync(1600);
     const firstOutcome = await first.done;
-    expect(firstOutcome).toMatchObject({ reason: "cancelled", unknown: true, serial: { mode: "host" } });
-    expect(hasUnconfirmedShell(cwd)).toBe(true);
+    expect(firstOutcome).toMatchObject({
+      reason: "cancelled", unknown: true, rootExited: false, stopRequested: true,
+      serial: { mode: "host" }, treeProof: "none", treeReclaimed: false,
+    });
     expect(firstTree.terminate).toHaveBeenCalledOnce();
+    expect(firstTree.dispose).toHaveBeenCalledOnce();
+    // No tree-emptiness wait and no sticky workspace lock.
+    expect(hasUnconfirmedShell(cwd)).toBe(false);
 
     const second = runShell({ env, cwd, deadline: performance.now() + 100_000 });
-    await vi.advanceTimersByTimeAsync(600);
-    expect(spawnShell).toHaveBeenCalledTimes(1); // unconfirmed: slot not released
-    firstTree.setEmpty(true);
-    await vi.advanceTimersByTimeAsync(500);
     await flush();
     expect(spawnShell).toHaveBeenCalledTimes(2);
-    expect(hasUnconfirmedShell(cwd)).toBe(false);
     const h2 = await second;
     secondTree.finish(0);
     await expect(h2.done).resolves.toMatchObject({ exitCode: 0, serial: { mode: "host" } });
@@ -471,18 +532,32 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
     expect(spawnShell).toHaveBeenCalledTimes(1);
   });
 
-  it("shares the host serial slot between an approved background task and a foreground launch", async () => {
-    const cwd = join(tmpdir(), `forge-serial-bg-share-${randomUUID()}`);
+  function backgroundFixture(trusted: boolean) {
+    const cwd = mkdtempSync(join(tmpdir(), "forge-serial-bg-share-"));
+    const agent = join(cwd, "agent");
+    vi.stubEnv("PI_CODING_AGENT_DIR", agent);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      rmSync(cwd, { recursive: true, force: true });
+    });
+    mkdirSync(agent);
+    writeFileSync(join(agent, "settings.json"), JSON.stringify({ shellPath: "global-bash" }));
+    const store = new ProjectTrustStore(agent);
+    store.set(cwd, true);
+    const permissionOwner = {
+      sessionId: "bg-share-session", project: canonicalClaimPath(cwd), isProjectTrusted: () => store.get(cwd) === true,
+    };
     let seats = 0;
     const manager: BackgroundManagerPort = {
       setUnconfirmedShellProbe() {},
-      admitBackgroundCommand() {
+      resolveBackgroundPermissionOwner: () => permissionOwner,
+      admitBackgroundCommand({ worker }) {
         seats++;
         const project = canonicalClaimPath(cwd);
         return {
           ok: true,
           seatId: `seat-${seats}`,
-          requester: { sessionId: "bg-share-session", project, ancestors: [], authDigest: "digest" },
+          requester: { sessionId: "bg-share-session", project, worker, ancestors: [], authDigest: "digest" },
           release: () => true,
         };
       },
@@ -502,22 +577,102 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
     const confirmBackground = vi.fn().mockResolvedValue(true);
     const ctx = {
       cwd, hasUI: true, mode: "tui",
+      isProjectTrusted: () => true,
       sessionManager: { getSessionId: () => "bg-share-session", getSessionFile: () => undefined },
       ui: { confirm: confirmBackground, notify: vi.fn(), editor: vi.fn(), select: vi.fn(), setWidget: vi.fn() },
     };
+    let tool!: ReturnType<typeof boundedBash>;
+    const cached = { shellPath: "project-bash" };
+    bindBash(Object.assign(pi, {
+      getSettings: () => cached,
+      getAllTools: () => [{ name: "bash", sourceInfo: { source: "builtin" } }],
+      registerTool: (definition: typeof tool) => { tool = definition; },
+    }) as any);
     bindBackground(pi as any, manager);
     for (const handler of handlers.get("session_start") ?? []) handler({}, ctx);
+    store.set(cwd, trusted);
     process.env[WINDOWS_BASH_SERIAL_ENV] = "host";
+    return { cwd, agent, store, permissionOwner, manager, ctx, tool, cached, confirmBackground };
+  }
+
+  it("rejects a Worker junction retarget during the final live settings read", async () => {
+    const { cwd, permissionOwner, ctx } = backgroundFixture(true);
+    const worktree = join(cwd, "worktree");
+    symlinkSync(mkdtempSync(join(cwd, "approved-")), worktree, "junction");
+    const child = { ...ctx, cwd: worktree, sessionManager: { ...ctx.sessionManager, getSessionId: () => "child" } };
+    let armed = false;
+    const worker = boundedBash(worktree, {
+      parent: ctx as any, worker: "w", permissionOwner,
+      get shellSettings() {
+        if (armed) {
+          armed = false;
+          unlinkSync(worktree);
+          symlinkSync(mkdtempSync(join(cwd, "other-")), worktree, "junction");
+        }
+        return SettingsManager.inMemory({ shellPath: "worker-project-bash" });
+      },
+    });
+    const slot = await acquireWindowsShellSerialSlot("host", { deadline: performance.now() + 5000 });
+    const acquire = vi.spyOn(serial, "acquireWindowsShellSerialSlot");
+    try {
+      const pending = worker.execute("queued-cwd", { command: "npm run build", run_in_background: true }, undefined, undefined, child as any);
+      await vi.waitFor(() => expect(acquire).toHaveBeenCalledWith("host", expect.anything()));
+      armed = true;
+      slot.release();
+      await expect(pending).rejects.toThrow(/directory changed before spawn/i);
+      expect(armed).toBe(false);
+      expect(spawnShell).not.toHaveBeenCalled();
+    } finally {
+      acquire.mockRestore();
+      slot.release();
+    }
+  });
+
+  it.each(["main", "worker"])("rejects approved %s background Bash when root trust is revoked in the host queue", async surface => {
+    const { cwd, store, permissionOwner, ctx, tool, confirmBackground } = backgroundFixture(true);
+    const worktree = join(cwd, "worktree");
+    mkdirSync(worktree);
+    const child = { ...ctx, cwd: worktree, sessionManager: { ...ctx.sessionManager, getSessionId: () => "child" } };
+    const worker = boundedBash(worktree, {
+      parent: ctx as any, worker: "w", permissionOwner,
+      get shellSettings() {
+        return SettingsManager.inMemory({ shellPath: permissionOwner.isProjectTrusted() ? "worker-project-bash" : "global-bash" });
+      },
+    });
+    const slot = await acquireWindowsShellSerialSlot("host", { deadline: performance.now() + 5000 });
+    // Observe the actual queue boundary, not a timer or an earlier admission.
+    const acquire = vi.spyOn(serial, "acquireWindowsShellSerialSlot");
+    try {
+      const pending = (surface === "worker" ? worker : tool).execute("queued-bg", {
+        command: "npm run build", run_in_background: true,
+      }, undefined, undefined, (surface === "worker" ? child : ctx) as any);
+      await vi.waitFor(() => expect(acquire).toHaveBeenCalledWith("host", expect.anything()));
+      expect(confirmBackground).toHaveBeenCalledOnce();
+      expect(spawnShell).not.toHaveBeenCalled();
+      store.set(cwd, false); // Both cached host and child verdicts still say yes.
+      slot.release();
+      await expect(pending).rejects.toThrow(/permission authorization changed before spawn/i);
+      expect(spawnShell).not.toHaveBeenCalled(); // Neither executable, in either cwd.
+    } finally {
+      acquire.mockRestore();
+      slot.release();
+    }
+  });
+
+  it.each([true, false])("shares the host slot and honors persisted main trust despite cached settings (trusted=%s)", async trusted => {
+    const { agent, manager, ctx, tool, cached, confirmBackground } = backgroundFixture(trusted);
     const bgTree = makeTree({ started: "resolved" });
     const fgTree = makeTree({ started: "resolved" });
     spawnShell.mockImplementationOnce(() => bgTree.tree).mockImplementationOnce(() => fgTree.tree);
-    const tool = boundedBash(cwd);
-
     const bgResult = await tool.execute("bg-share", { command: "npm run build", run_in_background: true }, undefined, undefined, ctx);
     expect(bgResult.structuredContent).toMatchObject({ status: "started" });
     expect(confirmBackground).toHaveBeenCalledOnce();
     expect(spawnShell).toHaveBeenCalledTimes(1);
     const completions = backgroundCompletions(manager);
+    expect(spawnShell.mock.calls[0][0]).toBe("npm run build");
+    expect(spawnShell.mock.calls[0][3]).toBe(trusted ? "project-bash" : "global-bash");
+    Object.assign(cached, { shellCommandPrefix: "printf project" });
+    writeFileSync(join(agent, "settings.json"), JSON.stringify({ shellPath: "global-bash", shellCommandPrefix: "printf global" }));
 
     const fgPending = tool.execute("fg-share", { command: "printf fg" }, undefined, undefined, ctx);
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -532,6 +687,8 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
     fgTree.finish(0);
     const fgResult = await fgPending;
     expect(fgResult.structuredContent).toMatchObject({ exit_code: 0 });
+    expect(spawnShell.mock.calls[1][0]).toBe(`printf ${trusted ? "project" : "global"}\nprintf fg`);
+    expect(spawnShell.mock.calls[1][3]).toBe(trusted ? "project-bash" : "global-bash");
     await flush(10);
     await Promise.all(completions);
   });

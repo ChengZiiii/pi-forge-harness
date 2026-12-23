@@ -17,8 +17,8 @@ import {
 //
 // Contract encoded here (specs/pi-execution ADDED requirements):
 //  - AI Bash time limits: short commands complete unaffected; explicit shorter
-//    timeout is preserved; silent command is killed by the independent timer
-//    with a visible timeout result; user abort via RPC lands within 2s and the
+//    timeout is preserved; slow commands continue in the background
+//    with a task receipt at the foreground deadline; user abort via RPC lands within 2s and the
 //    final state settles exactly once.
 //  - until the bounded-shell implementation lands, several assertions run in
 //    "observe" mode: they record measured facts without failing the run, so the
@@ -200,6 +200,15 @@ async function prompt(p, id, message, { timeout = 180000 } = {}) {
   return { start, events: p.records.slice(start), response };
 }
 
+function assertHandoff(end, texts) {
+  const { status, receipt, taskId, taskStatus } = end.result?.structuredContent ?? {};
+  assert.equal(status, 'started');
+  assert.equal(taskStatus, 'running');
+  assert.equal(taskId, receipt);
+  assert(receipt?.startsWith(`bg-${end.toolCallId}-`) && texts.includes(receipt), 'expected matching background receipt');
+  return receipt;
+}
+
 function scenarioMessage(scenario) {
   return `MAIN_SCENARIO ${scenario} run the scripted fixture task`;
 }
@@ -364,13 +373,12 @@ try {
     await proc.waitRecordFrom(start, e => e.type === 'agent_settled', 'settled short-timeout', { timeout: 30000 });
     const events = proc.records.slice(start);
     const results = toolResultTexts(events);
-    const timedOut = results.some(text => /timed out|timeout|超时/i.test(text));
-    assert(timedOut, `short timeout not visible in results: ${JSON.stringify(results.map(r => r.slice(0, 160)))}`);
+    const receipt = assertHandoff(execEnd, results);
     // Strict contract: timer fires at 1s; cleanup grace 2s => hard 3s cap.
     assert(toolMs > 0, 'tool_execution_end missing durationMs and no wall-clock fallback');
     assert(toolMs <= 3000, `1s timeout tool window took ${toolMs}ms (contract: <= 1000 + 2000)`);
     assert(toolMs >= 900, `1s timeout returned in ${toolMs}ms — timer may not have engaged`);
-    summary.scenarios.shortTimeout = { toolMs, isError: execEnd.isError, source: typeof execEnd.durationMs === 'number' ? 'session-monotonic' : 'wall-clock' };
+    summary.scenarios.shortTimeout = { receipt, toolMs, isError: execEnd.isError, source: typeof execEnd.durationMs === 'number' ? 'session-monotonic' : 'wall-clock' };
   }
 
   // ---- 2.2 BAD_TIMEOUT: 120000 (ms-shaped) must clamp to the 600s cap,
@@ -396,7 +404,7 @@ try {
 
   // ---- 2.2 SILENT: explicit 3s timeout, silent command (no output), leaf
   // hard window 30s. The TOOL timer (not the leaf) must end the wait; assert
-  // tool duration against the requested seconds and the structured reason. ----
+  // tool duration against the requested seconds and the matching handoff receipt. ----
   {
     const silenceLog = path.join(evidenceDir, 'silence.log');
     const start = proc.records.length;
@@ -413,8 +421,7 @@ try {
       if (proc.records.slice(start).some(e => e.type === 'agent_settled')) break;
       await new Promise(r => setTimeout(r, 150));
     }
-    const settledEarly = proc.records.slice(start).some(e => e.type === 'agent_settled');
-    if (!firstRunningFrame && !settledEarly) {
+    if (!firstRunningFrame) {
       observe('silent-widget-absent', 'no running shell progress frame within 5s of the silent call');
     }
     const response = await proc.waitRecordFrom(start, e => e.type === 'response' && e.id === 'silent', 'response silent', { timeout: 60000 });
@@ -428,19 +435,16 @@ try {
     const execEnd = events.find(e => e.type === 'tool_execution_end' && e.toolName === 'bash');
     assert(execEnd, 'silent scenario produced no tool_execution_end');
     const toolMs = typeof execEnd.durationMs === 'number' ? execEnd.durationMs : 0;
-    const structured = execEnd.result?.structuredContent ?? {};
-    // Explicit 3s request: timer must fire at ~3s (+2s cleanup grace) and the
-    // structured reason must be "timeout". The leaf hard stop (30s) must NOT
-    // be what ended the call.
     assert(toolMs > 0, 'tool_execution_end missing durationMs');
     assert(toolMs <= 3000 + 2000, `silent 3s-timeout tool window took ${toolMs}ms (contract: <= 3000 + 2000)`);
     assert(toolMs >= 2500, `silent 3s-timeout returned in ${toolMs}ms — timer may not have engaged`);
     assert(!hardstop || toolMs < 30000, 'leaf hard stop ended the call before the tool timer — independent timer not effective');
-    assert.equal(structured.reason, 'timeout', `silent structured reason must be timeout: ${JSON.stringify(structured)}`);
-    assert.equal(structured.seconds, 3, `silent structured seconds must reflect the explicit 3s: ${JSON.stringify(structured)}`);
-    assert(results.length > 0, 'silent scenario must still return a tool result');
+    const receipt = assertHandoff(execEnd, results);
+    assert(ticks.length > 0 && !hardstop, 'silent leaf must still be running at handoff');
+    await until(() => readTicks(silenceLog).filter(r => r.kind === 'TICK').length > ticks.length,
+      'silent leaf continues after receipt', { timeout: 2000 });
     const silentFrames = shellFrames(proc.records.slice(start));
-    summary.scenarios.silent = { toolMs, reason: structured.reason, seconds: structured.seconds, ticks: ticks.length, hardstop, frames: silentFrames.length, hadRunningFrame: Boolean(firstRunningFrame), isError: execEnd.isError };
+    summary.scenarios.silent = { toolMs, receipt, ticks: ticks.length, hardstop, frames: silentFrames.length, hadRunningFrame: Boolean(firstRunningFrame), isError: execEnd.isError };
   }
 
   // ---- 2.2 ABORT: user abort during silent run; foreground wait ends fast. ----
@@ -504,6 +508,11 @@ try {
     summary.scenarios.grepPlain = { hits: hits.length };
   }
 
+  // A receipt ends the foreground wait, not the background progress widget.
+  await until(() => readTicks(path.join(evidenceDir, 'silence.log')).some(r => r.kind === 'HARDSTOP'),
+    'silent leaf reaches its own end', { timeout: SILENT_WINDOW_MS });
+  await until(() => latestShellLines(proc.records) === undefined, 'background progress withdrawn', { timeout: 5000 });
+
   // ---- 6.2 widget frames coexistence + final withdrawal. ----
   {
     const frames = shellFrames(proc.records);
@@ -516,7 +525,7 @@ try {
     summary.widget.shell = { total: frames.length, running: runningFrames.length, cleared: frames.length - runningFrames.length };
     summary.widget.workerCoexistence = { total: workerFramesAll.length };
     if (frames.length === 0) {
-      observe('shell-widget-absent', 'no pi-forge-shell-progress frames emitted (implementation pending)');
+      observe('shell-widget-absent', 'no pi-forge-shell-progress frames emitted during slow commands');
     }
     // Terminal state must withdraw the widget: no lingering lines at settle.
     const lingering = latestShellLines(proc.records);

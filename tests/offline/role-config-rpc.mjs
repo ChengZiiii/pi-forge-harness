@@ -16,7 +16,8 @@ import {
 // - bilingual overview/roles category/Back navigation and no removed entries;
 // - non-empty Role Pool opens manual New role flow (scope + name cancel, zero writes);
 // - Generate agent system goes from location straight to the description editor;
-// - JOIN exposes exactly smart/async/group/swarm and never ORCH;
+// - Background agent reporting exposes exactly smart/async/swarm (legacy group
+//   displayed as smart) under the grouped settings menu and never ORCH;
 // - a pre-seeded user role with an old fixed unavailable model opens in config;
 // - model picker offers only host getAvailable() providers/models (no catalog-only
 //   ghost), supports repair/switch/cancel, and Thinking offers only host-supported
@@ -242,7 +243,7 @@ try {
   }
   summary.commands = commandNames;
 
-  // ---- Prompt A: English overview/Roles/Settings, switch to Chinese, Chinese Roles, JOIN 4 ----
+  // ---- Prompt A: English overview/Roles/Settings, switch to Chinese, Chinese Roles, JOIN 3 ----
   proc.send({ id: 'pA', type: 'prompt', message: '/agents' });
   let overview = await nextSelect('pA english overview', item => {
     assertOverviewPayload(item);
@@ -263,38 +264,59 @@ try {
     assert(!item.options.some(option => /template|orch/i.test(option)), JSON.stringify(item.options));
   });
   answer(proc, category, 'Settings');
-  let settings = await nextSelect('pA settings menu', item => {
+  let settings = await nextSelect('pA settings categories', item => {
     assert.equal(item.title, 'Settings');
-    assert(item.options.includes('Language (current: English)'), JSON.stringify(item.options));
-    assert(item.options.includes('Coordination (join: smart)'), JSON.stringify(item.options));
+    assert.deepEqual(item.options, [
+      'General (global)',
+      'Permissions & desktop (session / trusted project / global)',
+      'Context compaction (global)',
+      'Subagent runs (project)',
+      'Interface & display (project)',
+      'Advanced (project)',
+    ]);
   });
-  answer(proc, settings, 'Language (current: English)');
+  answer(proc, settings, 'General (global)');
   let language = await nextSelect('pA language menu', item => {
-    assert.equal(item.title, 'Language');
+    assert.equal(item.title, 'Language (current: English) · global');
     assert.deepEqual(item.options, ['English', '中文']);
   });
   answer(proc, language, '中文');
-  category = await nextSelect('pA chinese category after language', item => {
-    assert.equal(item.title, '设置与定时任务');
-    assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
-  });
-  answer(proc, category, '设置');
-  settings = await nextSelect('pA chinese settings menu', item => {
+  settings = await nextSelect('pA chinese settings categories after language', item => {
     assert.equal(item.title, '设置');
-    assert(item.options.includes('协作（汇合：smart）'), JSON.stringify(item.options));
+    assert.deepEqual(item.options, [
+      '通用（全局）',
+      '权限与桌面（会话 / 可信项目 / 全局）',
+      '上下文压缩（全局）',
+      '子代理运行（项目）',
+      '界面与显示（项目）',
+      '高级设置（项目）',
+    ]);
   });
-  answer(proc, settings, '协作（汇合：smart）');
-  let coordination = await nextSelect('pA chinese coordination menu', item => {
-    assert.equal(item.title, '协作（汇合模式）');
-    assert.equal(item.options.length, 4, JSON.stringify(item.options));
+  answer(proc, settings, '子代理运行（项目）');
+  settings = await nextSelect('pA chinese subagent runs menu', item => {
+    assert.equal(item.title, '子代理运行（项目）');
+    assert(item.options.includes('后台代理结果汇报方式（当前：smart）'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, '后台代理结果汇报方式（当前：smart）');
+  let coordination = await nextSelect('pA chinese reporting menu', item => {
+    assert.equal(item.title, '后台代理结果汇报方式');
+    assert.equal(item.options.length, 3, JSON.stringify(item.options));
     assert.deepEqual(
       item.options.map(option => option.split(' — ')[0]),
-      ['汇合：smart', '汇合：async', '汇合：group', '汇合：swarm'],
+      ['后台代理结果汇报方式：smart', '后台代理结果汇报方式：async', '后台代理结果汇报方式：swarm'],
     );
     assert(item.options[0].endsWith(' ◀ 当前'), JSON.stringify(item.options));
-    assert(!item.options.some(option => /orch/i.test(option)), JSON.stringify(item.options));
+    assert(!item.options.some(option => /orch|：group/i.test(option)), JSON.stringify(item.options));
   });
   cancel(proc, coordination);
+  settings = await nextSelect('pA chinese subagent runs after coordination cancel', item => {
+    assert.equal(item.title, '子代理运行（项目）');
+  });
+  cancel(proc, settings);
+  settings = await nextSelect('pA chinese settings categories after coordination cancel', item => {
+    assert.equal(item.title, '设置');
+  });
+  cancel(proc, settings);
   category = await nextSelect('pA chinese category after coordination cancel', item => {
     assert.equal(item.title, '设置与定时任务');
     assert.deepEqual(item.options, ['设置', '定时任务', '返回']);
@@ -317,7 +339,7 @@ try {
   });
   cancel(proc, overview);
   await finishCommand(proc, 'pA');
-  summary.flows.push({ id: 'A', purpose: 'bilingual overview + roles category + JOIN four options', selects: selects.length });
+  summary.flows.push({ id: 'A', purpose: 'bilingual overview + roles category + JOIN three options', selects: selects.length });
 
   // ---- Prompt B: switch back to English from the Chinese session ----
   const selectsBeforeB = selects.length;
@@ -331,14 +353,26 @@ try {
   answer(proc, category, '设置');
   settings = await nextSelect('pB settings', item => {
     assert.equal(item.title, '设置');
-    assert(item.options.includes('语言（当前：中文）'), JSON.stringify(item.options));
+    assert(item.options.includes('通用（全局）'), JSON.stringify(item.options));
   });
-  answer(proc, settings, '语言（当前：中文）');
+  answer(proc, settings, '通用（全局）');
   language = await nextSelect('pB language menu', item => {
-    assert.equal(item.title, '语言');
+    assert.equal(item.title, '语言（当前：中文） · 全局');
     assert.deepEqual(item.options, ['English', '中文']);
   });
   answer(proc, language, 'English');
+  settings = await nextSelect('pB english settings categories after language', item => {
+    assert.equal(item.title, 'Settings');
+    assert.deepEqual(item.options, [
+      'General (global)',
+      'Permissions & desktop (session / trusted project / global)',
+      'Context compaction (global)',
+      'Subagent runs (project)',
+      'Interface & display (project)',
+      'Advanced (project)',
+    ]);
+  });
+  cancel(proc, settings);
   category = await nextSelect('pB english category after language', item => {
     assert.equal(item.title, 'Settings & schedules');
     assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
@@ -365,22 +399,41 @@ try {
     assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);
   });
   answer(proc, category, 'Settings');
-  settings = await nextSelect('pC settings menu', item => {
+  settings = await nextSelect('pC settings categories', item => {
     assert.equal(item.title, 'Settings');
-    assert(item.options.includes('Coordination (join: smart)'), JSON.stringify(item.options));
-  });
-  answer(proc, settings, 'Coordination (join: smart)');
-  coordination = await nextSelect('pC english coordination menu', item => {
-    assert.equal(item.title, 'Coordination (join mode)');
     assert.deepEqual(item.options, [
-      'JOIN: smart — auto-group 2+ agents in the same turn (default) ◀ current',
-      'JOIN: async — always notify individually',
-      'JOIN: group — always group background agents',
-      'JOIN: swarm — dynamic collaborative group (agents can join at runtime)',
+      'General (global)',
+      'Permissions & desktop (session / trusted project / global)',
+      'Context compaction (global)',
+      'Subagent runs (project)',
+      'Interface & display (project)',
+      'Advanced (project)',
     ]);
-    assert(!item.options.some(option => /orch/i.test(option)), JSON.stringify(item.options));
+  });
+  answer(proc, settings, 'Subagent runs (project)');
+  settings = await nextSelect('pC subagent runs menu', item => {
+    assert.equal(item.title, 'Subagent runs (project)');
+    assert(item.options.includes('Background agent reporting (current: smart)'), JSON.stringify(item.options));
+  });
+  answer(proc, settings, 'Background agent reporting (current: smart)');
+  coordination = await nextSelect('pC english reporting menu', item => {
+    assert.equal(item.title, 'Background agent reporting');
+    assert.deepEqual(item.options, [
+      'Background agent reporting: smart — Automatic grouping ◀ current',
+      'Background agent reporting: async — Individual notifications',
+      'Background agent reporting: swarm — Dynamic group',
+    ]);
+    assert(!item.options.some(option => /orch|: group/i.test(option)), JSON.stringify(item.options));
   });
   cancel(proc, coordination);
+  settings = await nextSelect('pC subagent runs after coordination cancel', item => {
+    assert.equal(item.title, 'Subagent runs (project)');
+  });
+  cancel(proc, settings);
+  settings = await nextSelect('pC settings categories after coordination cancel', item => {
+    assert.equal(item.title, 'Settings');
+  });
+  cancel(proc, settings);
   category = await nextSelect('pC category after coordination cancel', item => {
     assert.equal(item.title, 'Settings & schedules');
     assert.deepEqual(item.options, ['Settings', 'Schedules', 'Back']);

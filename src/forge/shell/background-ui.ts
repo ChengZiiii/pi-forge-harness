@@ -27,7 +27,9 @@ function elapsedText(ms: number): string {
 
 function statusText(view: BackgroundTaskView): string {
   if (view.status === "error" && view.reason === "timeout") return t("timed out", "已超时");
-  if (view.status === "unknown") return t("unknown (stop not confirmed)", "未知（停止未确认）");
+  if (view.status === "stopping") return t("stopping (stop requested; root exit not yet observed)", "停止中（已请求停止；尚未观察到根进程退出）");
+  if (view.status === "unknown") return t("unknown (root exit not observed)", "未知（未观察到根进程退出）");
+  if (view.status === "lost") return t("lost", "已丢失");
   if (view.status === "stopped" && view.reason) return `${t("stopped", "已停止")} (${view.reason})`;
   return view.status;
 }
@@ -66,7 +68,7 @@ export async function showBackgroundCommandsMenu(
     const backLabel = t("Back", "返回");
     const title = [
       t("Background commands", "后台命令"),
-      t("Select a task to view its bounded output or request a verified stop.", "选择任务查看有界输出或请求核实停止。"),
+      t("Select a task to view its bounded output or request a stop; lifecycle tracks the root task only.", "选择任务查看有界输出或请求停止；生命周期仅跟踪根任务。"),
       ...(capacityLine ? [capacityLine] : []),
     ].join("\n");
     const choice = await ctx.ui.select(title, [...rows.map(row => row.label), backLabel]);
@@ -90,7 +92,13 @@ export async function showBackgroundCommandsMenu(
         t(`Background task #${fresh.id}`, `后台任务 #${fresh.id}`),
         `${fresh.commandSummary} · ${fresh.scope} · ${elapsedText(fresh.elapsedMs)} / ${fresh.seconds}s · ${statusText(fresh)}`,
         ...(fresh.occupancyRetained
-          ? [t("Stop was not confirmed; the shared background seat is retained.", "停止未确认；共享后台席位仍被占用。")]
+          ? [t("The shared background seat could not be released.", "共享后台席位未能释放。")]
+          : []),
+        ...(fresh.stopRequested
+          ? [t(
+              `Stop requested; root exit observed: ${fresh.rootExitObserved ? "yes" : "no"}. This is not a whole-tree stop proof.`,
+              `已请求停止；已观察到根进程退出：${fresh.rootExitObserved ? "是" : "否"}。这不是整树停写证明。`,
+            )]
           : []),
       ].join("\n");
       const action = await ctx.ui.select(taskTitle, [viewLabel, stopLabel, taskBackLabel]);
@@ -107,8 +115,8 @@ export async function showBackgroundCommandsMenu(
         if (result.ok) {
           ctx.ui.notify(
             t(
-              `Stop requested for background task #${fresh.id}; waiting for verified termination.`,
-              `已请求停止后台任务 #${fresh.id}；正在等待核实终止。`,
+              `Stop requested for background task #${fresh.id}; waiting for observed root exit. This does not claim all descendants stopped.`,
+              `已请求停止后台任务 #${fresh.id}；正在等待观察到根进程退出。这不表示所有后代已停止。`,
             ),
             "info",
           );

@@ -5,10 +5,14 @@ vi.mock("../src/ui/tui-shim.js", () => {
   class MockText { content: string; constructor(content: string, _x: unknown, _y: unknown) { this.content = content; } }
   return { Text: MockText };
 });
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  defineTool: <T>(spec: T): T => spec,
-  getAgentDir: () => "/tmp/.pi/agents",
-}));
+import { createWorktree, cleanupWorktree } from "../src/worktree.js";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadCustomAgents } from "../src/custom-agents.js";
+import { setTrustedProjectRoot, clearTrustedProjectRoot } from "../src/project-trust.js";
+import { saveGlobalPermissionMode, saveProjectPermissionMode } from "../src/forge/permission-settings.js";
 vi.mock("../src/agent-runner.js", () => ({
   runAgent: vi.fn(),
   resumeAgent: vi.fn(),
@@ -29,6 +33,7 @@ vi.mock("../src/logger.js", () => ({ logger: { debug: vi.fn(), warn: vi.fn(), er
 vi.mock("../src/hooks.js", () => ({ HookRegistry: class { dispatch = vi.fn(async () => "allow" as const); } }));
 vi.mock("../src/custom-agents.js", () => ({
   loadCustomAgents: vi.fn(async () => new Map()),
+  loadAgentSourceCopiesSync: vi.fn(() => ({ project: [], global: [], builtin: [] })),
   resolveBooleanOptional: vi.fn((v: unknown) => (typeof v === "string" ? v === "true" : Boolean(v))),
   resolveBooleanWithDefault: vi.fn((v: unknown, def: boolean) => typeof v === "string" ? v === "true" : (v ?? def)),
   parseFrontmatter: vi.fn(() => ({})),
@@ -44,6 +49,7 @@ import { setDefaultJoinMode, setOrchestrationMode, type OrchestrationMode } from
 import { runAgent } from "../src/agent-runner.js";
 import { BatchOrchestrator } from "../src/batch-orchestrator.js";
 import { clearDispatchHistory, computeDispatchHistogram } from "../src/dispatch-history.js";
+import { clearSessionPermissionState, setSessionApprovalMemory, setSessionPermissionOverride } from "../src/forge/permission-mode.js";
 import { createAgentTool } from "../src/tools/agent.js";
 import type { ToolContext } from "../src/tools/context.js";
 
@@ -99,12 +105,19 @@ function installRunAgentMock(text: string | string[]) {
 }
 
 describe("orchestration-dispatch integration — ordinary Agent is always a single dispatch", () => {
+  let agentDir: string;
   beforeEach(() => {
+    agentDir = mkdtempSync(join(tmpdir(), "forge-agent-integration-"));
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     vi.clearAllMocks();
     setDefaultJoinMode("async");
     clearDispatchHistory();
   });
   afterEach(() => {
+    clearTrustedProjectRoot();
+    vi.unstubAllEnvs();
+    rmSync(agentDir, { recursive: true, force: true });
+    clearSessionPermissionState("integration-test-session");
     setOrchestrationMode("single");
     setDefaultJoinMode("smart");
   });
@@ -149,6 +162,8 @@ describe("orchestration-dispatch integration — ordinary Agent is always a sing
       const tally = installRunAgentMock("background worker result");
       const { ctx, manager, groupJoin, swarmJoin, piCtx } = buildToolContext();
       const tool = createAgentTool(ctx);
+      piCtx.hasUI = true;
+      piCtx.ui = { confirm: vi.fn(async () => true) };
       const result: any = await tool.execute!("call-bg", {
         subagent_type: "Explore",
         prompt: "Plan and compare two options for background work",
@@ -157,6 +172,7 @@ describe("orchestration-dispatch integration — ordinary Agent is always a sing
       } as any, undefined, undefined, piCtx);
       const text = result.content[0].text as string;
       expect(text).toMatch(/Agent started in background/);
+      expect(piCtx.ui.confirm).toHaveBeenCalledTimes(1);
       const records = manager.listAgents();
       expect(records).toHaveLength(1);
       await records[0]!.promise;
@@ -165,6 +181,88 @@ describe("orchestration-dispatch integration — ordinary Agent is always a sing
       expect(swarmJoin.createSwarm).not.toHaveBeenCalled();
     },
   );
+
+  const background = { subagent_type: "Explore", prompt: "review files", description: "review", run_in_background: true };
+  it.each(["standard", "readOnly"] as const)("requires a fresh %s decision despite approval memory", async mode => {
+    const { ctx, piCtx, manager } = buildToolContext();
+    setSessionPermissionOverride("integration-test-session", mode);
+    setSessionApprovalMemory("integration-test-session", true);
+    const tool = createAgentTool(ctx);
+    const run = () => tool.execute!("bg", background, undefined, undefined, piCtx);
+    await run(); // no UI
+    piCtx.hasUI = true;
+    piCtx.ui = { confirm: vi.fn(async () => false) };
+    await run();
+    piCtx.ui.confirm.mockImplementationOnce(async () => {
+      setSessionPermissionOverride("integration-test-session", "yolo");
+      setSessionPermissionOverride("integration-test-session", mode);
+      return true;
+    });
+    await run();
+    expect(piCtx.ui.confirm).toHaveBeenCalledTimes(2);
+    expect(manager.listAgents()).toHaveLength(0);
+  });
+
+  it("ignores project roles and project YOLO after persisted denial on RPC", async () => {
+    const { ctx, piCtx, manager } = buildToolContext();
+    piCtx.cwd = agentDir;
+    piCtx.isProjectTrusted = () => true;
+    setTrustedProjectRoot(agentDir);
+    expect(saveProjectPermissionMode(agentDir, "yolo")).toBe(true);
+    new ProjectTrustStore(agentDir).set(agentDir, false);
+    const result: any = await createAgentTool(ctx).execute!("bg", background, undefined, undefined, piCtx);
+    expect(loadCustomAgents).toHaveBeenCalledWith(agentDir, { projectTrusted: false });
+    expect(result.content[0].text).toMatch(/requires interactive approval/);
+    expect(manager.listAgents()).toHaveLength(0);
+  });
+
+  it.each(["project round trip", "unrelated global change", "persisted denial"])("rechecks a fresh background Agent after worktree setup: %s", async change => {
+    const { ctx, piCtx, manager } = buildToolContext();
+    piCtx.cwd = agentDir;
+    piCtx.isProjectTrusted = () => true;
+    setTrustedProjectRoot(agentDir);
+    expect(saveProjectPermissionMode(agentDir, "yolo")).toBe(true);
+    let release!: (value: { path: string; branch: string }) => void;
+    vi.mocked(createWorktree).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const tally = installRunAgentMock("ok");
+    await createAgentTool(ctx).execute!("bg", { ...background, isolation: "worktree" }, undefined, undefined, piCtx);
+    const record = manager.listAgents()[0]!;
+    expect(record.status).toBe("queued");
+    expect(tally.countCalls()).toBe(0);
+    if (change === "project round trip") {
+      expect(saveProjectPermissionMode(agentDir, "standard")).toBe(true);
+      expect(saveProjectPermissionMode(agentDir, "yolo")).toBe(true);
+    } else if (change === "persisted denial") {
+      new ProjectTrustStore(agentDir).set(agentDir, false);
+    } else {
+      expect(saveGlobalPermissionMode("readOnly")).toBe(true);
+    }
+    release({ path: join(agentDir, "worktree"), branch: "test" });
+    if (change === "unrelated global change") {
+      await record.promise;
+      expect(tally.countCalls()).toBe(1);
+    } else {
+      await expect(record.promise).rejects.toThrow(/authorization changed/);
+      expect(tally.countCalls()).toBe(0);
+      expect(cleanupWorktree).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([true, false])("full YOLO skips only the ordinary Agent approval (hasUI=%s)", async hasUI => {
+    const { ctx, piCtx, manager } = buildToolContext();
+    setSessionPermissionOverride("integration-test-session", "yolo");
+    const confirm = vi.fn(async () => false);
+    piCtx.hasUI = hasUI;
+    piCtx.ui = { confirm };
+    installRunAgentMock("ok");
+    const spawn = vi.spyOn(manager, "spawn");
+    await createAgentTool(ctx).execute!("bg", background, undefined, undefined, piCtx);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(manager.listAgents()).toHaveLength(1);
+    await manager.listAgents()[0]!.promise;
+    setSessionPermissionOverride("integration-test-session", "standard");
+    expect(spawn.mock.calls[0]![4]?.preStartCheck?.()).toMatch(/authorization changed/);
+  });
 
   it("explicit independent invocations remain separately traceable and only join when explicitly requested", async () => {
     setOrchestrationMode("auto");

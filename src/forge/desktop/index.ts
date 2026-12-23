@@ -13,6 +13,7 @@ import { SharedDriver } from "./shared-driver.js";
 import { COMPUTER_TOOL_DESCRIPTION, STATUS_TOOL_DESCRIPTION, computerToolArgs, makeComputerTool, validateComputerAction, type Action, type InputReceipt } from "./tool.js";
 import { blockedKeyReason, blockedTypeReason } from "./safety.js";
 import { DesktopLock } from "./lock.js";
+import { resolvePermission } from "../permission-mode.js";
 
 export type DesktopOptions = {
   /** Test-injected contract. Trusted resolution and identity binding still run. */
@@ -27,6 +28,8 @@ export type DesktopOptions = {
   getSessionMode?: (sessionId: string) => string | undefined;
   /** Global computer-use feature switch lookup (defaults to true when omitted in tests). */
   isEnabled?: () => boolean;
+  /** Owning session's current permission mode, when the host can provide it. */
+  getPermission?: (sessionId: string, project: string | undefined) => { mode: string; legacy: boolean };
 };
 
 export type DesktopState = "idle" | "disabled" | "preparing" | "ready" | "failed" | "closed";
@@ -296,7 +299,12 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       if (!resolved.ok) return abandon(resolved.reason, "failed");
       if (ended || abortSignal.aborted || generation !== prepGeneration) return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
       if (resolved.requiresConfirmation) {
-        const approved = await requester.confirm({
+        const permission = options.getPermission
+          ? options.getPermission(requester.mainSessionId, requester.root)
+          : resolvePermission({ sessionId: requester.mainSessionId, project: requester.root, projectTrusted: false });
+        // YOLO applies to eligible tool operations, not approving a new
+        // executable identity outside standard installer locations.
+        const approved = (permission.mode === "yolo" && !permission.legacy) ? false : await requester.confirm({
           kind: "path",
           permission: "desktop:driver-path",
           title: "Use desktop driver from a non-standard location?",

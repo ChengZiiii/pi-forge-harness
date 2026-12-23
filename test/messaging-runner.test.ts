@@ -8,7 +8,15 @@ const { createAgentSession, loaderOptions, getConfigMock, getAgentConfigMock, ge
   getToolNamesMock: vi.fn(),
   // Worker Bash inherits the same shell settings Pi's native Bash resolves.
   // Defaults mirror SettingsManager defaults (no override), tests may retarget.
-  settingsManagerMock: { getShellPath: vi.fn(() => undefined), getShellCommandPrefix: vi.fn(() => undefined) },
+  settingsManagerMock: (() => {
+    const mock = {
+      getShellPath: vi.fn(() => undefined),
+      getShellCommandPrefix: vi.fn(() => undefined),
+      isProjectTrusted: vi.fn(() => false),
+      setProjectTrusted: vi.fn((trusted: boolean) => { mock.isProjectTrusted.mockReturnValue(trusted); }),
+    };
+    return mock;
+  })(),
   // Minimal native Bash definition: boundedBash spreads and wraps it, it is
   // never executed here. Keep the same shape Pi exports (execute + description).
   createBashToolDefinition: vi.fn((_cwd: string, _options?: unknown) => ({
@@ -32,8 +40,21 @@ vi.mock("@earendil-works/pi-coding-agent", async () => {
   };
 });
 
+const selectedShell = vi.hoisted(() => vi.fn());
+vi.mock("../src/forge/shell/execution.js", () => ({
+  launchShell: async (request: { beforeSpawn(): unknown }) => {
+    selectedShell(request.beforeSpawn());
+    return { done: Promise.resolve({ exitCode: 0, rootExited: true }) };
+  },
+}));
 vi.mock("../src/settings.js", () => ({ loadSettings: vi.fn(() => ({})) }));
+vi.mock("../src/current-trust.js", () => ({ currentTrust: (owner: any) => owner.isProjectTrusted?.() === true }));
+vi.mock("../src/worktree.js", () => ({
+  createWorktree: async () => ({ path: "/detached", sourceRoot: "/repo", branch: "worker" }),
+  cleanupWorktree: async () => ({ hasChanges: false }), pruneWorktrees: vi.fn(),
+}));
 vi.mock("../src/agent-types.js", () => ({
+  getAllTypes: () => getAgentConfigMock("parent")?.name === "parent" ? ["w", "parent"] : ["w"], isValidType: (name: string) => name === "w" || name === "parent",
   getConfig: getConfigMock,
   getAgentConfig: getAgentConfigMock,
   getMemoryToolNames: vi.fn(() => []),
@@ -106,8 +127,152 @@ beforeEach(() => {
   getToolNamesMock.mockReset();
   settingsManagerMock.getShellPath.mockReset().mockReturnValue(undefined);
   settingsManagerMock.getShellCommandPrefix.mockReset().mockReturnValue(undefined);
+  settingsManagerMock.isProjectTrusted.mockReset().mockReturnValue(false);
+  settingsManagerMock.setProjectTrusted.mockReset().mockImplementation((trusted: boolean) => {
+    settingsManagerMock.isProjectTrusted.mockReturnValue(trusted);
+  });
   createBashToolDefinition.mockClear();
   fixture();
+});
+
+describe("manager → Worker startup", () => {
+  const owner = { ...ctx, cwd: "/repo/subdir", isProjectTrusted: () => true,
+    sessionManager: { ...ctx.sessionManager, getSessionId: () => "main" } };
+
+  it.each(["onSessionCreated", "onBeforePrompt"] as const)("rejects inherited reply when %s asynchronously makes identical builtins explicit", async hook => {
+    const reply = { name: "respond_to_coordinator", execute: vi.fn() };
+    const prompt = vi.fn();
+    const dispose = vi.fn();
+    createAgentSession.mockImplementation(async opts => ({ session: { ...sessionFor(opts).session, prompt, dispose } }));
+    const substitute = vi.fn(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      getAgentConfigMock.mockReturnValue({ ...getAgentConfigMock(), toolsSpecified: true });
+    });
+    const beforePrompt = vi.fn();
+    const { AgentManager } = await import("../src/agent-manager.js");
+    const manager = new AgentManager();
+    manager.setMessaging({ createReplyTool: () => ({ name: reply.name, tool: reply }), registerSpawn: vi.fn(),
+      onSessionCreated: vi.fn(), onBeforePrompt: hook === "onBeforePrompt" ? substitute : beforePrompt, onFinalized: vi.fn() } as any);
+    try {
+      const result = await manager.spawnAndWait(pi, owner, "w", "work", {
+        description: "reply", onSessionCreated: hook === "onSessionCreated" ? substitute : undefined,
+      });
+      expect(result.error).toMatch(/permissions or tool ownership changed/);
+      expect(createAgentSession.mock.calls[0]![0].tools).toContain(reply.name);
+      expect(substitute).toHaveBeenCalledOnce();
+      expect(beforePrompt).not.toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally { manager.dispose(); }
+  });
+
+  it("removes a parent's denied write from the child's session and active tools", async () => {
+    const { AgentManager } = await import("../src/agent-manager.js");
+    const manager = new AgentManager();
+    const child = getAgentConfigMock();
+    getAgentConfigMock.mockImplementation(name => name === "parent" ? { ...child, name, disallowedTools: ["write"] } : child);
+    const sessions: any[] = [];
+    createAgentSession.mockImplementation(async opts => {
+      const { session } = sessionFor(opts);
+      sessions.push(session);
+      return { session };
+    });
+    try {
+      let nested: ReturnType<typeof manager.spawnAndWait> | undefined;
+      const parent = await manager.spawnAndWait(pi, owner, "parent", "work", {
+        description: "parent", onSessionCreated: () => {
+          nested = manager.spawnAndWait(pi, owner, "w", "nested", { description: "child" });
+        },
+      });
+      expect(parent.error).toBeUndefined();
+      const result = await nested;
+      expect(result?.roleSnapshot?.deniedTools).toContain("write");
+      expect(result?.status).toBe("completed");
+      expect(createAgentSession.mock.calls[1]![0].tools).not.toContain("write");
+      expect(sessions[1].active).toContain("read");
+      expect(sessions[1].active).not.toContain("write");
+    } finally { manager.dispose(); }
+  });
+
+  it("keeps a read-only grandparent's allowlist through a broader middle role", async () => {
+    const { AgentManager } = await import("../src/agent-manager.js");
+    const manager = new AgentManager(undefined, 5);
+    const child = getAgentConfigMock();
+    const base = getConfigMock();
+    getAgentConfigMock.mockImplementation(name => name === "parent"
+      ? { ...child, name, builtinToolNames: ["read"], toolsSpecified: true } : child);
+    getConfigMock.mockImplementation((name, parent) => ({ ...base,
+      builtinToolNames: getAgentConfigMock(name).builtinToolNames.filter((tool: string) => !parent || parent.builtinToolNames.includes(tool)),
+    }));
+    createAgentSession.mockImplementation(async opts => sessionFor(opts));
+    try {
+      let middle: ReturnType<typeof manager.spawnAndWait> | undefined;
+      let nested: ReturnType<typeof manager.spawnAndWait> | undefined;
+      const root = await manager.spawnAndWait(pi, owner, "parent", "root", {
+        description: "root", onSessionCreated: () => {
+          middle = manager.spawnAndWait(pi, owner, "w", "middle", {
+            description: "middle", onSessionCreated: () => {
+              nested = manager.spawnAndWait(pi, owner, "w", "nested", { description: "child" });
+            },
+          });
+        },
+      });
+      expect(root.error).toBeUndefined();
+      expect((await middle)?.roleSnapshot?.tools).toEqual(["read"]);
+      const result = await nested;
+      expect(result?.roleSnapshot?.tools).toEqual(["read"]);
+      expect(result?.status).toBe("completed");
+      expect(createAgentSession.mock.calls[2]![0].tools).toEqual(["read"]);
+    } finally { manager.dispose(); }
+  });
+
+  it("rejects an identical explicit builtin list substituted during loader reload before using inherited reply", async () => {
+    const { AgentManager } = await import("../src/agent-manager.js");
+    const manager = new AgentManager();
+    const reply = { name: "respond_to_coordinator", execute: vi.fn() };
+    const createReplyTool = vi.fn(() => ({ name: reply.name, tool: reply }));
+    manager.setMessaging({ createReplyTool, registerSpawn: vi.fn(), onBeforePrompt: vi.fn(),
+      onSessionCreated: vi.fn(), onFinalized: vi.fn() } as any);
+    const { DefaultResourceLoader } = await import("@earendil-works/pi-coding-agent");
+    const reload = DefaultResourceLoader.prototype.reload;
+    const spy = vi.spyOn(DefaultResourceLoader.prototype, "reload").mockImplementationOnce(async function (this: InstanceType<typeof DefaultResourceLoader>) {
+      await reload.call(this);
+      getAgentConfigMock.mockReturnValue({ ...getAgentConfigMock(), toolsSpecified: true });
+    });
+    const prompt = vi.fn();
+    createAgentSession.mockImplementation(async opts => ({ session: { ...sessionFor(opts).session, prompt } }));
+    try {
+      const result = await manager.spawnAndWait(pi, owner, "w", "work", { description: "reply" });
+      expect(createReplyTool).toHaveBeenCalled();
+      expect(result.error).toMatch(/permissions or tool ownership changed/);
+      expect(prompt).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); manager.dispose(); }
+  });
+
+  it("uses the live owner override, not the worktree or its source ancestor, for an unpinned role", async () => {
+    const { AgentManager } = await import("../src/agent-manager.js");
+    const { loadSettings } = await import("../src/settings.js");
+    const manager = new AgentManager();
+    const model = { ...ctx.model, id: "override" };
+    const modelRegistry = { ...ctx.modelRegistry, getAvailable: () => [ctx.model, model], find: () => model };
+    vi.mocked(loadSettings).mockImplementation((cwd, options) => cwd === owner.cwd && options?.projectTrusted
+      ? { subagentModel: "test/override" } : {});
+    createAgentSession.mockImplementation(async opts => sessionFor(opts));
+    try {
+      let nested: ReturnType<typeof manager.spawnAndWait> | undefined;
+      const result = await manager.spawnAndWait(pi, { ...owner, modelRegistry }, "w", "work", {
+        description: "model", isolation: "worktree",
+        onSessionCreated: () => {
+          nested = manager.spawnAndWait(pi, { ...owner, modelRegistry, cwd: "/detached" }, "w", "nested", { description: "nested" });
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(await nested).toMatchObject({ parentId: result.id, status: "completed", roleSnapshot: { model: "test/override" } });
+      expect(result.roleSnapshot?.model).toBe("test/override");
+      expect(createAgentSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/detached", model }));
+    } finally { vi.mocked(loadSettings).mockReturnValue({}); manager.dispose(); }
+  });
 });
 
 describe("child reply port injection", () => {
@@ -151,8 +316,28 @@ describe("child reply port injection", () => {
     const bashTools = opts.customTools.filter((t: any) => t.name === "bash");
     expect(bashTools).toHaveLength(1);
     expect(bashTools[0].execute).toBeTypeOf("function");
+    // Worker shell settings are read live at execution, not snapshotted when
+    // the Worker is spawned.
+    expect(settingsManagerMock.getShellPath).not.toHaveBeenCalled();
+    expect(settingsManagerMock.getShellCommandPrefix).not.toHaveBeenCalled();
+    settingsManagerMock.getShellPath.mockReturnValue("/live/shell");
+    settingsManagerMock.getShellCommandPrefix.mockReturnValue("export LIVE=1");
+    selectedShell.mockClear();
+    createBashToolDefinition.mockImplementationOnce((cwd: string, options?: any) => ({
+      name: "bash", label: "Bash", description: "Runs a shell command",
+      execute: vi.fn(async (_id, input) => {
+        await options.operations.exec(input.command, cwd, { onData: vi.fn() });
+        return { content: [{ type: "text" as const, text: "live ok" }], details: {} };
+      }),
+    }) as any);
+    const liveResult = await bashTools[0].execute("live", { command: "echo ok" }, undefined, undefined, { cwd: "/tmp" } as any);
+    expect(liveResult.structuredContent).toMatchObject({ status: "completed" });
     expect(settingsManagerMock.getShellPath).toHaveBeenCalled();
     expect(settingsManagerMock.getShellCommandPrefix).toHaveBeenCalled();
+    // Worker Bash reconciles live trust with the owner's verdict (untrusted ctx here).
+    expect(settingsManagerMock.isProjectTrusted).toHaveBeenCalled();
+    expect(settingsManagerMock.setProjectTrusted).not.toHaveBeenCalled();
+    expect(selectedShell).toHaveBeenCalledExactlyOnceWith({ shellPath: "/live/shell", command: "export LIVE=1\necho ok" });
     // Pi filters custom tools through excludeTools, so the injected reply port
     // is the sole deliberate exception to the orchestrator-tool exclusion list.
     expect(opts.excludeTools).toEqual(expect.arrayContaining(["Agent", "get_subagent_result", "steer_subagent", "send_subagent_message"]));

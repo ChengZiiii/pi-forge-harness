@@ -16,7 +16,8 @@ import type { MemoryScope } from "./types.js";
  * If the given directory is a Git worktree, returns the root of the main repository.
  * Otherwise returns the original directory.
  */
-function getProjectRoot(cwd: string): string {
+function getProjectRoot(cwd: string, explicitRoot?: string): string {
+  if (explicitRoot) return explicitRoot;
   try {
     const gitPath = join(cwd, ".git");
     const stat = statSync(gitPath);
@@ -79,7 +80,12 @@ export function safeReadFile(filePath: string): string | undefined {
  * Resolve the memory directory path for a given agent + scope + cwd.
  * Throws if agentName contains path traversal characters.
  */
-export function resolveMemoryDir(agentName: string, scope: MemoryScope, cwd: string): string {
+export function resolveMemoryDir(
+  agentName: string,
+  scope: MemoryScope,
+  cwd: string,
+  options: { projectRoot?: string } = {},
+): string {
   if (isUnsafeName(agentName)) {
     throw new Error(`Unsafe agent name for memory directory: "${agentName}"`);
   }
@@ -87,9 +93,9 @@ export function resolveMemoryDir(agentName: string, scope: MemoryScope, cwd: str
     case "user":
       return join(homedir(), ".pi", "agent-memory", agentName);
     case "project":
-      return join(getProjectRoot(cwd), ".pi", "agent-memory", agentName);
+      return join(getProjectRoot(cwd, options.projectRoot), ".pi", "agent-memory", agentName);
     case "local":
-      return join(getProjectRoot(cwd), ".pi", "agent-memory-local", agentName);
+      return join(getProjectRoot(cwd, options.projectRoot), ".pi", "agent-memory-local", agentName);
   }
 }
 
@@ -142,8 +148,10 @@ export function buildMemoryBlock(
   scope: MemoryScope,
   cwd: string,
   maxMemoryLines?: number,
+  options: { projectRoot?: string; projectTrusted?: boolean } = {},
 ): string {
-  const memoryDir = resolveMemoryDir(agentName, scope, cwd);
+  if (scope !== "user" && options.projectTrusted !== true) return "";
+  const memoryDir = resolveMemoryDir(agentName, scope, cwd, options);
   // Create the memory directory so the agent can immediately write to it
   ensureMemoryDir(memoryDir);
 
@@ -190,8 +198,10 @@ export function buildReadOnlyMemoryBlock(
   scope: MemoryScope,
   cwd: string,
   maxMemoryLines?: number,
+  options: { projectRoot?: string; projectTrusted?: boolean } = {},
 ): string {
-  const memoryDir = resolveMemoryDir(agentName, scope, cwd);
+  if (scope !== "user" && options.projectTrusted !== true) return "";
+  const memoryDir = resolveMemoryDir(agentName, scope, cwd, options);
   const existingMemory = readMemoryIndex(memoryDir, maxMemoryLines);
 
   const header = `# Agent Memory (read-only)

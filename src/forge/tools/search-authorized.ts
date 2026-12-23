@@ -2,6 +2,7 @@ import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } f
 import { setImmediate as setImmediateTick } from "node:timers"
 import { strictGlobToRegExp, MAX_WALK_ENTRIES, MAX_FILE_BYTES } from "./search-js.js"
 import type { SearchResults } from "./search-results.js"
+import type { NativeSearchProcess } from "./search-native.js"
 
 import { MAX_SEARCH_RESULTS, type SearchKind, type SearchInput, type SearchInvocation, type SearchMatch } from "./search-types.js"
 export { MAX_SEARCH_RESULTS, MAX_SEARCH_OUTPUT_BYTES, type SearchKind, type SearchInput, type SearchInvocation, type SearchMatch } from "./search-types.js"
@@ -21,17 +22,27 @@ export class SearchStopped extends Error {
 }
 
 type Info = { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean; size?: number; ino?: bigint; dev?: bigint }
+export interface NativeSearchSeams {
+  process?: NativeSearchProcess
+  entries(path: string): Promise<{ name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[]>
+  grep(args: { process?: NativeSearchProcess; root: string; logicalRoot: string; rootIdentity: { dev?: bigint; ino?: bigint }; hidden: boolean; input: SearchInput; include?: RegExp; results: SearchResults; check(): void; seen: Set<string>; globalRules: boolean; singleFile: boolean; signal: AbortSignal }): Promise<void>
+  files(args: { process?: NativeSearchProcess; root: string; logicalRoot: string; rootIdentity: { dev?: bigint; ino?: bigint }; hidden: boolean; input: SearchInput; filter?: RegExp; seen: Set<string>; results: SearchResults; check(): void; signal: AbortSignal }): Promise<void>
+}
 export interface SearchSeams {
   realpath(path: string): SeamValue<string>
   stat(path: string): SeamValue<Info>
   list(path: string): AsyncIterable<string>
-  read(path: string, expected: Info): Promise<Buffer>
-  assert(input: unknown, signal?: AbortSignal): Promise<void>
+  read(path: string, expected: Info, recheck?: () => void): Promise<Buffer>
+  assert: {
+    (input: unknown, signal?: AbortSignal): Promise<void>
+    checkAuthorization?(signal: AbortSignal): void
+  }
   grep(files: Buffer[], remaining: () => number, emit: (index: number, row: SearchMatch) => void, complete: () => void): Promise<void>
   check(): void
   signal: AbortSignal
   globalIgnore: { home: string; xdg?: string }
   matcher: { matchBatch(tests: { src: string; flags: string; subject: string }[]): Promise<boolean[]> }
+  native?: NativeSearchSeams
 }
 const slash = (s: string) => s.split(sep).join("/")
 const contains = (root: string, path: string) => { const r = relative(root, path); return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith(".." + sep)) }
@@ -108,12 +119,28 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   if ((kind === "grep" && !input.pattern) || (input.limit !== undefined && (!Number.isSafeInteger(input.limit) || input.limit < 1))) throw new Error("Invalid search input")
   if (input.context !== undefined && (!Number.isSafeInteger(input.context) || input.context < 0)) throw new Error("Invalid search context")
   if ((input.context ?? 0) > 50) throw new Error("Invalid search context")
+  // Validate a controlled grep regex before any traversal/matcher work; an
+  // empty tree must not turn a malformed query into a successful no-hit.
+  if (kind === "grep" && !input.literal) new RegExp(input.pattern, input.caseSensitive === false ? "iu" : "u")
   const filter = kind === "glob" ? strictGlobToRegExp(input.pattern) : input.include ? strictGlobToRegExp(input.include) : undefined
   const checked = new Map<string, Info>(), seen = new Set<string>(), ancestors = new Set<string>()
   const root = resolve(directory, path ?? ".")
   const internal = (p: string) => contains(directory, p) || (project !== parse(project).root && contains(project, p))
-  async function authorize(p: string, info: Info, metadata?: "git-config" | "git-ignore") {
+  // Cached identity does not prove continued permission. Bound reads recheck
+  // after asynchronous open/identity validation, before reading any bytes.
+  const checkAccess = () => {
     checkStopped()
+    seams.assert.checkAuthorization?.(signal)
+  }
+  async function read(p: string, info: Info, metadata = false) {
+    if (!metadata && internal(p)) { checkStopped(); return seams.read(p, info) }
+    checkAccess()
+    const bytes = await seams.read(p, info, checkAccess)
+    checkAccess()
+    return bytes
+  }
+  async function authorize(p: string, info: Info, metadata?: "git-config" | "git-ignore") {
+    checkAccess()
     if (!metadata && internal(p)) return true
     const purpose = metadata ?? (info.isDirectory() ? "directory" : "file")
     const key = `${purpose}:${p}`
@@ -122,12 +149,12 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     const parent = !metadata && checked.get(`directory:${dirname(p)}`)
     if (parent && parent.ino) {
       const now = await seams.stat(dirname(p))
-      checkStopped()
+      checkAccess()
       if (!now.isDirectory() || now.ino !== parent.ino || now.dev !== parent.dev) throw new Error("Authorized directory changed")
       return true
     }
     await seams.assert({ ...permission, action: "external_directory", purpose, resources: [p], save: [] }, signal)
-    checkStopped()
+    checkAccess()
     checked.set(key, info)
     results.external++; results.notice("outside-workspace target authorized: " + p)
     return true
@@ -205,8 +232,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       const info = await optionalStat(p)
       if (!info || info.isSymbolicLink()) continue
       if (!info.isFile() || await seams.realpath(p) !== p || (info.size ?? 0) > MAX_FILE_BYTES) throw new Error("Ignore source unavailable")
-      checkStopped()
-      const bytes = await seams.read(p, info)
+      const bytes = await read(p, info, true)
       if (bytes.length > MAX_FILE_BYTES) throw new Error("Ignore source changed")
       await parseIgnoreRules(bytes, logical, rules)
     }
@@ -258,15 +284,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     const files: Buffer[] = [], names: string[] = []
     const reads = await Promise.allSettled(batch.map(async ({ real, info }) => {
       checkStopped(); results.read++
-      return seams.read(real, info)
+      return read(real, info)
     }))
     for (const [i, read] of reads.entries()) {
       checkStopped()
       const t = batch[i]!
       if (read.status === "rejected") throw read.reason
       const raw = read.value
-      // rg autodetects a UTF-8 BOM only at stream start. Normalize each
-      // file separately so offsets and context refer to the decoded input.
+      // Normalize each file before calculating offsets.
       const bytes = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf ? raw.subarray(3) : raw
       if (raw.length > MAX_FILE_BYTES) { results.skip(t.logical, "file size limit"); continue }
       if (bytes.subarray(0, 8192).includes(0)) { results.binary++; continue }
@@ -276,7 +301,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       checkStopped(); results.add(names[i]!, row, files[i])
     }, () => { results.scanned++ })
   }
-  async function processBatch(targets: Target[], rules: IgnoreRule[], anyGit: boolean) {
+  async function processBatch(targets: Target[], rules: IgnoreRule[], anyGit: boolean, linksOnly = false) {
     if (!targets.length) return
     const excluded = targets.map(() => false)
     const width = Math.max(1, Math.floor(512 / targets.length))
@@ -296,6 +321,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       checkStopped()
       const { logical, real, info } = t
       if (excluded[i]) continue
+      if (linksOnly && logical === real) {
+        if (info.isDirectory()) await links(t, rules, anyGit)
+        continue
+      }
+      if (linksOnly && !results.fallbackReason) {
+        results.fallbackReason = "linked targets require separate authorized traversal"
+        results.notice(results.fallbackReason)
+      }
       if (kind === "glob" || info.isDirectory() || !internal(real) || logical !== real) {
         if (pending.length) { await scan(pending); pendingBytes = 0 }
         if (!await verify(t)) continue
@@ -328,14 +361,26 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         const targets = await Promise.all(names.splice(0).sort().map(name => inspect(join(logical, name), join(real, name))))
         await processBatch(targets.filter((t): t is Target => !!t), rules, anyGit)
       }
-      checkStopped()
-      for await (const name of seams.list(real)) {
-        checkStopped()
-        if (results.visited >= MAX_WALK_ENTRIES) { await flush(); results.stop("walk limit reached") }
-        results.visited++
-        if (name.startsWith(".") && !hidden) continue
-        names.push(name)
-        if (names.length >= 32) await flush()
+      const entries = seams.list(real)[Symbol.asyncIterator]()
+      try {
+        for (;;) {
+          // A mode/trust change during a previous entry's work must stop before
+          // asking the directory handle for another name.
+          checkAccess()
+          const next = await entries.next()
+          // Directory reads are asynchronous too. Recheck before accepting a
+          // name returned after the owning session's authority was revoked.
+          checkAccess()
+          if (next.done) break
+          const name = next.value
+          if (results.visited >= MAX_WALK_ENTRIES) { await flush(); results.stop("walk limit reached") }
+          results.visited++
+          if (name.startsWith(".") && !hidden) continue
+          names.push(name)
+          if (names.length >= 32) await flush()
+        }
+      } finally {
+        await entries.return?.()
       }
       if (names.length) await flush()
     } finally { ancestors.delete(real) }
@@ -348,7 +393,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   await authorize(target.real, target.info)
   checkStopped()
   await seams.assert({ ...permission, action: kind, resources: [input.pattern], save: ["*"], metadata: { ...input, root: path ?? "." } }, signal)
-  checkStopped()
+  checkAccess()
   if (!await verify(target)) return
   if (kind === "glob" && !rootDir) throw new Error("Search path is not a directory")
   const inherited: IgnoreRule[] = []
@@ -378,9 +423,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         // The abort check sits between the LAST realpath identity check and
         // the read (review round 3): an abort delivered during identity
         // verification stops the read from ever starting.
-        checkStopped()
-        const bytes = await seams.read(real, st)
-        checkStopped()
+        const bytes = await read(real, st, true)
         if (bytes.length > MAX_FILE_BYTES || !equal(await seams.realpath(path), real)) throw new Error("Global ignore source changed")
         return bytes
       }
@@ -408,6 +451,53 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     }
   }
   if (!await verify(target)) return
+  // rg never follows links. Only after it finishes (not on limit/cancel),
+  // inspect directory entries for links; never open ordinary candidate files.
+  // Reuse the controlled walk for each linked subtree and share identities.
+  async function links(t: Target, inherited: IgnoreRule[], gitHere: boolean) {
+    checkAccess()
+    const { real, logical } = t
+    if (ancestors.has(real)) return
+    ancestors.add(real)
+    try {
+      const entries = await seams.native!.entries(real)
+      checkAccess()
+      const relevant = entries.filter(e => (e.isDirectory() || e.isSymbolicLink()) && !git(e.name) && (hidden || !e.name.startsWith(".")))
+      if (!relevant.length) return
+      const rules = [...inherited]
+      if (kind === "grep") {
+        gitHere ||= entries.some(e => e.name === ".git")
+        if (entries.some(e => [".gitignore", ".ignore", ".rgignore"].includes(e.name))) await loadIgnoreRules(logical, real, rules)
+      }
+      for (const entry of relevant) {
+        checkAccess()
+        const path = join(real, entry.name)
+        const sub = await inspect(path, path)
+        if (sub) await processBatch([sub], rules, gitHere, true)
+      }
+    } finally { ancestors.delete(real) }
+  }
+  const tryNative = async (): Promise<boolean> => {
+    const native = seams.native
+    if (!native) return false
+    if (!equal(target.real, root) || !internal(target.real) || !rootDir && !target.info.isFile()) {
+      results.fallback("external or linked root requires authorized traversal")
+      return false
+    }
+    if (inherited.some(r => !r.global)) {
+      results.fallback("inherited workspace ignores require authorized traversal")
+      return false
+    }
+    const globalRules = inherited.some(rule => rule.global)
+    results.nativeUsed = true
+    const args = { process: native.process, root: target.real, logicalRoot: root, rootIdentity: target.info, hidden, input, results, check: checkAccess, signal, seen }
+    if (kind === "grep") await native.grep({ ...args, include: filter, globalRules, singleFile: !rootDir })
+    else await native.files({ ...args, filter })
+    if (rootDir && follow) await links(target, inherited, anyGit)
+    return true
+  }
+  if (await tryNative()) { checkAccess(); return }
   if (rootDir) await walk(target, inherited, anyGit)
   else { results.visited++; await processBatch([target], [], anyGit) }
+  checkAccess()
 }

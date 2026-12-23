@@ -15,25 +15,36 @@ import {
   getDashboardRefreshInterval,
   getPromptCompressionLevel,
   getUiStyle,
-  isFreeModelsOnly,
   isShowActivityStream,
   isShowTokenUsage,
   isShowTurnProgress,
   setAnimationStyle,
   setDashboardRefreshInterval,
-  setFreeModelsOnly,
   setShowActivityStream,
   setShowTokenUsage,
   setShowTurnProgress,
   setUiStyle,
 } from "../agent-registry.js";
 import { format, getLanguage, languageMenuLabel, t, type Language } from "../i18n.js";
-import { readPermissionMode } from "../forge/permission-settings.js";
+import { currentTrust } from "../current-trust.js";
+import { resolvePermission, type PermissionMode, type ResolvedPermission } from "../forge/permission-mode.js";
 import type { SubagentScheduler } from "../schedule.js";
-import type { SettingsGetters, SettingsSetters } from "../settings.js";
+import {
+  loadProjectSettings,
+  loadSettings,
+  type SettingsGetters,
+  type SettingsSetters,
+  type SubagentsSettings,
+} from "../settings.js";
+import type { JoinMode } from "../types.js";
 import { setSpinnerStyle } from "./animation.js";
 
 type Ctx = ExtensionCommandContext;
+
+/** Optional explicit project patch attached to a save notification. */
+export interface SettingsSaveOptions {
+  projectPatch?: SubagentsSettings;
+}
 
 /** Dependency bag threaded through every settings editor. */
 export interface SettingsUiDeps {
@@ -42,20 +53,160 @@ export interface SettingsUiDeps {
   scheduler: SubagentScheduler;
   getters: SettingsGetters;
   setters: SettingsSetters;
+  /** False once the originating session/snapshot/menu is stale. */
+  isCurrent: () => boolean;
   /** Persist snapshot + notify after an accepted change, routed by stable id. */
-  notifyApplied: (ctx: Ctx, message: string, settingId?: string) => void;
+  notifyApplied: (
+    ctx: Ctx,
+    message: string,
+    settingId?: string,
+    options?: SettingsSaveOptions,
+  ) => void;
 }
 
 export interface SettingEntry {
   /** Stable dispatch id — routing never matches on label text. */
   id: string;
   /** Picker label including the live current value. */
-  label: (deps: SettingsUiDeps) => string;
+  label: (deps: SettingsUiDeps, ctx?: Ctx) => string;
   /** Editor flow for the selected entry. */
   edit: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
+  /** Purpose group this entry belongs to (drives the grouped navigation). */
+  group: SettingsGroupId;
+}
+
+/**
+ * Purpose groups for the settings menu. Order is the display order. Groups
+ * with more than one entry open a select page; single-entry groups (General =
+ * language, Context compaction = its atomic menu) are direct entries so no
+ * group degenerates into an empty one-item sub-menu.
+ */
+export const SETTINGS_GROUPS = [
+  "general",
+  "permissionsDesktop",
+  "contextCompression",
+  "subagentRuns",
+  "interfaceDisplay",
+  "advanced",
+] as const;
+
+export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number];
+
+/** Bilingual group titles shown in the category picker and page titles. */
+export const SETTINGS_GROUP_LABELS: Record<SettingsGroupId, { en: string; zh: string }> = {
+  general: { en: "General", zh: "通用" },
+  permissionsDesktop: { en: "Permissions & desktop", zh: "权限与桌面" },
+  contextCompression: { en: "Context compaction", zh: "上下文压缩" },
+  subagentRuns: { en: "Subagent runs", zh: "子代理运行" },
+  interfaceDisplay: { en: "Interface & display", zh: "界面与显示" },
+  advanced: { en: "Advanced", zh: "高级设置" },
+};
+
+export type SettingsScope = "global" | "project";
+
+/** Permission mode has three scopes; Computer use remains global. */
+export const SETTINGS_GROUP_SCOPES: Record<SettingsGroupId, SettingsScope | "layered"> = {
+  general: "global",
+  permissionsDesktop: "layered",
+  contextCompression: "global",
+  subagentRuns: "project",
+  interfaceDisplay: "project",
+  advanced: "project",
+};
+
+/** Bilingual scope tag shown next to group/page titles. */
+export function scopeTag(scope: SettingsScope | "layered"): string {
+  if (scope === "layered") return t("session / trusted project / global", "会话 / 可信项目 / 全局");
+  return scope === "global" ? t("global", "全局") : t("project", "项目");
+}
+
+/** Category and page title with its save scope, e.g. "General (global)" / "通用（全局）". */
+export function groupMenuLabel(group: SettingsGroupId): string {
+  const info = SETTINGS_GROUP_LABELS[group];
+  const scope = scopeTag(SETTINGS_GROUP_SCOPES[group]);
+  return t(`${info.en} (${scope})`, `${info.zh}（${scope}）`);
+}
+
+/**
+ * Background agent result reporting. Legacy persisted value "group" keeps
+ * loading via settings.ts but is only ever DISPLAYED as "smart"; it is never
+ * offered, never written back, and never migrated.
+ */
+export const JOIN_REPORT_OPTIONS: ReadonlyArray<{
+  mode: JoinMode;
+  en: string;
+  zh: string;
+}> = [
+  { mode: "smart", en: "Automatic grouping", zh: "自动汇总" },
+  { mode: "async", en: "Individual notifications", zh: "逐个通知" },
+  { mode: "swarm", en: "Dynamic group", zh: "动态协作组" },
+];
+
+/** Display value for a stored JOIN mode: legacy "group" renders as "smart". */
+export function displayJoinMode(mode: JoinMode): JoinMode {
+  return mode === "group" ? "smart" : mode;
 }
 
 // ── Shared editor helpers ────────────────────────────────────────────────
+
+/** Session id for session-scoped display/state; absent in some host contexts. */
+function sessionIdOf(ctx: Ctx | undefined): string | undefined {
+  try {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    return typeof id === "string" && id.length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Strict decimal integer parser: rejects signs, decimals, exponents and trailing junk. */
+function parseStrictInteger(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+type ParsedLimitInput =
+  | { ok: true; kind: "inherit" }
+  | { ok: true; kind: "limit"; value: number }
+  | { ok: false };
+
+const MAX_AGENTS_PER_SESSION_CEILING = 10_000;
+const MAX_TOTAL_TURNS_PER_SESSION_CEILING = 100_000;
+const MAX_DEFAULT_TURNS_CEILING = 10_000;
+
+function parseSessionLimitInput(raw: string, max: number): ParsedLimitInput {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.toLowerCase() === "inherit" || trimmed === "继承") {
+    return { ok: true, kind: "inherit" };
+  }
+  const value = parseStrictInteger(trimmed);
+  if (value === undefined || value > max) return { ok: false };
+  return { ok: true, kind: "limit", value };
+}
+
+function normalizeRuntimeLimit(value: number | undefined): number | undefined {
+  return typeof value === "number" && value > 0 ? value : undefined;
+}
+
+function sameLimitAsInherited(
+  desired: ParsedLimitInput,
+  inherited: number | undefined,
+): boolean {
+  if (!desired.ok) return false;
+  if (desired.kind === "inherit") return true;
+  const inheritedValue = normalizeRuntimeLimit(inherited) ?? 0;
+  return desired.value === inheritedValue;
+}
+
+function sameLimitAsOverride(
+  desired: ParsedLimitInput,
+  override: number | undefined,
+): boolean {
+  if (!desired.ok || desired.kind === "inherit") return false;
+  return override === desired.value;
+}
 
 async function askInt(
   ctx: Ctx,
@@ -66,8 +217,8 @@ async function askInt(
 ): Promise<number | undefined> {
   const value = await ctx.ui.input(prompt, String(current));
   if (!value) return undefined;
-  const parsed = Number.parseInt(value, 10);
-  if (Number.isNaN(parsed) || parsed < min || parsed > max) {
+  const parsed = parseStrictInteger(value);
+  if (parsed === undefined || parsed < min || parsed > max) {
     ctx.ui.notify(
       t(
         `Must be an integer from ${min} to ${max}.`,
@@ -83,26 +234,31 @@ async function askInt(
 /** Boolean toggle entry. Persists unless `persist: false`. */
 function toggleEntry(config: {
   id: string;
+  group: SettingsGroupId;
   name: () => string;
   get: (deps: SettingsUiDeps) => boolean;
   set: (deps: SettingsUiDeps, v: boolean) => void;
   onLabel?: () => string;
   offLabel?: () => string;
   note?: () => string;
+  scope?: () => string;
   persist?: boolean;
 }): SettingEntry {
   const on = config.onLabel ?? (() => t("enabled", "开启"));
   const off = config.offLabel ?? (() => t("disabled", "关闭"));
   return {
     id: config.id,
+    group: config.group,
     label: (deps) => {
       const current = config.get(deps);
+      const scope = config.scope?.();
       return t(
-        `${config.name()} (current: ${current ? on() : off()}${config.persist === false ? " — session-only" : ""})`,
-        `${config.name()}（当前：${current ? on() : off()}${config.persist === false ? " — 仅本会话" : ""}）`,
+        `${config.name()} (current: ${current ? on() : off()}${scope ? ` · ${scope}` : ""}${config.persist === false ? " — session-only" : ""})`,
+        `${config.name()}（当前：${current ? on() : off()}${scope ? ` · ${scope}` : ""}${config.persist === false ? " — 仅本会话" : ""}）`,
       );
     },
     edit: async (ctx, deps) => {
+      if (!deps.isCurrent()) return;
       const next = !config.get(deps);
       config.set(deps, next);
       if (config.persist === false) {
@@ -132,6 +288,7 @@ function toggleEntry(config: {
 /** Integer input entry (min..max, persists). */
 function intEntry(config: {
   id: string;
+  group: SettingsGroupId;
   name: () => string;
   get: (deps: SettingsUiDeps) => number;
   set: (deps: SettingsUiDeps, v: number) => void;
@@ -141,6 +298,7 @@ function intEntry(config: {
 }): SettingEntry {
   return {
     id: config.id,
+    group: config.group,
     label: (deps) => {
       const value = config.get(deps);
       return t(
@@ -149,6 +307,7 @@ function intEntry(config: {
       );
     },
     edit: async (ctx, deps) => {
+      if (!deps.isCurrent()) return;
       const value = await askInt(
         ctx,
         config.prompt?.() ?? config.name(),
@@ -156,7 +315,7 @@ function intEntry(config: {
         config.min,
         config.max,
       );
-      if (value === undefined) return;
+      if (value === undefined || !deps.isCurrent()) return;
       config.set(deps, value);
       deps.notifyApplied(
         ctx,
@@ -213,8 +372,10 @@ export function buildSettingEntries(submenus: {
   return [
     {
       id: "language",
+      group: "general",
       label: () => languageMenuLabel(),
       edit: async (ctx, deps) => {
+        if (!deps.isCurrent()) return;
         const current = getLanguage();
         const options: Array<{ label: string; value: Language }> = [
           { label: "English", value: "en" },
@@ -222,8 +383,18 @@ export function buildSettingEntries(submenus: {
         ];
         const labels = options.map((option) => option.label);
         const byLabel = new Map(options.map((option) => [option.label, option.value]));
-        const choice = await ctx.ui.select(t("Language", "语言"), labels);
+        // General is a direct entry, so the picker title carries both the live
+        // current value and the global save scope.
+        const choice = await ctx.ui.select(`${languageMenuLabel()} · ${scopeTag("global")}`, labels);
+        if (!deps.isCurrent()) return;
         if (!choice) return;
+        if (getLanguage() !== current) {
+          ctx.ui.notify(
+            t("Language changed — please select again.", "语言已变化，请重新选择。"),
+            "warning",
+          );
+          return;
+        }
         const next = byLabel.get(choice);
         if (!next) {
           ctx.ui.notify(
@@ -253,31 +424,56 @@ export function buildSettingEntries(submenus: {
     },
     {
       id: "contextCompaction",
+      group: "contextCompression",
       label: () => t("Context compaction", "上下文压缩"),
       edit: (ctx, deps) => submenus.openCompaction(ctx, deps),
     },
     {
       id: "permissionMode",
-      label: () => t(
-        `Permission mode (current: ${readPermissionMode()})`,
-        `权限模式（当前：${readPermissionMode()}）`,
-      ),
+      group: "permissionsDesktop",
+      label: (_deps, ctx) => {
+        const resolved: ResolvedPermission = resolvePermission({
+          sessionId: sessionIdOf(ctx),
+          project: typeof ctx?.cwd === "string" ? ctx.cwd : undefined,
+          projectTrusted: ctx ? currentTrust(ctx) : false,
+        });
+        const modeText: Record<PermissionMode, { en: string; zh: string }> = {
+          standard: { en: "standard", zh: "标准" },
+          readOnly: { en: "auto-approve read-only", zh: "自动批准只读" },
+          yolo: { en: "YOLO", zh: "YOLO" },
+        };
+        const sourceText: Record<ResolvedPermission["source"], { en: string; zh: string }> = {
+          session: { en: "current session", zh: "当前会话" },
+          project: { en: "trusted project", zh: "可信项目" },
+          global: { en: "global default", zh: "全局默认" },
+          default: { en: "built-in standard", zh: "内置标准" },
+        };
+        const mode = modeText[resolved.mode];
+        const source = sourceText[resolved.source];
+        return t(
+          `Permission mode (effective: ${mode.en} · from ${source.en}${resolved.legacy ? " · legacy value kept" : ""})`,
+          `权限模式（当前生效：${mode.zh} · 来自${source.zh}${resolved.legacy ? " · 保留旧值" : ""}）`,
+        );
+      },
       edit: (ctx, deps) => submenus.openPermissionMode(ctx, deps),
     },
     toggleEntry({
       id: "computerUse",
+      group: "permissionsDesktop",
       name: () => t("Computer use", "Computer use"),
       get: (deps) => deps.getters.isComputerUseEnabled(),
       set: (deps, v) => deps.setters.setComputerUseEnabled(v),
       onLabel: () => t("enabled", "开启"),
       offLabel: () => t("disabled", "关闭"),
+      scope: () => scopeTag("global"),
       note: () => t(
-        "When enabled, desktop tools work in every session without per-session or per-action approval",
-        "开启后，桌面工具在每个会话中均可使用，无需按会话或按操作审批",
+        "Global setting. When enabled, desktop tools work in every session without per-session or per-action approval",
+        "全局设置。开启后，桌面工具在每个会话中均可使用，无需按会话或按操作审批",
       ),
     }),
     intEntry({
       id: "maxConcurrent",
+      group: "subagentRuns",
       name: () => t("Max concurrency", "最大并发数"),
       get: (deps) => deps.manager.getMaxConcurrent(),
       set: (deps, v) => deps.manager.setMaxConcurrent(v),
@@ -287,60 +483,201 @@ export function buildSettingEntries(submenus: {
     }),
     {
       id: "sessionLimits",
-      label: (deps) => {
+      group: "subagentRuns",
+      label: (deps, ctx) => {
         const limits = deps.manager.getSessionLimits();
-        const agents = limits.maxAgentsPerSession ?? t("unlimited", "不限");
-        const turns = limits.maxTotalTurnsPerSession ?? t("unlimited", "不限");
+        const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+        const trusted = ctx ? currentTrust(ctx) : false;
+        const project = loadProjectSettings(cwd, { projectTrusted: trusted });
+        const inherited = loadSettings(cwd, { projectTrusted: false });
+        const hasAgentsOverride = Object.prototype.hasOwnProperty.call(project, "maxAgentsPerSession");
+        const hasTurnsOverride = Object.prototype.hasOwnProperty.call(project, "maxTotalTurnsPerSession");
+        const describe = (
+          effective: number | undefined,
+          hasOverride: boolean,
+          override: number | undefined,
+          inheritedValue: number | undefined,
+        ): string => {
+          if (hasOverride) {
+            if (override === 0) return t("unlimited (project)", "不限（项目）");
+            return t(`${override} (project)`, `${override}（项目）`);
+          }
+          const inheritedLimit = normalizeRuntimeLimit(inheritedValue);
+          const effectiveLimit = normalizeRuntimeLimit(effective);
+          if (effectiveLimit !== inheritedLimit) {
+            const current = effectiveLimit ?? t("unlimited", "不限");
+            const base = inheritedLimit ?? t("unlimited", "不限");
+            return t(`${current} (session-only; inherit ${base})`, `${current}（仅本会话；继承值 ${base}）`);
+          }
+          if (inheritedLimit === undefined) return t("unlimited (inherited)", "不限（继承）");
+          return t(`${inheritedLimit} (inherited)`, `${inheritedLimit}（继承）`);
+        };
+        const agents = describe(
+          limits.maxAgentsPerSession,
+          hasAgentsOverride,
+          project.maxAgentsPerSession,
+          inherited.maxAgentsPerSession,
+        );
+        const turns = describe(
+          limits.maxTotalTurnsPerSession,
+          hasTurnsOverride,
+          project.maxTotalTurnsPerSession,
+          inherited.maxTotalTurnsPerSession,
+        );
         return t(
           `Session limits (agents: ${agents}, turns: ${turns})`,
           `会话上限（代理数：${agents}，轮次：${turns}）`,
         );
       },
       edit: async (ctx, deps) => {
-        const current = deps.manager.getSessionLimits();
+        if (!deps.isCurrent()) return;
+        const cwd = typeof ctx.cwd === "string" ? ctx.cwd : process.cwd();
+        const projectLimits = loadProjectSettings(cwd, { projectTrusted: currentTrust(ctx) });
+        const effective = deps.manager.getSessionLimits();
+        const hasAgentsOverride = Object.prototype.hasOwnProperty.call(projectLimits, "maxAgentsPerSession");
+        const hasTurnsOverride = Object.prototype.hasOwnProperty.call(projectLimits, "maxTotalTurnsPerSession");
+        const agentsOverride = hasAgentsOverride ? projectLimits.maxAgentsPerSession : undefined;
+        const turnsOverride = hasTurnsOverride ? projectLimits.maxTotalTurnsPerSession : undefined;
+        const defaultAgents = hasAgentsOverride
+          ? agentsOverride ?? 0
+          : effective.maxAgentsPerSession ?? 0;
+        const defaultTurns = hasTurnsOverride
+          ? turnsOverride ?? 0
+          : effective.maxTotalTurnsPerSession ?? 0;
+
         const agentValue = await ctx.ui.input(
-          t("Max agents per session (0 = unlimited)", "每会话最大代理数（0 = 不限）"),
-          String(current.maxAgentsPerSession ?? 0),
+          t(
+            "Max agents per session (integer, 0 = unlimited, blank/inherit = use global)",
+            "每会话最大代理数（整数，0 = 不限，留空/inherit = 继承全局）",
+          ),
+          String(defaultAgents),
         );
-        if (agentValue === undefined) return;
-        const turnValue = await ctx.ui.input(
-          t("Max total turns per session (0 = unlimited)", "每会话最大总轮次（0 = 不限）"),
-          String(current.maxTotalTurnsPerSession ?? 0),
-        );
-        if (turnValue === undefined) return;
-        const maxAgents = Number.parseInt(agentValue, 10);
-        const maxTurns = Number.parseInt(turnValue, 10);
-        if (Number.isNaN(maxAgents) || maxAgents < 0 || Number.isNaN(maxTurns) || maxTurns < 0) {
+        if (agentValue === undefined || !deps.isCurrent()) return;
+        const agentsParsed = parseSessionLimitInput(agentValue, MAX_AGENTS_PER_SESSION_CEILING);
+        if (!agentsParsed.ok) {
           ctx.ui.notify(
-            t("Use 0 (unlimited) or a positive integer.", "请使用 0（不限）或正整数。"),
+            t(
+              `Must be 0 (unlimited), a positive integer up to ${MAX_AGENTS_PER_SESSION_CEILING}, blank or "inherit".`,
+              `必须是 0（不限）、不超过 ${MAX_AGENTS_PER_SESSION_CEILING} 的正整数、留空或 "inherit"（继承）。`,
+            ),
             "warning",
           );
           return;
         }
+
+        const turnValue = await ctx.ui.input(
+          t(
+            "Max total turns per session (integer, 0 = unlimited, blank/inherit = use global)",
+            "每会话最大总轮次（整数，0 = 不限，留空/inherit = 继承全局）",
+          ),
+          String(defaultTurns),
+        );
+        if (turnValue === undefined || !deps.isCurrent()) return;
+        const turnsParsed = parseSessionLimitInput(turnValue, MAX_TOTAL_TURNS_PER_SESSION_CEILING);
+        if (!turnsParsed.ok) {
+          ctx.ui.notify(
+            t(
+              `Must be 0 (unlimited), a positive integer up to ${MAX_TOTAL_TURNS_PER_SESSION_CEILING}, blank or "inherit".`,
+              `必须是 0（不限）、不超过 ${MAX_TOTAL_TURNS_PER_SESSION_CEILING} 的正整数、留空或 "inherit"（继承）。`,
+            ),
+            "warning",
+          );
+          return;
+        }
+
+        const inherited = loadSettings(cwd, { projectTrusted: false });
+        const patch: SubagentsSettings = {};
+        if (hasAgentsOverride) {
+          if (!sameLimitAsOverride(agentsParsed, agentsOverride)) {
+            patch.maxAgentsPerSession = agentsParsed.kind === "inherit"
+              ? undefined
+              : agentsParsed.value;
+          }
+        } else if (agentsParsed.kind === "limit" && !sameLimitAsInherited(agentsParsed, inherited.maxAgentsPerSession)) {
+          patch.maxAgentsPerSession = agentsParsed.value;
+        }
+        if (hasTurnsOverride) {
+          if (!sameLimitAsOverride(turnsParsed, turnsOverride)) {
+            patch.maxTotalTurnsPerSession = turnsParsed.kind === "inherit"
+              ? undefined
+              : turnsParsed.value;
+          }
+        } else if (turnsParsed.kind === "limit" && !sameLimitAsInherited(turnsParsed, inherited.maxTotalTurnsPerSession)) {
+          patch.maxTotalTurnsPerSession = turnsParsed.value;
+        }
+
+        const nextRuntime = (
+          key: "maxAgentsPerSession" | "maxTotalTurnsPerSession",
+          desired: ParsedLimitInput,
+          hasOverride: boolean,
+        ): number | undefined => {
+          if (Object.prototype.hasOwnProperty.call(patch, key)) {
+            const value = patch[key];
+            return normalizeRuntimeLimit(value === undefined ? inherited[key] : value);
+          }
+          if (
+            desired.ok &&
+            (desired.kind === "inherit" || (!hasOverride && sameLimitAsInherited(desired, inherited[key])))
+          ) {
+            return normalizeRuntimeLimit(inherited[key]);
+          }
+          return normalizeRuntimeLimit(effective[key]);
+        };
+        const nextAgents = nextRuntime("maxAgentsPerSession", agentsParsed, hasAgentsOverride);
+        const nextTurns = nextRuntime("maxTotalTurnsPerSession", turnsParsed, hasTurnsOverride);
+        const runtimeChanged = nextAgents !== normalizeRuntimeLimit(effective.maxAgentsPerSession)
+          || nextTurns !== normalizeRuntimeLimit(effective.maxTotalTurnsPerSession);
+
+        if (Object.keys(patch).length === 0 && !runtimeChanged) {
+          ctx.ui.notify(t("Session limits unchanged.", "会话上限未改变。"), "info");
+          return;
+        }
+        if (!deps.isCurrent()) return;
         deps.manager.setSessionLimits({
-          maxAgentsPerSession: maxAgents === 0 ? undefined : maxAgents,
-          maxTotalTurnsPerSession: maxTurns === 0 ? undefined : maxTurns,
+          maxAgentsPerSession: nextAgents,
+          maxTotalTurnsPerSession: nextTurns,
         });
+        if (Object.keys(patch).length === 0) {
+          ctx.ui.notify(
+            t("Session limits restored from inherited settings for this session; not persisted.", "本会话已恢复继承的上限；未持久化。"),
+            "info",
+          );
+          return;
+        }
         deps.notifyApplied(
           ctx,
           t("Session limits updated", "会话上限已更新"),
           "sessionLimits",
+          { projectPatch: patch },
         );
       },
     },
     {
       id: "defaultMaxTurns",
+      group: "subagentRuns",
       label: (deps) => {
         const value = deps.getters.getDefaultMaxTurns() ?? t("unlimited", "不限");
         return t(`Default max turns (current: ${value})`, `默认最大轮次（当前：${value}）`);
       },
       edit: async (ctx, deps) => {
+        if (!deps.isCurrent()) return;
         const value = await ctx.ui.input(
           t("Default max turns before wrap-up (0 = unlimited)", "收尾前默认最大轮次（0 = 不限）"),
           String(deps.getters.getDefaultMaxTurns() ?? 0),
         );
+        if (!deps.isCurrent()) return;
         if (!value) return;
-        const parsed = Number.parseInt(value, 10);
+        const parsed = parseStrictInteger(value);
+        if (parsed === undefined || parsed > MAX_DEFAULT_TURNS_CEILING) {
+          ctx.ui.notify(
+            t(
+              `Must be 0 (unlimited) or a positive integer up to ${MAX_DEFAULT_TURNS_CEILING}.`,
+              `必须是 0（不限）或不超过 ${MAX_DEFAULT_TURNS_CEILING} 的正整数。`,
+            ),
+            "warning",
+          );
+          return;
+        }
         if (parsed === 0) {
           deps.setters.setDefaultMaxTurns(undefined);
           deps.notifyApplied(
@@ -348,23 +685,19 @@ export function buildSettingEntries(submenus: {
             t("Default max turns set to unlimited", "默认最大轮次已设为不限"),
             "defaultMaxTurns",
           );
-        } else if (parsed >= 1) {
+        } else {
           deps.setters.setDefaultMaxTurns(parsed);
           deps.notifyApplied(
             ctx,
             t(`Default max turns set to ${parsed}`, `默认最大轮次已设为 ${parsed}`),
             "defaultMaxTurns",
           );
-        } else {
-          ctx.ui.notify(
-            t("Must be 0 (unlimited) or a positive integer.", "必须是 0（不限）或正整数。"),
-            "warning",
-          );
         }
       },
     },
     intEntry({
       id: "graceTurns",
+      group: "subagentRuns",
       name: () => t("Grace turns", "宽限轮次"),
       get: (deps) => deps.getters.getGraceTurns(),
       set: (deps, v) => deps.setters.setGraceTurns(v),
@@ -372,28 +705,31 @@ export function buildSettingEntries(submenus: {
       max: 1000,
       prompt: () => t("Grace turns after wrap-up steer", "收尾引导后的宽限轮次"),
     }),
-    intEntry({
-      id: "endHookRevisions",
-      name: () => t("End-hook revisions", "结束钩子修订轮次"),
-      get: (deps) => deps.getters.getMaxEndHookRevisions(),
-      set: (deps, v) => deps.setters.setMaxEndHookRevisions(v),
-      min: 0,
-      max: 10,
-      prompt: () => t(
-        "Max revision turns after a blocking subagent:end hook (0 = fail closed)",
-        "阻塞的 subagent:end 钩子后的最大修订轮次（0 = 直接失败）",
-      ),
-    }),
     {
       id: "coordination",
+      group: "subagentRuns",
       label: (deps) => t(
-        `Coordination (join: ${deps.getters.getDefaultJoinMode()})`,
-        `协作（汇合：${deps.getters.getDefaultJoinMode()}）`,
+        `Background agent reporting (current: ${displayJoinMode(deps.getters.getDefaultJoinMode())})`,
+        `后台代理结果汇报方式（当前：${displayJoinMode(deps.getters.getDefaultJoinMode())}）`,
       ),
       edit: (ctx, deps) => submenus.openCoordination(ctx, deps),
     },
+    intEntry({
+      id: "perAgentTokenLimit",
+      group: "subagentRuns",
+      name: () => t("Per-agent token warning threshold", "单个子代理 token 预警阈值"),
+      get: (deps) => deps.manager.getPerAgentTokenLimit(),
+      set: (deps, v) => deps.manager.setPerAgentTokenLimit(v),
+      min: 0,
+      max: 10_000_000,
+      prompt: () => t(
+        "Per-subagent token warning threshold (0 = off; warnings do not stop the agent)",
+        "单个子代理 token 预警阈值（0 = 关闭；预警不会停止代理）",
+      ),
+    }),
     toggleEntry({
       id: "scheduling",
+      group: "subagentRuns",
       name: () => t("Scheduling", "定时任务"),
       get: (deps) => deps.getters.isSchedulingEnabled(),
       set: (deps, v) => {
@@ -402,23 +738,17 @@ export function buildSettingEntries(submenus: {
       },
       note: () => t("Tool spec change takes effect on next pi session", "工具描述变更将在下次 pi 会话生效"),
     }),
-    toggleEntry({
-      id: "freeModelsOnly",
-      name: () => t("Free models only", "仅使用免费模型"),
-      get: () => isFreeModelsOnly(),
-      set: (_d, v) => setFreeModelsOnly(v),
-      onLabel: () => t("free only", "仅免费"),
-      offLabel: () => t("all (paid + free)", "全部（付费 + 免费）"),
-      persist: false,
-    }),
     {
       id: "motionProfile",
+      group: "interfaceDisplay",
       label: () => t(
         `Motion profile (current: ${getAnimationStyle()})`,
         `动态效果配置（当前：${getAnimationStyle()}）`,
       ),
       edit: async (ctx, deps) => {
+        if (!deps.isCurrent()) return;
         const current = getAnimationStyle();
+        const promptLanguage = getLanguage();
         const options = MOTION_PROFILE_OPTIONS.map(({ profile, preview, description }) => ({
           profile,
           label: `${profile}  ${preview} — ${t(description, MOTION_DESCRIPTIONS_ZH[profile])}${profile === current ? t(" ◀ current", " ◀ 当前") : ""}`,
@@ -428,7 +758,12 @@ export function buildSettingEntries(submenus: {
           t("Motion profile", "动态效果配置"),
           options.map((option) => option.label),
         );
+        if (!deps.isCurrent()) return;
         if (!value) return;
+        if (getLanguage() !== promptLanguage) {
+          ctx.ui.notify(t("Language changed — please select again.", "语言已变化，请重新选择。"), "warning");
+          return;
+        }
         const profile = byLabel.get(value);
         if (!profile) {
           ctx.ui.notify(t("Invalid motion profile option.", "无效的动态效果选项。"), "warning");
@@ -449,18 +784,26 @@ export function buildSettingEntries(submenus: {
     },
     {
       id: "uiStyle",
+      group: "interfaceDisplay",
       label: () => t(
         `UI/UX Style (current: ${getUiStyle()})`,
         `界面样式（当前：${getUiStyle()}）`,
       ),
       edit: async (ctx, deps) => {
+        if (!deps.isCurrent()) return;
+        const promptLanguage = getLanguage();
         const options = UI_STYLE_OPTIONS.map((option) => ({
           style: option.style,
           label: t(option.en, option.zh),
         }));
         const byLabel = new Map(options.map((option) => [option.label, option.style]));
         const value = await ctx.ui.select(t("UI/UX Style", "界面样式"), options.map((option) => option.label));
+        if (!deps.isCurrent()) return;
         if (!value) return;
+        if (getLanguage() !== promptLanguage) {
+          ctx.ui.notify(t("Language changed — please select again.", "语言已变化，请重新选择。"), "warning");
+          return;
+        }
         const style = byLabel.get(value);
         if (!style) {
           ctx.ui.notify(t("Invalid UI/UX style option.", "无效的界面样式选项。"), "warning");
@@ -474,55 +817,61 @@ export function buildSettingEntries(submenus: {
         );
       },
     },
-    intEntry({
-      id: "dashboardRefresh",
-      name: () => t("Dashboard refresh interval", "仪表盘刷新间隔"),
-      get: getDashboardRefreshInterval,
-      set: (_deps, v) => setDashboardRefreshInterval(v),
-      min: 100,
-      max: 60_000,
-      prompt: () => t(
-        "Dashboard refresh interval in milliseconds (100-60000)",
-        "仪表盘刷新间隔（毫秒，100-60000）",
-      ),
-    }),
-    {
-      id: "promptCompression",
-      label: () => t(
-        `Prompt compression (current: ${getPromptCompressionLevel()})`,
-        `提示词压缩（当前：${getPromptCompressionLevel()}）`,
-      ),
-      edit: (ctx, deps) => submenus.openCompression(ctx, deps),
-    },
-    intEntry({
-      id: "perAgentTokenLimit",
-      name: () => t("Per-agent token cap", "单个子代理 token 上限"),
-      get: (deps) => deps.manager.getPerAgentTokenLimit(),
-      set: (deps, v) => deps.manager.setPerAgentTokenLimit(v),
-      min: 0,
-      max: 10_000_000,
-      prompt: () => t(
-        "Per-subagent token cap for spend warnings (0 = off)",
-        "单个子代理用量预警的 token 上限（0 = 关闭）",
-      ),
-    }),
     toggleEntry({
       id: "showActivityStream",
+      group: "interfaceDisplay",
       name: () => t("Activity stream", "活动流"),
       get: () => isShowActivityStream(),
       set: (_d, v) => setShowActivityStream(v),
     }),
     toggleEntry({
       id: "showTokenUsage",
+      group: "interfaceDisplay",
       name: () => t("Token usage display", "token 用量显示"),
       get: () => isShowTokenUsage(),
       set: (_d, v) => setShowTokenUsage(v),
     }),
     toggleEntry({
       id: "showTurnProgress",
+      group: "interfaceDisplay",
       name: () => t("Turn progress display", "轮次进度显示"),
       get: () => isShowTurnProgress(),
       set: (_d, v) => setShowTurnProgress(v),
     }),
+    intEntry({
+      id: "endHookRevisions",
+      group: "advanced",
+      name: () => t("End-hook revisions", "结束钩子修订轮次"),
+      get: (deps) => deps.getters.getMaxEndHookRevisions(),
+      set: (deps, v) => deps.setters.setMaxEndHookRevisions(v),
+      min: 0,
+      max: 10,
+      prompt: () => t(
+        "Max revision turns after a blocking subagent:end hook (0 = fail closed)",
+        "阻塞的 subagent:end 钩子后的最大修订轮次（0 = 直接失败）",
+      ),
+    }),
+    intEntry({
+      id: "dashboardRefresh",
+      group: "advanced",
+      name: () => t("Dashboard refresh interval", "仪表盘空闲刷新间隔"),
+      get: getDashboardRefreshInterval,
+      set: (_deps, v) => setDashboardRefreshInterval(v),
+      min: 100,
+      max: 60_000,
+      prompt: () => t(
+        "Dashboard idle refresh interval in milliseconds (100-60000)",
+        "仪表盘空闲刷新间隔（毫秒，100-60000）",
+      ),
+    }),
+    {
+      id: "promptCompression",
+      group: "advanced",
+      label: () => t(
+        `Built-in agent instruction brevity (current: ${getPromptCompressionLevel()})`,
+        `内置代理指令精简程度（当前：${getPromptCompressionLevel()}）`,
+      ),
+      edit: (ctx, deps) => submenus.openCompression(ctx, deps),
+    },
   ];
 }

@@ -96,7 +96,7 @@ describe("grep glob intersects ignore rules without widening permissions or read
     expect(result.metadata).toMatchObject({ complete: true, skipped: 0 })
     expect(wasOpened(join(root, "nested", "skip.tmp"))).toBe(false)
     expect(wasOpened(join(root, "nested", "global.txt"))).toBe(false)
-    expect(wasOpened(join(root, "nested", "keep.tmp"))).toBe(true)
+    expect(wasOpened(join(root, "nested", "keep.tmp"))).toBe(false)
   })
 
   it("all-match glob **/* returns the same ignored set and permissions as no glob", async () => {
@@ -132,7 +132,7 @@ describe("grep glob intersects ignore rules without widening permissions or read
     expect(externalMetadataFingerprints(asks).length).toBeGreaterThanOrEqual(2)
     expect(wasOpened(join(root, "nested", "skip.tmp"))).toBe(false)
     expect(wasOpened(join(root, "ignored.tmp"))).toBe(false)
-    expect(wasOpened(join(root, "nested", "keep.tmp"))).toBe(true)
+    expect(wasOpened(join(root, "nested", "keep.tmp"))).toBe(false)
   })
 })
 

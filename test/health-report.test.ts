@@ -81,7 +81,7 @@ describe("buildHealthReport — basic shape", () => {
   it("returns a report with the documented top-level sections", () => {
     const r = buildHealthReport(makeDeps());
     expect(Object.keys(r).sort()).toEqual([
-      "agents", "circuitBreaker", "dispatchHistogram", "process", "recentErrors",
+      "agents", "bash", "circuitBreaker", "dispatchHistogram", "process", "recentErrors",
       "schedule", "settings", "swarm", "timestamp",
     ]);
   });
@@ -289,6 +289,210 @@ describe("buildHealthReport — recent errors", () => {
   });
 });
 
+// ── buildHealthReport: Bash diagnostics ──────────────────────────────────
+
+describe("buildHealthReport — bash diagnostics", () => {
+  it("surfaces real tiered timeouts, manager background capacity and a read-only acceleration probe", () => {
+    const manager = new AgentManager();
+    const r = buildHealthReport(makeDeps({ manager }));
+    expect(r.bash.timeouts).toEqual({
+      search: { defaultSeconds: 30, maxSeconds: 60 },
+      ordinary: { defaultSeconds: 120, maxSeconds: 600 },
+      build: { defaultSeconds: 600, maxSeconds: 3600 },
+    });
+    // No host observation was provided: source/enablement stay explicitly
+    // unknown instead of being guessed from the current process.
+    expect(r.bash.source).toBe("unknown");
+    expect(r.bash.registrar).toBe("unknown");
+    expect(r.bash.enabled).toBeNull();
+    expect(r.bash.failureReasons).toContain("bash source is not observable from this context");
+    expect(r.bash.background.capacity).toEqual(manager.getBackgroundCapacity());
+    expect(r.bash.background.tasks.observed).toBe(false);
+    expect(typeof r.bash.acceleration.searchEnabled).toBe("boolean");
+    expect(typeof r.bash.acceleration.available).toBe("boolean");
+    expect(r.bash.acceleration.backend === null || typeof r.bash.acceleration.backend === "string").toBe(true);
+  });
+
+  it("reports the observed source, enablement, background and acceleration facts", () => {
+    const manager = new AgentManager();
+    const r = buildHealthReport({
+      ...makeDeps({ manager }),
+      bash: {
+        source: "forge",
+        sourcePath: "C:/ext/forge/index.ts",
+        registrar: "forge",
+        enabled: true,
+        webProjectEnv: true,
+        acceleration: { searchEnabled: true, available: true, backend: "ripgrep", blockedByShellSettings: false },
+        background: {
+          capacity: { active: 1, max: 4, running: 1, starting: 0, commands: 1 },
+          tasks: [
+            { status: "running" },
+            { status: "completed" },
+            { status: "lost" },
+            { status: "unknown" },
+          ],
+          approval: "explicit",
+          permissionMode: "standard",
+          permissionSource: "default",
+          interactiveConfirm: true,
+          failureReasons: ["background task lost is visible"],
+        },
+      },
+    });
+    expect(r.bash).toMatchObject({
+      source: "forge",
+      sourcePath: "C:/ext/forge/index.ts",
+      registrar: "forge",
+      enabled: true,
+      webProjectEnv: true,
+      failureReasons: [],
+      background: {
+        available: true,
+        approval: "explicit",
+        permissionMode: "standard",
+        permissionSource: "default",
+        interactiveConfirm: true,
+        capacity: { active: 1, max: 4, running: 1, starting: 0, commands: 1 },
+        tasks: {
+          observed: true, total: 4, running: 1, stopping: 0, completed: 1, stopped: 0,
+          error: 0, unknown: 1, lost: 1,
+        },
+        failureReasons: ["background task lost is visible"],
+      },
+      acceleration: {
+        searchEnabled: true, available: true, backend: "ripgrep",
+        blockedByShellSettings: false,
+      },
+    });
+    const text = formatHealthReport(r);
+    expect(text).toContain("## Bash / Shell");
+    expect(text).toContain("source        : forge (C:/ext/forge/index.ts)");
+    expect(text).toContain("registrar     : forge");
+    expect(text).toContain("enabled    : yes");
+    expect(text).toContain("search 30s/60s; ordinary 120s/600s; build 600s/3600s");
+    expect(text).toContain("capacity: 1/4");
+    expect(text).toContain("session tasks: 4");
+    expect(text).toContain("available (ripgrep)");
+    expect(text).toContain("background task lost is visible");
+  });
+
+  it("marks background unavailable when capacity is full or explicit confirmation has no UI", () => {
+    const manager = new AgentManager();
+    const full = buildHealthReport({
+      ...makeDeps({ manager }),
+      bash: {
+        source: "forge", registrar: "forge", enabled: true,
+        background: {
+          capacity: { active: 2, max: 2, running: 2, starting: 0, commands: 0 },
+          approval: "explicit", interactiveConfirm: false,
+        },
+      },
+    });
+    expect(full.bash.background.available).toBe(false);
+    expect(full.bash.background.failureReasons).toEqual(expect.arrayContaining([
+      expect.stringContaining("background capacity is full (2/2)"),
+      expect.stringContaining("no confirmation UI is available"),
+    ]));
+    expect(full.bash.failureReasons).toEqual([]);
+
+    const auto = buildHealthReport({
+      ...makeDeps({ manager }),
+      bash: {
+        source: "forge", registrar: "forge", enabled: true,
+        background: {
+          capacity: { active: 2, max: 2, running: 2, starting: 0, commands: 0 },
+          approval: "full-yolo", interactiveConfirm: false,
+        },
+      },
+    });
+    expect(auto.bash.background.available).toBe(false);
+    expect(auto.bash.background.failureReasons).toEqual([
+      "background capacity is full (2/2)",
+    ]);
+  });
+
+  it("reports third-party ownership and disabled Bash as failure reasons", () => {
+    const r = buildHealthReport({
+      ...makeDeps(),
+      bash: {
+        source: "user", sourcePath: "C:/ext/other/index.ts", registrar: "other", enabled: false,
+        failureReasons: ["bash is owned by another source; Forge does not preempt third-party tools"],
+      },
+    });
+    expect(r.bash.source).toBe("user");
+    expect(r.bash.registrar).toBe("other");
+    expect(r.bash.enabled).toBe(false);
+    expect(r.bash.failureReasons).toEqual([
+      "bash is owned by another source; Forge does not preempt third-party tools",
+    ]);
+    const text = formatHealthReport(r);
+    expect(text).toContain("registrar     : other");
+    expect(text).toContain("enabled    : no");
+    expect(text).toContain("Forge does not preempt third-party tools");
+  });
+
+  it("reports acceleration unavailability with a sanitized reason and never leaks environment values", () => {
+    vi.stubEnv("BASH_ENV", "C:/secret-env-dir/private-bootstrap.sh");
+    vi.stubEnv("GREP_OPTIONS", "--secret-grep-token");
+    vi.stubEnv("PI_FORGE_SEARCH_ENABLED", "1");
+    try {
+      // Real planner probe with BASH_ENV set: refuses for a known safe reason.
+      const probed = buildHealthReport({
+        ...makeDeps(),
+        bash: { cwd: process.cwd() },
+      });
+      expect(probed.bash.acceleration.available).toBe(false);
+      expect(probed.bash.acceleration.failureReason).toBe("environment suspect: BASH_ENV is set");
+      const probedJson = JSON.stringify(probed);
+      const probedText = formatHealthReport(probed);
+      for (const raw of [probedJson, probedText]) {
+        expect(raw).not.toContain("private-bootstrap.sh");
+        expect(raw).not.toContain("secret-env-dir");
+        expect(raw).not.toContain("secret-grep-token");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    // Precomputed observation must be sanitized too: PATH entries are env values.
+    const supplied = buildHealthReport({
+      ...makeDeps(),
+      bash: {
+        acceleration: {
+          searchEnabled: true,
+          available: false,
+          failureReason: "environment suspect: grep shim earlier on PATH than pinned grep: C:/secret-path-dir",
+        },
+      },
+    });
+    expect(supplied.bash.acceleration.failureReason).toBe("environment suspect: grep shim earlier on PATH than pinned grep");
+    expect(JSON.stringify(supplied)).not.toContain("C:/secret-path-dir");
+  });
+
+  it("reports the search switch off and configured shell settings as acceleration failure reasons", () => {
+    const off = buildHealthReport({
+      ...makeDeps(),
+      bash: { acceleration: { searchEnabled: false } },
+    });
+    expect(off.bash.acceleration).toMatchObject({
+      searchEnabled: false, available: false, backend: null,
+      failureReason: "Forge search tools are disabled",
+    });
+    const blocked = buildHealthReport({
+      ...makeDeps(),
+      bash: { acceleration: { searchEnabled: true, blockedByShellSettings: true } },
+    });
+    expect(blocked.bash.acceleration).toMatchObject({
+      searchEnabled: true, available: false, backend: null, blockedByShellSettings: true,
+      failureReason: "shell path or command prefix is configured",
+    });
+    const text = formatHealthReport(blocked);
+    expect(text).toContain("shell settings block: yes");
+    expect(text).toContain("shell path or command prefix is configured");
+  });
+});
+
 // ── formatDuration helper ────────────────────────────────────────────────
 
 describe("formatDuration", () => {
@@ -311,7 +515,7 @@ describe("formatHealthReport", () => {
     for (const header of [
       "# /agents health",
       "## Process", "## Circuit Breaker",
-      "## Schedule", "## Swarm", "## Agents",
+      "## Schedule", "## Swarm", "## Agents", "## Bash / Shell",
       "## Settings", "## Recent Errors", "## Dispatch Decisions (recent)",
     ]) {
       expect(text).toContain(header);
