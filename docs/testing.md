@@ -16,7 +16,7 @@ node ./node_modules/vitest/vitest.mjs run --config tests/workflows/vitest.config
 node --test tests/*.test.mjs
 ```
 
-按变更补跑 `tests/offline/` 对应场景，分别记录退出码。隔离用户目录、Pi 配置和工作树，禁用真实凭据及外部请求，核对实际加载路径与版本；不连接生产服务。
+按变更补跑 `tests/offline/` 对应场景，分别记录退出码。隔离用户目录、Pi 配置、测试数据和安装产物，不另建源码树，禁用真实凭据及外部请求，核对实际加载路径与版本；不连接生产服务。
 
 ## 按改动选最短的有效验证
 

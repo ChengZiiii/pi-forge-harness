@@ -23,7 +23,7 @@
 
 ## Impact
 
-影响 `src/extension-main.ts`、基座 Agent/队列与 UI 适配、`src/forge/**`、SQLite 兼容迁移、配置解释、测试及用户文档。执行细则见 [开发约束](../../../docs/forge-integration-design.md)。不另建角色格式，不改桌面锁，不要求用户安装 OpenSpec，不包含发布或真实用户环境迁移操作。
+影响 `src/extension-main.ts`、基座 Agent/队列与 UI 适配、`src/forge/**`、SQLite 兼容迁移、配置解释、测试及用户文档。执行细则见 [开发约束](../../../../archive/historical-design/forge-integration-design.md)。不另建角色格式，不改桌面锁，不要求用户安装 OpenSpec，不包含发布或真实用户环境迁移操作。
 
 ## Depends on
 

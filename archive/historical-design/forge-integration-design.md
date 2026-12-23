@@ -1,18 +1,22 @@
 # Pi Forge：基座整合与持久工作流开发约束
 
-**设计定档：2026-12-17 · 基线 `ddf99db` · 状态：待批准实施，不是已交付功能。**
+> 历史资料：下文的状态、路径和实施要求仅反映当时基线。当前开发请从 [AGENTS.md](../../AGENTS.md) 进入。 产品取舍见[长期产品方向](../../docs/product-direction.md)。
+
+## 基座整合设计（历史基线）
+
+**设计定档：2026-12-17 · 基线 `ddf99db`。以下交接步骤与编号仅适用于该基线，不是后续变更的通用实施清单。**
 
 交接给实施者：先读本文 §§1–4、§§17–21，再读当前任务相关章节。先确认用户已授权本轮实施。没有开工指令时只审阅，不改源码、不启用后台代理。本文和配套规范定义目标行为，代码位置是基线导航，不是未来必须保持的行号。
 
-- [提案](../openspec/changes/unify-forge-workflow-execution/proposal.md) · [技术决策](../openspec/changes/unify-forge-workflow-execution/design.md) · [唯一实施清单](../openspec/changes/unify-forge-workflow-execution/tasks.md)
-- [执行行为差量](../openspec/changes/unify-forge-workflow-execution/specs/pi-execution/spec.md) · [工作流行为差量](../openspec/changes/unify-forge-workflow-execution/specs/forge-workflows/spec.md)
-- [执行基线](../openspec/specs/pi-execution/spec.md) · [工作流基线](../openspec/specs/forge-workflows/spec.md) · [前置加固变更](../openspec/changes/harden-pi-forge-runtime-safety/proposal.md)
+- [提案](../../openspec/changes/archive/2026-12-18-unify-forge-workflow-execution/proposal.md) · [技术决策](../../openspec/changes/archive/2026-12-18-unify-forge-workflow-execution/design.md) · [唯一实施清单](../../openspec/changes/archive/2026-12-18-unify-forge-workflow-execution/tasks.md)
+- [执行行为差量](../../openspec/changes/archive/2026-12-18-unify-forge-workflow-execution/specs/pi-execution/spec.md) · [工作流行为差量](../../openspec/changes/archive/2026-12-18-unify-forge-workflow-execution/specs/forge-workflows/spec.md)
+- [执行基线](../../openspec/specs/pi-execution/spec.md) · [工作流基线](../../openspec/specs/forge-workflows/spec.md) · [前置加固变更](../../openspec/changes/archive/2026-12-18-harden-pi-forge-runtime-safety/proposal.md)
 
 **阅读顺序：** 用户明确决定与工作区红线优先；批准后的差量覆盖同名旧要求，未涉及的既有要求继续有效。本文规定实现边界，`tasks.md` 负责进度和实测记录，禁止另维护第二份打勾清单。发现相互矛盾时报告具体条目，停受影响项，不偷偷放宽验收条件。
 
 **接手时先做这三步，不能只读上一轮摘要。**
 
-1. 从 [任务清单](../openspec/changes/unify-forge-workflow-execution/tasks.md) 找到第一条未完成或证据已失效的任务。用条目正文的 `阶段.序号` 定位，不用 CLI 数组下标。对照 §19 的前置条件和 §20 的验收行；再读对应规范的完整 Requirement（含原有场景）和当前实现。不要一次把所有源码和日志带入上下文。
+1. 从 [任务清单](../../openspec/changes/archive/2026-12-18-unify-forge-workflow-execution/tasks.md) 找到第一条未完成或证据已失效的任务。用条目正文的 `阶段.序号` 定位，不用 CLI 数组下标。对照 §19 的前置条件和 §20 的验收行；再读对应规范的完整 Requirement（含原有场景）和当前实现。不要一次把所有源码和日志带入上下文。
 2. 开始前能写出一句可检验的话：`本项改变什么；什么必须不变；从哪个真实入口触发；哪些观测能证明成功、哪些能证明拒绝`。写不出来先查约定和代码，不凭框架惯例补权限或产品决定。
 3. 除非用户明确批准修订，实施者只能在清单中更新勾选和缩进的证据，不得改任务正文、编号、验收行、规范或本文来适配代码。文件名、内部类型、函数拆分可自行决定；用户可见行为、默认值、兼容边界、授权来源、失败处理、测试层级不可自行变更。发现确实无法同时满足的条款，引用两处原文、说明受影响任务，按 §21 处理。
 
@@ -47,7 +51,7 @@
 | 工作流的 goalDecision、dispatch、account 及完成回调 | 两个 Goal 均可派工；仅按工具名计进展；普通回执可能触发主模型 | G01–G04 |
 | `src/tools/agent.ts`、`src/ui/agent-wizards.ts` 与 Manager.resume | 对外提供继续执行，但已有持久尝试被拒绝；向导修正也使用该路径 | A07 |
 
-参考原则：[Pi 自带规划扩展示例](../node_modules/@earendil-works/pi-coding-agent/examples/extensions/plan-mode/README.md)的显式模式、[Codex](https://github.com/openai/codex/blob/ce1f708cc86823ac44fcc7860a7a10ca87c08857/codex-rs/collaboration-mode-templates/templates/plan.md)的规划与进度分离、[OpenCode](https://opencode.ai/docs/agents/)的规划和只读探索分工、[Claude Code](https://code.claude.com/docs/en/agent-teams)的任务认领与文件分工。参考不构成安装依赖，也不照搬其权限例外。
+参考原则：[Pi 自带规划扩展示例](../../node_modules/@earendil-works/pi-coding-agent/examples/extensions/plan-mode/README.md)的显式模式、[Codex](https://github.com/openai/codex/blob/ce1f708cc86823ac44fcc7860a7a10ca87c08857/codex-rs/collaboration-mode-templates/templates/plan.md)的规划与进度分离、[OpenCode](https://opencode.ai/docs/agents/)的规划和只读探索分工、[Claude Code](https://code.claude.com/docs/en/agent-teams)的任务认领与文件分工。参考不构成安装依赖，也不照搬其权限例外。
 
 ## 03. 谁负责什么
 
@@ -76,9 +80,9 @@ Plan 版本和授权 → Solo / Crew 波次 / Swarm 依赖图 ← Goal 队首及
 | `orchestrationMode` | 兼容读取旧值，实际一律 single。遇非 single 每次会话首次加载提示一次并指出 `/crew`、`/swarm`；菜单移除自动扇出选项，健康报告区分旧值与有效值。不能通过项目设置或重载复活。 |
 | `joinMode` | 仍可 smart/group/swarm/async 等按基座支持值汇合**已存在**的结果；UI 用“结果汇合”，不是工作流，不新增成员，不决定验收。 |
 | `/crew`、`/swarm` | 用户显式选择的持久执行方式；同一对象同一时刻只能有一种。禁止用关键词自动创建任务图。 |
-| `/agents` | 主入口：四类总览（运行管理/角色与模板/工作流/设置与定时任务/健康检查与诊断 + 顶部统计栏），有界只读快照，RPC/自定义降级。角色编辑从 角色与模板 进入；`/forge-pool` 直达入口已移除。运行面板、角色编辑、定时和诊断均保留。 |
+| `/agents` | 主入口：六项总览（Runs / Roles / Workflows / Settings & schedules / Health & diagnostics / Top widget），默认英文、可在设置里全局切换中文；有界只读快照，RPC/自定义降级。角色池与手动新建角色从 Roles 进入（另有独立的生成代理系统入口）；`/forge-pool`、`/agents templates` 与角色模板子系统已移除。设置文件为全局与可信项目双域 `forgeharness.json`（旧 `subagents.json` 全局首次加载原字节迁移、项目仅可信回退）；模型与思考等级只认宿主可用模型与支持等级；JOIN 仅 `smart/async/group/swarm`，旧 `orchestrationMode` 只读兼容。运行面板、角色编辑、定时和诊断均保留。 |
 | `/plan`、`/goal` | 计划与监督可独立组合；不要求用户运行 OpenSpec CLI，也不把外部 Markdown 自动当已批准对象。 |
-| `grep`、`find`、Desktop | 搜索保留同名覆盖；桌面工具默认注册（`PI_FORGE_DESKTOP_ENABLED=0` 隐藏 `computer`），无 `/forge-desktop` 启用命令：状态只读，首个合格请求按需准备驱动，失败不自动重试；会话预授权只经用户确认的 `/forge computer-use allow\|limit [read\|background]\|revoke` 子命令调整，仅存内存、绑定主会话与可信根；Worker 角色用 `computer_use: false` 关闭桌面工具，审批经所属主会话 UI 转达，不接管文本工作流，不改变桌面独占。 |
+| `grep`、`find`、Desktop | 搜索保留同名覆盖；桌面工具默认注册（`PI_FORGE_DESKTOP_ENABLED=0` 隐藏 `computer`），无 `/forge-desktop` 启用命令：状态只读，首个合格请求按需准备驱动，失败不自动重试；桌面动作由 `/agents -> Settings` 的全局 **Computer use** 开关控制（默认关闭，只写全局设置、项目文件不可覆盖）：开启后任意会话直接使用 `computer`，不需要逐会话授权或逐动作确认；关闭时在探测/加锁前拒绝。Worker 角色用 `computer_use: false` 关闭桌面工具；非标准驱动路径确认经所属主会话 UI 转达，不接管文本工作流，不改变桌面独占。 |
 
 旧基座中不再走的启发式代码可保留为无副作用的兼容函数；不得留下仍能派发的旧路径、虚假工具说明或可操作的旧菜单。不要为追求删除行数挪动无关文件。
 

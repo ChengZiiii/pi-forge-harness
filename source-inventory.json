@@ -8096,7 +8096,7 @@
     "pi-goal-x": "0.36.4: adapted percentageOf from extensions/widgets/dashboard-format.ts (archive SHA-256 d412a9e73c785415f305c031f61df6c48a1cae8affebb7db82e487161283a254), fit and Box header/line/footer from extensions/widgets/dashboard-box.ts (578563b966f4a1107aac22706f297072ba5d2b67480f4a416d7112913a8500c3), and fixed-tag test cases from tests/goal-dashboard-model.test.ts (ca62bb2b8faf316eddb249049939958a6dbfac1514164c04fd1c64c4f27df5cc) and tests/dashboard-box.test.ts (8a6fae9587ede5b79df8998fe71c9b77e1e1ae451e4b1db7ac8b23afa96ea604). Forge projection renders live budget, queue and supervision state without an executor. Original model/renderer depend on GoalRecord, scheduler, activity, i18n, controls and settings not present in Forge; wholesale port would misrepresent state. Full upstream dashboard and golden tests are not ported or executed; this is partial adaptation, not full 3.8 acceptance. goal-events and goal-startup are lifecycle-specific; no second executor copied. MIT copyright and permission retained in THIRD_PARTY_NOTICES.",
     "pi-messenger": "0.15.2 crew/state-autonomous.ts wave history and crew/agents.ts Windows lifecycle reviewed as comparison only. npm archive and fixed tag have no complete LICENSE; no code copied. Fixed tag tests/crew/agent-end-autonomous.test.ts and graceful-shutdown.test.ts indexed by Git blob, not executed.",
     "pi-subagents": "0.90.0 completion-replay.js stores versioned JSON archive and validates runId/archive path, but does not atomically commit Forge attempt identity and consumed receipt in SQLite. result-watcher and child-session are coupled to its runtime; avoid second executor. ForgeLedger recordResult/pending/ack is the current integration seam, not proof crash replay works. Fixed tag completion-replay and result-watcher tests indexed by Git blob, not executed; no code copied.",
-    "oldForge": "0.37.1 worktree hashes recorded in oldForge. Copied unchanged: plan-file, crew-gate, search-core, search-engine, search-js, search-pool, shell-select. Adapted: goal-file, swarm-scheduler, proc, run-check, search-authorized, search-rgstream, search-worker. Remaining OpenCode RPC/config/executor modules not copied; see docs/migration-audit.md and docs/legacy-entry-mapping.md.",
+    "oldForge": "0.37.1 worktree hashes recorded in oldForge. Copied unchanged: plan-file, crew-gate, search-core, search-engine, search-js, search-pool, shell-select. Adapted: goal-file, swarm-scheduler, proc, run-check, search-authorized, search-rgstream, search-worker. Remaining OpenCode RPC/config/executor modules not copied; see archive/historical-design/migration-audit.md and archive/historical-design/legacy-entry-mapping.md.",
     "oldComputerUse": "0.6.0 worktree hashes recorded in oldComputerUse and src/forge/desktop/source.json. Copied unchanged: driver-resolve, event-correlator, mcp-client, safety. Adapted: capture, contract, lifecycle, session, shared-driver, tool. New Pi integration: index, lock, shared-driver-port, tool-shim."
   },
   "newCodeEvidence": [
@@ -8126,8 +8126,8 @@
   "migrationAudit": {
     "date": "2026-12-17",
     "documents": [
-      "docs/migration-audit.md",
-      "docs/legacy-entry-mapping.md"
+      "archive/historical-design/migration-audit.md",
+      "archive/historical-design/legacy-entry-mapping.md"
     ],
     "legacyEntries": 19,
     "oldMaterialInertTest": "tests/offline/matrix-isolation.mjs",

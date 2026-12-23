@@ -1,6 +1,6 @@
 ## Context
 
-当前是 `pi-forge-harness` 对 Orchestrator 0.19.1 的本地衍生版。基线 `ddf99db` 包含加固中途建立的历史快照，非发布包的源码标签。普通 Agent 经四模式解析，Forge 调度直接进入 Manager；不是嵌套扇出，而是共享锁、权限和回执协议不一致。见 [proposal](proposal.md) 与 [详细开发约束](../../../docs/forge-integration-design.md)。
+当前是 `pi-forge-harness` 对 Orchestrator 0.19.1 的本地衍生版。基线 `ddf99db` 包含加固中途建立的历史快照，非发布包的源码标签。普通 Agent 经四模式解析，Forge 调度直接进入 Manager；不是嵌套扇出，而是共享锁、权限和回执协议不一致。见 [proposal](proposal.md) 与 [详细开发约束](../../../../archive/historical-design/forge-integration-design.md)。
 
 ## Goals / Non-Goals
 
@@ -19,7 +19,7 @@
 
 ## 实施和复核边界
 
-执行者不得只据本页概述编码。对应 [开发约束](../../../docs/forge-integration-design.md) 中的表格与样例是验收要求，接口拼写和样例角色名不是。验收按真实事件先后而非最终截图判断：
+执行者不得只据本页概述编码。对应 [开发约束](../../../../archive/historical-design/forge-integration-design.md) 中的表格与样例是验收要求，接口拼写和样例角色名不是。验收按真实事件先后而非最终截图判断：
 
 | 不能混同的事实 | 反例与判据 | 任务 |
 |---|---|---|
