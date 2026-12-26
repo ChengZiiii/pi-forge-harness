@@ -1,0 +1,509 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { stripVTControlCharacters } from "node:util";
+import { t } from "../i18n.js";
+import { WorkflowLaunchService } from "../forge/workflows/launch-service.js";
+import { dynamicRoots, inspectDynamic, type DynamicHost } from "../forge/workflows/dynamic/entry.js";
+import type { WorkflowInspectProjection } from "../forge/workflows/workflow-launch-types.js";
+import type { PreparedWorkflow } from "../forge/workflows/launch-control.js";
+import type { WorkflowState } from "../forge/workflows/workflow-types.js";
+import type { RootControl } from "../forge/workflows/dynamic/control.js";
+import { matchesKey, truncateToWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
+
+const WIDGET = "pi-forge-workflow-status";
+const widgetOptions = { placement: "aboveEditor" } as const;
+type Kind = "crew" | "swarm" | "dynamic";
+type WorkflowRegistry = ReturnType<typeof import("../forge/workflows/index.js").registerWorkflows>;
+type Row = {
+  key: string;
+  objectId: string;
+  rootId?: string;
+  ref?: string;
+  kind: Kind;
+  prepared: boolean;
+  paused: boolean;
+  stopped: boolean;
+  category: "running" | "waiting" | "other";
+  waiting: boolean;
+  active: boolean;
+  title: string;
+  summary: string;
+  details: string[];
+};
+type StatusData = { kind: Kind; rows: Row[]; counts: { running: number; waiting: number; history: number } };
+type DynamicSummary = { status?: string; nextAction?: string; dynamic?: import("../forge/workflows/dynamic/entry.js").DynamicProgress | null; active?: boolean; stopPending?: boolean };
+type BrowserEvent = { type: "preview" | "actions" | "project" | "close"; key?: string; objectId?: string; rootId?: string; ref?: string };
+
+let currentRelease: (() => void) | undefined;
+export function disposeWorkflowStatus(): void { currentRelease?.(); }
+
+function clean(value: unknown, fallback = "unknown"): string {
+  if (typeof value !== "string" && typeof value !== "number") return fallback;
+  return stripVTControlCharacters(String(value)).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim() || fallback;
+}
+function objectiveOf(prepared: PreparedWorkflow): string {
+  const raw = prepared.proposal.objective;
+  if (!prepared.proposal.adapterId?.startsWith("dynamic.")) return clean(raw, clean(prepared.objectId));
+  try { return clean(JSON.parse(raw)?.objective, clean(prepared.objectId)); }
+  catch { return clean(prepared.objectId); } // Never use a serialized program as its title.
+}
+
+function rowTitle(object: string, objective: string): string {
+  const id = clean(object);
+  return objective === id ? id : `${truncateToWidth(objective, 28)} · ${id}`;
+}
+
+function latestByObject(states: readonly WorkflowState[], session: string): WorkflowState[] {
+  const latest = new Map<string, WorkflowState>();
+  for (const state of states) {
+    if (state.session !== session || typeof state.object !== "string" || !state.object.trim()) continue;
+    const previous = latest.get(state.object);
+    if (!previous || state.generation > previous.generation ||
+      (state.generation === previous.generation && (state.revision ?? 0) >= (previous.revision ?? 0))) latest.set(state.object, state);
+  }
+  return [...latest.values()];
+}
+
+function stopUnverified(state: WorkflowState, view?: WorkflowInspectProjection, dynamic?: DynamicSummary): boolean {
+  return Boolean(dynamic?.stopPending || dynamic?.dynamic?.waiting === "verification" || state.swarm?.ownedChildren.length || state.swarm?.tasks.some(task => task.state === "unknown" || task.attempts.at(-1)?.status === "unknown") ||
+    view?.reasons.some(reason => /worker state unknown|requires reconciliation|not yet confirmed stopped/i.test(reason)));
+}
+function statusFor(state: WorkflowState, view?: WorkflowInspectProjection, dynamic?: DynamicSummary): string {
+  if (state.stopped || view?.stop === "stopped" || dynamic?.status === "cancelled") return stopUnverified(state, view, dynamic)
+    ? t("Cancelled dispatch · stop unverified", "派发已取消 · 停止待核实") : t("Cancelled", "已取消");
+  if (state.paused || view?.dispatch === "paused") return t("Dispatch paused", "派发已暂停");
+  if (dynamic?.status === "blocked" || view?.dispatch === "blocked") return t("Blocked", "受阻");
+  if (dynamic?.status === "completed" || state.swarm?.state === "closed" || state.goal?.completed) return t("Completed", "已完成");
+  if (dynamic?.active) return dynamic.dynamic?.waiting
+    ? `${t("Running", "运行中")} · ${t("Waiting", "等待")} ${clean(dynamic.dynamic.waiting)}` : t("Running", "运行中");
+  if ((view?.tasks?.running ?? 0) > 0 || dynamic?.status === "running") return t("Running", "运行中");
+  if (dynamic?.dynamic?.waiting) return `${t("Waiting", "等待")} · ${clean(dynamic.dynamic.waiting)}`;
+  if ((view?.tasks?.pendingVerification ?? 0) > 0) return t("Pending verification", "待核验");
+  if (state.plan && !state.executionAuthorization) return t("Pending approval", "待审批");
+  if (view?.reasons.length) return t("Waiting / needs review", "等待／需检查");
+  if (state.executionAuthorization) return t("Ready", "已准备");
+  if (state.plan || state.swarm || state.composite) return t("Prepared", "已准备");
+  return t("History", "历史");
+}
+
+function stateDetails(state: WorkflowState, view?: WorkflowInspectProjection, dynamic?: DynamicSummary): string[] {
+  const lines = [
+    `${t("Object", "工作流对象")}: ${clean(state.object)}`,
+    `${t("Run", "运行")}: ${clean(state.rootId, "—")}`,
+    `${t("Status", "状态")}: ${statusFor(state, view, dynamic)}`,
+    `${t("Type", "类型")}: ${dynamic ? "Dynamic" : state.mode === "crew" ? "Crew" : state.mode === "swarm" ? "Swarm" : "Plan / solo"}`,
+  ];
+  if (dynamic?.dynamic) {
+    const d = dynamic.dynamic;
+    lines.push(`${t("Progress", "进度")}: ${clean(d.accepted, "?")} ${t("accepted", "已验收")} / ${clean(d.expanded, "?")} ${t("expanded", "已展开")}`);
+    lines.push(`${t("Artifacts", "成果")}: ${clean(d.artifacts, "?")}`);
+    if (d.stage) lines.push(`${t("Current", "当前")}: ${clean(d.stage)}`);
+    if (d.waiting) lines.push(`${t("Waiting reason", "等待原因")}: ${clean(d.waiting)}`);
+  } else if (view) {
+    const accepted = view.progress.accepted;
+    const total = view.progress.total;
+    if (accepted !== null) lines.push(`${t("Progress", "进度")}: ${accepted} ${t("accepted", "已验收")}${total === null ? ` · ${t("total unknown", "总量未知")}` : ` / ${total}`}`);
+    else lines.push(`${t("Progress", "进度")}: ${t("not available", "暂无")}`);
+    if (view.progress.currentTask) lines.push(`${t("Current", "当前")}: ${clean(view.progress.currentTask)}`);
+    if (view.dispatch) lines.push(`${t("Dispatch", "派发")}: ${clean(view.dispatch)}`);
+    for (const reason of view.reasons) lines.push(`${t("Waiting / reason", "等待／原因")}: ${clean(reason)}`);
+  } else if (state.swarm) {
+    const tasks = state.swarm.tasks;
+    const accepted = tasks.filter(row => row.state === "accepted").length;
+    lines.push(`${t("Progress", "进度")}: ${accepted} ${t("accepted", "已验收")} / ${tasks.length}`);
+    const current = tasks.find(row => row.state === "running" || row.state === "reserved" || row.state === "reported");
+    if (current) lines.push(`${t("Current", "当前")}: ${clean(current.description, clean(current.id))} · ${clean(current.state)}`);
+    const waiting = tasks.find(row => row.waitReason || row.state === "reported" || row.state === "unknown");
+    if (waiting) lines.push(`${t("Waiting reason", "等待原因")}: ${clean(waiting.waitReason, clean(waiting.state))}`);
+  } else lines.push(`${t("Progress", "进度")}: ${t("not available", "暂无")}`);
+  lines.push(`${t("Generation", "代次")}: ${clean(state.generation)}`);
+  if (dynamic?.nextAction) lines.push(`${t("Next action", "后续动作")}: ${clean(dynamic.nextAction)}`);
+  else if (view?.nextAction) lines.push(`${t("Next action", "后续动作")}: ${clean(view.nextAction)}`);
+  return lines;
+}
+
+/** Read-only state projection. DynamicHost.details is intentionally excluded because it can renew local waits. */
+export function projectWorkflowStatus(
+  kind: Kind,
+  session: string,
+  states: readonly WorkflowState[],
+  preparations: readonly PreparedWorkflow[] = [],
+  service?: WorkflowLaunchService,
+  host?: DynamicHost,
+  stopPending?: (rootId: string) => boolean,
+): StatusData {
+  const latest = latestByObject(states, session);
+  const dynamicByRoot = dynamicRoots(latest, session);
+  const dynamicStates = [...dynamicByRoot.values()];
+  const dynamicChildren = new Set(dynamicStates.map(state => state.rootId).filter((id): id is string => Boolean(id)));
+  const topObjects = new Map<string, string>();
+  for (const state of latest) {
+    const record = state.composite?.record;
+    if (record?.sessionId === session && record.rootId === state.rootId && record.objectId === state.object && state.rootId) {
+      topObjects.set(state.rootId, state.object);
+    }
+  }
+
+  const selectedStates = kind === "dynamic" ? dynamicStates : latest.filter(state => {
+    if (state.mode !== kind) return false;
+    const record = state.composite?.record;
+    if (record?.proposal.adapterId?.startsWith("dynamic.")) return false;
+    if (state.rootId && dynamicChildren.has(state.rootId)) return false;
+    if (state.rootId && topObjects.has(state.rootId) && topObjects.get(state.rootId) !== state.object) return false;
+    return true;
+  });
+  const dynamicViews = new Map<string, DynamicSummary>();
+  if (kind === "dynamic" && service) {
+    // details() renews local Dynamic waits; the browser only needs validated inspection and progress.
+    const readOnlyHost = host ? { ...host, details: undefined } as DynamicHost : undefined;
+    for (const view of inspectDynamic(service, session, dynamicStates, readOnlyHost)) {
+      const state = dynamicStates.find(item => item.object === view.objectId);
+      const progress = host?.progress?.(session, view.runId);
+      dynamicViews.set(view.objectId, { ...view, active: Boolean(progress && state?.executionAuthorization && !state.paused && !state.stopped) });
+    }
+  } else if (kind === "dynamic") {
+    for (const state of dynamicStates) {
+      const progress = host?.progress?.(session, state.rootId!);
+      dynamicViews.set(state.object, { status: state.stopped ? "cancelled" : state.paused ? "blocked" : state.swarm?.state === "closed" ? "completed" : "running",
+        active: Boolean(progress && !state.paused && !state.stopped),
+        nextAction: state.stopped ? t("verify original stop", "核实原运行已停止") : t("continue through existing workflow control", "通过现有工作流控制继续"), dynamic: progress ?? null });
+    }
+  }
+  const stateRows = selectedStates.map(state => {
+    const dynamic = kind === "dynamic" ? dynamicViews.get(state.object) : undefined;
+    if (dynamic && state.stopped && state.rootId) {
+      // Dynamic workers live in the root checkpoint, not the outer Swarm task list.
+      try { dynamic.stopPending = stopPending?.(state.rootId) ?? true; }
+      catch { dynamic.stopPending = true; }
+    }
+    const objective = state.composite?.record ? objectiveOf(state.composite.record) : clean(state.swarm?.objective, clean(state.object));
+    let view: WorkflowInspectProjection | undefined;
+    if (kind !== "dynamic" && service) try { view = service.inspect(session, state.object); } catch { /* Damaged peers stay visible as fallback rows. */ }
+    const status = statusFor(state, view, dynamic);
+    const progress = dynamic?.dynamic
+      ? `${dynamic.dynamic.accepted} ${t("accepted", "已验收")} / ${dynamic.dynamic.expanded} ${t("expanded", "已展开")}`
+      : view?.progress.accepted !== null && view?.progress.accepted !== undefined
+        ? `${view.progress.accepted} ${t("accepted", "已验收")}${view.progress.total === null ? ` · ${t("total unknown", "总量未知")}` : ` / ${view.progress.total}`}`
+        : state.swarm ? `${state.swarm.tasks.filter(row => row.state === "accepted").length} ${t("accepted", "已验收")} / ${state.swarm.tasks.length}`
+        : dynamic ? t("progress unavailable", "进度暂无") : t("progress unavailable", "进度暂无");
+    const current = dynamic?.dynamic?.stage ?? view?.progress.currentTask;
+    const summary = [status, progress, current ? `${t("current", "当前")}: ${clean(current)}` : ""].filter(Boolean).join(" · ");
+    return {
+      key: `workflow:${state.object}`, objectId: state.object, rootId: state.rootId, kind, prepared: false,
+      paused: state.paused, stopped: state.stopped,
+      category: state.stopped
+        ? stopUnverified(state, view, dynamic) ? "waiting" : "other"
+        : state.swarm?.state === "closed" || state.goal?.completed || dynamic?.status === "completed" || dynamic?.status === "cancelled"
+          ? "other"
+          : state.paused || dynamic?.status === "blocked" || Boolean(dynamic?.dynamic?.waiting) || Boolean(view?.dispatch === "blocked") || Boolean(view?.tasks?.pendingVerification) || Boolean(view?.reasons.length)
+            ? "waiting"
+            : (view?.tasks?.running ?? 0) > 0 || dynamic?.status === "running" || dynamic?.active ? "running" : "other",
+      waiting: Boolean(dynamic?.dynamic?.waiting || dynamic?.status === "blocked" || state.paused || view?.dispatch === "blocked" || view?.tasks?.pendingVerification || view?.reasons.length || (state.stopped && stopUnverified(state, view, dynamic))),
+      active: Boolean(dynamic?.active || dynamic?.status === "running" || (view?.tasks?.running ?? 0) > 0),
+      title: rowTitle(state.object, objective),
+      summary,
+      details: [...stateDetails(state, view, dynamic), `${t("Objective", "目标")}: ${objective}`],
+    } satisfies Row;
+  });
+
+  const started = new Set(stateRows.flatMap(row => row.rootId ? [`${row.objectId}\0${row.rootId}`] : []));
+  const preparedRows = kind === "dynamic" || kind === "crew" || kind === "swarm"
+    ? preparations.filter(p => p.sessionId === session && (kind === "dynamic"
+      ? p.proposal.adapterId?.startsWith("dynamic.")
+      : p.proposal.mode === kind && !p.proposal.adapterId?.startsWith("dynamic.")))
+      .filter(p => !started.has(`${p.objectId}\0${p.rootId}`))
+      .map(p => ({
+        key: `prepared:${p.ref}`, objectId: p.objectId, rootId: p.rootId, ref: p.ref, kind, prepared: true,
+        paused: false, stopped: false, category: "other", waiting: false, active: false,
+        title: rowTitle(p.objectId, objectiveOf(p)),
+        summary: `${t("pending preview", "待预览")} · ${p.proposal.adapterId?.startsWith("dynamic.") ? "Dynamic" : p.proposal.mode} · ${p.proposal.tasks.length} ${t("tasks", "项任务")} · ${t("not started", "尚未启动")}`,
+        details: [
+          `${t("Preparation", "准备记录")}: ${clean(p.ref)}`,
+          `${t("Object", "工作流对象")}: ${clean(p.objectId)}`,
+          `${t("Run", "运行")}: ${clean(p.rootId)}`,
+          `${t("Status", "状态")}: ${t("Pending preview; not started", "待预览；尚未启动")}`,
+          `${t("Mode", "模式")}: ${p.proposal.adapterId?.startsWith("dynamic.") ? "Dynamic" : clean(p.proposal.mode)}`,
+          `${t("Objective", "目标")}: ${objectiveOf(p)}`,
+          `${t("Tasks", "任务")}: ${p.proposal.tasks.length}`,
+          `${t("Budget", "预算")}: ${clean(p.proposal.seats, "?")} ${t("seats", "席位")}${p.proposal.maxMinutes ? ` · ${p.proposal.maxMinutes} min` : ""}${p.proposal.maxTurns ? ` · ${p.proposal.maxTurns} turns` : ""}`,
+        ],
+      } satisfies Row)) : [];
+  const rows = [...stateRows, ...preparedRows].sort((a, b) => Number(a.prepared) - Number(b.prepared) || a.title.localeCompare(b.title));
+  const running = stateRows.filter(row => row.active).length;
+  const waiting = stateRows.filter(row => row.waiting).length;
+  return { kind, rows, counts: { running, waiting, history: stateRows.length } };
+}
+
+function examples(kind: Kind): string[] {
+  const prefix = `/${kind}`;
+  return [t(`Example: ${prefix} inspect the resource loader`, `示例：${prefix} 检查资源加载`)];
+}
+
+function headline(data: StatusData): string {
+  const label = data.kind === "dynamic" ? "Dynamic" : data.kind === "crew" ? "Crew" : "Swarm";
+  const empty = data.rows.length === 0 ? ` · ${t("No active runs", "暂无运行")}` : "";
+  return `${label} · ${t("running", "运行中")} ${data.counts.running} · ${t("waiting", "等待")} ${data.counts.waiting} · ${t("session history", "会话记录")} ${data.counts.history}${empty}`;
+}
+
+class WorkflowStatusBrowser {
+  private focusKey?: string;
+  private detailKey?: string;
+  private offset = 0;
+  private rows: Row[];
+  private data: StatusData;
+  constructor(private readonly tui: TUI, initial: StatusData, private readonly valid: () => boolean,
+    private readonly accent: (value: string) => string, private readonly done: (event: BrowserEvent) => void) {
+    this.data = initial;
+    this.rows = initial.rows;
+    this.focusKey = this.rows[0]?.key;
+  }
+  invalidate() {}
+  update(data: StatusData): void {
+    this.data = data;
+    this.rows = data.rows;
+    if (!this.focusKey || !this.rows.some(row => row.key === this.focusKey)) this.focusKey = this.rows[0]?.key;
+    if (this.detailKey && !this.rows.some(row => row.key === this.detailKey)) { this.detailKey = undefined; this.offset = 0; }
+    this.tui.requestRender();
+  }
+  handleInput(data: string): void {
+    if (!this.valid()) return this.done({ type: "close" });
+    if (matchesKey(data, "escape") || matchesKey(data, "q")) {
+      if (this.detailKey) { this.detailKey = undefined; this.offset = 0; this.tui.requestRender(); }
+      else this.done({ type: "close" });
+      return;
+    }
+    if (matchesKey(data, "p")) { this.done({ type: "project" }); return; }
+    if (this.detailKey) {
+      if (matchesKey(data, "up") || matchesKey(data, "k")) this.offset = Math.max(0, this.offset - 1);
+      else if (matchesKey(data, "down") || matchesKey(data, "j")) this.offset++;
+      else if (matchesKey(data, "pageup")) this.offset = Math.max(0, this.offset - 10);
+      else if (matchesKey(data, "pagedown")) this.offset += 10;
+      else if (matchesKey(data, "enter")) {
+        const row = this.rows.find(item => item.key === this.detailKey);
+        if (row) this.done({ type: "actions", key: row.key, objectId: row.objectId, rootId: row.rootId, ref: row.ref });
+      }
+      this.tui.requestRender();
+      return;
+    }
+    const current = Math.max(0, this.rows.findIndex(row => row.key === this.focusKey));
+    if (matchesKey(data, "up") || matchesKey(data, "k")) this.focusKey = this.rows[Math.max(0, current - 1)]?.key;
+    else if (matchesKey(data, "down") || matchesKey(data, "j")) this.focusKey = this.rows[Math.min(this.rows.length - 1, current + 1)]?.key;
+    else if (matchesKey(data, "enter")) {
+      const row = this.rows.find(item => item.key === this.focusKey) ?? this.rows[current];
+      if (row?.prepared) this.done({ type: "preview", key: row.key, objectId: row.objectId, rootId: row.rootId, ref: row.ref });
+      else if (row) { this.detailKey = row.key; this.offset = 0; }
+    }
+    this.tui.requestRender();
+  }
+  render(width: number): string[] {
+    if (!this.valid() || width < 1) return [];
+    const dataTitle = headline(this.data);
+    const row = this.detailKey ? this.rows.find(item => item.key === this.detailKey) : undefined;
+    const headerText = row ? `${t("Workflow details", "工作流详情")} · ${row.title}` : dataTitle;
+    const header = wrapTextWithAnsi(headerText, Math.max(1, width - 1)).slice(0, Math.max(1, this.tui.terminal.rows - 2)).map(this.accent);
+    const rows = this.rows.map(item => `${item.key === this.focusKey ? "> " : "  "}${item.title} · ${item.summary}`);
+    const help = row
+      ? t("↑↓/j/k scroll · Enter actions · Esc back", "↑↓/j/k 滚动 · Enter 操作 · Esc 返回")
+      : t("↑↓/j/k select · Enter details / preview · p project data · Esc close", "↑↓/j/k 选择 · Enter 详情／预览 · p 项目资料 · Esc 关闭");
+    const footer = wrapTextWithAnsi(help, Math.max(1, width - 1)).slice(0, Math.max(1, this.tui.terminal.rows - header.length - 1)).map(this.accent);
+    const height = Math.max(1, this.tui.terminal.rows - header.length - footer.length - 1);
+    let body: string[];
+    if (row) {
+      const lines = row.details.flatMap(line => wrapTextWithAnsi(line, width));
+      const max = Math.max(0, lines.length - height);
+      this.offset = Math.min(this.offset, max);
+      body = lines.slice(this.offset, this.offset + height);
+    } else if (rows.length) {
+      const wrapped = rows.map(line => wrapTextWithAnsi(line, width));
+      const selected = Math.max(0, this.rows.findIndex(item => item.key === this.focusKey));
+      const before = wrapped.slice(0, selected).reduce((total, item) => total + item.length, 0);
+      const all = wrapped.flat();
+      const start = Math.max(0, Math.min(before, all.length - height));
+      body = all.slice(start, start + height);
+    } else body = examples(this.data.kind).flatMap(line => wrapTextWithAnsi(line, width)).slice(0, height);
+    return [...header, ...body, ...footer];
+  }
+}
+
+function plainLines(data: StatusData, row?: Row): string[] {
+  return row
+    ? [`${t("Workflow details", "工作流详情")} · ${row.title}`, ...row.details]
+    : [headline(data), ...data.rows.map(item => `${item.title} · ${item.summary}`), ...(data.rows.length ? [] : examples(data.kind))];
+}
+
+function controlOptions(row: Row): Array<{ label: string; action: "pause-dispatch" | "resume-dispatch" | "cancel" }> {
+  if (row.stopped) return [];
+  return [
+    ...(row.paused ? [{ label: t("Resume dispatch", "恢复派发"), action: "resume-dispatch" as const }]
+      : [{ label: t("Pause dispatch", "暂停派发"), action: "pause-dispatch" as const }]),
+    { label: t("Cancel workflow", "取消工作流"), action: "cancel" },
+  ];
+}
+
+export async function showWorkflowStatus(
+  ctx: ExtensionContext,
+  kind: "crew" | "swarm" | "dynamic",
+  workflows: WorkflowRegistry,
+  actions: {
+    alive: () => boolean;
+    preview: (ref: string) => Promise<void>;
+    control: (action: "pause-dispatch" | "resume-dispatch" | "cancel", objectId: string) => Promise<void>;
+    project: () => Promise<void>;
+  },
+): Promise<void> {
+  if (ctx.hasUI !== true || !ctx.ui || !actions.alive()) return;
+  disposeWorkflowStatus();
+  const session = ctx.sessionManager.getSessionId();
+  if (!session) return;
+  const controller = new AbortController();
+  let mounted = true;
+  let component: WorkflowStatusBrowser | undefined;
+  let releaseCustom: (() => void) | undefined;
+  let rpcRowKey: string | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const valid = () => mounted && currentRelease === release && actions.alive() && ctx.sessionManager.getSessionId() === session;
+  const release = () => {
+    if (!mounted) return;
+    mounted = false;
+    if (currentRelease === release) currentRelease = undefined;
+    controller.abort();
+    if (timer) clearInterval(timer);
+    try { releaseCustom?.(); } catch { /* The host may already have closed the overlay. */ }
+    try { ctx.ui.setWidget(WIDGET, undefined, widgetOptions); } catch { /* Display is optional. */ }
+  };
+  currentRelease = release;
+  const read = (): StatusData => {
+    const serviceValue = workflows.getLaunchService();
+    const service = serviceValue instanceof WorkflowLaunchService ? serviceValue : undefined;
+    const preparations = service?.inspectorPreparations(session) ?? [];
+    return projectWorkflowStatus(kind, session, workflows.snapshot(session), preparations, service, workflows.getDynamicHost(), root => {
+      const { control } = workflows.dynamicStore<{ control: RootControl }>(session).read(root).state;
+      return control.flights.length > 0;
+    });
+  };
+  let latest = read();
+  const paintRpc = () => {
+    if (!valid()) return;
+    try {
+      latest = read();
+      const selected = rpcRowKey ? latest.rows.find(row => row.key === rpcRowKey) : undefined;
+      ctx.ui.setWidget(WIDGET, plainLines(latest, selected), widgetOptions);
+    } catch { /* Optional RPC text output. */ }
+  };
+  const stopTimer = () => { if (timer) clearInterval(timer); timer = undefined; };
+  const startTimer = () => {
+    if (timer) return;
+    timer = setInterval(() => {
+      if (!valid()) { release(); return; }
+      try {
+        latest = read();
+        if (component) component.update(latest);
+        else if (ctx.mode === "rpc") paintRpc();
+      } catch { /* A damaged optional projection must not close or mutate the workflow. */ }
+    }, 1000);
+    timer.unref?.();
+  };
+  const choose = async (title: string, options: string[]): Promise<string | undefined> => {
+    if (!valid() || typeof ctx.ui.select !== "function") return undefined;
+    try { return await ctx.ui.select(title, options, { signal: controller.signal }); } catch { return undefined; }
+  };
+  const runPreview = async (row: Row) => {
+    if (!row.ref || !valid()) return;
+    try { await actions.preview(row.ref); } catch { try { ctx.ui.notify(t("Could not open workflow preview", "无法打开工作流预览"), "warning"); } catch { /* Optional feedback. */ } }
+  };
+  const runProject = async () => {
+    if (!valid()) return;
+    try { await actions.project(); } catch { try { ctx.ui.notify(t("Could not open project information", "无法打开项目资料"), "warning"); } catch { /* Optional feedback. */ } }
+  };
+  const runControl = async (row: Row) => {
+    const options = controlOptions(row);
+    if (!options.length || !valid()) return;
+    const selected = await choose(t("Run control", "运行控制"), options.map(option => option.label));
+    const action = options.find(option => option.label === selected)?.action;
+    if (!action || !valid()) return;
+    // The control callback owns any existing confirmation and is addressed by top-level object id.
+    try {
+      const current = read().rows.find(item => item.key === row.key && item.objectId === row.objectId && item.rootId === row.rootId);
+      if (!current || !controlOptions(current).some(option => option.action === action)) {
+        ctx.ui.notify(t("Run changed. Select the current run again.", "运行已变化，请重新选择当前运行。"), "warning");
+        return;
+      }
+      await actions.control(action, row.objectId);
+    }
+    catch { try { ctx.ui.notify(t("Workflow control was not applied", "工作流控制未应用"), "warning"); } catch { /* Optional feedback. */ } }
+  };
+  const runRowActions = async (row: Row) => {
+    const title = `${t("Workflow details", "工作流详情")} · ${row.title}`;
+    const detailTitle = ctx.mode === "rpc" ? [title, ...row.details].join("\n") : title;
+    if (row.prepared) {
+      const choices = [t("Open preview", "打开预览"), t("Back", "返回")];
+      if (await choose(detailTitle, choices) === choices[0]) await runPreview(row);
+      return;
+    }
+    const controlLabel = t("Run control", "运行控制");
+    const projectLabel = t("Project information", "项目资料");
+    const backLabel = t("Back", "返回");
+    const options = [...(controlOptions(row).length ? [controlLabel] : []), projectLabel, backLabel];
+    const selected = await choose(detailTitle, options);
+    if (selected === controlLabel) await runControl(row);
+    else if (selected === projectLabel) await runProject();
+  };
+  const runRpc = async () => {
+    startTimer();
+    while (valid()) {
+      try { latest = read(); } catch { break; }
+      const displayedRows = [...latest.rows];
+      rpcRowKey = undefined;
+      const emptyTitle = displayedRows.length ? headline(latest) : `${headline(latest)} · ${examples(kind)[0]}`;
+      try { ctx.ui.setWidget(WIDGET, plainLines(latest), widgetOptions); } catch { /* Select remains the RPC status surface. */ }
+      const options = displayedRows.map((row, index) => `${index + 1}. ${row.title} · ${row.summary}`);
+      const projectLabel = t("Project information", "项目资料");
+      const closeLabel = t("Close status", "关闭状态");
+      const selected = await choose(emptyTitle, [...options, projectLabel, closeLabel]);
+      if (!selected || selected === closeLabel || !valid()) break;
+      if (selected === projectLabel) { await runProject(); continue; }
+      const index = options.indexOf(selected);
+      const shownRow = index >= 0 ? displayedRows[index] : undefined;
+      if (!shownRow) continue;
+      let currentRow: Row | undefined;
+      try {
+        const currentData = read();
+        currentRow = currentData.rows.find(row => row.key === shownRow.key && row.objectId === shownRow.objectId && row.rootId === shownRow.rootId && row.ref === shownRow.ref);
+        latest = currentData;
+      } catch { currentRow = undefined; }
+      if (!currentRow) continue;
+      rpcRowKey = currentRow.key;
+      paintRpc();
+      await runRowActions(currentRow);
+      rpcRowKey = undefined;
+    }
+  };
+  const runTui = async () => {
+    while (valid()) {
+      latest = read();
+      startTimer();
+      const event = await ctx.ui.custom<BrowserEvent>((tui, theme, _keybindings, done) => {
+        const browser = new WorkflowStatusBrowser(tui, latest, valid, value => theme.fg("accent", value), done);
+        component = browser;
+        releaseCustom = () => done({ type: "close" });
+        return browser;
+      }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
+      component = undefined;
+      releaseCustom = undefined;
+      stopTimer();
+      if (!event || event.type === "close" || !valid()) break;
+      if (event.type === "project") { await runProject(); continue; }
+      const row = latest.rows.find(item => item.key === event.key && item.objectId === event.objectId && item.rootId === event.rootId && item.ref === event.ref);
+      if (!row) continue;
+      if (event.type === "preview") await runPreview(row);
+      else await runRowActions(row);
+    }
+  };
+  try {
+    latest = read();
+    if (ctx.mode === "tui" && typeof ctx.ui.custom === "function") {
+      try { await runTui(); }
+      catch { component = undefined; releaseCustom = undefined; await runRpc(); }
+    } else if (typeof ctx.ui.select === "function") await runRpc();
+  } catch { /* Optional UI must not affect workflows or their state. */ }
+  finally { release(); }
+}

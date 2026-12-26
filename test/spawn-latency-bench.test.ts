@@ -454,11 +454,15 @@ describe("Benchmark: preloadSkills — skill loading from disk", () => {
 
     const start = performance.now();
     for (let i = 0; i < 200; i++) {
-      preloadSkills(names, dir);
+      preloadSkills(names, dir, { projectTrusted: true });
     }
     const elapsed = performance.now() - start;
     const perCall = elapsed / 200;
 
+    const loaded = preloadSkills(names, dir, { projectTrusted: true });
+    expect(loaded.map(({ name, content }) => [name, content.split("\n", 1)[0]])).toEqual(
+      names.map((name, index) => [name, `# Skill ${index}`]),
+    );
     benchmarkLog("preloadSkills 5 found", perCall, 5);
     expect(perCall).toBeLessThan(5);
   });
@@ -479,11 +483,15 @@ describe("Benchmark: preloadSkills — skill loading from disk", () => {
 
     const start = performance.now();
     for (let i = 0; i < 100; i++) {
-      preloadSkills(names, dir);
+      preloadSkills(names, dir, { projectTrusted: true });
     }
     const elapsed = performance.now() - start;
     const perCall = elapsed / 100;
 
+    const loaded = preloadSkills(names, dir, { projectTrusted: true });
+    expect(loaded.map(({ name, content }) => [name, content.split("\n", 1)[0]])).toEqual(
+      names.map((name, index) => [name, `# Skill ${index}`]),
+    );
     benchmarkLog("preloadSkills 10 found", perCall, 10);
     expect(perCall).toBeLessThan(10);
   });

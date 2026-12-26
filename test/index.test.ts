@@ -295,6 +295,7 @@ describe("extension entry point", () => {
     expect(names).toContain("Agent");
     expect(names).toContain("get_subagent_result");
     expect(names).toContain("steer_subagent");
+    expect(names).toContain("answer_worker_question");
   });
 
   it("emits subagents:ready after init with RPC auth token", async () => {
@@ -393,11 +394,11 @@ describe("extension entry point", () => {
     const pi = buildPiMock();
     await extensionInit(pi);
     const calls = (pi.on as any).mock.calls.filter((c: any[]) => c[0] === "session_start");
-    // Runtime, widgets, slash menu, /agent, todo and permission gate; plus
-    // bounded Bash bind, slow-call progress host bind, background-task session bind
-    // and trusted desktop-owner tracking.
+    // Runtime, widgets, slash menu, /agent, todo, permission gate and workflow
+    // source capture; plus bounded Bash bind, slow-call progress host bind,
+    // background-task session bind and trusted desktop-owner tracking.
     // Catalog hooks are mocked.
-    expect(calls.length).toBe(10);
+    expect(calls.length).toBe(12);
   });
 
   it("starts with global settings only when persistent denial supersedes cached host trust", async () => {
@@ -517,7 +518,7 @@ describe("extension entry point", () => {
     // and background tasks stop on switch, and trusted desktop-owner tracking
     // clears the departing owner. The original orchestrator must not add
     // destructive pre-switch cleanup. Real cancellation is covered by RPC.
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(7);
   });
 
   it("registers session_shutdown handler", async () => {
@@ -535,7 +536,7 @@ describe("extension entry point", () => {
     expect(calls.length).toBe(2);
   });
 
-  it("accounts the goal once and observes each delivery once without waking on turn_end", async () => {
+  it("observes delivery without charging a Goal or waking on an unbound turn_end", async () => {
     const pi = buildPiMock();
     const observe = vi.spyOn(AgentManager.prototype, "observeDelivery").mockImplementation(() => {});
     await extensionInit(pi);
@@ -552,11 +553,13 @@ describe("extension entry point", () => {
     for (const [, handler] of calls) await handler(event, ctx);
     expect(observe).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledWith(result);
-    expect(workflow.getState("session-a", "goal-a").goal).toMatchObject({ turnsUsed: 1, lastTurnId: "turn-1" });
+    expect(workflow.getState("session-a", "goal-a").goal.turnsUsed).toBe(0);
+    expect(workflow.getState("session-a", "goal-a").goal.lastTurnId).toBeUndefined();
     expect(workflow.getState("session-a", "goal-a").goal?.progressSinceSettlement).toBeFalsy();
     expect(pi.sendMessage).not.toHaveBeenCalled();
     for (const [, handler] of calls) await handler(event, ctx);
-    expect(workflow.getState("session-a", "goal-a").goal.turnsUsed).toBe(1);
+    expect(workflow.getState("session-a", "goal-a").goal.turnsUsed).toBe(0);
+    expect(workflow.getState("session-a", "goal-a").goal.lastTurnId).toBeUndefined();
     expect(pi.sendMessage).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,7 @@ import { logger } from "./logger.js";
  */
 
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -29,10 +29,21 @@ import {
   type HarnessEffectiveView,
 } from "./forge/harness-runtime.js";
 import { clearTrustedProjectRoot, setTrustedProjectRoot } from "./project-trust.js";
-import { WakeCoordinator } from "./forge/reconcile-wake.js";
+import { gapContext, ordinaryGap, recordWorkflowInput, WakeCoordinator } from "./forge/reconcile-wake.js";
 import { WorkflowReconciler } from "./forge/reconcile.js";
+import { goalViewStates } from "./forge/workflows/goal-dashboard.js";
+import { dynamicRuntime } from "./forge/workflows/dynamic/runtime.js";
+import { watchOwnerRequests } from "./forge/workflows/dynamic/owner.js";
+import { attachDeliveryTrigger } from "./forge/workflows/delivery-trigger.js";
+import { readInspections } from "./forge/workflows/inspector.js";
+import { digestText, inspectDynamic, dynamicRoots } from "./forge/workflows/dynamic/entry.js";
+import { markGoalLive, matchesGoalBinding } from "./forge/workflows/workflow-state.js";
 import { registerWorkflows } from "./forge/workflows/index.js";
+import { WorkflowLaunchService } from "./forge/workflows/launch-service.js";
+import { verifyWorkflowSourceSnapshot } from "./forge/workflows/basis-adapter.js";
 import { registerWorkflowCommands } from "./forge/workflows/commands.js";
+import { isValidType } from "./agent-types.js";
+import { parsePlan } from "./forge/workflows/plan-file.js";
 import { createAcceptReviewer } from "./forge/workflows/accept-review.js";
 import { registerDesktop } from "./forge/desktop/index.js";
 import { registerForgeTools } from "./forge/tools/index.js";
@@ -69,6 +80,7 @@ import {
 import { getDefaultMaxTurns, globalCircuitBreaker, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "./agent-runner.js";
 import { BatchOrchestrator } from "./batch-orchestrator.js";
 import { registerAgentsCommand } from "./commands/agents.js";
+import { isAgentsMenuBusy } from "./output-handler.js";
 import { registerAgentCommand } from "./commands/agent.js";
 import { createCompactionController } from "./forge/compaction-controller.js";
 import { createSessionSearchTool } from "./forge/session-search.js";
@@ -116,6 +128,7 @@ import { createGetResultTool } from "./tools/get-result.js";
 import { createSendMessageTool } from "./tools/send-message.js";
 import { createSteerTool } from "./tools/steer.js";
 import { registerTodoFeature } from "./todo/host.js";
+import { createAnswerWorkerQuestionTool } from "./messaging/worker-question-tools.js";
 import { CoordinatorMessaging } from "./messaging/service.js";
 import { type AgentRecord, type NotificationDetails } from "./types.js";
 import { AgentTopWidget } from "./ui/agent-top-widget.js";
@@ -125,6 +138,7 @@ import { WorkersWidget } from "./ui/workers-widget.js";
 import { setSpinnerStyle } from "./ui/animation.js";
 import { createContextualSlashMenu } from "./ui/contextual-slash.js";
 import { clearWidgetMetrics, setWidgetMetrics } from "./ui/global-registry.js";
+import { WorkflowWidget } from "./ui/workflow-widget.js";
 import { LiveWidgets } from "./ui/live-widgets.js";
 import { createNotificationRenderer } from "./ui/notification-renderer.js";
 
@@ -339,6 +353,104 @@ export default async function (pi: ExtensionAPI) {
       typeof decision.shownVersion === "string" && decision.shownVersion.length > 0 &&
       typeof decision.expiresAt === "number" && Number.isFinite(decision.expiresAt) && decision.expiresAt > Date.now(),
   });
+  const workflowLaunch = new WorkflowLaunchService({
+    workflows,
+    canDispatch: () => runtime.canDispatch(),
+    getLedger: () => forgeLedger,
+    getAdmissionContext: () => control && workflowReconciler
+      ? { manager, reconciler: workflowReconciler }
+      : undefined,
+    runId: () => control?.runId,
+    ownerGeneration: () => control?.generation,
+    verifyBasis: (basis, session, project) => {
+      const ctx = currentCtx;
+      if (!ctx || ctx.sessionManager?.getSessionId?.() !== session || canonicalClaimPath(ctx.cwd) !== project || !currentTrust(ctx)) {
+        return { valid: false, approved: false, reason: "current trusted Pi project binding is unavailable" };
+      }
+      if (basis.kind === "plan") {
+        try {
+          const current = workflows.getState(session, basis.objectId);
+          const digest = workflows.decisionDigest(session, basis.objectId);
+          const plan = current.plan ? parsePlan(current.plan) : undefined;
+          return { valid: Boolean(current.plan) && current.revision === basis.revision && digest === basis.digest,
+            approved: Boolean(plan && plan.status === "approved" && current.approvedDigest === digest),
+            digest, reason: "Plan basis revision or approval is not valid" };
+        } catch { return { valid: false, approved: false, reason: "Plan basis is not bound to this trusted session" }; }
+      }
+      if (basis.kind === "session") {
+        if (basis.sessionId !== session) return { valid: false, approved: false, reason: "session basis belongs to another session" };
+        try {
+          const entry = ctx.sessionManager.buildContextEntries().find(item => item.id === basis.messageId);
+          const message = entry?.type === "message" ? entry.message : undefined;
+          const content = message?.role === "user" && Array.isArray(message.content)
+            ? message.content.filter((item: any) => item?.type === "text").map((item: any) => item.text).join("\n") : "";
+          const digest = createHash("sha256").update(content).digest("hex");
+          return { valid: Boolean(content) && digest === basis.summaryDigest, approved: false, digest,
+            reason: "session basis needs a current explicit trusted start decision; source approval cannot be inferred" };
+        } catch { return { valid: false, approved: false, reason: "session basis message is unavailable or compacted" }; }
+      }
+      if (basis.project !== project) return { valid: false, approved: false, reason: "source basis project does not match the trusted session project" };
+      const snapshot = verifyWorkflowSourceSnapshot(basis, project);
+      return { valid: snapshot.valid, digest: snapshot.valid ? snapshot.digest : undefined, approved: false,
+        reason: snapshot.valid ? "source snapshot verified; its independent user approval is not registered" : snapshot.reason };
+    },
+    isTrustedContext: (ctx, project) => ctx === currentCtx && ctx.sessionManager?.getSessionId?.() === runtime.status().sessionId && canonicalClaimPath(ctx.cwd) === project && currentTrust(ctx),
+    projectForSession: session => {
+      const ctx = currentCtx;
+      return ctx?.sessionManager?.getSessionId?.() === session && currentTrust(ctx) ? canonicalClaimPath(ctx.cwd) : undefined;
+    },
+    isRoleAvailable: isValidType,
+    roleDigest: (role, ctx) => manager.workflowRoleDigest(role, pi, ctx),
+    createContext: session => currentCtx?.sessionManager?.getSessionId?.() === session ? currentCtx : undefined,
+    currentSession: () => currentCtx?.sessionManager?.getSessionId?.(),
+    persistRequestBinding: (session, requestId, binding) => {
+      if (!forgeLedger || !control || runtime.status().sessionId !== session) throw new Error("supervised request binding cannot be persisted without current session control");
+      forgeLedger.persistSupervisedBinding(control.runId, control.generation, session, requestId, binding);
+    },
+    readRequestBinding: (session, requestId) => {
+      if (!forgeLedger || !control || runtime.status().sessionId !== session) return undefined;
+      const binding = forgeLedger.supervisedBinding(control.runId, session, requestId);
+      return binding && (binding.source === "explicit" || binding.source === "inherited")
+        ? { provider: binding.provider, modelId: binding.modelId, source: binding.source } : undefined;
+    },
+    onStarted: (session, object) => { workflowReconciler?.admitReady(); dynamic.wake(workflows.getState(session, object).rootId ?? ""); },
+    currentModelBinding: () => {
+      const model = currentCtx?.model;
+      const sessionManager = currentCtx?.sessionManager;
+      if (!model?.provider || !model.id || !sessionManager) return undefined;
+      try {
+        const entries = sessionManager.getEntries();
+        if (!Array.isArray(entries)) return undefined;
+        const latestChange = [...entries].reverse().find(entry => entry.type === "model_change");
+        if (latestChange && (latestChange.provider !== model.provider || latestChange.modelId !== model.id)) return undefined;
+        return { provider: model.provider, modelId: model.id, source: latestChange ? "explicit" : "inherited" };
+      } catch { return undefined; }
+    },
+  });
+  workflows.configureLaunch(workflowLaunch);
+  const dynamic = dynamicRuntime(pi, workflows, workflowLaunch, () => {
+    const session = currentCtx?.sessionManager?.getSessionId?.();
+    if (!forgeLedger || !control || !currentCtx || !session || session !== runtime.status().sessionId || !currentTrust(currentCtx) || !runtime.canDispatch().ok) return;
+    return { session, ledger: forgeLedger, ...control, manager, ctx: currentCtx };
+  }, (session, object, eventId) => {
+    if (runtime.status().sessionId !== session || !runtime.isReady()) return;
+    if (workflows.recordProgress(session, object, eventId, { continuation: true })) queueGoalWake(session);
+  });
+  workflows.configureDynamic({
+    ...dynamic,
+    isWorker: () => Boolean(manager.getActiveAgentId()),
+    rebind: (session, revision, bindings) => workflows.dynamicStore(session).rebind(revision, bindings),
+    reference(session, agentId) {
+      const version = manager.getRecord(agentId)?.completedAt;
+      if (!version || !currentCtx || runtime.status().sessionId !== session || !currentTrust(currentCtx)) throw new Error("Current terminal delegation required");
+      return { agentId, version, digest: digestText(manager.dynamicCandidate(agentId, version, session, currentCtx.cwd)) };
+    },
+    candidate(session, ref) {
+      if (!currentCtx || runtime.status().sessionId !== session || !currentTrust(currentCtx)) throw new Error("Current trusted owner required");
+      return manager.dynamicCandidate(ref.agentId, ref.version, session, currentCtx.cwd);
+    },
+    history: (session, root) => workflows.dynamicStore(session).history(root),
+  });
   let backgroundTaskIds: () => string[] = () => [];
   const reviewAccept = createAcceptReviewer({
     workflows,
@@ -346,8 +458,12 @@ export default async function (pi: ExtensionAPI) {
     queueGoalWake,
     autoWakeEnabled,
   });
-  registerWorkflowCommands(pi, workflows, session => queueGoalWake(session), session => onExecutionChanged(session), () => backgroundTaskIds(),
-    (object, taskId, ctx) => reviewAccept(object, taskId, ctx));
+  const messaging = new CoordinatorMessaging();
+  runtime.onChange(() => messaging.revalidateQuestions());
+  const workflowCommands = registerWorkflowCommands(pi, workflows, (session, resume) => { if (resume) wake?.resume(); queueGoalWake(session); }, session => onExecutionChanged(session), () => backgroundTaskIds(),
+    (object, taskId, ctx) => reviewAccept(object, taskId, ctx), messaging,
+    loadSettings(process.cwd(), { projectTrusted: false }).progressiveToolDisclosure === true,
+    () => isAgentsMenuBusy());
   const desktopOwners = new Map<string, { ctx: ExtensionContext; project: string }>();
   pi.on("session_start", (_event, ctx) => {
     try {
@@ -406,7 +522,16 @@ export default async function (pi: ExtensionAPI) {
   // ---- Completion notifications (debounced, cancellable) ----
   // Extracted to notification-hub.ts: pending-nudge hold, individual nudge
   // emission, and lifetime usage → event payload mapping.
-  const notifications = new NotificationHub({ pi, agentActivity, getWidgets: () => liveWidgets });
+  const notifications = new NotificationHub({ pi, agentActivity, getWidgets: () => liveWidgets,
+    isDynamicLeaf: record => {
+      try {
+        const task = forgeLedger?.getAttempt(record.id).task_id;
+        if (typeof task !== "string" || !task.startsWith("[")) return false;
+        const key = JSON.parse(task);
+        return Array.isArray(key) && key.length === 2 && key[1] === `leaf.${record.id}`;
+      } catch { return false; } // Non-durable agents have no dispatch row.
+    },
+  });
 
   // ---- Group join manager ----
   const groupJoin = new GroupJoinManager(
@@ -498,32 +623,17 @@ export default async function (pi: ExtensionAPI) {
 
   // Background completion: route through group join or send individual nudge
   const hookRegistry = new HookRegistry();
-  const messaging = new CoordinatorMessaging();
   messaging.setEventSink((event, payload) => pi.events.emit(event, payload));
   const manager = new AgentManager((record) => {
-    if (!wake?.isPaused) {
-      try { workflowReconciler?.completed(record); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
-    }
-    const sid = runtime.status().sessionId;
-    // An independent top-level background agent receipt is an attributed
-    // progress event for the active Goal head. Workflow-owned workers already
-    // receive their receipt event from the workflow reconciler above.
-    if (sid && !record.parentId && record.status === "completed" && record.outcome === "executed" && !record.error) {
-      try {
-        const states = workflows.snapshot(sid);
-        const workflowOwned = states.some(state => state.swarm?.tasks?.some(task => task.attempts?.some(attempt => attempt.callId === record.id)));
-        if (!workflowOwned) {
-          const decision = workflows.goalDecision(sid);
-          if (decision.action === "continue" && decision.object) {
-            workflows.recordProgress(sid, decision.object, `receipt:${decision.object}:background:${record.id}`, { continuation: true });
-          }
-        }
-      } catch (error) { logger.warn("Goal background receipt accounting failed", { error: String(error) }); }
-    }
-    if (autoWakeEnabled()) {
-      if (sid) queueGoalWake(sid);
-      else wake?.request();
-    }
+    try {
+      // A paused wake is not a revocation of separately authorized execution.
+      workflowReconciler?.completed(record);
+      const session = runtime.status().sessionId;
+      if (session) queueGoalWake(session);
+      queueMicrotask(dynamic.released);
+    } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
+    // Only the reconciler has a durable task/attempt association. A random
+    // top-level receipt must never advance whichever Goal happens to be head.
     // Emit lifecycle event based on terminal status
     const isError = record.status === "error" || record.status === "stopped" || record.status === "aborted";
     const eventData = notifications.buildEventData(record);
@@ -562,7 +672,7 @@ export default async function (pi: ExtensionAPI) {
     const swarmResult = swarmJoin.onAgentComplete(record);
 
     if (groupResult === 'pass' && swarmResult === 'pass') {
-      notifications.sendIndividual(record);
+      if (!scheduleWorkflowGap(record)) notifications.sendIndividual(record);
     }
     // 'held' or 'delivered' for either → notification handled by the respective coordinator
     liveWidgets.update();
@@ -808,7 +918,70 @@ export default async function (pi: ExtensionAPI) {
     observedAttempts.clear();
     pendingObservations.clear();
   }
+  // A result return is not a Goal wake. Only the live, idle originating session
+  // receives a scoped turn; replayed custom messages cannot trim future input.
+  let gapTurn: { session: string; token: string } | undefined;
+  pi.on("context", (event, ctx) => {
+    if (!gapTurn || gapTurn.session !== ctx.sessionManager.getSessionId()) return;
+    const messages = gapContext(event.messages, gapTurn.token);
+    if (messages) return { messages };
+  });
+  pi.on("session_shutdown", () => { gapTurn = undefined; });
+  function scheduleWorkflowGap(record: AgentRecord): boolean {
+    const owner = control, ledger = forgeLedger, ctx = currentCtx, session = runtime.status().sessionId;
+    if (!owner || !ledger || !ctx || !session) return false;
+    try {
+      const state = workflows.snapshot(session).find(s => s.proposalKind === "direct" &&
+        s.swarm?.tasks.some(t => t.attempts.some(a => a.callId === record.id)));
+      if (!state) return false;
+      const task = state.swarm!.tasks.find(t => t.attempts.some(a => a.callId === record.id))!;
+      if (!state.goal && !state.stopped && !state.paused && task.state === "accepted" && task.attempts.at(-1)?.callId === record.id) return false;
+      agentActivity.delete(record.id);
+      liveWidgets.markFinished(record.id);
+      notifications.schedule(record.id, () => {
+        if (record.resultConsumed || owner !== control || ctx !== currentCtx || !runtime.canDispatch().ok || wake?.isPaused ||
+            ledger.claimedWakes(owner.runId).length > 0 || ctx.sessionManager.getSessionId() !== session || !currentTrust(ctx) || !ctx.isIdle() || ctx.hasPendingMessages() ||
+            workflows.getMode(session).mode !== "normal" || !workflows.executionAuthorized(session, state.object)) return;
+        const live = workflows.getState(session, state.object);
+        workflowLaunch.checkSourceForResume(live);
+        // Claim only stopped, unconsumed attempts from this root. Later timers
+        // observe the same durable keys and cannot return a second copy.
+        const evidence = [];
+        const claimedAttempts: string[] = [];
+        for (const task of live.swarm?.tasks ?? []) {
+          const id = task.attempts.at(-1)?.callId;
+          if (!id || task.decision !== "needs-decision") continue;
+          const result = id === record.id ? record : manager.getRecord(id);
+          if (!result || result.resultConsumed) continue;
+          const gap = ordinaryGap(live, id, ledger, owner.runId, owner.generation, session);
+          if (!gap) continue;
+          const key = "gap:" + createHash("sha256").update(gap.key).digest("hex");
+          if (!ledger.claimContinuation(owner.runId, owner.generation, key, key, "workflow:gap")) continue;
+          const remaining = task.rework ? Math.max(0, task.rework.budget - task.rework.used) : 0;
+          claimedAttempts.push(id);
+          evidence.push({ task: gap.task, reason: gap.reason, attempts: task.attempts.length, remaining });
+        }
+        if (!evidence.length) return;
+        const latest = workflows.getState(session, state.object);
+        if (owner !== control || ledger !== forgeLedger || ctx !== currentCtx || latest.generation !== live.generation ||
+            latest.userIntervened || latest.paused || latest.stopped || wake?.isPaused || ledger.claimedWakes(owner.runId).length > 0 || !runtime.canDispatch().ok ||
+            runtime.status().sessionId !== session || ctx.sessionManager.getSessionId() !== session || !currentTrust(ctx) ||
+            !ctx.isIdle() || ctx.hasPendingMessages() || workflows.getMode(session).mode !== "normal" ||
+            !workflows.executionAuthorized(session, state.object)) return;
+        workflowLaunch.checkSourceForResume(latest);
+        if (!workflows.hasIndependentExecutionAuthorization(session, state.object) ||
+            !claimedAttempts.every(id => ordinaryGap(latest, id, ledger, owner.runId, owner.generation, session))) return;
+        const triggerTurn = autoWakeEnabled() && !gapTurn;
+        const token = randomUUID();
+        if (triggerTurn) gapTurn = { session, token };
+        pi.sendMessage({ customType: "forge-workflow-gap", display: true, details: { gapToken: token },
+          content: `Workflow evidence: ${JSON.stringify({ object: live.object, evidence })}. Check the original task before choosing verification, rework or replanning. This is not delivery or new authorization.` }, { triggerTurn });
+      });
+      return true;
+    } catch { return true; }
+  }
   function onExecutionChanged(session: string) {
+    messaging.revalidateQuestions();
     try {
       // Stopping an owning object prevents refill and requests stop of its
       // active workers; late receipts still reconcile as stopped, never revived.
@@ -818,6 +991,7 @@ export default async function (pi: ExtensionAPI) {
           for (const task of state.swarm.tasks) {
             const attempt = task.attempts.at(-1);
             if (attempt && (task.state === "reserved" || task.state === "running")) {
+              messaging.onStopping(attempt.callId, "owning workflow stopped");
               try { manager.abort(attempt.callId); } catch { /* receipt/stop confirmation still converges through reconciliation */ }
             }
           }
@@ -829,31 +1003,83 @@ export default async function (pi: ExtensionAPI) {
       }
     } catch (error) { logger.warn("Workflow execution trigger failed", { error: error instanceof Error ? error.message : String(error) }); }
   }
-  function goalEventActive(object: string, eventId: string): boolean {
-    // Receipt continuation events stop being actionable once the main model
-    // has consumed the corresponding receipt (e.g. retrieved it during an
-    // overlapping turn); non-receipt progress events remain actionable.
-    if (!eventId.startsWith(`receipt:${object}:`)) return true;
-    try {
-      const runId = control?.runId;
-      if (!runId || !forgeLedger) return true;
-      return forgeLedger.pending(runId).some(item => eventId.endsWith(`:${item.receipt_id}`));
-    } catch { return true; }
-  }
-  function queueGoalWake(session: string) {
-    if (!autoWakeEnabled() || !runtime.isReady() || !control || !forgeLedger || !wake) return;
-    if (runtime.status().sessionId !== session) return;
-    if (workflows.getMode(session).mode !== "normal") return;
+  // Only a matching live delivery can own subsequent Pi turns. Never infer
+  // ownership from the current queue head, including after a restart.
+  let goalDelivery: { session: string; object: string; goalId: string; wakeId: string; observed: boolean } | undefined;
+  function goalCandidate(session: string) {
+    if (!autoWakeEnabled() || !runtime.isReady() || !runtime.canDispatch().ok || !currentCtx || !currentTrust(currentCtx) ||
+        currentCtx.sessionManager.getSessionId() !== session || runtime.status().sessionId !== session ||
+        workflows.getMode(session).mode !== "normal" || goalDelivery || gapTurn) return;
     const decision = workflows.goalDecision(session);
     if (decision.action !== "continue" || !decision.object) return;
-    // Queue every durable continuation event for the current head. Stable event
-    // IDs make duplicate notifications, compaction, retries and restarts
-    // idempotent; settled wakes are never reopened by INSERT OR IGNORE.
-    for (const eventId of workflows.goalContinuations(session, decision.object)) {
-      if (!goalEventActive(decision.object, eventId)) continue;
-      forgeLedger.queueWake(control.runId, control.generation, `goal:${decision.object}:${eventId}`);
+    const state = workflows.getState(session, decision.object), goal = state.goal;
+    if (!goal?.id || goal.activity || state.swarm?.tasks.some(t => t.state === "reserved" || t.state === "running" || t.state === "unknown")) return;
+    if (state.basisKind === "file" || state.basisKind === "openspec") {
+      try { workflowLaunch.checkSourceForResume(state); }
+      catch {
+        goal.supervisionPaused = true;
+        workflows.replace(state, state.generation);
+        currentCtx.ui.notify(`Goal ${state.object} paused: review the changed source`, "warning");
+        return;
+      }
     }
+    if (!matchesGoalBinding(goal, workflowLaunch.currentGoalBinding(session))) {
+      goal.supervisionPaused = true;
+      workflows.replace(state, state.generation);
+      currentCtx.ui.notify("Goal paused: restore the original model and use /goal resume " + state.object, "warning");
+      return;
+    }
+    const ids = (goal.continuationEvents ?? []).map(event => "goal:" + createHash("sha256")
+      .update(JSON.stringify([session, state.object, goal.id, event])).digest("hex"));
+    return { object: state.object, goalId: goal.id, description: goal.description, ids };
+  }
+  function queueGoalWake(session: string) {
+    if (!control || !forgeLedger || !wake || wake.isPaused) return;
+    const candidate = goalCandidate(session);
+    if (!candidate) return;
+    for (const id of candidate.ids) forgeLedger.queueWake(control.runId, control.generation, id);
     wake.request();
+  }
+  const workflowWidget = new WorkflowWidget();
+  let requests: ReturnType<typeof watchOwnerRequests> | undefined;
+  let delivery: ReturnType<typeof attachDeliveryTrigger> | undefined;
+  function disposeWorkflowViews() {
+    requests?.dispose(); requests = undefined;
+    delivery?.dispose(); delivery = undefined;
+    workflowWidget.dispose();
+  }
+  pi.on("agent_end", () => { setImmediate(() => requests?.refresh()); });
+  function bindWorkflowWidget(ctx: ExtensionContext, ledger: ForgeLedger, runId: string, generation: number, sessionId: string) {
+    disposeWorkflowViews();
+    const current = () => currentCtx === ctx && control?.generation === generation && control.runId === runId &&
+      runtime.status().sessionId === sessionId && runtime.isReady() && currentTrust(ctx) ? ctx : undefined;
+    requests = watchOwnerRequests(pi, ledger, sessionId, current, workflows, (session, object, event) => {
+      if (current() && workflows.recordProgress(session, object, event, { continuation: true })) queueGoalWake(session);
+    }, { runId, generation, eligible(state) {
+      if (!autoWakeEnabled() || !runtime.canDispatch().ok || wake?.isPaused || ledger.claimedWakes(runId).length) return false;
+      workflowLaunch.checkSourceForResume(state);
+      return true;
+    } });
+    delivery = attachDeliveryTrigger({ ledger, project: ctx.cwd, session: sessionId,
+      snapshot: () => [...workflows.snapshot(sessionId)], dynamicStore: () => workflows.dynamicStore(sessionId),
+      writable: () => !!current() && workflows.getMode(sessionId).mode === "normal" &&
+        resolvePermission({ sessionId, project: ctx.cwd, projectTrusted: true }).mode !== "readOnly",
+      onResult: (_, result) => {
+        if (current() && result.status === "failed") ctx.ui.notify(JSON.stringify(result), "warning");
+      } });
+    workflowWidget.bind(ctx, () => {
+      const states: import("./forge/workflows/workflow-types.js").WorkflowState[] = [];
+      for (const raw of ledger.workflowSnapshot(runId, generation, sessionId)) {
+        try { states.push(JSON.parse(raw)); } catch { /* isolate malformed rows */ }
+      }
+      const roots = dynamicRoots(states, sessionId);
+      return goalViewStates(states, workflows.getMode(sessionId).mode).flatMap(state => {
+        if (!state.rootId || !roots.has(state.rootId)) return [state];
+        if (roots.get(state.rootId)?.object !== state.object) return [];
+        const dynamic = workflows.getDynamicHost()?.progress?.(sessionId, state.rootId) ?? null;
+        return [{ ...state, dynamic }];
+      });
+    }, refresh => ledger.onWorkflowCommit(refresh));
   }
   // Capture ctx from session_start for RPC spawn handler + start the scheduler.
   let lastNotifyReason: string | undefined;
@@ -863,6 +1089,8 @@ export default async function (pi: ExtensionAPI) {
     try { ctx?.ui?.notify?.(`Forge runtime degraded: ${message}`, "error"); } catch { /* UI is optional in RPC/headless hosts */ }
   }
   pi.on("session_start", async (_event, ctx) => {
+    disposeWorkflowViews();
+    dynamic.dispose();
     currentCtx = ctx;
     // Main harness lifecycle: each real session start (startup/new/resume/
     // reload/fork) begins a new attempt generation under the stable key.
@@ -893,6 +1121,7 @@ export default async function (pi: ExtensionAPI) {
       control = { runId, owner, generation };
       runtime.bind(epoch, { runId, owner, generation, ledgerOpen: true });
       workflows.attach(ledger, runId, generation, sessionId);
+      workflowCommands.ensureModeTools(sessionId);
       if (workflows.getMode(sessionId).mode === "corrupt") {
         try { ctx.ui?.notify?.("Forge explicit session mode record is corrupt; dangerous actions are blocked until the trusted user explicitly chooses a mode via /plan exit.", "warning"); } catch { /* optional UI */ }
       }
@@ -914,6 +1143,7 @@ export default async function (pi: ExtensionAPI) {
         getMode: () => workflows.getMode(sessionId).mode,
       });
       if (!runtime.markReady(epoch)) throw new Error("runtime could not enter ready state");
+      if (currentCtx === ctx) bindWorkflowWidget(ctx, ledger, runId, generation, sessionId);
       stopObservation();
       const pollObservations = () => {
         if (!runtime.isCurrent(epoch)) return;
@@ -973,34 +1203,24 @@ export default async function (pi: ExtensionAPI) {
       };
       pollObservations();
       if (!runtime.isReady()) return;
-      const eligibleGoalWake = (wakeId: string) => {
-        if (!autoWakeEnabled() || !runtime.isReady() || !runtime.isCurrent(epoch)) return undefined;
-        if (!control || control.runId !== runId || control.generation !== generation) return undefined;
-        if (workflows.getMode(sessionId).mode !== "normal") return undefined;
-        if (!currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return undefined;
-        const decision = workflows.goalDecision(sessionId);
-        if (decision.action !== "continue" || !decision.object) return undefined;
-        const state = workflows.getState(sessionId, decision.object);
-        const prefix = `goal:${state.object}:`;
-        if (!wakeId.startsWith(prefix)) return undefined;
-        const eventId = wakeId.slice(prefix.length);
-        if (!state.goal || state.goal.completed || state.goal.supervisionPaused || !(state.goal.continuationEvents ?? []).includes(eventId)) return undefined;
-        if (!goalEventActive(state.object, eventId)) return undefined;
-        return { state, eventId };
+      const eligibleGoalWake = (id: string) => {
+        if (!runtime.isCurrent(epoch) || control?.runId !== runId || control.generation !== generation ||
+            !currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return;
+        const candidate = goalCandidate(sessionId);
+        return candidate?.ids.includes(id) ? candidate : undefined;
       };
       wake = new WakeCoordinator(ledger, runId, generation, wakeId => {
-        // Re-check every eligibility condition at the actual submission point.
         const match = eligibleGoalWake(wakeId);
-        if (!match || !match.state.goal) return false;
-        const receipts = ledger.pending(runId).filter(item => {
-          try { return JSON.parse(item.result).background === true; } catch { return false; }
-        }).map(item => item.receipt_id);
-        const instructions = [
-          `Continue the authorized goal ${match.state.object}: ${match.state.goal.description}. Respect its frozen checks and budget.`,
-          `Continuation event: ${match.eventId}.`,
-          receipts.length ? `Background worker results are ready: ${receipts.join(", ")}. Retrieve and review each result before proceeding; a report is not acceptance.` : "",
-        ].filter(Boolean).join("\n");
-        pi.sendMessage({ customType: "forge-wake", content: instructions, details: { wakeId }, display: false }, { deliverAs: "followUp", triggerTurn: true });
+        if (!match) return false;
+        goalDelivery = { session: sessionId, object: match.object, goalId: match.goalId, wakeId, observed: false };
+        try {
+          pi.sendMessage({ customType: "forge-wake", details: { wakeId }, display: false,
+          content: `Continue the authorized Goal ${match.object}: ${match.description}. Review any Worker results. Respect the frozen checks and remaining budget. Call goal_complete when ready.` },
+            { deliverAs: "followUp", triggerTurn: true });
+        } catch (error) {
+          goalDelivery = undefined;
+          throw error; // Retain the durable claim when delivery is uncertain.
+        }
         return true;
       }, id => Boolean(eligibleGoalWake(id)));
       workflowReconciler = new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
@@ -1013,7 +1233,9 @@ export default async function (pi: ExtensionAPI) {
       }
       manager.clearCompleted();
       manager.resetSessionUsage();
-      if (isSchedulingEnabled() && !scheduler.isActive()) await startScheduler(ctx);
+      dynamic.restore();
+      if (!isSchedulingEnabled()) scheduler.stop();
+      else if (!scheduler.isActive()) await startScheduler(ctx);
 
       // Activate the debug-capture sink if the persisted setting is on.
       if (isDebugCaptureEnabled()) {
@@ -1029,6 +1251,7 @@ export default async function (pi: ExtensionAPI) {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (currentCtx === ctx) disposeWorkflowViews();
       logger.error("Forge runtime initialization failed", { error: message });
       manager.stopDispatch();
       messaging.detach("runtime initialization failed");
@@ -1065,7 +1288,9 @@ export default async function (pi: ExtensionAPI) {
   // Runtime shutdown is not a user's workflow stop. Fence dispatch first and
   // retain unresolved durable attempts for recovery before stopping children.
   pi.on("session_shutdown", async (event) => {
+    disposeWorkflowViews();
     runtime.beginStopping();
+    dynamic.dispose();
     // Main harness lifecycle: quit destroys the core; replacement reasons
     // only retire the current generation until the next session_start.
     const closingSession = runtime.status().sessionId;
@@ -1075,6 +1300,8 @@ export default async function (pi: ExtensionAPI) {
     manager.stopDispatch();
     messaging.detach("session shutdown");
     workflowReconciler = undefined;
+    if (goalDelivery) markGoalLive(goalDelivery.wakeId, false);
+    goalDelivery = undefined;
     wake?.dispose();
     wake = undefined;
     logger.debug(`Session runtime shutdown: ${event.reason}`);
@@ -1167,9 +1394,30 @@ export default async function (pi: ExtensionAPI) {
     }
   });
 
-  // Only new, host-attributed user input resumes autonomous work after an abort.
-  pi.on("input", event => {
-    if (runtime.isReady() && wake?.isPaused && (event.source === "interactive" || event.source === "rpc")) wake.resume();
+  pi.on("model_select", (event, ctx) => {
+    const session = ctx.sessionManager.getSessionId();
+    if (!runtime.isReady() || runtime.status().sessionId !== session) return;
+    for (const state of workflows.snapshot(session)) {
+      const goal = state.goal;
+      if (!goal?.binding || goal.completed || state.stopped || goal.supervisionPaused ||
+          (goal.binding.provider === event.model.provider && goal.binding.modelId === event.model.id)) continue;
+      goal.supervisionPaused = true;
+      workflows.replace(state, state.generation);
+      ctx.ui.notify(`Goal ${state.object} paused: restore the original model and use /goal resume ${state.object}`, "warning");
+    }
+  });
+  // Input (including status queries) is never a trusted resume decision.
+  pi.on("input", (event, ctx) => {
+    try {
+      const session = ctx.sessionManager.getSessionId();
+      if (runtime.isReady() && control && currentCtx && session === runtime.status().sessionId &&
+          session === currentCtx.sessionManager.getSessionId() && currentTrust(ctx) && currentTrust(currentCtx) &&
+          canonicalClaimPath(ctx.cwd) === canonicalClaimPath(currentCtx.cwd)) recordWorkflowInput(workflows, session, event);
+    } catch {
+      wake?.pause();
+      logger.warn("Workflow input could not be reconciled; automatic follow-up suspended");
+    }
+    messaging.revalidateQuestions();
     return { action: "continue" };
   });
   pi.on("agent_before_settle", (event, ctx) => {
@@ -1179,17 +1427,25 @@ export default async function (pi: ExtensionAPI) {
     wake?.request();
   });
   pi.on("agent_settled", async (event, ctx) => {
+    gapTurn = undefined;
     if (!runtime.isReady()) return;
+    messaging.revalidateQuestions();
+    const owner = goalDelivery;
+    if (owner?.observed && owner.session === ctx.sessionManager.getSessionId()) {
+      workflows.accountGoalActivity(owner.session, owner.object, owner.wakeId, { aborted: event.aborted });
+      goalDelivery = undefined;
+    }
     if (event.aborted) wake?.pause();
-    if (!event.aborted && !wake?.isPaused) {
+    if (!event.aborted) {
       try { workflowReconciler?.reconcile(); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
+      if (wake?.isPaused) return;
       const session = ctx.sessionManager.getSessionId();
       for (const state of workflows.snapshot(session)) {
-        if (!state.goal?.completionRequested || state.paused || state.stopped || state.goal.supervisionPaused) continue;
+        if (!state.goal?.completionRequested || workflows.goalChecksRunning(session, state.object) || state.paused || state.stopped || state.userIntervened || state.goal.supervisionPaused) continue;
         try { await workflows.completeGoal(session, state.object); }
         catch (error) {
           logger.warn("Goal settlement failed", { error: String(error) });
-          try { workflows.failGoalCompletion(session, state.object, String(error)); } catch (failure) { logger.warn("Goal settlement could not be fenced", { error: String(failure) }); }
+          try { if (workflows.getState(session, state.object).generation === state.generation) workflows.failGoalCompletion(session, state.object, String(error)); } catch (failure) { logger.warn("Goal settlement could not be fenced", { error: String(failure) }); }
         }
       }
       if (autoWakeEnabled()) { queueGoalWake(session); wake?.request(); }
@@ -1220,9 +1476,19 @@ export default async function (pi: ExtensionAPI) {
   pi.on("session_compact_failed", (event, ctx) => {
     if (!event.aborted && !event.willRetry) wakeAfterCompaction(ctx);
   });
-  pi.on("message_end", event => {
+  pi.on("message_end", (event, ctx) => {
     const message = event.message as { role: string; customType?: string; details?: { wakeId?: unknown } };
-    if (message.role === "custom" && message.customType === "forge-wake" && typeof message.details?.wakeId === "string") wake?.observed(message.details.wakeId);
+    const owner = goalDelivery;
+    if (owner?.observed && message.role === "user" && owner.session === ctx.sessionManager.getSessionId()) {
+      workflows.accountGoalActivity(owner.session, owner.object, owner.wakeId, { aborted: true });
+      goalDelivery = undefined;
+    }
+    if (owner && !owner.observed && message.role === "custom" && message.customType === "forge-wake" &&
+        message.details?.wakeId === owner.wakeId && ctx.sessionManager.getSessionId() === owner.session &&
+        workflows.beginGoalActivity(owner.session, owner.object, owner.goalId, owner.wakeId)) {
+      owner.observed = true;
+      wake?.observed(owner.wakeId);
+    }
     if (message.role === "custom" && message.customType === "forge-subagent-reply") messaging.observeParentMessage(event.message);
   });
 
@@ -1230,7 +1496,11 @@ export default async function (pi: ExtensionAPI) {
   pi.on("message_end", (event) => {
     if (event.message.role === "toolResult") manager.observeDelivery(event.message);
   });
-  pi.on("turn_end", (event) => {
+  pi.on("turn_end", (event, ctx) => {
+    const owner = goalDelivery;
+    if (owner?.observed && owner.session === ctx.sessionManager.getSessionId() && event.outcome !== "error") {
+      workflows.accountGoalActivity(owner.session, owner.object, owner.wakeId, { turnId: event.messageEntryId });
+    }
     for (const result of event.toolResults) manager.observeDelivery(result);
     currentTurnToolCount = 0;
   });
@@ -1316,6 +1586,8 @@ export default async function (pi: ExtensionAPI) {
   pi.registerTool(createSessionSearchTool({ allowedTools: () => pi.getActiveTools() }));
   pi.registerTool(createGetResultTool(toolCtx));
   pi.registerTool(createSendMessageTool(toolCtx));
+  pi.registerTool({ ...createAnswerWorkerQuestionTool(messaging), defaultActive: false });
+  pi.on("before_agent_start", (_event, ctx) => messaging.hideIdleAnswerTool(ctx));
   pi.registerTool(createSteerTool(toolCtx));
 
   // Pi awaits session_start handlers in order: initialize the runtime and the
@@ -1450,7 +1722,7 @@ export default async function (pi: ExtensionAPI) {
           if (status.sessionId !== sessionId) return { ok: false, reason: "current session mismatch" };
           if (status.state !== "ready" || !status.ledgerOpen) return { ok: false, reason: `runtime not ready (${status.state}${status.reason ? `: ${status.reason}` : ""})` };
           if (!control || !forgeLedger || status.runId !== control.runId || status.generation !== control.generation) return { ok: false, reason: "workflow control fence unavailable" };
-          const states = workflows.snapshot(sessionId);
+          const states = goalViewStates(workflows.snapshot(sessionId), workflows.getMode(sessionId).mode);
           if (!stillCurrent()) return { ok: false, reason: "session or runtime changed" };
           return { ok: true, value: states };
         } catch (error) {
@@ -1463,6 +1735,18 @@ export default async function (pi: ExtensionAPI) {
         return buildForgeStatusFn(ctx);
       };
       snapshot.readWorkflowStates = workflowDetail;
+      snapshot.readInspector = () => {
+        const states = workflowDetail();
+        if (!states.ok || !stillCurrent() || !sessionId || !forgeLedger || !control || !currentCtx) return [];
+        return readInspections(sessionId, states.value, workflowLaunch.inspectorPreparations(sessionId), forgeLedger, control.runId, control.generation, currentCtx.cwd);
+      };
+      snapshot.readDynamicRoots = () => {
+        const detail = workflowDetail();
+        if (!detail.ok || !sessionId) throw new Error("Session unavailable");
+        return inspectDynamic(workflowLaunch, sessionId, detail.value, workflows.getDynamicHost());
+      };
+      snapshot.showWorkflowStatus = (menuCtx, kind, alive) =>
+        workflowCommands.showStatus(menuCtx, kind, alive);
       return snapshot;
     },
     isCurrent(ctx: any, snapshot: AgentsOverviewSnapshot): boolean {
@@ -1632,7 +1916,8 @@ export default async function (pi: ExtensionAPI) {
       switches: {
         forge: ForgeRuntime.enabled(),
         schedule: isSchedulingEnabled(),
-        autoWake: autoWakeEnabled(),
+        autoWake: autoWakeEnabled(), // Ordinary workflow follow-ups have a separate authorization check.
+        goalSupervision: autoWakeEnabled() && !wake?.isPaused,
         desktop: process.env.PI_FORGE_DESKTOP_ENABLED !== "0",
         computerUse: isComputerUseEnabled(),
       },
@@ -1719,6 +2004,8 @@ export default async function (pi: ExtensionAPI) {
           assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, oldOwner, oldGen);
           const newOwner = randomUUID();
           const generation = ledger.recoverControl(runId, oldOwner, oldGen, newOwner, evidence);
+          disposeWorkflowViews();
+          dynamic.dispose();
           const recoveredController = { runId, owner: newOwner, generation };
           // Bind this live runtime to the recovered control without stealing if
           // another process already advanced/acquired the run.
@@ -1739,13 +2026,16 @@ export default async function (pi: ExtensionAPI) {
           assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           if (!runtime.markReady(epoch)) throw new Error("Runtime could not become ready after recovery");
           assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
-          workflowReconciler ??= new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
+          bindWorkflowWidget(ctx, ledger, runId, generation, sessionId);
+          // attach replaces the resolver; the old reconciler also holds the previous control generation.
+          workflowReconciler = new WorkflowReconciler(pi, manager, workflows, ledger, runId, generation, sessionId, ctx);
           assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           workflowReconciler.reconcileReadOnly();
           assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           manager.enableDispatch();
           assertRecoveryController(ctx, ledger, binding, epoch, recoveredController, newOwner, generation, true);
           workflowReconciler.admitReady();
+          dynamic.restore();
           reply({
             recovered: "control", runId, owner: newOwner, generation, evidence,
             runtime: runtime.status(),

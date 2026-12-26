@@ -220,7 +220,7 @@ const RESERVED_TOOL_NAMES = new Set([
   // Pi built-ins / Forge search aliases.
   "read", "bash", "edit", "write", "grep", "find", "ls",
   // Forge orchestration and communication tools.
-  "Agent", "get_subagent_result", "steer_subagent", "send_subagent_message", "respond_to_coordinator",
+  "Agent", "get_subagent_result", "steer_subagent", "answer_worker_question", "send_subagent_message", "respond_to_coordinator",
   // Forge UI / desktop / todo tools.
   "todo", "computer", "computer_status",
   // Optional context-mode tools.
@@ -300,7 +300,7 @@ function isForgeAliasName(name: string): boolean {
 
 function isReservedToolName(name: string): boolean {
   return RESERVED_TOOL_NAMES.has(name)
-    || /^(?:plan|goal|crew|swarm)_/.test(name)
+    || /^(?:plan|goal|crew|swarm|dynamic)_/.test(name)
     || /^ctx_/.test(name)
     || /^computer_/.test(name);
 }

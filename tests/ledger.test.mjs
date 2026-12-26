@@ -29,7 +29,9 @@ test('receipt delivery, acceptance and resource stopping remain separate', t => 
   assert.throws(() => l.reserve(reservation('e',g),claim),/conflict/);
   const observer = new ForgeLedger(file); assert.equal(observer.openRun({runId:'r',project:dir,parentSession:'parent'}),g);
   assert.equal(observer.pending('r').length,1); assert.throws(() => observer.ack('receipt','r'),/control/); observer.close();
+  l.queueWake('r',g,'goal:target:receipt');
   assert.equal(l.ack('receipt','r'),true); assert.equal(l.ack('receipt','r'),false);
+  assert.equal(l.getWake('r','goal:target:receipt')?.state,'pending');
   l.confirmStopped('d'); l.accept('d',g,['checked']); l.reserve(reservation('e',g),claim);
 });
 

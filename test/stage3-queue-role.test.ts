@@ -32,18 +32,19 @@ afterEach(() => {
 
 function deferredRun() {
   const pending: Array<() => void> = [];
+  const starts: Promise<void>[] = [];
   vi.mocked(runAgent).mockImplementation((_ctx: any, _type: any, _prompt: any, options: any) => {
     const session = { sessionId: options.agentId, dispose: vi.fn() } as any;
-    options.onBeforePrompt?.(session);
-    return new Promise(resolve => {
-      pending.push(() => {
-        options.onToolActivity?.({ type: "start", toolName: "read", toolCallId: "c1" });
-        options.onToolActivity?.({ type: "end", toolName: "read", toolCallId: "c1" });
-        resolve({ responseText: "done", session, aborted: false, steered: false });
-      });
+    const started = Promise.resolve<void>(options.onBeforePrompt?.(session));
+    starts.push(started);
+    const finish = new Promise<void>(resolve => { pending.push(resolve); });
+    return Promise.all([started, finish]).then(() => {
+      options.onToolActivity?.({ type: "start", toolName: "read", toolCallId: "c1" });
+      options.onToolActivity?.({ type: "end", toolName: "read", toolCallId: "c1" });
+      return { responseText: "done", session, aborted: false, steered: false };
     });
   });
-  return { finishNext: () => pending.shift()?.(), size: () => pending.length };
+  return { ready: () => Promise.all(starts), finishNext: () => pending.shift()?.(), size: () => pending.length };
 }
 
 function setup(roleConfig: any = {}) {
@@ -79,6 +80,7 @@ describe("stage3 capacity, queue and role snapshots", () => {
       expect(request.state).toBe("queued");
       expect(request.reason).toMatch(/capacity/);
 
+      await run.ready();
       // Pause: completing a running seat must not start the waiting request.
       manager.stopDispatch();
       run.finishNext();

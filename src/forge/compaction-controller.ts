@@ -1,47 +1,16 @@
-import { resolve } from 'node:path'
-import { lstatSync, readdirSync } from 'node:fs'
-import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import { convertToLlm, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { HarnessAttempt } from './harness-runtime.js'
-import { readCompactionSettings, resolveCompactionPolicy, shouldTriggerCompaction } from './compaction-settings.js'
+import { hasSummaryOwner, readRuntimeCompaction, resolveCompactionPolicy, shouldTriggerCompaction } from './compaction-settings.js'
 import { applyRetention } from './compaction-retention.js'
 import { modelKey, requestSummary, type SentTranscript } from './compaction-request.js'
 
 export function configureWorkerCompaction(manager: SettingsManager, model: NonNullable<ExtensionContext['model']>, agentDir: string) {
-  const settings = readCompactionSettings(agentDir)
-  if (!Object.keys(settings).length) return
+  const settings = readRuntimeCompaction(agentDir)
   const host = manager.getCompactionSettings(model)
   const policy = resolveCompactionPolicy({ host, settings, windowTokens: model.contextWindow })
   if (policy.status === 'fallback') return
   const { reserveTokens, keepRecentTokens } = policy
   manager.applyOverrides({ compaction: { modelOverrides: { [`${model.provider}/${model.id}`]: { reserveTokens, keepRecentTokens } } } })
-}
-
-// Pi 1.10 does not expose the host handler registry to extensions. Cooperating
-// providers can claim this event without sharing a transcript or credentials.
-function hasSummaryOwner(pi: ExtensionAPI, ctx: ExtensionContext) {
-  const claim = { claimed: false }
-  pi.events.emit('pi-forge:summary-owner', claim)
-  if (claim.claimed) return true
-  const settings = pi.getSettings()
-  const candidates = [...(settings.extensions ?? []), ...(settings.packages ?? []).map(p => typeof p === 'string' ? p : p.source)]
-  const dirs = [resolve(getAgentDir(), 'extensions')]
-  if (ctx.isProjectTrusted()) dirs.push(resolve(ctx.cwd, '.pi/extensions'))
-  for (const dir of dirs) {
-    try {
-      const info = lstatSync(dir)
-      if (!info.isDirectory() || info.isSymbolicLink()) return true
-      if (readdirSync(dir, { withFileTypes: true }).some(e => e.isDirectory() || /[.][cm]?[jt]s$/i.test(e.name))) return true
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true }
-  }
-  if (!candidates.length) return false
-  const owner = pi.getAllTools().find(tool => tool.name === 'session_search')?.sourceInfo
-  // Unknown configured extensions cannot be assumed to be observers only.
-  return candidates.some(source => {
-    if (source === owner?.source || /^npm:pi-forge-harness(?:@[^/]+)?$/.test(source)) return false
-    const root = resolve(getAgentDir(), source)
-    return !owner || (resolve(owner.path) !== root && resolve(owner.path) !== resolve(root, 'dist/index.js'))
-  })
 }
 
 export function createCompactionController(main: boolean) {
@@ -54,16 +23,16 @@ export function createCompactionController(main: boolean) {
     pi.on('context_with_system', (event, ctx) => {
       sent = undefined
       if (!ctx.model) return
-      const settings = readCompactionSettings()
-      if (!Object.keys(settings).length || settings.summaryModel || settings.reuseCache === false) return
+      const settings = readRuntimeCompaction()
+      if (settings.summaryModel || settings.reuseCache !== true || (main && hasSummaryOwner(pi))) return
       sent = { messages: structuredClone(convertToLlm(event.messages)), tools: pi.getActiveTools(),
         modelKey: modelKey(ctx.model), sessionId: ctx.sessionManager.getSessionId() }
     })
     if (!main) return
     pi.on('agent_settled', async (event, ctx) => {
       if (event.aborted || active || !ctx.model || ctx.hasPendingMessages()) return
-      const settings = readCompactionSettings()
-      if (!Object.keys(settings).length || hasSummaryOwner(pi, ctx)) return
+      const settings = readRuntimeCompaction()
+      if (hasSummaryOwner(pi)) return
       const usage = ctx.getContextUsage()
       if (usage?.tokens == null) return
       const defaults = pi.getSettings().compaction
@@ -80,10 +49,9 @@ export function createCompactionController(main: boolean) {
     })
   }
   async function summarize(event: SessionBeforeCompactEvent, ctx: ExtensionContext, attempt: HarnessAttempt) {
-    const settings = readCompactionSettings()
-    if (!Object.keys(settings).length) return
-    if (main && hasSummaryOwner(api, ctx)) {
-      if (ctx.hasUI) ctx.ui.notify('Another summary provider may be active. Forge left compaction to Pi.', 'warning')
+    const settings = readRuntimeCompaction()
+    if (main && hasSummaryOwner(api)) {
+      if (ctx.hasUI) ctx.ui.notify('Another extension claimed summaries. Forge left the trigger to Pi and the summary to that extension.', 'warning')
       return
     }
     if (active || !attempt.isCurrent()) return { cancel: true }
@@ -97,8 +65,10 @@ export function createCompactionController(main: boolean) {
         if (ctx.hasUI) ctx.ui.notify('Nothing to compact with the selected retention target.', 'warning')
         return { cancel: true }
       }
-      event = adjusted
+      // Native Pi retains the original preparation when no hook result is returned.
+      Object.assign(event.preparation, adjusted.preparation)
     }
+    if (!settings.summaryModel && settings.reuseCache === undefined) return
     active = attempt
     const signal = AbortSignal.any([event.signal, attempt.signal, AbortSignal.timeout(Math.max(0, Math.floor(Math.min(120000, attempt.remainingMs() ?? 120000))))])
     const warn = (message: string) => { if (ctx.hasUI && attempt.isCurrent()) ctx.ui.notify(message, 'warning') }

@@ -2,6 +2,8 @@ Third-party notices
 
 This development package contains source derived from @groeponline/pi-agent-orchestrator 0.19.1, Copyright (c) 2026 GroepOnline. Its complete MIT license is included in LICENSE. The source has been modified for Pi Forge; source-inventory.json in the development workspace records provenance and audit details.
 
+@babel/parser, @babel/types, @babel/helper-string-parser and @babel/helper-validator-identifier (7.29.7) are runtime dependencies for the optional typed authoring front end. Copyright Babel contributors; MIT license (https://github.com/babel/babel/blob/main/LICENSE).
+
 Pi packages are dependencies, not vendored source; their own license terms apply. No code from pi-messenger, pi-dag-workflow or pi-subagents is included.
 
 The Goal dashboard includes adapted material from pi-goal-x 0.36.4, including extensions/widgets/dashboard-format.ts and dashboard-box.ts, and tests/goal-dashboard-model.test.ts and dashboard-box.test.ts. Copyright (c) 2026 Lucas.

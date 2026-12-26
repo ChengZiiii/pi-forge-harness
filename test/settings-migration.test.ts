@@ -339,6 +339,89 @@ describe("D1 settings file rename and migration", () => {
     expect(withLimits.sessionMaxTurns).toBeUndefined();
   });
 
+  it("requires a global opt-in for one-shot workflow preconfirmation", () => {
+    writeJson(globalCanonical(), { language: "en" });
+    writeProject(projectCanonical(), { workflowAutoStart: true });
+    expect(loadSettings(projectDir, { projectTrusted: true }).workflowAutoStart).toBeUndefined();
+    expect(saveGlobalSetting("workflowAutoStart", true)).toBe(true);
+    expect(loadSettings(projectDir, { projectTrusted: true }).workflowAutoStart).toBe(true);
+    expect(saveGlobalSetting("workflowAutoStart", false)).toBe(true);
+    expect(loadSettings(projectDir, { projectTrusted: true }).workflowAutoStart).toBe(false);
+  });
+
+  it("progressive disclosure preference is a global explicit patch and rejects invalid values", () => {
+    writeJson(globalCanonical(), { language: "en", maxConcurrent: 8 });
+    writeProject(projectCanonical(), { maxConcurrent: 3, progressiveToolDisclosure: true });
+    expect(loadSettings(projectDir, { projectTrusted: true }).progressiveToolDisclosure).toBeUndefined();
+    const projectBefore = readFileSync(projectCanonical());
+    const emit = vi.fn();
+    const toast = saveAndEmitChanged(
+      { progressiveToolDisclosure: false, maxConcurrent: 1 },
+      "Disclosure preference disabled",
+      emit,
+      projectDir,
+      { settingId: "progressiveToolDisclosure", globalPatch: { progressiveToolDisclosure: false } },
+    );
+    expect(toast).toEqual({ message: "Disclosure preference disabled", level: "info" });
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toEqual({
+      language: "en",
+      maxConcurrent: 8,
+      progressiveToolDisclosure: false,
+    });
+    expect(readFileSync(projectCanonical()).equals(projectBefore)).toBe(true);
+    expect(loadSettings(projectDir, { projectTrusted: true }).progressiveToolDisclosure).toBe(false);
+    expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
+      settings: { progressiveToolDisclosure: false },
+      persisted: true,
+    });
+    const projectEmit = vi.fn();
+    const projectToast = saveAndEmitChanged(
+      { progressiveToolDisclosure: true },
+      "Disclosure preference enabled",
+      projectEmit,
+      projectDir,
+      { scope: "project", settingId: "progressiveToolDisclosure", projectTrusted: true, projectPatch: { progressiveToolDisclosure: true } },
+    );
+    expect(projectToast.level).toBe("warning");
+    expect(projectEmit).toHaveBeenCalledWith("subagents:settings_changed", { settings: {}, persisted: false });
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8")).progressiveToolDisclosure).toBe(false);
+    expect(readFileSync(projectCanonical()).equals(projectBefore)).toBe(true);
+    expect(saveGlobalSetting("progressiveToolDisclosure", "yes" as any)).toBe(false);
+    const globalBeforeFailure = readFileSync(globalCanonical());
+    fsHooks.writeFileSync = (actual, ...args) => {
+      if (typeof args[0] === "number") throw errno("EIO");
+      return (actual.writeFileSync as any)(...args);
+    };
+    try {
+      const failedEmit = vi.fn();
+      const failedToast = saveAndEmitChanged(
+        { progressiveToolDisclosure: true },
+        "Disclosure preference enabled",
+        failedEmit,
+        projectDir,
+        { settingId: "progressiveToolDisclosure", globalPatch: { progressiveToolDisclosure: true } },
+      );
+      expect(failedToast.level).toBe("warning");
+      expect(failedEmit).toHaveBeenCalledWith("subagents:settings_changed", { settings: {}, persisted: false });
+      expect(readFileSync(globalCanonical()).equals(globalBeforeFailure)).toBe(true);
+    } finally {
+      fsHooks.writeFileSync = null;
+    }
+    const missingPatchEmit = vi.fn();
+    const missingPatchToast = saveAndEmitChanged(
+      { progressiveToolDisclosure: true },
+      "Disclosure preference enabled",
+      missingPatchEmit,
+      projectDir,
+      { settingId: "progressiveToolDisclosure" },
+    );
+    expect(missingPatchToast.level).toBe("warning");
+    expect(missingPatchEmit).toHaveBeenCalledWith("subagents:settings_changed", { settings: {}, persisted: false });
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8")).progressiveToolDisclosure).toBe(false);
+    expect(loadSettings(projectDir, { projectTrusted: true }).progressiveToolDisclosure).toBe(false);
+    expect(readFileSync(projectCanonical()).equals(projectBefore)).toBe(true);
+  });
+
   it("global single-key save only changes that key and leaves the project untouched", () => {
     writeJson(globalCanonical(), { computerUse: false, language: "en", subagentModel: "p/m" });
     writeProject(projectCanonical(), { maxConcurrent: 2 });

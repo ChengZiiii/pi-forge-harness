@@ -7,6 +7,7 @@
  * - Join mode and scheduling configuration
  */
 
+import { SETTINGS_DEFAULTS, defaultDebugProjectPath } from "./settings-defaults.js";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getAgentConfig, getDefaultAgentNames, getUserAgentNames, registerAgents } from "./agent-types.js";
@@ -26,7 +27,7 @@ import {
 
 // ---- Join mode configuration ----
 
-let defaultJoinMode: JoinMode = "smart";
+let defaultJoinMode: JoinMode = SETTINGS_DEFAULTS.defaultJoinMode;
 
 /** Get the default join mode for background agents. */
 export function getDefaultJoinMode(): JoinMode {
@@ -44,7 +45,7 @@ export type OrchestrationMode = "auto" | "single" | "swarm" | "crew";
 
 // One Agent tool call should create one agent unless the user explicitly
 // opts into automatic or multi-agent dispatch in project settings.
-let defaultOrchestrationMode: OrchestrationMode = "single";
+let defaultOrchestrationMode: OrchestrationMode = SETTINGS_DEFAULTS.orchestrationMode;
 
 /** Get the default orchestration mode for agent execution. */
 export function getOrchestrationMode(): OrchestrationMode {
@@ -58,7 +59,7 @@ export function setOrchestrationMode(mode: OrchestrationMode): void {
 
 // ---- Dashboard refresh interval configuration ----
 
-let dashboardRefreshInterval = 750;
+let dashboardRefreshInterval: number = SETTINGS_DEFAULTS.dashboardRefreshInterval;
 
 /** Get the dashboard refresh interval in milliseconds. */
 export function getDashboardRefreshInterval(): number {
@@ -72,20 +73,19 @@ export function setDashboardRefreshInterval(interval: number): void {
 
 // ---- Scheduling switch ----
 
-/**
- * Master switch for the schedule subagent feature. Defaults to enabled.
- * Read once at extension init (before tool registration) so the Agent tool's
- * param schema reflects the persisted setting. Runtime toggles via /agents
- * → Settings short-circuit the menu entry + the execute-time addJob path
- * immediately, but the schema-level removal only takes effect on next
- * extension load (next pi session).
- */
-let schedulingEnabled = true;
+// Store intent separately: the operator override is never a persistence value.
+let schedulingEnabled: boolean = SETTINGS_DEFAULTS.schedulingEnabled;
 
-/** Check if scheduling is enabled. */
+export function getSchedulingPreference(): boolean {
+  return schedulingEnabled;
+}
+
+export function isSchedulingBlocked(): boolean {
+  return process.env.PI_FORGE_SCHEDULE_ENABLED === "0";
+}
+
 export function isSchedulingEnabled(): boolean {
-  // Independent operator kill switch; persisted UI setting can only narrow this.
-  return schedulingEnabled && process.env.PI_FORGE_SCHEDULE_ENABLED !== "0";
+  return schedulingEnabled && !isSchedulingBlocked();
 }
 
 /** Enable or disable scheduling. */
@@ -100,7 +100,7 @@ export function setSchedulingEnabled(enabled: boolean): void {
  * Defaults to disabled; when enabled, sessions may use desktop tools without
  * per-session or per-action authorization dialogs.
  */
-let computerUseEnabled = false;
+let computerUseEnabled: boolean = SETTINGS_DEFAULTS.computerUse;
 
 /** Check whether desktop computer use is enabled in settings. */
 export function isComputerUseEnabled(): boolean {
@@ -150,16 +150,16 @@ export type AnimationStyle =
 
 export type UiStyle = "premium" | "retro" | "plain";
 
-let activeUiStyle: UiStyle = "premium";
-let animationStyle: AnimationStyle = "orchestrator";
+let activeUiStyle: UiStyle = SETTINGS_DEFAULTS.uiStyle;
+let animationStyle: AnimationStyle = SETTINGS_DEFAULTS.animationStyle;
 
 // ---- Display settings ----
 
-let showActivityStream = true;
-let showTokenUsage = true;
-let showTurnProgress = true;
+let showActivityStream: boolean = SETTINGS_DEFAULTS.showActivityStream;
+let showTokenUsage: boolean = SETTINGS_DEFAULTS.showTokenUsage;
+let showTurnProgress: boolean = SETTINGS_DEFAULTS.showTurnProgress;
 /** Persistent AGENT TOP strip above the editor (not a fullscreen overlay). */
-let showAgentTopWidget = true;
+let showAgentTopWidget: boolean = SETTINGS_DEFAULTS.showAgentTopWidget;
 
 export function getAnimationStyle(): AnimationStyle {
   return animationStyle;
@@ -211,7 +211,7 @@ export function setShowAgentTopWidget(enabled: boolean): void {
 
 // ---- Prompt compression level ----
 
-let promptCompressionLevel: PromptCompressionLevel = "balanced";
+let promptCompressionLevel: PromptCompressionLevel = SETTINGS_DEFAULTS.promptCompressionLevel;
 
 /** Get the current prompt compression level. */
 export function getPromptCompressionLevel(): PromptCompressionLevel {
@@ -225,7 +225,7 @@ export function setPromptCompressionLevel(level: PromptCompressionLevel): void {
 
 // ---- Debug-capture switch + path overrides ----
 
-let debugCaptureEnabled = false;
+let debugCaptureEnabled: boolean = SETTINGS_DEFAULTS.debugCapture;
 
 export function isDebugCaptureEnabled(): boolean {
   return debugCaptureEnabled;
@@ -246,7 +246,7 @@ export function setDebugCapturePaths(paths: { project?: string; personal?: strin
 
 export function getDebugCapturePaths(): { project: string; personal: string } {
   return {
-    project: debugCapturePathOverrides.project ?? join(process.cwd(), ".pi", "subagent-debug"),
+    project: debugCapturePathOverrides.project ?? defaultDebugProjectPath(process.cwd()),
     personal: debugCapturePathOverrides.personal ?? join(getAgentDir(), "subagent-debug"),
   };
 }

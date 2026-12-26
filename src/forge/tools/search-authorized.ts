@@ -484,10 +484,6 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       results.fallback("external or linked root requires authorized traversal")
       return false
     }
-    if (inherited.some(r => !r.global)) {
-      results.fallback("inherited workspace ignores require authorized traversal")
-      return false
-    }
     const globalRules = inherited.some(rule => rule.global)
     results.nativeUsed = true
     const args = { process: native.process, root: target.real, logicalRoot: root, rootIdentity: target.info, hidden, input, results, check: checkAccess, signal, seen }

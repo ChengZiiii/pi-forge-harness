@@ -17,6 +17,8 @@ import { DEFAULT_FOOTER_STATUS_CONFIG } from "../src/ui/footer-status-config.js"
 // Mock the agent-registry module BEFORE importing buildSettingsSnapshot so the
 // module sees the mocked getters at evaluation time.
 vi.mock("../src/agent-registry.js", () => ({
+  isSchedulingBlocked: vi.fn(() => false),
+  getSchedulingPreference: vi.fn(() => true),
   getAnimationStyle: vi.fn(),
   getDashboardRefreshInterval: vi.fn(),
   getOrchestrationMode: vi.fn(),
@@ -33,6 +35,8 @@ vi.mock("../src/agent-registry.js", () => ({
 
 import type { AgentManager } from "../src/agent-manager.js";
 import {
+  isSchedulingBlocked,
+  getSchedulingPreference,
   getAnimationStyle,
   getDashboardRefreshInterval,
   getOrchestrationMode,
@@ -167,6 +171,13 @@ describe("buildSettingsSnapshot — getter-owned fields", () => {
     expect(snapshot.graceTurns).toBe(7);
     expect(snapshot.maxEndHookRevisions).toBe(2);
     expect(snapshot.defaultJoinMode).toBe("group");
+  });
+
+  it.each([false, true])("persists scheduling preference %s under an environment override", preference => {
+    vi.mocked(isSchedulingBlocked).mockReturnValueOnce(true);
+    vi.mocked(getSchedulingPreference).mockReturnValueOnce(preference);
+    const snapshot = buildSettingsSnapshot(asManager(makeManager()), makeGetters({ isSchedulingEnabled: () => false }));
+    expect(snapshot.schedulingEnabled).toBe(preference);
   });
 
   it("pulls schedulingEnabled from the getters (false case)", () => {

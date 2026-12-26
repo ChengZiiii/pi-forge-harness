@@ -6,7 +6,7 @@ import { AgentManager } from "../src/agent-manager.js";
 import { getDefaultJoinMode, isComputerUseEnabled, setComputerUseEnabled, setDefaultJoinMode } from "../src/agent-registry.js";
 import { getLanguage, resetLanguage, setLanguage } from "../src/i18n.js";
 import {
-  applySettings,
+  applyAndEmitLoaded,
   createCapturedLimitNoticeTracker,
   loadSettings,
   type SettingsAppliers,
@@ -141,7 +141,7 @@ describe("settings language and global-only routing", () => {
     const loaded = loadSettings(projectDir, { projectTrusted: true });
     expect(loaded.language).toBeUndefined();
     setLanguage("zh");
-    applySettings(loaded, testAppliers());
+    applyAndEmitLoaded(testAppliers(), vi.fn(), projectDir, { projectTrusted: true });
     expect(getLanguage()).toBe("en");
   });
 
@@ -160,7 +160,7 @@ describe("settings language and global-only routing", () => {
     const invalid = loadSettings(projectDir, { projectTrusted: true });
     expect(invalid.language).toBeUndefined();
     setLanguage("zh");
-    applySettings(invalid, testAppliers());
+    applyAndEmitLoaded(testAppliers(), vi.fn(), projectDir, { projectTrusted: true });
     expect(getLanguage()).toBe("en");
   });
 
@@ -279,7 +279,7 @@ describe("settings language and global-only routing", () => {
     resetLanguage();
     const reloaded = loadSettings(projectDir, { projectTrusted: true });
     expect(reloaded.language).toBeUndefined();
-    applySettings(reloaded, testAppliers());
+    applyAndEmitLoaded(testAppliers(), vi.fn(), projectDir, { projectTrusted: true });
     expect(getLanguage()).toBe("en");
   });
 

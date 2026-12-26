@@ -142,7 +142,7 @@ try {
     // qualified request and never probes the driver on a read-only status call.
     assert.match(text(calls[0]), /state.{0,12}idle/i);
     assert.match(text(calls[0]), /probed.{0,8}false/i);
-    assert.match(text(calls[0]), /Preparation happens on demand|first qualified computer request/i);
+    assert.match(text(calls[0]), /Driver preparation happens on demand/i);
     for (const call of calls.slice(1, 3)) { assert.equal(call.isError, false); assert.match(text(call), /\.hidden-file/); assert.match(text(call), /\.hidden-dir/); assert.match(text(call), /forge search: (ripgrep|builtin-js)/); }
     assert.equal(calls[3].isError, true, `invalid regex must fail: ${text(calls[3])}`); assert.match(text(calls[3]), /regex|regular expression/i);
     const messages = records.filter(e => e.type === 'message_end' && e.message?.role === 'assistant').map(e => e.message);

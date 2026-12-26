@@ -93,6 +93,11 @@ describe("registerTodoFeature ownership and registration", () => {
     for (const action of ["create", "update", "get", "delete", "list", "clear"]) {
       expect(tool.description).toContain(action);
     }
+    expect(tool.description).toMatch(/success returns the ordered snapshot and failure changes nothing/i);
+    expect(tool.description).toMatch(/grants no permission and approves no plan/i);
+    expect(tool.description).toMatch(/session or branch switch, list before updating/i);
+    expect(tool.description.length).toBeLessThan(300);
+    expect(tool.promptGuidelines).toHaveLength(3);
     expect(tool.promptGuidelines).toEqual(expect.arrayContaining([expect.stringContaining("simple")]));
     expect(pi.registeredCommands).toHaveLength(1);
     expect(pi.registeredCommands[0].name).toBe("todos");

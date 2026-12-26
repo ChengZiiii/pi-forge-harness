@@ -1,12 +1,40 @@
-import { randomUUID } from "node:crypto";
+import { dynamicRoots, inspectDynamic, prepareDynamic, readCandidate, reviseDynamic } from "./dynamic/entry.js";
+import { alreadyResponded, ownerInbox, ownerPermissionCurrent, type OwnerState } from "./dynamic/owner.js";
+import { resolvePermission } from "../permission-mode.js";
+import { readWorkflowDelivery, writeWorkflowDelivery, resolveDeliveryFacts, setDeliveryDeclaration } from "./markdown-delivery.js";
+import { prepareAuthoringEnvelope } from "./dynamic/typed-adapter.js";
+import { dynamicEval, evalDescription, evalParameters } from "./dynamic/eval.js";
+import { judgeSupervision, matchesGoalBinding, noteGoalContinuation, supervisionUnverified } from "./workflow-state.js";
+import { createHash, randomUUID } from "node:crypto";
 import { Type } from "@sinclair/typebox";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { approvalDigest, digestPlan, executionAuthorized, goalDigest, noteGoalContinuation, noteGoalProgress, planVersion, type Decision, type WorkflowState, type registerWorkflows } from "./index.js";
+import { t } from "../../i18n.js";
+import { confirmWorkflowScope, workflowScopeText } from "../../ui/workflow-preview.js";
+import { topLevelKind, workflowEntryActions } from "./entry-actions.js";
+import { parseWorkflowEntry, workflowArgumentCompletions, workflowEntryHelp, type EntryKind } from "./entry-syntax.js";
+import { createEntryTurns } from "./entry-turn.js";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { workflowDisclosure } from "../context-loading/native.js";
+import { workflowAutoStartRevision } from "../../settings.js";
+import { canonicalClaimPath } from "../ledger.js";
+import { approvalDigest, digestPlan, executionAuthorized, goalDigest, noteGoalProgress, planVersion, type Decision, type WorkflowState, type registerWorkflows } from "./index.js";
 import { parsePlan, renderPlan, transitionStatus, type PlanInput } from "./plan-file.js";
 import { normalizeSwarmPath, type SwarmTask } from "./swarm-scheduler.js";
-import { renderGoalDashboard } from "./goal-dashboard.js";
+import { goalViewStates, renderGoalDashboard } from "./goal-dashboard.js";
 import { isValidType } from "../../agent-types.js";
 import { currentTrust } from "../../current-trust.js";
+import { basisSummary, WorkflowLaunchService } from "./launch-service.js";
+import type { DecisionResult, GoalDecisionDefinition } from "./workflow-launch-types.js";
+import { bindWorkflowSourceSnapshot } from "./basis-adapter.js";
+import { validateWorkflowTaskGraph, type WorkflowBasis, type WorkflowProposal, type TrustedWorkflowEvent } from "./launch-control.js";
+import { prepareGroups, WORKFLOW_TOOL_GROUPS, type WorkflowCommandPreparation, type WorkflowGroup, type WorkflowLoadoutContext } from "../context-loading/index.js";
+const WORKFLOW_TOOL_NAMES: ReadonlySet<string> = new Set(Object.values(WORKFLOW_TOOL_GROUPS).flat());
+const WORKFLOW_COMMAND_ACTIONS: Record<WorkflowGroup, ReadonlySet<string>> = {
+  dynamic: new Set(["eval", "resize", "revise", "continue", "prepare", "status", "list", "history", "template"]),
+  plan: new Set(["entry", "help", "list", "show", "status", "check", "write", "new", "enter", "edit", "exit", "approve", "approve-run", "approve_run", "run", "pause", "resume", "stop", "discard", "reopen", "handoff", "tick", "close"]),
+  goal: new Set(["list", "dashboard", "show", "status", "check", "write", "approve", "pause", "resume", "discard", "complete", "attach", "detach"]),
+  crew: new Set(["help", "list", "show", "begin", "close", "pause", "resume", "stop", "accept", "rework"]),
+  swarm: new Set(["help", "list", "show", "status", "update", "begin", "close", "pause", "resume", "stop", "accept", "rework"]),
+};
 
 type Workflows = ReturnType<typeof registerWorkflows> & {
   replace(state: WorkflowState, expectedGeneration: number): unknown;
@@ -29,6 +57,22 @@ const PLAN_HELP = [
   "  /plan discard|reopen|handoff <object> ...",
   "Plan Mode allows read/grep/find/ls, proven read-only investigation, result receipts, status and bounded draft edits; Shell, writes, Desktop, recursive/writable agents, RPC and new scheduled writes are blocked.",
 ].join("\n");
+const PLAN_ENTRY_HINT = "Use /plan help for controls; /plan list or /plan show <object> to inspect.";
+  const launchUsage = [
+    "/workflow prepare <object> <target-id> <session|plan> <proposal.json>",
+    "/workflow prepare <object> <target-id> file {\"source\":{\"path\":\"relative.md\"},\"proposal\":{...}}",
+    "/workflow prepare <object> <target-id> openspec {\"source\":{\"changeId\":\"change-id\"},\"proposal\":{...}}",
+    "/workflow start <preparation-ref> | defer <preparation-ref> | inspect <object>",
+    "/workflow approve-source <preparation-ref> (direct user approval only; never starts work)",
+    "/workflow preconfirm <preparation-ref> | revoke <preparation-ref>",
+    "/workflow switch <object> <solo|crew|swarm> [crew-wave-map.json]",
+    "/workflow questions | answer <question-id> <answer>",
+    "/workflow files [list|view|derive|preview|export|personal|templates|use] | report <chain-id>",
+    "/workflow delete <definition-id> <revision> (saved library entry only)",
+    "/workflow save <definition-id> <session|plan> <proposal.json> | list [cursor] [limit]",
+    "Proposal JSON must include concrete tasks, roles, dependencies, acceptance, and supervision=none|goal.",
+    "Preparation snapshots local sources but does not establish their approval. Start requires a verified source and current trusted confirmation.",
+  ].join("\n");
 
 /**
  * Human-readable workflow panel for /plan|crew|swarm show (stage 7.4, U03).
@@ -36,9 +80,18 @@ const PLAN_HELP = [
  * database cannot disagree; it is a projection, never a second state store.
  * Distinct labels for reported vs stopped vs accepted — no shared green check.
  */
+function supervisionStatus(state: WorkflowState, now = Date.now()) {
+  if (!state.goal) return "none";
+  if (state.swarm?.state === "stopped" && !state.goal.completed) return "stopped";
+  const decision = judgeSupervision(state, undefined, "inspect", undefined, now);
+  return decision.status === "blocked" ? decision.reasons.join("; ") : "eligible";
+}
+
 export function renderWorkflowPanel(state: WorkflowState, now = Date.now()): string {
   const lines: string[] = [];
-  const status = state.stopped ? "stopped" : state.paused ? "paused" : executionAuthorized(state) ? "authorized" : state.plan ? parsePlan(state.plan).status : "no plan";
+  const auth = state.executionAuthorization;
+  const authorized = executionAuthorized(state) && (!state.goal || (auth?.decisionId && auth.session === state.session && state.consumed.includes(auth.decisionId)));
+  const status = state.stopped || state.swarm?.state === "stopped" ? "stopped" : state.paused ? "paused" : authorized ? "authorized" : state.plan ? parsePlan(state.plan).status : "no plan";
   lines.push(`Workflow ${state.object} — mode ${state.mode}, generation ${state.generation}, ${status}`);
   if (state.plan) {
     const plan = parsePlan(state.plan);
@@ -67,7 +120,8 @@ export function renderWorkflowPanel(state: WorkflowState, now = Date.now()): str
   }
   if (state.goal) {
     const goal = state.goal;
-    const elapsed = goal.elapsedMinutes + (goal.activeSince === undefined ? 0 : Math.max(0, now - goal.activeSince) / 60000);
+    const elapsed = goal.elapsedMinutes;
+    lines.push(`Supervision: ${supervisionStatus(state, now)}`);
     lines.push(`Goal: turns ${goal.turnsUsed}/${goal.maxTurns}, minutes ${elapsed.toFixed(1)}/${goal.maxMinutes}, no-progress ${goal.noProgress}${goal.completionRequested ? ", completion pending checks" : ""}`);
   }
   if (state.paused) lines.push("Paused: dispatch is held; in-flight work still accounts.");
@@ -79,11 +133,18 @@ export function renderWorkflowPanel(state: WorkflowState, now = Date.now()): str
 export function registerWorkflowCommands(
   pi: ExtensionAPI,
   workflows: Workflows,
-  goalChanged?: (session: string) => void,
+  goalChanged?: (session: string, resume?: boolean) => void,
   executionChanged?: (session: string) => void,
   backgroundTaskIds?: () => string[],
   manualAccept?: (object: string, taskId: string, ctx: ExtensionCommandContext) => Promise<unknown>,
-): void {
+  questions?: Pick<import("../../messaging/service.js").CoordinatorMessaging, "listPendingWorkerQuestions" | "answerWorkerQuestion">,
+  progressiveDisclosure = false,
+  isAgentsMenuBusy: () => boolean = () => false,
+): WorkflowCommandPreparation & {
+  ensureModeTools(session: string): void;
+  showStatus(ctx: ExtensionContext, kind: EntryKind, alive?: () => boolean): Promise<void>;
+  busy(): boolean;
+} {
   const session = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
   const find = (sid: string, object: string) => workflows.getState(sid, object);
   const save = (state: WorkflowState, generation: number) => workflows.replace(state, generation);
@@ -102,9 +163,12 @@ export function registerWorkflowCommands(
   const getMode = (sid: string) => typeof (workflows as any).getMode === "function"
     ? (workflows as any).getMode(sid) as { mode: "normal" | "plan" | "corrupt"; epoch: number; selectedObject?: string }
     : { mode: "normal" as const, epoch: 0 };
+  const disclosure = workflowDisclosure(pi, progressiveDisclosure, getMode);
   const setMode = (sid: string, mode: "normal" | "plan", selectedObject?: string, expectedEpoch?: number) => {
     if (typeof (workflows as any).setMode !== "function") throw new Error("Explicit session mode storage unavailable");
-    return (workflows as any).setMode(sid, mode, selectedObject, expectedEpoch) as { mode: string; epoch: number; selectedObject?: string };
+    const result = (workflows as any).setMode(sid, mode, selectedObject, expectedEpoch) as { mode: string; epoch: number; selectedObject?: string };
+    disclosure.ensureModeTools(sid);
+    return result;
   };
   const versionOf = (sid: string, object: string) => typeof (workflows as any).version === "function"
     ? (workflows as any).version(sid, object) as string
@@ -181,15 +245,18 @@ export function registerWorkflowCommands(
     workflows.bind(state);
     return { ...state, notice: "Draft saved only. No session mode, approval or execution authorization changed." };
   };
-  const controlDecision = async (action: Decision["action"], object: string, ctx: ExtensionCommandContext, extra: Partial<Decision> = {}, detail = "") => {
+  const controlDecision = async (action: Decision["action"], object: string, ctx: ExtensionContext, extra: Partial<Decision> = {}, detail = "", alive?: () => boolean) => {
     validateId(object, "object id");
     const sid = session(ctx), state = find(sid, object), snap = boundary(sid, object);
     const ownerProject = requireTrusted(ctx);
     const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
     const title = `Workflow ${action}: ${object}`;
     const body = `Session: ${sid}\nMode: ${getMode(sid).mode}${getMode(sid).selectedObject ? ` (${getMode(sid).selectedObject})` : ""}\nGeneration: ${snap.generation}\nVersion: ${snap.version}\nDigest: ${snap.digest}\n${detail}\n${state.plan ?? JSON.stringify(state, null, 2)}`;
-    if (!await ctx.ui.confirm(title, body)) return { cancelled: true };
+    const summary = `${detail}\n${object} · ${state.rootId ?? state.swarm?.runId ?? sid} · ${state.mode} · ${snap.version}`;
+    if (alive ? !await confirmWorkflowScope(ctx, title, summary, alive) || !alive() : !await ctx.ui.confirm(title, body)) return { cancelled: true };
     checkBoundary(sid, object, ctx, ownerProject, snap, started, expiresAt);
+    const service = workflows.getLaunchService?.();
+    if (action === "resume" && service instanceof WorkflowLaunchService) service.checkSourceForResume(state);
     const saved = applyDecision(makeDecision(sid, object, action, snap, expiresAt, extra));
     if (action === "pause" || action === "resume" || action === "stop") executionChanged?.(sid);
     return saved;
@@ -200,7 +267,7 @@ export function registerWorkflowCommands(
     const sid = session(ctx), state = find(sid, object), snap = boundary(sid, object);
     const ownerProject = requireTrusted(ctx);
     if (!state.swarm) throw new Error(`No ${name} execution bound to ${object}`);
-    if (state.mode !== name) throw new Error(`/${name} rework only operates on ${name} executions; ${object} is ${state.mode}`);
+    if (topLevelKind(state) !== name) throw new Error(`/${name} rework only operates on ${name} executions; ${object} is ${state.mode}`);
     if (state.stopped || state.swarm.state === "stopped") throw new Error("Stopped execution cannot authorize rework; resume with a new trusted execution decision first");
     const task = state.swarm.tasks.find(t => t.id === taskId);
     if (!task) throw new Error(`Unknown task: ${taskId}`);
@@ -224,7 +291,7 @@ export function registerWorkflowCommands(
     if (!await ctx.ui.confirm(`Workflow rework: ${object}/${taskId}`, body)) return { cancelled: true };
     checkBoundary(sid, object, ctx, ownerProject, snap, started, expiresAt);
     const current = find(sid, object);
-    if (current.stopped || current.mode !== name) throw new Error("Execution changed during confirmation");
+    if (current.stopped || topLevelKind(current) !== name) throw new Error("Execution changed during confirmation");
     const currentTask = current.swarm?.tasks.find(t => t.id === taskId);
     if (!currentTask || currentTask.state === "accepted" || (currentTask.state !== "failed" && currentTask.state !== "reported")) throw new Error("Task changed during confirmation");
     currentTask.rework = { budget, used: 0, decisionId: randomUUID(), authorizedAt: started };
@@ -374,15 +441,90 @@ export function registerWorkflowCommands(
     return setMode(sid, "normal", undefined, mode.epoch);
   };
   const commandTools = new Map<string, (args: any, sid: string, ctx: any, signal?: AbortSignal) => unknown | Promise<unknown>>();
+  const ownedToolSources = new Map<string, string>();
+  let sourceCaptureAttempted = false;
+  const captureOwnedToolSources = () => {
+    sourceCaptureAttempted = true;
+    ownedToolSources.clear();
+    try {
+      // Extension registration runs before Pi binds getAllTools(). Wait until
+      // session_start, then anchor ownership to a tool registered by the same
+      // Forge extension rather than claiming a matching workflow name alone.
+      const tools = pi.getAllTools();
+      const forgeSource = tools.find(tool => tool.name === "Agent")?.sourceInfo?.path;
+      if (!forgeSource) return;
+      for (const name of WORKFLOW_TOOL_NAMES) {
+        if (tools.find(tool => tool.name === name)?.sourceInfo?.path === forgeSource) {
+          ownedToolSources.set(name, forgeSource);
+        }
+      }
+    } catch {
+      // Missing runtime or source metadata leaves preparation fail-closed.
+    }
+  };
+  const preparationHandle: WorkflowCommandPreparation = {
+    prepareGroups(groups, source) {
+      const context: WorkflowLoadoutContext = {
+        getActiveTools: () => pi.getActiveTools(),
+        getAllTools: () => pi.getAllTools(),
+        ownedToolSources,
+      };
+      return prepareGroups(context, groups, source);
+    },
+  };
+  const panels = workflowEntryActions(workflows, {
+    main(ctx) { requireTrusted(ctx); dynamicContext(session(ctx), ctx); },
+    decide: (ctx, action, ref, alive) => workflowCommand({ action, key: ref, alive }, ctx),
+    async control(ctx, action, object, alive) {
+      const sid = session(ctx), state = find(sid, object);
+      if (topLevelKind(state) === "dynamic" || workflows.getLaunchService()?.controlRef(sid, object)) {
+        await workflowCommand({ action, key: object, alive }, ctx);
+      } else {
+        // Legacy begin creates no unified launch binding. Use its original decision path.
+        const legacy = ({ "pause-dispatch": "pause", "resume-dispatch": "resume", cancel: "stop" } as const)[action];
+        await controlDecision(legacy, object, ctx, { scope: legacy }, controlDetail(action), alive);
+      }
+    },
+  });
+  const turns = createEntryTurns(pi, { preview: panels.showPreview, busy: () => panels.busy() || isAgentsMenuBusy() });
+  pi.on?.("session_start", captureOwnedToolSources);
+  pi.on?.("session_shutdown", () => { panels.reset(); pendingPreconfirm.clear(); preconfirmed.clear(); });
+  const handleEntry = async (kind: EntryKind, args: string, ctx: ExtensionContext) => {
+    const entry = parseWorkflowEntry(kind, args);
+    switch (entry.kind) {
+      case "legacy": return false;
+      case "error": ctx.ui.notify(entry.message, "error"); break;
+      case "status": await panels.showStatus(ctx, kind); break;
+      case "draft": await turns.submit(ctx, kind, entry.text); break;
+    }
+    return true;
+  };
   for (const name of ["plan", "goal", "crew", "swarm"] as const) {
-    pi.registerCommand(name, { description: `Inspect and control ${name} workflows`, handler: async (args, ctx) => {
+    const completion = name === "crew" || name === "swarm" ? { getArgumentCompletions: (prefix: string) => workflowArgumentCompletions(name, prefix) } : {};
+    pi.registerCommand(name, { ...completion, description: `Inspect and control ${name} workflows`, handler: async (args, ctx) => {
+      let notifyPreparationWarning = () => {};
       try {
+        if ((name === "crew" || name === "swarm") && await handleEntry(name, args, ctx)) return;
         const tokens = args.trim() ? args.trim().split(/\s+/) : [];
         let [action = name === "plan" ? "entry" : "list", object, ...rest] = tokens;
-        if (name === "plan" && action === "help") { ctx.ui.notify(PLAN_HELP, "info"); return; }
+        // The slash command is the trusted intent boundary. Inspect its matching
+        // group directly before the existing business route; this read-only
+        // handle never adds tools or changes confirmation/authorization rules.
+        const group = name as WorkflowGroup;
+        const preparation = sourceCaptureAttempted && WORKFLOW_COMMAND_ACTIONS[group].has(action)
+          ? preparationHandle.prepareGroups([group], "command")
+          : undefined;
+        const preparationWarning = !disclosure.effective() && preparation?.unavailable.length
+          ? `/${name}: workflow tools remain under the host's current loadout (${[...new Set(preparation.unavailable.map(({ reason }) => reason))].join(", ")}); continuing with existing command checks.`
+          : undefined;
+        notifyPreparationWarning = () => {
+          if (preparationWarning) ctx.ui.notify(preparationWarning, "warning");
+        };
+        if (name === "plan" && action === "help") { notifyPreparationWarning(); ctx.ui.notify(PLAN_HELP, "info"); return; }
         if ((name === "crew" || name === "swarm") && action === "help") {
+          notifyPreparationWarning();
           ctx.ui.notify([
-            `${name} control:`,
+            workflowEntryHelp(name), `${name} control:`,
             `  /${name} list | show <object> inspect without switching or dispatching`,
             `  /${name} begin <object> {json-proposal} create the execution plan with trusted confirmation`,
             `  /${name} pause|resume|stop <object> operate only the specified ${name} execution`,
@@ -394,17 +536,19 @@ export function registerWorkflowCommands(
         }
         if (name === "plan" && action === "entry") {
           const sid = session(ctx);
-          ctx.ui.notify(JSON.stringify({ mode: getMode(sid), objects: workflows.snapshot(sid).map(s => s.object), help: PLAN_HELP }, null, 2), "info");
+          ctx.ui.notify(JSON.stringify({ mode: getMode(sid), objects: workflows.snapshot(sid).map(s => s.object), help: `${PLAN_ENTRY_HINT}\n${launchUsage}` }, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
-        if (action === "list" || (name === "goal" && action === "dashboard")) { const states = workflows.snapshot(session(ctx)); ctx.ui.notify(name === "goal" ? renderGoalDashboard(states) : JSON.stringify(states, null, 2), "info"); return; }
-        if (name === "plan" && action === "new") { ctx.ui.notify(JSON.stringify(await enterPlan("new", object, ctx), null, 2), "info"); return; }
-        if (name === "plan" && action === "edit") { ctx.ui.notify(JSON.stringify(await enterPlan("edit", object, ctx), null, 2), "info"); return; }
-        if (name === "plan" && action === "enter") { ctx.ui.notify(JSON.stringify(await enterPlan("enter", object, ctx), null, 2), "info"); return; }
+        if (action === "list" || (name === "goal" && action === "dashboard")) { const states = workflows.snapshot(session(ctx)).filter(state => (name !== "crew" && name !== "swarm") || topLevelKind(state) !== "dynamic"); ctx.ui.notify(name === "goal" ? renderGoalDashboard(goalViewStates(states, getMode(session(ctx)).mode)) : JSON.stringify(states, null, 2), "info"); notifyPreparationWarning(); return; }
+        if (name === "plan" && action === "new") { ctx.ui.notify(JSON.stringify(await enterPlan("new", object, ctx), null, 2), "info"); notifyPreparationWarning(); return; }
+        if (name === "plan" && action === "edit") { ctx.ui.notify(JSON.stringify(await enterPlan("edit", object, ctx), null, 2), "info"); notifyPreparationWarning(); return; }
+        if (name === "plan" && action === "enter") { ctx.ui.notify(JSON.stringify(await enterPlan("enter", object, ctx), null, 2), "info"); notifyPreparationWarning(); return; }
         if (name === "plan" && action === "exit") {
           const sid = session(ctx);
           const result = await exitPlan(ctx);
           ctx.ui.notify(JSON.stringify({ ...result, mode: getMode(sid), drafts: workflows.snapshot(sid).filter(s => s.plan).map(s => s.object) }, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
         if (name === "plan" && (action === "approve" || action === "approve-run" || action === "approve_run")) {
@@ -413,6 +557,7 @@ export function registerWorkflowCommands(
           const combined = action !== "approve" || rest[0] === "run";
           const result = await approve(target, ctx, combined);
           ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
         if (name === "plan" && action === "run") {
@@ -420,12 +565,14 @@ export function registerWorkflowCommands(
           const target = object ?? await selectObject(sid, ctx, "run");
           const result = await explicitRun(target, ctx, rest[0]);
           ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
         if ((name === "crew" || name === "swarm") && action === "rework") {
           if (!object || !rest[0]) throw new Error(`Usage: /${name} rework <object> <task> [budget]`);
           const result = await authorizeRework(name, object, rest[0], rest[1], ctx);
           ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
         const controlAction = (name === "plan" || name === "crew" || name === "swarm") && ["pause", "resume", "stop"].includes(action);
@@ -433,14 +580,14 @@ export function registerWorkflowCommands(
           const sid = session(ctx);
           const target = object ?? await selectObject(sid, ctx, action);
           const mode = getMode(sid);
-          if (name !== "plan" && find(sid, target).mode !== name) throw new Error(`/${name} ${action} only operates on ${name} executions; ${target} is ${find(sid, target).mode}`);
+          if (name !== "plan" && topLevelKind(find(sid, target)) !== name) throw new Error(`/${name} ${action} only operates on ${name} executions; ${target} is ${topLevelKind(find(sid, target))}`);
           const detail = action === "reopen" ? "Reopen creates a new UNAUTHORIZED version; old execution must be quiescent." : action === "stop" ? "Stop terminates only the specified execution and does not authorize anything." : action === "resume" ? "Resume operates only the specified execution and never restores a stopped or unapproved version." : "";
           let result: any;
           if (action === "discard" || action === "reopen") {
             const state = find(sid, target), snap = boundary(sid, target);
             const ownerProject = requireTrusted(ctx);
             const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
-            if (!await ctx.ui.confirm(`Workflow ${action}: ${target}`, `Session: ${sid}\nMode: ${mode.mode}\nVersion: ${snap.version}\nDigest: ${snap.digest}\n${detail}\n\n${state.plan ?? JSON.stringify(state, null, 2)}`)) { ctx.ui.notify(JSON.stringify({ cancelled: true }), "info"); return; }
+            if (!await ctx.ui.confirm(`Workflow ${action}: ${target}`, `Session: ${sid}\nMode: ${mode.mode}\nVersion: ${snap.version}\nDigest: ${snap.digest}\n${detail}\n\n${state.plan ?? JSON.stringify(state, null, 2)}`)) { ctx.ui.notify(JSON.stringify({ cancelled: true }), "info"); notifyPreparationWarning(); return; }
             checkBoundary(sid, target, ctx, ownerProject, snap, started, expiresAt);
             result = applyDecision(makeDecision(sid, target, action as Decision["action"], snap, expiresAt, { ...(action === "discard" && mode.selectedObject === target ? { scope: "discard-and-exit" } : {}) }));
             if (action === "discard" && getMode(sid).mode === "plan" && getMode(sid).selectedObject === target) setMode(sid, "normal", undefined, snap.epoch);
@@ -448,6 +595,7 @@ export function registerWorkflowCommands(
             result = await controlDecision(action as Decision["action"], target, ctx, { scope: action }, detail);
           }
           ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
         if ((name === "crew" || name === "swarm") && action === "accept") {
@@ -458,9 +606,10 @@ export function registerWorkflowCommands(
           validateId(rest[0], "task id");
           const state = find(sid, object);
           if (!state.swarm) throw new Error(`No ${name} execution bound to ${object}`);
-          if (state.mode !== name) throw new Error(`/${name} accept only operates on ${name} executions; ${object} is ${state.mode}`);
+          if (topLevelKind(state) !== name) throw new Error(`/${name} accept only operates on ${name} executions; ${object} is ${state.mode}`);
           const result = await manualAccept(object, rest[0], ctx);
           ctx.ui.notify(JSON.stringify(result ?? { accepted: true, object, task: rest[0], mode: state.mode }, null, 2), "info");
+          notifyPreparationWarning();
           return;
         }
         if (!object && name === "plan" && ["show", "status", "check"].includes(action)) object = await selectObject(session(ctx), ctx, action);
@@ -468,48 +617,597 @@ export function registerWorkflowCommands(
         validateId(object, "object id");
         if (action === "show" || action === "status" || action === "check") {
           const state = find(session(ctx), object);
-          ctx.ui.notify(name === "goal" ? renderGoalDashboard([state]) : renderWorkflowPanel(state), "info");
+          if ((name === "crew" || name === "swarm") && topLevelKind(state) === "dynamic") throw new Error("Use /dynamic to inspect a Dynamic run");
+          ctx.ui.notify(name === "goal" ? renderGoalDashboard(goalViewStates([state], getMode(session(ctx)).mode)) : renderWorkflowPanel(state), "info");
+          notifyPreparationWarning();
+          return;
+        }
+        // An idle slash command has no agent_settled event to finish the checks.
+        if (name === "goal" && action === "complete" && ctx.isIdle?.()) {
+          if (rest.length) throw new Error("Usage: /goal complete <object>");
+          const sid = session(ctx);
+          requireTrusted(ctx);
+          const pending = workflows.requestGoalCompletion(sid, object);
+          try {
+            const { state, failures } = await workflows.completeGoal(sid, object, ctx.signal);
+            ctx.ui.notify(renderGoalDashboard(goalViewStates([state], getMode(sid).mode)), failures.length ? "error" : "info");
+          } catch (error) {
+            if (find(sid, object).generation === pending.generation) workflows.failGoalCompletion(sid, object, String(error));
+            throw error;
+          }
+          notifyPreparationWarning();
           return;
         }
         if (name === "goal" && (action === "attach" || action === "detach")) {
           const proposal = action === "attach" ? { maxTurns: Number(rest[0]), maxMinutes: rest[1] === undefined ? undefined : Number(rest[1]) } : undefined;
           const result = action === "attach"
             ? await confirmGoalAttach(session(ctx), object, ctx, proposal)
-            : await confirmChange(session(ctx), object, ctx, "goal detach", state => { if (!state.goal) throw new Error("No goal"); delete state.goal; });
-          ctx.ui.notify(JSON.stringify(result, null, 2), "info"); return;
+            : await confirmChange(session(ctx), object, ctx, "goal detach", removeGoal);
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info"); notifyPreparationWarning(); return;
         }
         if (name === "plan" && action === "handoff") {
           const targetSession = rest[0];
           if (!targetSession) throw new Error("Usage: /plan handoff <object> <targetSession>");
           const sid = session(ctx);
           const result = await confirmHandoff(sid, object, targetSession, ctx);
-          if (!(result as any)?.cancelled && getMode(sid).mode === "plan" && getMode(sid).selectedObject === object) {
-            const ownerProject = requireTrusted(ctx);
-            const currentMode = getMode(sid);
-            if (session(ctx) !== sid) throw new Error("Session changed after handoff");
-            requireTrusted(ctx, ownerProject);
-            setMode(sid, "normal", undefined, currentMode.epoch);
-          }
-          ctx.ui.notify(JSON.stringify(result, null, 2), "info"); return;
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info"); notifyPreparationWarning(); return;
         }
         if ((name === "crew" || name === "swarm") && action === "begin") {
-          const proposal = JSON.parse(rest.join(" "));
+          const proposal = JSON.parse(args.trim().replace(/^\S+\s+\S+\s+/, ""));
           const result = await confirmBegin(session(ctx), { ...proposal, object }, name, ctx);
-          ctx.ui.notify(JSON.stringify(result, null, 2), "info"); return;
+          ctx.ui.notify(JSON.stringify(result, null, 2), "info"); notifyPreparationWarning(); return;
         }
         const tool = commandTools.get(`${name}_${action}`);
         if (!tool) throw new Error(`Unknown ${name} action: ${action}`);
-        const options = rest.length ? JSON.parse(rest.join(" ")) : {};
+        const options = rest.length ? JSON.parse(args.trim().replace(/^\S+\s+\S+\s+/, "")) : {};
         const result = await tool({ ...options, object }, session(ctx), ctx);
         ctx.ui.notify(JSON.stringify(result, null, 2), "info");
-      } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "error"); }
+        notifyPreparationWarning();
+      } catch (error) {
+        ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+        notifyPreparationWarning();
+      }
     } });
   }
+  const launchArgument = (tokens: string[]) => {
+    const text = tokens.join(" ").trim();
+    if (!text) throw new Error("JSON argument required");
+    return JSON.parse(text) as unknown;
+  };
+  const latestUserBasis = (ctx: any): { basis: WorkflowBasis; content: string } => {
+    const entries = ctx?.sessionManager?.buildContextEntries?.();
+    if (!Array.isArray(entries)) throw new Error("Current session history is unavailable; session basis cannot be verified");
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index];
+      const message = entry?.type === "message" ? entry.message : undefined;
+      if (message?.role !== "user" || !Array.isArray(message.content)) continue;
+      const content = message.content.filter((item: any) => item?.type === "text").map((item: any) => item.text).join("\n");
+      if (!entry.id || !content.trim()) continue;
+      return { basis: { kind: "session", sessionId: session(ctx), messageId: entry.id, summaryDigest: createHash("sha256").update(content).digest("hex") }, content };
+    }
+    throw new Error("No readable same-session user message is available to bind");
+  };
+  const pendingPreconfirm = new Map<string, symbol>();
+  const preconfirmed = new Map<string, { event: TrustedWorkflowEvent; revision: string; generation: number }>();
+  const controlDetail = (action: string) => action === "pause-dispatch"
+    ? t("Pause future dispatch only; in-flight work and Goal supervision continue.", "仅暂停后续派工，在途任务和 Goal 监督继续。")
+    : action === "cancel" ? t("Request cancellation; verify outstanding work before assuming it stopped.", "请求取消；请核实在途任务是否已停止。")
+    : t("Resume dispatch under the existing authorization.", "按原授权恢复派工。");
+  type PanelAction = { action: string; key: string; alive: () => boolean };
+  const workflowCommand = async (input: string | PanelAction, ctx: ExtensionContext) => {
+    const sid = session(ctx), panel = typeof input !== "string";
+    const args = panel ? "" : input;
+    const alive = panel ? input.alive : panels.scope(ctx);
+    try {
+      if (!alive()) return;
+      const [action, ...rest] = panel ? [input.action, input.key] : args.trim().split(/\s+/).filter(Boolean);
+      // Never normalize whitespace inside proposal descriptions or frozen checks.
+      const jsonAfter = (count: number) => launchArgument([args.trim().replace(new RegExp(String.raw`^(?:\S+\s+){${count}}`), "")]);
+      const service = workflows.getLaunchService();
+      if (!service) throw new Error("Unified workflow launch service is unavailable");
+      const notifyResult = (result: DecisionResult) => {
+        const message = !panel ? JSON.stringify(result, null, 2) : result.status === "started"
+          ? `${t("Started", "已启动")} · ${result.objectId}` : result.status === "deferred"
+          ? t("Deferred. Reopen with /dynamic.", "已暂缓。可从 /dynamic 重新查看。")
+          : [...result.missing, ...result.warnings].join("\n");
+        ctx.ui.notify(message, result.status === "started" || result.status === "deferred" ? "info" : "warning");
+      };
+      if (action === "help" || !action) { ctx.ui.notify(launchUsage, "info"); return; }
+      if (action === "files" || action === "report") {
+        const project = requireTrusted(ctx);
+        if (!sid || workflows.getDynamicHost()?.isWorker()) throw new Error("Trusted main session required");
+        if (action === "report" && rest[0] === "set") {
+          if (getMode(sid).mode !== "normal" || resolvePermission({ sessionId: sid, project, projectTrusted: true }).mode === "readOnly") throw new Error("Project write permission unavailable");
+          const object = rest[1];
+          if (!object || !workflows.snapshot(sid).some(state => state.object === object)) throw new Error("Existing session object required");
+          const value = JSON.parse(args.trim().replace(/^report\s+set\s+\S+\s+/, ""));
+          if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "path" && key !== "required") || (value.path !== undefined && typeof value.path !== "string") || (value.required !== undefined && typeof value.required !== "boolean")) throw new Error("Usage: /workflow report set <object> {\"path\":\"docs/result.md\",\"required\":true}");
+          const state = workflows.getState(sid, object);
+          const store = state.composite?.record.proposal.adapterId?.startsWith("dynamic.") ? workflows.dynamicStore<import("./dynamic/artifacts.js").Delivery>(sid) : undefined;
+          const chain = resolveDeliveryFacts(state, store).chain;
+          setDeliveryDeclaration(project, workflows.reportIndex(sid), chain, value);
+          ctx.ui.notify(JSON.stringify({ status: "configured", chain, ...value }), "info"); return;
+        }
+        const result = action === "files" ? workflows.projectFileAction(sid, rest.join(" ")) : readWorkflowDelivery(project, rest[0] ?? "", workflows.reportIndex(sid).get("report", rest[0])?.relative);
+        ctx.ui.notify(JSON.stringify(result, null, 2), "info"); return;
+      }
+      if (action === "questions" || action === "answer") {
+        requireTrusted(ctx);
+        if (!questions) throw new Error("Coordinator messaging unavailable");
+        const pending = questions.listPendingWorkerQuestions(ctx).map(({ questionId, question, context, agentId }) => ({ questionId, agentId, question, context }));
+        if (action === "questions") { ctx.ui.notify(JSON.stringify(pending, null, 2), "info"); return; }
+        const [id] = rest;
+        const target = pending.find(q => q.questionId === id);
+        const answer = args.trim().replace(/^answer\s+\S+\s*/, "");
+        if (!target || !answer.trim()) throw new Error("An exact pending question ID and answer are required");
+        if (!await ctx.ui.confirm("Answer Worker question (data only)", JSON.stringify({ ...target, answer }))) return;
+        const result = questions.answerWorkerQuestion(target.questionId, answer, ctx);
+        ctx.ui.notify(JSON.stringify(result), result.accepted ? "info" : "warning");
+        return;
+      }
+      if (action === "switch") {
+        const project = requireTrusted(ctx);
+        const [object, mode, ...tokens] = rest;
+        if (!object || (mode !== "solo" && mode !== "crew" && mode !== "swarm")) throw new Error("Usage: /workflow switch <object> <solo|crew|swarm> [crew-wave-map.json]");
+        const wave = tokens.length ? jsonAfter(3) as Record<string, number> : undefined;
+        if (tokens.length && (!wave || typeof wave !== "object" || Array.isArray(wave))) throw new Error("Expected a Crew wave map");
+        const snap = boundary(sid, object);
+        const { before, next, scope, pending } = workflows.switchPreview(sid, object, mode, wave);
+        const started = Date.now(), expiresAt = started + 300_000;
+        const detail = JSON.stringify({ root: before.rootId, target: before.targetId, from: before.mode, to: mode,
+          permissions: "unchanged", paused: before.paused, goal: before.goal, seats: mode === "solo" ? 1 : next.swarm!.seats,
+          unfinished: next.swarm!.tasks.filter(t => t.state !== "accepted").map(t => ({ id: t.id, role: t.agent, claims: t.claims, dependencies: t.dependencies, wave: next.wave?.[t.id], acceptance: t.acceptance, attempts: t.attempts.length })) }, null, 2);
+        if (!await ctx.ui.confirm(pending ? "Freeze dispatch only; confirm switch again after settlement" : `Switch ${object} without resetting progress or budget`, detail)) return;
+        checkBoundary(sid, object, ctx, project, snap, started, expiresAt);
+        if (service instanceof WorkflowLaunchService) service.checkSourceForResume(before);
+        const result = workflows.switchExecution(makeDecision(sid, object, "run", snap, expiresAt, { scope }), mode, wave);
+        if (!result.paused) executionChanged?.(sid);
+        ctx.ui.notify(JSON.stringify({ object, mode, ownerEpoch: result.ownerEpoch, paused: result.paused }), "info");
+        return;
+      }
+      if (action === "prepare") {
+        const [objectId, targetId, kind] = rest;
+        if (!objectId || !targetId || !kind || !["session", "plan", "file", "openspec"].includes(kind)) throw new Error(`Usage: /workflow ${launchUsage.split("\n")[0]}`);
+        const envelope = kind === "file" || kind === "openspec" ? jsonAfter(4) as { source?: unknown; proposal?: unknown } : undefined;
+        const proposal: unknown = envelope ? envelope.proposal : jsonAfter(4);
+        if ((proposal as WorkflowProposal | undefined)?.adapterId?.startsWith("dynamic.")) throw new Error("Use /dynamic prepare for a bound program");
+        // Bind source details from the current session or Plan below; external JSON carries source and proposal.
+        let basis: WorkflowBasis;
+        const ctxAny = ctx as any;
+        if (kind === "session") {
+          basis = latestUserBasis(ctxAny).basis;
+        } else if (kind === "plan") {
+          const state = workflows.getState(sid, objectId);
+          basis = { kind: "plan", objectId, revision: state.revision ?? 0, digest: workflows.decisionDigest(sid, objectId) };
+        } else {
+          if (!envelope || typeof envelope !== "object" || !envelope.source || !envelope.proposal) throw new Error(`${kind} preparation requires { source, proposal } JSON`);
+          const source = envelope.source as Record<string, unknown>;
+          const project = canonicalClaimPath(requireTrusted(ctx));
+          if (kind === "file") {
+            if (typeof source.path !== "string") throw new Error("file source requires a project-relative path");
+            basis = bindWorkflowSourceSnapshot({ kind: "file", project, trustedProject: project, path: source.path, ...(typeof source.approvalRef === "string" ? { approvalRef: source.approvalRef } : {}) });
+          } else {
+            if (typeof source.changeId !== "string") throw new Error("OpenSpec source requires a changeId");
+            basis = bindWorkflowSourceSnapshot({ kind: "openspec", project, trustedProject: project, changeId: source.changeId, ...(typeof source.approvalRef === "string" ? { approvalRef: source.approvalRef } : {}) });
+          }
+          const result = service.prepare({ session: sid, objectId, targetId, basis, proposal: envelope.proposal });
+          if (result.status === "prepared") {
+            ctx.ui.notify(JSON.stringify({ ...result, prepared: { ...result.prepared, start: `/workflow start ${result.prepared.ref}`, defer: `/workflow defer ${result.prepared.ref}` } }, null, 2), "info");
+          } else ctx.ui.notify(JSON.stringify(result, null, 2), "warning");
+          return;
+        }
+        const result = service.prepare({ session: sid, objectId, targetId, basis, proposal });
+        if (result.status === "prepared") {
+          ctx.ui.notify(JSON.stringify({ ...result, prepared: { ...result.prepared, start: `/workflow start ${result.prepared.ref}`, defer: `/workflow defer ${result.prepared.ref}` } }, null, 2), "info");
+        } else ctx.ui.notify(JSON.stringify(result, null, 2), "warning");
+        return;
+      }
+      if (action === "approve-source") {
+        const owner = requireTrusted(ctx);
+        if (!(service instanceof WorkflowLaunchService) || rest.length !== 1 || !rest[0]) throw new Error("Expected one current preparation reference");
+        const record = service.getPrepared(rest[0]);
+        const result = await service.approveSource(rest[0], sid, async prompt => {
+          const title = "Approve source only (no execution or archive)";
+          const approved = record?.proposal.adapterId?.startsWith("dynamic.")
+            ? await confirmWorkflowScope(ctx, title, `${prompt}\n\n${workflowScopeText(record)}`, alive)
+            : await ctx.ui.confirm(title, prompt);
+          if (!alive()) return false;
+          requireTrusted(ctx, owner);
+          return approved && session(ctx) === sid;
+        });
+        ctx.ui.notify(result ? "Source approved only; a separate start decision is required" : "Source approval cancelled", "info");
+        return;
+      }
+      if (["start", "preconfirm", "revoke", "defer", "attach-goal", "resume-goal"].includes(action ?? "")) {
+        const ref = rest[0];
+        if (!ref) throw new Error(`Usage: /workflow ${action} <preparation-ref>`);
+        const prepared = service.getPrepared(ref);
+        if (!prepared || prepared.sessionId !== sid) throw new Error("Preparation is missing or belongs to another session");
+        const owner = requireTrusted(ctx);
+        pendingPreconfirm.delete(ref);
+        const previous = preconfirmed.get(ref);
+        preconfirmed.delete(ref);
+        if (action === "revoke") { ctx.ui.notify("Preconfirmation revoked", "info"); return; }
+        if (action !== "attach-goal" && rest.length !== 1) throw new Error("Unexpected decision arguments");
+        const revision = action === "preconfirm" || previous ? workflowAutoStartRevision() : undefined;
+        const generation = workflows.snapshot(sid).find(s => s.object === prepared.objectId)?.generation ?? -1;
+        if (action === "preconfirm" && (!revision || prepared.proposal.supervision !== "none" || getMode(sid).mode !== "normal")) throw new Error("Preconfirmation requires global opt-in and ordinary execution in normal mode");
+        if (action === "preconfirm" && service instanceof WorkflowLaunchService) service.requireApprovedSource(ref);
+        if (action === "start" && previous) {
+          if (!revision || previous.revision !== revision || generation !== previous.generation || getMode(sid).mode !== "normal") throw new Error("Preconfirmation revoked or stale");
+          const result = service.decide(ref, "start", previous.event);
+          notifyResult(result);
+          return;
+        }
+        const choice = action === "preconfirm" ? "start" : ({ start: "start", defer: "defer", "attach-goal": "attach_goal", "resume-goal": "resume_goal" } as const)[action as "start" | "defer" | "attach-goal" | "resume-goal"];
+        const eventAction = choice;
+        const trustedEvent: TrustedWorkflowEvent = {
+          eventId: randomUUID(), sessionId: sid, source: ctx.mode === "rpc" ? "rpc" : "interactive",
+          objectId: prepared.objectId, preparedRef: prepared.ref, action: eventAction, createdAt: Date.now(),
+        };
+        if (choice !== "defer") {
+          const requestedGoal = choice === "attach_goal" ? (rest[1] ? jsonAfter(2) as GoalDecisionDefinition : undefined) : undefined;
+          const proposalGoal = prepared.proposal.supervision === "goal" && prepared.proposal.tasks.some(task => task.checks?.length)
+            ? { description: prepared.proposal.objective, checks: prepared.proposal.tasks.flatMap(task => task.checks ?? []), ...(prepared.proposal.maxMinutes !== undefined ? { maxMinutes: prepared.proposal.maxMinutes } : {}), ...(prepared.proposal.maxTurns !== undefined ? { maxTurns: prepared.proposal.maxTurns } : {}) }
+            : undefined;
+          const displayedGoal = choice === "attach_goal" ? requestedGoal ?? proposalGoal : workflows.snapshot(sid).find(s => s.object === prepared.objectId)?.goal;
+          const title = action === "preconfirm" ? "Preconfirm once: /workflow start within five minutes (no dispatch now)" : choice === "start" ? "Start prepared workflow" : choice === "attach_goal" ? "Attach Goal supervision and run the displayed scope if not started" : "Resume original Goal supervision";
+          const planScope = (choice === "start" || choice === "attach_goal") && prepared.basis.kind === "plan";
+          const dynamic = prepared.proposal.adapterId?.startsWith("dynamic.");
+          const scope = dynamic ? workflowScopeText(prepared) : `${basisSummary(prepared.basis)}\n\n${JSON.stringify(prepared.proposal, null, 2)}`;
+          const prompt = `${planScope ? "Approve this displayed execution scope for the already approved Plan and run it. No other permissions are granted.\n" : ""}${scope}\n\n${displayedGoal ? `Goal choice: ${choice}\\n${JSON.stringify(displayedGoal, null, 2)}\\n` : ""}This confirms only the displayed current decision; it does not imply source approval.`;
+          const ticket = Symbol();
+          pendingPreconfirm.set(ref, ticket);
+          let confirmed: boolean;
+          try {
+            confirmed = dynamic ? await confirmWorkflowScope(ctx, title, prompt, alive) : await ctx.ui.confirm(title, prompt);
+            if (!alive()) return;
+            if (pendingPreconfirm.get(ref) !== ticket) throw new Error("Preconfirmation revoked");
+          } finally {
+            if (pendingPreconfirm.get(ref) === ticket) pendingPreconfirm.delete(ref);
+          }
+          if (!confirmed) {
+            ctx.ui.notify(panel ? t("Start cancelled. Reopen with /dynamic.", "启动已取消。可从 /dynamic 重新查看。") : JSON.stringify({ status: "deferred", ref, reason: "trusted confirmation cancelled" }), "info");
+            return;
+          }
+          if (session(ctx) !== sid || generation !== (workflows.snapshot(sid).find(s => s.object === prepared.objectId)?.generation ?? -1)) throw new Error("Workflow changed during confirmation");
+          requireTrusted(ctx, owner);
+          if (Date.now() >= trustedEvent.createdAt + DECISION_TTL_MS) throw new Error("Confirmation expired");
+          if (action === "preconfirm" && revision) {
+            if (service instanceof WorkflowLaunchService) service.requireApprovedSource(ref);
+            if (revision !== workflowAutoStartRevision()) throw new Error("Preconfirmation revoked");
+            preconfirmed.set(ref, { event: { ...trustedEvent, confirmPlanScope: planScope }, revision, generation });
+            ctx.ui.notify("Preconfirmed for one start within five minutes; no work dispatched", "info");
+            return;
+          }
+          const result = service.decide(ref, choice, { ...trustedEvent, confirmPlanScope: planScope }, requestedGoal);
+          if (result.status === "started" && result.supervision === "queued") goalChanged?.(sid, true);
+          notifyResult(result);
+          return;
+        }
+        const result = service.decide(ref, choice, trustedEvent);
+        notifyResult(result);
+        return;
+      }
+      if (["pause-dispatch", "resume-dispatch", "pause-supervision", "resume-supervision", "cancel"].includes(action ?? "")) {
+        const objectId = rest[0];
+        if (!objectId) throw new Error(`Usage: /workflow ${action} <object>`);
+        requireTrusted(ctx);
+        const mapped = ({ "pause-dispatch": "pause_dispatch", "resume-dispatch": "resume_dispatch", "pause-supervision": "pause_supervision", "resume-supervision": "resume_supervision", cancel: "cancel" } as const)[action as "pause-dispatch" | "resume-dispatch" | "pause-supervision" | "resume-supervision" | "cancel"];
+        const controlRef = service.controlRef(sid, objectId);
+        if (!controlRef) throw new Error("No control binding for this session and workflow");
+        const event: TrustedWorkflowEvent = { eventId: randomUUID(), sessionId: sid, source: ctx.mode === "rpc" ? "rpc" : "interactive", objectId, preparedRef: controlRef, action: mapped, createdAt: Date.now() };
+        const view = service.inspect(sid, objectId), title = `Workflow ${action}: ${objectId}`;
+        const readable = panel || (view.kind === "composite" && topLevelKind(find(sid, objectId)) === "dynamic");
+        const detail = readable ? [`Session: ${sid}`, `Run: ${view.rootId} · ${view.targetId}`, `Dispatch: ${view.dispatch} · Goal: ${view.supervision}`,
+          ...(action.includes("supervision") ? [] : [controlDetail(action)]), ...view.reasons].join("\n") : JSON.stringify(view, null, 2);
+        const confirmed = readable ? await confirmWorkflowScope(ctx, title, detail, alive) : await ctx.ui.confirm(title, detail);
+        if (!alive()) throw new Error("Session changed during confirmation");
+        if (!confirmed) { ctx.ui.notify(panel ? t("Control cancelled.", "已取消操作。") : JSON.stringify({ status: "deferred", reason: "trusted control confirmation cancelled" }), "info"); return; }
+        requireTrusted(ctx);
+        const result = service.control(controlRef, mapped, event);
+        if (result.status === "applied" && !result.reasons.length) {
+          try { if (mapped === "resume_supervision") goalChanged?.(sid, true); executionChanged?.(sid); }
+          catch { result.reasons.push("control committed; reconciliation pending verification; do not replay"); }
+        }
+        ctx.ui.notify(panel ? [result.status, objectId, ...result.reasons].join(" · ") : JSON.stringify(result, null, 2), result.status === "applied" && !result.reasons.length ? "info" : "warning");
+        return;
+      }
+      if (action === "inspect") {
+        if (!rest[0]) throw new Error("Usage: /workflow inspect <object>");
+        ctx.ui.notify(JSON.stringify(service.inspect(sid, rest[0]), null, 2), "info");
+        return;
+      }
+      if (action === "list") {
+        requireTrusted(ctx);
+        ctx.ui.notify(JSON.stringify(service.listProject(canonicalClaimPath(ctx.cwd), rest[0], rest[1] === undefined ? 20 : Number(rest[1])), null, 2), "info");
+        return;
+      }
+      if (action === "delete") {
+        const [id, version] = rest, revision = Number(version);
+        if (rest.length !== 2 || !/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(revision)) throw new Error("Usage: /workflow delete <definition-id> <revision>");
+        const access = () => {
+          const project = requireTrusted(ctx);
+          if (!sid || !alive() || workflows.getDynamicHost()?.isWorker() || workflows.getLaunchService() !== service) throw new Error("Trusted main session required");
+          if (getMode(sid).mode !== "normal" || resolvePermission({ sessionId: sid, project, projectTrusted: true }).mode === "readOnly") throw new Error("Project read/write permission unavailable");
+          return canonicalClaimPath(project);
+        };
+        const project = access(), remove = service.prepareProjectRemoval(project, sid, id, revision);
+        if (!await ctx.ui.confirm(`Remove saved definition ${id} v${revision}?`,
+          `Project: ${project}
+Only remove this /workflow save entry from the project library. Independent files, templates, runs and history are preserved.`)) return;
+        if (access() !== project) throw new Error("Project changed");
+        remove();
+        ctx.ui.notify(`Removed saved definition ${id} v${revision} from the project library only.`, "info");
+        return;
+      }
+      if (action === "save") {
+        const [definitionId, kind] = rest;
+        if (!definitionId || !kind || !["session", "plan"].includes(kind)) throw new Error("Usage: /workflow save <definition-id> <session|plan> <proposal.json>");
+        requireTrusted(ctx);
+        const proposal = jsonAfter(3) as WorkflowProposal;
+        let basis: WorkflowBasis;
+        if (kind === "session") {
+          basis = latestUserBasis(ctx).basis;
+        } else {
+          const state = workflows.getState(sid, definitionId);
+          basis = { kind: "plan", objectId: definitionId, revision: state.revision ?? 0, digest: workflows.decisionDigest(sid, definitionId) };
+        }
+        const result = service.saveProjectDefinition(canonicalClaimPath(ctx.cwd), definitionId, undefined, basis, proposal);
+        ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+        return;
+      }
+      throw new Error(`Unknown workflow action: ${action ?? "(none)"}\n${launchUsage}`);
+    } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "error"); }
+  };
+  pi.registerCommand("workflow", { description: "Prepare, start, control and inspect authorized workflows", handler: workflowCommand });
+  const dynamicHelp = [
+    workflowEntryHelp("dynamic"),
+    "/dynamic prepare {objectId,targetId,objective,source:{kind:session|file|openspec|plan},program,bindings} (program and bindings are JSON strings; for declarative source set format:typescript)",
+    "/dynamic preview <ref> | approve-source <ref> | start <ref> | defer <ref> | attach-goal <ref> <Goal JSON> | resume-goal <ref>",
+    "/dynamic revise <runId> <{program,bindings}> | continue <runId> <review digest> <same JSON>",
+    "/dynamic eval {program,bindings} (read-only trial, JSON strings)",
+    "/dynamic resize <runId> <pool> <parallel>",
+    "/dynamic fill <runId> <requestId> <fragment JSON>",
+    "/dynamic answer <runId> <requestId> <JSON>",
+    "/dynamic list | status <runId> | history <runId> | cancel <runId> | pause-dispatch <runId> | resume-dispatch <runId>",
+    "/dynamic pause-supervision <runId> | resume-supervision <runId> | switch <runId> <solo|crew|swarm>",
+    "/dynamic template list | candidate <agentId> | view <revision> | save <name> <draft JSON> | derive <revision> <draft JSON>",
+  ].join("\n");
+  const dynamicContext = (sid: string, ctx: any) => {
+    const host = workflows.getDynamicHost();
+    const service = workflows.getLaunchService();
+    if (!service || host?.isWorker() || !sid || session(ctx) !== sid || !currentTrust(ctx)) throw new Error("Trusted main session required");
+    return { host, service };
+  };
+  const dynamicTrial = (draft: string, sid: string, ctx: any) => {
+    dynamicContext(sid, ctx);
+    return dynamicEval(draft, ctx.cwd, workflows.trustedCheckRoot(), getMode(sid).mode === "normal" && pi.getActiveTools().includes("read"), sid);
+  };
+  const dynamicRevision = async (sid: string, ctx: any, predecessor: string, draft: string, review?: string) => {
+    const prepared = await prepareAuthoringEnvelope(draft);
+    const { host } = dynamicContext(sid, ctx);
+    if (review !== undefined && getMode(sid).mode !== "normal") throw new Error("Normal mode required");
+    return reviseDynamic(host, sid, predecessor, prepared.raw, review, prepared.draft);
+  };
+  const dynamicPrepare = async (draft: string, sid: string, ctx: ExtensionContext, fromModel = false) => {
+    const alive = panels.scope(ctx);
+    const previousRef = fromModel ? turns.currentPreviousRef(ctx) : undefined;
+    const prepared = await prepareAuthoringEnvelope(draft);
+    if (!alive()) throw new Error("Session changed; prepare again");
+    if (fromModel) turns.requireCreation(ctx, "dynamic");
+    const { service, host } = dynamicContext(sid, ctx);
+    const { input, ...parsed } = readCandidate(prepared.raw, sid, host);
+    const { source, objective, objectId, targetId } = input;
+    if (previousRef) {
+      const previous = panels.editable(ctx, previousRef);
+      if (objectId !== previous.objectId || targetId !== previous.targetId) {
+        throw new Error(`Revise only the selected objectId ${previous.objectId} and targetId ${previous.targetId}; retry with the original identifiers.`);
+      }
+    }
+    let basis: WorkflowBasis;
+    if (source.kind === "session") basis = latestUserBasis(ctx).basis;
+    else if (source.kind === "plan") {
+      const state = workflows.snapshot(sid).find(state => state.object === objectId && state.plan);
+      if (!state) throw new Error("Select an existing Plan");
+      basis = { kind: "plan", objectId, revision: state.revision ?? 0, digest: workflows.decisionDigest(sid, objectId) };
+    } else {
+      const project = canonicalClaimPath(ctx.cwd);
+      basis = source.kind === "file"
+        ? bindWorkflowSourceSnapshot({ kind: "file", project, trustedProject: project, path: source.path! })
+        : bindWorkflowSourceSnapshot({ kind: "openspec", project, trustedProject: project, changeId: source.changeId! });
+    }
+    const replaced = service.preparedFor(sid, objectId)?.ref;
+    const result = prepareDynamic(service, { session: sid, objectId, targetId, objective, basis, ...parsed, sourceDraft: prepared.draft }, host);
+    if (result.status === "prepared") {
+      panels.remember(result.prepared, { preview: parsed.preview, sourceDraft: prepared.draft, previousRef }, replaced);
+      if (fromModel) turns.prepared(ctx, result.prepared.ref);
+    }
+    return prepared.draft ? { ...result, sourceDraft: prepared.draft, locations: prepared.locations } : result;
+  };
+  const dynamicStatus = (sid: string, ctx: any, runId?: string) => {
+    const { service, host } = dynamicContext(sid, ctx);
+    const views = inspectDynamic(service, sid, workflows.snapshot(sid), host);
+    const workerQuestions = questions?.listPendingWorkerQuestions(ctx).map(({ questionId, question, context, agentId, attempt }) =>
+      ({ kind: "worker-question", questionId, agentId, attempt, question, context, nextAction: "answer_worker_question" })) ?? [];
+    const withWorkers = views.map(view => {
+      try {
+        const snapshot = workflows.dynamicStore<OwnerState>(sid).read(view.runId);
+        const inbox = ownerInbox(snapshot);
+        let report: ReturnType<typeof readWorkflowDelivery> | undefined;
+        try {
+          const chain = snapshot.definition.succession ? resolveDeliveryFacts(workflows.getState(sid, view.objectId), workflows.dynamicStore(sid)).chain : view.runId;
+          const path = workflows.reportIndex(sid).get("report", chain)?.relative;
+          if (path) report = readWorkflowDelivery(ctx.cwd, chain, path);
+        } catch { /* retain pending requests when the report is unavailable */ }
+        return { ...view, ...inbox, ...(report && report.status === "available" && { report: report.reference }), workerQuestions: workerQuestions.filter(q => Object.hasOwn(snapshot.state.pending, q.agentId)) };
+      } catch { return { ...view, pending: [], workerQuestions: [], missingReference: "Check original Dynamic checkpoint" }; }
+    });
+    if (!runId) return withWorkers;
+    const view = withWorkers.find(item => item.runId === runId);
+    if (!view) throw new Error("Unknown Dynamic run in this session");
+    return view;
+  };
+  // Historical roots are discoverable, never candidates for control. Follow
+  // only durable, reciprocal links from this session's current workflow heads.
+  const supersededRoots = (sid: string, heads: Iterable<string>) => {
+    const history = new Map<string, string>();
+    const store = workflows.dynamicStore<{ control: { frozen: boolean } }>(sid);
+    for (const head of heads) {
+      let root = head;
+      try {
+        while (true) {
+          const link = store.read(root).definition.succession;
+          if (!link || history.has(link.predecessor)) break;
+          const { snapshot, events } = store.history(link.predecessor);
+          const last = events.at(-1);
+          if (!snapshot.state.control.frozen || snapshot.seq !== link.seq + 1 ||
+              last?.operation !== `superseded:${root}` || last.change?.root !== root || last.change?.review !== link.review) break;
+          history.set(link.predecessor, root);
+          root = link.predecessor;
+        }
+      } catch { /* Unverified history must not hide current heads or grant access. */ }
+    }
+    return history;
+  };
+  const dynamicTemplate = async (args: string, sid: string, ctx: any) => {
+    const { host } = dynamicContext(sid, ctx);
+    const store = workflows.dynamicStore(sid);
+    const [action, key, ...extra] = args.trim().split(/\s+/);
+    if (action === "candidate" && key && !extra.length && host?.reference) return host.reference(sid, key);
+    if (action === "list" && !key) return store.templates().map(({ name, revision, parent }) => ({ name, revision, parent }));
+    if (action === "view" && key && !extra.length) return store.view(key);
+    if (!key || !["save", "derive"].includes(action) || getMode(sid).mode !== "normal") throw new Error(dynamicHelp);
+    const draft = args.trim().replace(/^\S+\s+\S+\s+/, "");
+    const prepared = await prepareAuthoringEnvelope(draft);
+    if (dynamicContext(sid, ctx).host !== host || getMode(sid).mode !== "normal") throw new Error("Dynamic owner changed");
+    const { preview, programDigest } = readCandidate(prepared.raw, sid, host);
+    const result = action === "save" ? store.save(key, preview, undefined, prepared.draft) : store.derive(key, preview, prepared.draft);
+    return { dispatched: false, programDigest, result, files: workflows.fileReceipts(), ...(prepared.draft && { sourceDraft: prepared.draft, locations: prepared.locations }) };
+  };
+  pi.registerCommand("dynamic", { getArgumentCompletions: prefix => workflowArgumentCompletions("dynamic", prefix), description: "Dynamic workflows / 动态工作流", handler: async (args, ctx) => {
+    const notify = (value: unknown, level: "info" | "error" = "info") => {
+      try { ctx.ui?.notify(typeof value === "string" ? value : JSON.stringify(value, null, 2), level); } catch { /* display only */ }
+    };
+    try {
+      const [action, key, ...extra] = args.trim().split(/\s+/);
+      if (await handleEntry("dynamic", args, ctx)) return;
+      if (action === "help") return notify(dynamicHelp);
+      if (action === "edit") {
+        const text = args.replace(/^\s*edit\s?/, "");
+        const target = await panels.selectEdit(ctx, text);
+        if (target) await turns.submit(ctx, "dynamic", text, target.ref, { objectId: target.objectId, targetId: target.targetId });
+        return;
+      }
+      if (sourceCaptureAttempted && WORKFLOW_COMMAND_ACTIONS.dynamic.has(action)) preparationHandle.prepareGroups(["dynamic"], "command");
+      const sid = session(ctx), { service, host } = dynamicContext(sid, ctx);
+      const payload = args.trim().replace(/^\S+\s*/, "");
+      if (action === "prepare") return notify(await dynamicPrepare(payload, sid, ctx));
+      if (action === "eval") return notify(dynamicTrial(payload, sid, ctx));
+      if (action === "template") return notify(await dynamicTemplate(payload, sid, ctx));
+      if (action === "revise" || action === "continue") {
+        const apply = action === "continue";
+        if (!key || !extra[0] || (apply && (!extra[1] || getMode(sid).mode !== "normal"))) throw new Error(dynamicHelp);
+        const draft = payload.replace(apply ? /^\S+\s+\S+\s+/ : /^\S+\s+/, "");
+        return notify(await dynamicRevision(sid, ctx, key, draft, apply ? extra[0] : undefined));
+      }
+      if (action === "resize") {
+        if (!host?.resize || !key || extra.length !== 2 || !/^[1-9]\d*$/.test(extra[1]) || getMode(sid).mode !== "normal") throw new Error(dynamicHelp);
+        const state = dynamicRoots(workflows.snapshot(sid), sid).get(key);
+        if (!state || !workflows.executionAuthorized(sid, state.object)) throw new Error("Select an authorized Dynamic run");
+        service.checkSourceForResume?.(state);
+        return notify(host.resize(sid, key, extra[0], Number(extra[1])));
+      }
+      if (action === "fill") {
+        if (!host?.fill || !key || !extra[0]) throw new Error("Current pending fill required");
+        host.fill(sid, key, extra[0], payload.replace(/^\S+\s+\S+\s+/, ""));
+        return notify({ status: "installed" });
+      }
+      if (action === "answer") {
+        const request = extra[0], raw = payload.replace(/^\S+\s+\S+\s+/, "");
+        const question = key && host?.details?.(sid, key)?.questions.find(q => q.id === request);
+        if (!question || !host?.answer || !ctx.hasUI || typeof ctx.ui.confirm !== "function") throw new Error("Current pending question required");
+        if (!await ctx.ui.confirm("Answer Dynamic question (data only)", JSON.stringify({ key, question, raw }))) return;
+        if (dynamicContext(sid, ctx).host !== host) throw new Error("Dynamic owner changed");
+        host.answer(sid, key, request, raw);
+        return notify({ status: "answered" });
+      }
+      if (action === "list" && !key) {
+        const heads = dynamicRoots(workflows.snapshot(sid), sid);
+        const history = heads.size ? [...supersededRoots(sid, heads.keys())] : [];
+        return notify([...inspectDynamic(service, sid, workflows.snapshot(sid), host),
+          ...history.map(([runId, successor]) => ({ runId, successor, status: "superseded", nextAction: `/dynamic history ${runId}` }))]);
+      }
+      if (action === "list" || action === "status") return notify(dynamicStatus(sid, ctx, key));
+      if (["preview", "approve-source", "start", "defer", "attach-goal", "resume-goal", "preconfirm", "revoke"].includes(action)) {
+        const prepared = key && service.getPrepared(key);
+        if (!prepared || prepared.sessionId !== sid || !prepared.proposal.adapterId?.startsWith("dynamic.")) throw new Error("Select a current Dynamic preparation");
+        if (action === "preview") return notify(prepared);
+        return await workflowCommand(args, ctx);
+      }
+      if (!["history", "cancel", "pause-dispatch", "resume-dispatch", "pause-supervision", "resume-supervision", "switch"].includes(action)) throw new Error(dynamicHelp);
+      const roots = dynamicRoots(workflows.snapshot(sid), sid);
+      const state = key && roots.get(key);
+      if (action === "history" && key && (state || (roots.size && supersededRoots(sid, roots.keys()).has(key))))
+        return notify(host?.history?.(sid, key) ?? { reason: "History unavailable" });
+      if (!state) return notify({ reason: "Select one runId", candidates: dynamicStatus(sid, ctx) });
+      if (action !== "switch" && extra.length) throw new Error(dynamicHelp);
+      return await workflowCommand(`${action} ${state.object}${payload.slice(key.length)}`, ctx);
+    } catch (error) { notify(error instanceof Error ? error.message : String(error), "error"); }
+  } });
   const objectSchema = Type.Object({ object: Type.String({ minLength: 1 }) });
   const optionalObjectSchema = Type.Object({ object: Type.Optional(Type.String({ minLength: 1 })) });
   const register = (name: string, description: string, parameters: any, execute: (args: any, sid: string, ctx: any, signal?: AbortSignal) => unknown | Promise<unknown>) => {
     commandTools.set(name, execute);
-    pi.registerTool({ name, label: name, description, parameters, execute: async (_id, args, signal, _update, ctx) => output(await execute(args, session(ctx), ctx, signal)) });
+    disclosure.register({ name, label: name, description, parameters, execute: async (_id, args, signal, _update, ctx) => output(await execute(args, session(ctx), ctx, signal)) });
+  };
+  register("dynamic_prepare", "Preview only. With predecessor run ID, draft is {program or candidate,bindings} for technical revision review. For authoring, consult the dynamic-workflow Skill if available. draft JSON: objectId,targetId,objective,source:{kind},program and bindings (JSON strings). Replace program with revision (project template) or candidate:{agentId,version,digest} for an exact delegation.", Type.Object({ draft: Type.String(), predecessor: Type.Optional(Type.String()) }, { additionalProperties: false }), (args, sid, ctx) => args.predecessor === undefined ? dynamicPrepare(args.draft, sid, ctx, true) : dynamicRevision(sid, ctx, args.predecessor, args.draft));
+  register("dynamic_eval", evalDescription, evalParameters, (args, sid, ctx) => dynamicTrial(args.draft, sid, ctx));
+  register("dynamic_status", "Inspect Dynamic roots and pending requests in this session without control", Type.Object({ runId: Type.Optional(Type.String()) }, { additionalProperties: false }), (args, sid, ctx) => dynamicStatus(sid, ctx, args.runId));
+  register("dynamic_respond", "Answer a technical ask, fill a bounded hole, or continue a reviewed revision. Do not substitute for a user decision; Worker questions use answer_worker_question.", Type.Object({
+    action: Type.Union([Type.Literal("answer"), Type.Literal("fill"), Type.Literal("continue")]),
+    runId: Type.String({ minLength: 1 }), requestId: Type.Optional(Type.String({ minLength: 1 })),
+    value: Type.Optional(Type.String()), draft: Type.Optional(Type.String()), review: Type.Optional(Type.String()),
+  }, { additionalProperties: false }), (args, sid, ctx) => {
+    const { host } = dynamicContext(sid, ctx);
+    if (getMode(sid).mode !== "normal") throw new Error("Normal mode required");
+    if (args.action === "continue") {
+      if (!args.review || !args.draft || args.requestId !== undefined || args.value !== undefined) throw new Error("continue requires review and the same draft");
+      return dynamicRevision(sid, ctx, args.runId, args.draft, args.review);
+    }
+    if (!args.requestId || typeof args.value !== "string" || args.draft !== undefined || args.review !== undefined) throw new Error("answer and fill require requestId and JSON value");
+    if (!host || !["answer", "fill"].includes(args.action)) throw new Error("Unknown Dynamic response");
+    const state = dynamicRoots(workflows.snapshot(sid), sid).get(args.runId);
+    if (!state) throw new Error("Unknown Dynamic run in this session");
+    const store = workflows.dynamicStore<OwnerState>(sid);
+    if (alreadyResponded(store, args.runId, args.action, args.requestId, args.value)) return { status: "already processed", requestId: args.requestId };
+    const snapshot = store.read(args.runId);
+    if (state.ownerEpoch !== snapshot.state.control.ownerEpoch || state.composite?.modeEpoch !== getMode(sid).epoch ||
+        workflows.trustedCheckRoot() !== snapshot.project || !ownerPermissionCurrent(state, snapshot)) throw new Error("Dynamic owner changed");
+    if (args.action === "answer") {
+      const ask = ownerInbox(snapshot).pending.find(p => p.kind === "ask" && p.requestId === args.requestId);
+      if (ask && "userOnly" in ask && ask.userOnly) throw new Error(`User decision required: ${ask.nextAction}`);
+      if (!host.answer) throw new Error("Dynamic answer unavailable");
+      host.answer(sid, args.runId, args.requestId, args.value);
+      return { status: "answered" };
+    }
+    if (!host?.fill) throw new Error("Dynamic fill unavailable");
+    host.fill(sid, args.runId, args.requestId, args.value);
+    return { status: "installed" };
+  });
+  register("dynamic_template", "Project templates: delegate program JSON via ordinary Agent; candidate <agentId> returns an exact reference, list, view <revision>, save <name> <draft JSON>, derive <revision> <draft JSON>. Never starts execution.", Type.Object({ request: Type.String() }, { additionalProperties: false }), (args, sid, ctx) => dynamicTemplate(args.request, sid, ctx));
+  const removeGoal = (state: WorkflowState) => {
+    const goal = state.goal;
+    if (!goal) throw new Error("No goal");
+    if (goal.activity || goal.activeSince !== undefined || goal.completionRequested || goal.completed || goal.completionEvidence?.length || goal.completionFailures?.length || goal.elapsedMinutes !== 0 || goal.turnsUsed !== 0 || goal.noProgress !== 0 || goal.lastTurnId || goal.progressEventIds?.length) {
+      throw new Error("Goal has usage, evidence or unsettled responsibility; preserve the original record and pause supervision instead");
+    }
+    // Removing a Goal must not turn Goal-only legacy work into ordinary work.
+    const auth = state.executionAuthorization;
+    if (state.swarm && (!auth?.decisionId || auth.session !== state.session || !state.consumed.includes(auth.decisionId) || !executionAuthorized(state))) {
+      throw new Error("Independent execution authorization required before detaching this Goal; pause supervision instead");
+    }
+    delete state.goal;
   };
   const confirmChange = async (sid: string, object: string, ctx: any, action: string, apply: (state: WorkflowState) => void, proposal?: unknown) => {
     validateId(object, "object id");
@@ -517,29 +1215,44 @@ export function registerWorkflowCommands(
     const ownerProject = requireTrusted(ctx);
     const digest = workflows.decisionDigest(sid, object);
     const epoch = getMode(sid).epoch, started = Date.now();
-    if (!await ctx.ui.confirm(`Workflow ${action}: ${object}`, `Session: ${sid}\nGeneration: ${generation}\nDigest: ${digest}\n\n${JSON.stringify({ state, proposal }, null, 2)}`)) return { cancelled: true };
+    const binding = workflows.getLaunchService?.()?.currentGoalBinding?.(sid);
+    const effect = action === "goal approve" ? binding && process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0"
+      ? "Freeze checks and allow bounded automatic continuation in this session. No Worker execution authority is added."
+      : "Freeze the Goal and checks only. Automatic continuation is unavailable." : undefined;
+    if (!await ctx.ui.confirm(`Workflow ${action}: ${object}`, `Session: ${sid}
+Generation: ${generation}
+Digest: ${digest}
+
+${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: true };
     if (session(ctx) !== sid) throw new Error("Session changed during confirmation");
     if (getMode(sid).epoch !== epoch) throw new Error("Session mode changed during confirmation");
     if (Date.now() - started > DECISION_TTL_MS) throw new Error("Trusted confirmation expired; no change was applied");
     const current = find(sid, object);
     if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
     requireTrusted(ctx, ownerProject);
+    if (action.startsWith("goal ") && (current.stopped || current.swarm?.state === "stopped" || current.goal?.completed)) throw new Error("terminal workflow or completed Goal cannot change supervision");
+    if (action === "goal approve" && binding && current.goal && process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0") {
+      current.goal.binding = binding;
+      current.goal.id = randomUUID();
+      if (!matchesGoalBinding(current.goal, workflows.getLaunchService?.()?.currentGoalBinding?.(sid))) throw new Error("Model changed during confirmation");
+    }
     apply(current);
+    if (action === "goal approve" && current.goal?.binding) noteGoalContinuation(current, `approve:${current.goal.id}`);
     const saved = save(current, generation);
-    if (action.startsWith("goal ")) goalChanged?.(sid);
-    return saved;
+    if (action.startsWith("goal ")) goalChanged?.(sid, action === "goal resume" || action === "goal approve");
+    return action.startsWith("goal ") ? { ...saved, effect: effect ?? action, supervision: supervisionStatus(saved) } : saved;
   };
   const confirmHandoff = async (sid: string, object: string, targetSession: string, ctx: any) => {
     if (!targetSession || targetSession === sid) throw new Error("Handoff target session required and must differ");
     validateId(object, "object id");
-    const state = find(sid, object), snap = boundary(sid, object);
-    const ownerProject = requireTrusted(ctx);
-    const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
-    if (!await ctx.ui.confirm(`Workflow handoff: ${object}`, `From: ${sid}\nTo: ${targetSession}\nGeneration: ${snap.generation}\nVersion: ${snap.version}\nDigest: ${snap.digest}\nTarget does not inherit Plan Mode or source execution authorization.\n\n${JSON.stringify(state, null, 2)}`)) return { cancelled: true };
-    checkBoundary(sid, object, ctx, ownerProject, snap, started, expiresAt);
-    return applyDecision(makeDecision(sid, object, "handoff", snap, expiresAt, { targetSession, scope: `handoff:${targetSession}` }));
+    requireTrusted(ctx);
+    const state = find(sid, object);
+    const report = !workflows.getDynamicHost()?.isWorker() ? writeWorkflowDelivery({ project: ctx.cwd, state,
+      store: state.composite?.record.proposal.adapterId?.startsWith("dynamic.") ? workflows.dynamicStore(sid) : undefined,
+      index: workflows.reportIndex(sid), trigger: "handoff", writable: getMode(sid).mode === "normal" && resolvePermission({ sessionId: sid, project: ctx.cwd, projectTrusted: true }).mode !== "readOnly" }) : undefined;
+    return { status: "not-transferred", report, object, next: "Resume in the original session or prepare an independent draft from project documents. No execution or Goal was transferred." };
   };
-  const goalAuthorizedForResume = (goal: NonNullable<WorkflowState["goal"]>) => goal.authorization === goalDigest(goal) && Boolean(goal.description?.trim() && goal.checks?.length && Number.isFinite(goal.startedAt));
+
   const budget = (args: any) => {
     const maxMinutes = args.maxMinutes ?? 4320, maxTurns = args.maxTurns;
     if (!Number.isFinite(maxMinutes) || maxMinutes <= 0 || !Number.isSafeInteger(maxTurns) || maxTurns <= 0) throw new Error("Goal requires finite positive minutes and integer turns");
@@ -564,11 +1277,12 @@ export function registerWorkflowCommands(
     const ownerProject = requireTrusted(ctx);
     const digest = workflows.decisionDigest(sid, object);
     const epoch = getMode(sid).epoch, started = Date.now();
+    const binding = workflows.getLaunchService?.()?.currentGoalBinding?.(sid);
     const shellChecks = goal.checks.filter((c: any) => c.kind === "shell");
     const shellNotice = shellChecks.length
       ? `\n\nSHELL CHECKS (separate authorization, host-executed, bounded timeout):\n` + shellChecks.map((c: any, i: number) => `#${i + 1}: ${c.cmd} (timeout ${c.timeoutSec ?? 120}s; side effects and repeat execution possible)`).join("\n")
       : "";
-    if (!await ctx.ui.confirm(`Workflow goal attach: ${object}`, `Session: ${sid}\nGeneration: ${generation}\nDigest: ${digest}\n\n${JSON.stringify({ state, proposal: goal }, null, 2)}${shellNotice}`)) return { cancelled: true };
+    if (!await ctx.ui.confirm(`Workflow goal attach: ${object}`, `Session: ${sid}\nGeneration: ${generation}\nDigest: ${digest}\n\n${JSON.stringify({ supervision: binding ? "bounded automatic continuation" : supervisionUnverified, state, proposal: goal }, null, 2)}${shellNotice}`)) return { cancelled: true };
     if (signal?.aborted) throw new Error("Goal attachment cancelled");
     if (session(ctx) !== sid) throw new Error("Session changed during confirmation");
     if (getMode(sid).epoch !== epoch) throw new Error("Session mode changed during confirmation");
@@ -576,12 +1290,15 @@ export function registerWorkflowCommands(
     const current = find(sid, object);
     if (current.generation !== generation || workflows.decisionDigest(sid, object) !== digest) throw new Error("Workflow changed during confirmation");
     requireTrusted(ctx, ownerProject);
-    const startedAt = Date.now();
-    current.goal = { ...goal, startedAt, authorization: goalDigest(goal) };
-    noteGoalProgress(current, `activate:${object}:${current.goal.authorization}:${startedAt}`, true);
-    const saved = save(current, generation);
-    goalChanged?.(sid);
-    return saved;
+    if (current.stopped || current.swarm?.state === "stopped") throw new Error("terminal workflow cannot attach a Goal");
+    const candidate = { ...current, goal: { ...goal, id: randomUUID(), binding, startedAt: Date.now(), authorization: goalDigest(goal) } };
+    const decision = judgeSupervision(candidate, workflows.getLaunchService?.()?.currentGoalBinding?.(sid), "enqueue");
+    if (decision.status === "blocked" || current.plan && !executionAuthorized(current)) return { status: "blocked", object,
+      reason: decision.status === "blocked" ? decision.reasons.join("; ") : "Plan execution authorization required", nextAction: "No Goal attached. Check the original session and model." };
+    noteGoalContinuation(candidate, `attach:${candidate.goal.id}`);
+    const saved = save(candidate, generation);
+    goalChanged?.(sid, true);
+    return { status: "attached", object, supervision: supervisionStatus(saved) };
   };
   const taskSchema = Type.Object({ id: Type.String({ minLength: 1 }), description: Type.String({ minLength: 1 }), dependencies: Type.Array(Type.String()), claims: Type.Optional(Type.Array(Type.Object({ path: Type.String({ minLength: 1 }), mode: Type.Union([Type.Literal("read"), Type.Literal("write"), Type.Literal("exclusive")]) }))), acceptance: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }), checks: Type.Optional(Type.Array(Type.Object({ kind: Type.Literal("contains"), file: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1 }) }), { minItems: 1 })), wave: Type.Optional(Type.Integer({ minimum: 1 })), agent: Type.Optional(Type.String({ minLength: 1 })), isolation: Type.Optional(Type.Literal("worktree")) });
   const beginSchema = Type.Object({ object: Type.String({ minLength: 1 }), objective: Type.String({ minLength: 1 }), seats: Type.Optional(Type.Integer({ minimum: 1 })), tasks: Type.Array(taskSchema, { minItems: 1 }) });
@@ -612,14 +1329,12 @@ export function registerWorkflowCommands(
       }
       normalized.push({ task, claims, agent: task.agent ?? defaultTaskAgent(claims) });
     }
-    for (const task of args.tasks) if (task.dependencies.some((id: string) => !ids.has(id) || id === task.id || (mode === "crew" && args.tasks.find((t: any) => t.id === id).wave > task.wave))) throw new Error("Invalid dependency");
-    const visit = (id: string, trail: Set<string>) => { if (trail.has(id)) throw new Error("Cyclic dependencies"); const next = new Set(trail).add(id); for (const dep of args.tasks.find((t: any) => t.id === id).dependencies) visit(dep, next); };
-    for (const id of ids) visit(id, new Set());
+    validateWorkflowTaskGraph(mode, args.tasks.map((task: any) => ({ id: task.id, dependencies: task.dependencies, ...(task.wave !== undefined ? { wave: task.wave } : {}) })));
     state.mode = mode;
     state.swarm = { version: 1, runId: state.object, owner: sid, objective: args.objective, revision: 1, seats: args.seats ?? 4, state: "active", tasks: normalized.map(({ task: t, claims, agent }): SwarmTask => ({ id: t.id, description: t.description, dependencies: [...t.dependencies], claims: structuredClone(claims), acceptance: [...t.acceptance], agent, ...(t.checks ? { checks: structuredClone(t.checks) } : {}), ...(t.isolation ? { isolation: t.isolation } : {}), state: "ready", attempts: [] })), ownedChildren: [] };
     if (mode === "crew") state.wave = Object.fromEntries(args.tasks.map((t: any) => [t.id, t.wave]));
   };
-  const confirmBegin = async (sid: string, args: any, mode: "crew" | "swarm", ctx: any) => {
+  const confirmBegin = async (sid: string, args: any, mode: "crew" | "swarm", ctx: any, fromModel = false) => {
     validateId(args.object, "object id");
     const existing = workflows.snapshot(sid).find(s => s.object === args.object);
     const base: WorkflowState = existing ?? { session: sid, object: args.object, generation: 0, mode: "solo", paused: false, stopped: false, consumed: [] };
@@ -629,7 +1344,11 @@ export function registerWorkflowCommands(
     const ownerProject = requireTrusted(ctx);
     const digest = existing ? workflows.decisionDigest(sid, args.object) : digestPlan(JSON.stringify(base));
     const epoch = getMode(sid).epoch;
-    if (!await ctx.ui.confirm(`Workflow ${mode} begin: ${args.object}`, `Session: ${sid}\nGeneration: ${base.generation}\nDigest: ${digest}\nProposed execution scope changes the approval digest and requires a matching plan approval/run decision.\n\n${JSON.stringify({ state: base, proposal }, null, 2)}`)) return { cancelled: true };
+    const alive = panels.scope(ctx);
+    const title = `Workflow ${mode} begin: ${args.object}`;
+    const detail = `Session: ${sid}\nGeneration: ${base.generation}\nDigest: ${digest}\nProposed execution scope changes the approval digest and requires a matching plan approval/run decision.\n\n${JSON.stringify({ state: base, proposal }, null, 2)}`;
+    const approved = fromModel ? await confirmWorkflowScope(ctx, title, detail, alive) : await ctx.ui.confirm(title, detail);
+    if (!approved || !alive()) return { cancelled: true };
     if (session(ctx) !== sid || getMode(sid).epoch !== epoch) throw new Error("Session or mode changed during confirmation");
     requireTrusted(ctx, ownerProject);
     if (existing) {
@@ -644,7 +1363,7 @@ export function registerWorkflowCommands(
     workflows.bind(base);
     return save(proposed, base.generation);
   };
-  register("plan_write", "Create or update a draft plan. Drafts do not change session mode or authorize execution.", Type.Object({ object: Type.String({ minLength: 1 }), plan: Type.Object({ goal: Type.String(), context: Type.String(), approach: Type.String(), tasks: Type.Array(Type.String()), risks: Type.String(), acceptance: Type.Array(Type.String()), nonGoals: Type.Optional(Type.Array(Type.String())), checks: Type.Optional(Type.Array(Type.Union([Type.Object({ kind: Type.Literal("shell"), cmd: Type.String(), timeoutSec: Type.Optional(Type.Number()) }), Type.Object({ kind: Type.Literal("contains"), file: Type.String(), text: Type.String() })]))) }) }), (args, sid) => create(sid, args.object, renderPlan(args.plan as PlanInput, new Date().toISOString())));
+  register("plan_write", "Create or update a draft plan. Drafts do not change session mode or authorize execution.", Type.Object({ object: Type.String({ minLength: 1 }), plan: Type.Object({ goal: Type.String(), context: Type.String(), approach: Type.String(), tasks: Type.Array(Type.String()), risks: Type.String(), acceptance: Type.Array(Type.String()), nonGoals: Type.Optional(Type.Array(Type.String())), checks: Type.Optional(Type.Array(Type.Union([Type.Object({ kind: Type.Literal("shell"), cmd: Type.String(), timeoutSec: Type.Optional(Type.Number()) }), Type.Object({ kind: Type.Literal("contains"), file: Type.String(), text: Type.String() })]))) }) }), (args, sid) => ({ ...create(sid, args.object, renderPlan(args.plan as PlanInput, new Date().toISOString())), files: workflows.fileReceipts() }));
   register("plan_help", "Show Plan Mode controls and restrictions", Type.Object({}), () => ({ help: PLAN_HELP }));
   register("plan_list", "List workflow objects without switching mode", Type.Object({}), (_args, sid) => workflows.snapshot(sid));
   register("plan_show", "Show one workflow object without switching mode", objectSchema, (args, sid) => find(sid, args.object));
@@ -656,7 +1375,7 @@ export function registerWorkflowCommands(
   register("plan_approve_run", "Approve the displayed version and authorize execution in one trusted decision, exiting Plan Mode", objectSchema, (args, _sid, ctx) => approve(args.object, ctx, true));
   register("plan_run", "Explicit trusted run of an approved matching version outside Plan Mode", Type.Object({ object: Type.String({ minLength: 1 }), mode: Type.Optional(Type.String()) }), (args, _sid, ctx) => explicitRun(args.object, ctx, args.mode));
   for (const action of ["pause", "resume", "stop"] as const) register(`plan_${action}`, `Request trusted ${action} for the specified execution`, objectSchema, (args, _sid, ctx) => controlDecision(action, args.object, ctx, { scope: action }));
-  register("plan_handoff", "Hand off a workflow object to another trusted session", Type.Object({ object: Type.String({ minLength: 1 }), targetSession: Type.String({ minLength: 1 }) }), (args, sid, ctx) => confirmHandoff(sid, args.object, args.targetSession, ctx));
+  register("plan_handoff", "Explain how to continue without transferring a workflow or Goal", Type.Object({ object: Type.String({ minLength: 1 }), targetSession: Type.String({ minLength: 1 }) }), (args, sid, ctx) => confirmHandoff(sid, args.object, args.targetSession, ctx));
   register("plan_tick", "Mark an approved plan task complete", Type.Object({ object: Type.String(), task: Type.Integer({ minimum: 1 }) }), (args, sid) => workflows.tick(sid, args.object, args.task));
   register("plan_close", "Run frozen checks and validate acceptance evidence", Type.Object({ object: Type.String(), evidence: Type.Array(Type.Object({ criterion: Type.String(), pass: Type.Boolean(), evidence: Type.String() })) }), (args, sid, _ctx, signal) => workflows.accept(sid, args.object, args.evidence, signal));
   register("plan_reopen", "Reopen a quiescent workflow as an unauthorized new version", objectSchema, async (args, _sid, ctx) => {
@@ -680,41 +1399,59 @@ export function registerWorkflowCommands(
   register("goal_write", "Create an unauthorized goal draft", Type.Object({ object: Type.String(), description: Type.Optional(Type.String({minLength:1})), checks: Type.Optional(Type.Array(goalCheckSchema,{minItems:1})), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), maxTurns: Type.Number({ exclusiveMinimum: 0 }) }), (args, sid) => {
     validateId(args.object, "object id");
     const state: WorkflowState = { session: sid, object: args.object, generation: 0, mode: "solo", paused: false, stopped: false, consumed: [], goal: { ...budget(args), description: args.description, checks: args.checks } };
-    workflows.bind(state); return state;
+    workflows.bind(state); return { ...state, files: workflows.fileReceipts(), effect: "draft saved only", supervision: supervisionStatus(state) };
   });
-  register("goal_approve", "Approve and freeze goal description and checks", objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, "goal approve", state => {
+  register("goal_approve", "Approve frozen Goal checks and bounded automatic continuation in the original session", objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, "goal approve", state => {
     const goal = state.goal;
     if (!goal || goal.completed || goal.authorization || !goal.description?.trim() || !Array.isArray(goal.checks) || !goal.checks.length) throw new Error("Unapproved goal description and checks required");
     for (const check of goal.checks) if (check.kind === "shell" ? !check.cmd?.trim() : check.kind !== "contains" || !check.file?.trim() || !check.text?.trim()) throw new Error("Invalid goal check");
     goal.startedAt = Date.now(); goal.authorization = goalDigest(goal);
-    noteGoalProgress(state, `activate:${state.object}:${goal.authorization}:${goal.startedAt}`, true);
   }));
-  register("goal_check", "Show goal budget and supervision status", objectSchema, (args, sid) => { const s = find(sid, args.object); if (!s.goal) throw new Error("No goal"); return s; });
-  register("swarm_status", "Show swarm state and currently admissible tasks", objectSchema, (args, sid) => ({ state: find(sid, args.object), ready: workflows.dispatch(sid, args.object) }));
+  register("goal_check", "Show goal budget and supervision status", objectSchema, (args, sid) => {
+    const state = find(sid, args.object);
+    if (!state.goal) throw new Error("No goal");
+    return { ...state, supervision: supervisionStatus(state) };
+  });
+  register("swarm_status", "Show swarm state and currently admissible tasks", objectSchema, (args, sid) => {
+    const state = find(sid, args.object);
+    if (topLevelKind(state) === "dynamic") throw new Error("Use dynamic_status for a Dynamic run");
+    return { state, ready: workflows.dispatch(sid, args.object) };
+  });
   for (const action of ["pause", "resume", "discard"] as const) register(`goal_${action}`, `Request trusted goal ${action}`, objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, `goal ${action}`, state => {
     if (!state.goal) throw new Error("No goal");
-    if (action === "discard") delete state.goal;
+    if (action === "discard") removeGoal(state);
     else if (action === "pause") state.goal.supervisionPaused = true;
     else {
+      if (state.stopped || state.swarm?.state === "stopped") throw new Error("terminal workflow cannot resume");
+      if (state.goal.activity) throw new Error(supervisionUnverified);
+      const binding = workflows.getLaunchService?.()?.currentGoalBinding?.(sid);
+      state.goal.binding ??= binding;
+      state.goal.id ??= randomUUID();
       state.goal.supervisionPaused = false;
-      state.goal.noProgress = 0;
-      state.goal.progressSinceSettlement = false;
-      if (goalAuthorizedForResume(state.goal)) noteGoalContinuation(state, `resume:${state.object}:${randomUUID()}`);
+      delete state.userIntervened;
+      const decision = judgeSupervision(state, binding, "enqueue");
+      if (decision.status === "blocked") throw new Error(decision.reasons.join("; "));
+      noteGoalContinuation(state, `resume:${state.object}:${state.generation}:${state.goal.id}`);
     }
   }));
   register("goal_complete", "Signal that the goal is ready for automatic frozen-check settlement", objectSchema, (args, sid) => workflows.requestGoalCompletion(sid, args.object));
-  for (const mode of ["crew", "swarm"] as const) register(`${mode}_begin`, `Request trusted ${mode} execution plan`, beginSchema, (args, sid, ctx) => confirmBegin(sid, args, mode, ctx));
+  for (const mode of ["crew", "swarm"] as const) register(`${mode}_begin`, `Request trusted ${mode} execution plan`, beginSchema, (args, sid, ctx) => {
+    turns.requireCreation(ctx, mode);
+    return confirmBegin(sid, args, mode, ctx, true);
+  });
   for (const mode of ["crew", "swarm"] as const) register(`${mode}_close`, `Close ${mode} only after accepted tasks and confirmed stop`, objectSchema, (args, sid) => {
     validateId(args.object, "object id");
+    if (topLevelKind(find(sid, args.object)) === "dynamic") throw new Error("Use /dynamic to control a Dynamic run");
     if (typeof (workflows as any).closeExecution === "function") return (workflows as any).closeExecution(sid, args.object, mode);
     const state = find(sid, args.object), ledger = state.swarm;
     if (state.mode !== mode || !ledger || ledger.state === "closed" || ledger.tasks.some(t => t.state !== "accepted") || ledger.ownedChildren.length) throw new Error("Execution has unfinished tasks or unconfirmed children");
     ledger.state = "closed"; return save(state, state.generation);
   });
   register("swarm_update", "Inspect swarm progress; updates require authoritative manager receipts", objectSchema, (args, sid) => {
-    const state = find(sid, args.object); if (state.mode !== "swarm" || !state.swarm) throw new Error("No active swarm");
+    const state = find(sid, args.object); if (topLevelKind(state) !== "swarm" || !state.swarm) throw new Error("No active swarm");
     return { state, ready: workflows.dispatch(sid, args.object), note: "Task transitions require authoritative manager receipts" };
   });
   register("goal_attach", "Request goal supervision with an approved, execution-authorized plan or explicit description and checks", Type.Object({ object: Type.String({ minLength: 1 }), description: Type.Optional(Type.String({ minLength: 1 })), checks: Type.Optional(Type.Array(goalCheckSchema, { minItems: 1 })), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), maxTurns: Type.Integer({ minimum: 1 }) }), (args, sid, ctx, signal) => confirmGoalAttach(sid, args.object, ctx, args, signal));
-  register("goal_detach", "Request removal of goal supervision without resetting execution", objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, "goal detach", state => { if (!state.goal) throw new Error("No goal"); delete state.goal; }));
+  register("goal_detach", "Request removal of goal supervision without resetting execution", objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, "goal detach", removeGoal));
+  return Object.assign(preparationHandle, { ensureModeTools: disclosure.ensureModeTools, showStatus: panels.showStatus, busy: panels.busy });
 }

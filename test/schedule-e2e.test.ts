@@ -135,7 +135,7 @@ describe("SubagentScheduler — end-to-end with real timers", () => {
     });
 
     await waitFor(() => manager.spawn.mock.calls.length === 1);
-    await waitFor(() => scheduler.list().find(j => j.id === job.id)?.lastStatus !== "running");
+    await waitFor(() => scheduler.list().find(j => j.id === job.id)?.lastStatus === "error");
 
     expect(scheduler.list().find(j => j.id === job.id)?.lastStatus).toBe("error");
     expect(scheduler.list().find(j => j.id === job.id)?.runCount).toBe(1);

@@ -1,6 +1,8 @@
 import type { AgentManager } from "../agent-manager.js";
 import {
   getAnimationStyle,
+  getSchedulingPreference,
+  isSchedulingBlocked,
   getDashboardRefreshInterval,
   getPromptCompressionLevel,
   getUiStyle,
@@ -29,7 +31,7 @@ export function buildSettingsSnapshot(manager: AgentManager, getters: SettingsGe
     graceTurns: getters.getGraceTurns(),
     maxEndHookRevisions: getters.getMaxEndHookRevisions(),
     defaultJoinMode: getters.getDefaultJoinMode(),
-    schedulingEnabled: getters.isSchedulingEnabled(),
+    schedulingEnabled: isSchedulingBlocked() ? getSchedulingPreference() : getters.isSchedulingEnabled(),
     animationStyle: getAnimationStyle(),
     uiStyle: getUiStyle(),
     dashboardRefreshInterval: getDashboardRefreshInterval(),
@@ -39,6 +41,7 @@ export function buildSettingsSnapshot(manager: AgentManager, getters: SettingsGe
     showTurnProgress: isShowTurnProgress(),
     showAgentTopWidget: isShowAgentTopWidget(),
     computerUse: isComputerUseEnabled(),
+    progressiveToolDisclosure: false,
     language: getLanguage(),
   };
 }

@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AnimationStyle, OrchestrationMode } from "./agent-registry.js";
 import { normalizeLanguage, setLanguage, t, type Language } from "./i18n.js";
+import { defaultDebugProjectPath, SETTINGS_DEFAULTS } from "./settings-defaults.js";
 import { logger } from "./logger.js";
 import { isProjectRootTrusted } from "./project-trust.js";
 import type { JoinMode, PromptCompressionLevel } from "./types.js";
@@ -90,6 +91,13 @@ export interface SubagentsSettings {
   footerStatus?: Partial<FooterStatusConfig>;
   /** Global computer-use feature switch (default false). */
   computerUse?: boolean;
+  /** Global preference only; currently no safe progressive-disclosure adapter is available. */
+  progressiveToolDisclosure?: boolean;
+  workflowAutoStart?: boolean;
+  /** Global-only preferences controlling whether new workflows may start from chat. */
+  allowCrewFromChat?: boolean;
+  allowSwarmFromChat?: boolean;
+  allowDynamicFromChat?: boolean;
   /** Global management UI language (default en). */
   language?: Language;
   /** Global Forge permission section (v2). Global-only: project files can never
@@ -149,7 +157,7 @@ export interface SettingsSetters {
 }
 
 export type SettingsEmit = (event: string, payload: unknown) => void;
-export type GlobalSettingKey = "computerUse" | "language";
+export type GlobalSettingKey = "computerUse" | "progressiveToolDisclosure" | "workflowAutoStart" | "allowCrewFromChat" | "allowSwarmFromChat" | "allowDynamicFromChat" | "language";
 
 const VALID_JOIN_MODES = ["async", "group", "smart", "swarm"] as const;
 const VALID_ORCHESTRATION_MODES = ["auto", "single", "swarm", "crew"] as const;
@@ -207,7 +215,8 @@ const DEPRECATED_SESSION_LIMIT_ALIASES = ["sessionMaxSpawns", "sessionMaxTurns"]
 
 const GLOBAL_FILE_NAME = "forgeharness.json";
 const LEGACY_FILE_NAME = "subagents.json";
-const GLOBAL_ONLY_KEYS = ["computerUse", "language", "permissionMode", "permission"] as const;
+const WORKFLOW_CHAT_KEYS = ["allowCrewFromChat", "allowSwarmFromChat", "allowDynamicFromChat"] as const;
+const GLOBAL_ONLY_KEYS = ["computerUse", "progressiveToolDisclosure", "workflowAutoStart", ...WORKFLOW_CHAT_KEYS, "language", "permissionMode", "permission"] as const;
 /** Global keys that generic snapshot saves may write; permission uses its v2 section writer. */
 const GLOBAL_WRITABLE_KEYS = ["computerUse", "language"] as const;
 const EDITABLE_KEYS = [
@@ -229,6 +238,9 @@ const EDITABLE_KEYS = [
   "dashboardRefreshInterval",
   "promptCompressionLevel",
   "computerUse",
+  "progressiveToolDisclosure",
+  "workflowAutoStart",
+  ...WORKFLOW_CHAT_KEYS,
   "language",
 ] as const;
 
@@ -335,6 +347,9 @@ function sanitize(raw: unknown): SubagentsSettings {
     "showAgentTopWidget",
     "debugCapture",
     "computerUse",
+    "progressiveToolDisclosure",
+    "workflowAutoStart",
+    ...WORKFLOW_CHAT_KEYS,
   ] as const;
   for (const key of booleanFields) {
     if (typeof source[key] === "boolean") settings[key] = source[key];
@@ -648,6 +663,11 @@ function mergeTrustedProjectSettings(
   // Global-only keys always come from the global scope.
   if (typeof global.computerUse === "boolean") merged.computerUse = global.computerUse;
   else delete merged.computerUse;
+  // Persisted only for explicit UI selection; never project or activate it.
+  if (typeof global.progressiveToolDisclosure === "boolean") merged.progressiveToolDisclosure = global.progressiveToolDisclosure;
+  else delete merged.progressiveToolDisclosure;
+  if (typeof global.workflowAutoStart === "boolean") merged.workflowAutoStart = global.workflowAutoStart;
+  else delete merged.workflowAutoStart;
   if (global.language !== undefined) merged.language = global.language;
   else delete merged.language;
   if (global.permissionMode !== undefined) merged.permissionMode = global.permissionMode;
@@ -715,6 +735,14 @@ export function loadSettings(
   const projectTrusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
   const projectScope = projectTrusted ? loadProjectScope(cwd) : { settings: {}, raw: {} };
   return mergeTrustedProjectSettings(globalScope.settings, projectScope.settings);
+}
+
+/** Whether chat may originate a new workflow of this kind; only explicit global false disables it. */
+export function workflowChatAllowed(kind: "crew" | "swarm" | "dynamic"): boolean {
+  const key = kind === "crew" ? "allowCrewFromChat"
+    : kind === "swarm" ? "allowSwarmFromChat"
+    : "allowDynamicFromChat";
+  return loadGlobalScope().settings[key] !== false;
 }
 
 /**
@@ -883,11 +911,16 @@ export function saveGlobalSetting(
   key: GlobalSettingKey,
   value: boolean | Language,
 ): boolean {
-  if (key !== "computerUse" && key !== "language") return false;
-  if (key === "computerUse" && typeof value !== "boolean") return false;
+  if (key !== "computerUse" && key !== "progressiveToolDisclosure" && key !== "workflowAutoStart" && !WORKFLOW_CHAT_KEYS.includes(key as typeof WORKFLOW_CHAT_KEYS[number]) && key !== "language") return false;
+  if ((key === "computerUse" || key === "progressiveToolDisclosure" || key === "workflowAutoStart" || WORKFLOW_CHAT_KEYS.includes(key as typeof WORKFLOW_CHAT_KEYS[number])) && typeof value !== "boolean") return false;
   if (key === "language" && value !== "en" && value !== "zh") return false;
   const patch: SubagentsSettings = key === "computerUse"
     ? { computerUse: value as boolean }
+    : key === "workflowAutoStart" ? { workflowAutoStart: value as boolean }
+    : key === "progressiveToolDisclosure" ? { progressiveToolDisclosure: value as boolean }
+    : key === "allowCrewFromChat" ? { allowCrewFromChat: value as boolean }
+    : key === "allowSwarmFromChat" ? { allowSwarmFromChat: value as boolean }
+    : key === "allowDynamicFromChat" ? { allowDynamicFromChat: value as boolean }
     : { language: value as Language };
   return saveScopePatch("global", process.cwd(), patch, { replaceEditable: false }).ok;
 }
@@ -901,7 +934,10 @@ export function resolveSessionLimits(settings: SubagentsSettings): {
   if (typeof maxAgentsPerSession !== "number" && typeof maxTotalTurnsPerSession !== "number") {
     return undefined;
   }
-  return { maxAgentsPerSession, maxTotalTurnsPerSession };
+  return {
+    ...(typeof maxAgentsPerSession === "number" ? { maxAgentsPerSession } : {}),
+    ...(typeof maxTotalTurnsPerSession === "number" ? { maxTotalTurnsPerSession } : {}),
+  };
 }
 
 /** Prepare settings for persistence with canonical session-limit keys only. */
@@ -929,9 +965,8 @@ export function stripDeprecatedSessionLimitAliases(settings: SubagentsSettings):
   return copy;
 }
 
-/** Apply persisted settings to in-memory state. */
+/** Apply a patch without touching unrelated settings. */
 export function applySettings(settings: SubagentsSettings, appliers: SettingsAppliers): void {
-  if (typeof settings.maxConcurrent === "number") appliers.setMaxConcurrent(settings.maxConcurrent);
   if (typeof settings.perAgentTokenLimit === "number") appliers.setPerAgentTokenLimit(settings.perAgentTokenLimit);
   const sessionLimits = resolveSessionLimits(settings);
   if (sessionLimits) appliers.setSessionLimits(sessionLimits);
@@ -959,9 +994,14 @@ export function applySettings(settings: SubagentsSettings, appliers: SettingsApp
     appliers.setDashboardKeybindings(settings.dashboardKeybindings);
   }
   if (settings.footerStatus !== undefined) appliers.setFooterStatusConfig(settings.footerStatus);
-  appliers.setComputerUseEnabled(settings.computerUse === true);
-  appliers.setLanguage(normalizeLanguage(settings.language));
-  setLanguage(settings.language);
+  if (typeof settings.computerUse === "boolean") appliers.setComputerUseEnabled(settings.computerUse);
+  if (settings.language !== undefined) {
+    appliers.setLanguage(normalizeLanguage(settings.language));
+    setLanguage(settings.language);
+  }
+  // Setting concurrency can synchronously drain the queue. Publish it only
+  // once, after all other consumers see the final configuration.
+  if (typeof settings.maxConcurrent === "number") appliers.setMaxConcurrent(settings.maxConcurrent);
 }
 
 export function persistToastFor(
@@ -1075,7 +1115,17 @@ export function applyAndEmitLoaded(
   options: LoadSettingsOptions = {},
 ): SubagentsSettings {
   const settings = loadSettings(cwd, options);
-  applySettings(settings, appliers);
+  // Keep the event/return value sparse: only runtime consumers get defaults.
+  // Empty overrides delegate to the dashboard/footer resolvers. The project
+  // root is the session's cwd, not necessarily the extension process's cwd.
+  applySettings({
+    ...(SETTINGS_DEFAULTS satisfies SubagentsSettings),
+    dashboardKeybindings: {},
+    footerStatus: {},
+    ...settings,
+    language: normalizeLanguage(settings.language),
+    debugCapturePaths: { project: defaultDebugProjectPath(cwd), ...settings.debugCapturePaths },
+  }, appliers);
   emit("subagents:settings_loaded", { settings });
   return settings;
 }
@@ -1092,6 +1142,8 @@ export interface SaveAndEmitOptions extends LoadSettingsOptions {
    * explicit unlimited override (session limits).
    */
   projectPatch?: SubagentsSettings;
+  /** Explicit global preference value; never inferred from the runtime snapshot. */
+  globalPatch?: Partial<Pick<SubagentsSettings, "progressiveToolDisclosure" | "workflowAutoStart" | "allowCrewFromChat" | "allowSwarmFromChat" | "allowDynamicFromChat">>;
 }
 
 /**
@@ -1177,12 +1229,13 @@ export function saveAndEmitChanged(
   // Legacy flat permissionMode is never written by new code. Reject this id
   // explicitly (no legacy key, and no fall-through to project files) while
   // keeping the permission menu's v2 section writer separate.
-  if (options.settingId === "permissionMode") {
+  if (options.settingId === "permissionMode" ||
+      ((options.settingId === "progressiveToolDisclosure" || options.settingId === "workflowAutoStart" || WORKFLOW_CHAT_KEYS.includes(options.settingId as typeof WORKFLOW_CHAT_KEYS[number])) && options.scope === "project")) {
     emit("subagents:settings_changed", { settings: {}, persisted: false });
     return persistToastFor(successMessage, false);
   }
   const scope: SettingsScope = options.scope
-    ?? (options.settingId === "computerUse" || options.settingId === "language"
+    ?? (options.settingId === "computerUse" || options.settingId === "workflowAutoStart" || options.settingId === "progressiveToolDisclosure" || WORKFLOW_CHAT_KEYS.includes(options.settingId as typeof WORKFLOW_CHAT_KEYS[number]) || options.settingId === "language"
       ? "global"
       : "project");
 
@@ -1190,12 +1243,25 @@ export function saveAndEmitChanged(
     const patch: SubagentsSettings = {};
     const keys = options.settingId === "computerUse"
       ? (["computerUse"] as const)
-      : options.settingId === "language"
-        ? (["language"] as const)
-        : GLOBAL_WRITABLE_KEYS.filter((key) => snapshot[key] !== undefined);
+      : options.settingId === "workflowAutoStart" ? (["workflowAutoStart"] as const)
+      : options.settingId === "progressiveToolDisclosure"
+        ? (typeof options.globalPatch?.progressiveToolDisclosure === "boolean"
+            ? (["progressiveToolDisclosure"] as const)
+            : ([] as const))
+        : WORKFLOW_CHAT_KEYS.includes(options.settingId as typeof WORKFLOW_CHAT_KEYS[number])
+          ? (WORKFLOW_CHAT_KEYS.filter((key) => key === options.settingId && typeof options.globalPatch?.[key] === "boolean"))
+        : options.settingId === "language"
+          ? (["language"] as const)
+          : GLOBAL_WRITABLE_KEYS.filter((key) => snapshot[key] !== undefined);
     for (const key of keys) {
       if (key === "computerUse" && typeof snapshot.computerUse === "boolean") {
         patch.computerUse = snapshot.computerUse;
+      } else if (key === "workflowAutoStart" && typeof options.globalPatch?.workflowAutoStart === "boolean") {
+        patch.workflowAutoStart = options.globalPatch.workflowAutoStart;
+      } else if (key === "progressiveToolDisclosure" && typeof options.globalPatch?.progressiveToolDisclosure === "boolean") {
+        patch.progressiveToolDisclosure = options.globalPatch.progressiveToolDisclosure;
+      } else if (WORKFLOW_CHAT_KEYS.includes(key as typeof WORKFLOW_CHAT_KEYS[number]) && typeof options.globalPatch?.[key as typeof WORKFLOW_CHAT_KEYS[number]] === "boolean") {
+        Object.assign(patch, { [key]: options.globalPatch[key as typeof WORKFLOW_CHAT_KEYS[number]] });
       } else if (key === "language" && (snapshot.language === "en" || snapshot.language === "zh")) {
         patch.language = snapshot.language;
       }
@@ -1233,4 +1299,16 @@ export function saveAndEmitChanged(
       : {};
   emit("subagents:settings_changed", { settings: effective, persisted });
   return persistToastFor(successMessage, persisted);
+}
+
+/** Invalidate pending confirmations on any global settings rewrite, including off/on. */
+export function workflowAutoStartRevision(): string | undefined {
+  try {
+    const file = globalPaths().canonical;
+    const stamp = lstatSync(file, { bigint: true });
+    if (!stamp.isFile() || JSON.parse(readFileSync(file, "utf8"))?.workflowAutoStart !== true) return undefined;
+    const after = lstatSync(file, { bigint: true });
+    if (after.dev !== stamp.dev || after.ino !== stamp.ino || after.ctimeNs !== stamp.ctimeNs || after.mtimeNs !== stamp.mtimeNs) return undefined;
+    return `${stamp.dev}:${stamp.ino}:${stamp.ctimeNs}:${stamp.mtimeNs}`;
+  } catch { return undefined; }
 }

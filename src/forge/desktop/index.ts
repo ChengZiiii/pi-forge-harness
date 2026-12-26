@@ -209,7 +209,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
 
   const remediationFor = (state: DesktopState): string => {
     if (state === "disabled") return "Unset PI_FORGE_DESKTOP_ENABLED=0 and restart Pi to allow optional desktop use.";
-    if (state === "idle") return "Enable Computer use in /agents -> Settings, then load the computer-use skill and call computer when a real desktop task needs it; no per-session or per-action approval is needed. Preparation happens on demand.";
+    if (state === "idle") return "Enable Computer use in /agents -> Settings, then load the computer-use skill before a real desktop request. Driver preparation happens on demand.";
     if (state === "preparing") return "Desktop driver preparation is in progress and can be cancelled by stopping the request or changing sessions.";
     if (state === "ready") return "";
     if (state === "closed") return "This session's desktop controller is closed; start a new session or restart Pi to use desktop again.";

@@ -69,6 +69,13 @@ describe("src/ import graph (offline AST parser)", () => {
   it("has no circular imports", () => {
     expect(cyclesOf(graph).map((cycle) => cycle.map((p) => relative(root, p).split(sep).join("/")))).toEqual([]);
   });
+  it("keeps launch services behind one-way workflow contracts", () => {
+    const rel = (name: string) => path(name);
+    expect(graph.get(rel("forge/workflows/launch-service.ts"))).not.toContain(rel("forge/workflows/index.ts"));
+    expect(graph.get(rel("forge/workflows/workflow-ledger-store.ts"))).not.toContain(rel("forge/workflows/launch-service.ts"));
+    expect(graph.get(rel("forge/workflows/workflow-ledger-store.ts"))).toContain(rel("forge/workflows/workflow-launch-types.ts"));
+    expect(graph.get(rel("forge/workflows/index.ts"))).toContain(rel("forge/workflows/launch-service.ts"));
+  });
   it("preserves the one-way agent-types to context-mode-bridge edge", () => {
     expect(graph.get(path("context-mode-bridge.ts"))).not.toContain(path("agent-types.ts"));
     expect(graph.get(path("agent-types.ts"))).toContain(path("context-mode-bridge.ts"));

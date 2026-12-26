@@ -14,7 +14,7 @@ describe("stage3 bounded worker brief", () => {
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner");
     const api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: d => d.id === "fixture-run" && d.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     for (const file of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(dir, file), "fixture");
     registerAgents(new Map([
@@ -48,11 +48,14 @@ describe("stage3 bounded worker brief", () => {
     });
     const capture: Array<{ pi: any; ctx: any; role: string; prompt: string; options: any }> = [];
     const manager = {
+      workflowRoleDigest: (role: string) => `fixture:${role}`,
       spawn: vi.fn((pi: any, ctx: any, role: string, prompt: string, options: any) => { capture.push({ pi, ctx, role, prompt, options }); return options.dispatchId; }),
       getRecord: vi.fn(() => undefined),
     };
     try {
       const bridge = new WorkflowReconciler(api, manager as any, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
+      workflows.decide({ id: "fixture-run", action: "run", session: "s", object: "o",
+        generation: workflows.getState("s", "o").generation, digest: workflows.decisionDigest("s", "o") });
       bridge.reconcile();
       expect(capture).toHaveLength(3);
       expect(capture.map(c => c.role).sort()).toEqual(["role-alpha", "role-beta", "role-gamma"]);

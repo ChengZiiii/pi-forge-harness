@@ -41,12 +41,13 @@ vi.mock("../src/forge/workflows/goal-dashboard.js", () => ({
   renderGoalDashboard: vi.fn((state: any) => `goal:${state.object}`),
 }));
 vi.mock("../src/agent-registry.js", () => ({
+  isSchedulingBlocked: vi.fn(() => false),
   isFreeModelsOnly: vi.fn(() => false),
   isShowAgentTopWidget: vi.fn(() => false),
   setShowAgentTopWidget: vi.fn(),
 }));
 
-import { showAgentsMenu, type AgentsMenuDeps } from "../src/output-handler.js";
+import { isAgentsMenuBusy, showAgentsMenu, type AgentsMenuDeps } from "../src/output-handler.js";
 import { reloadRoleRegistry } from "../src/forge/pool/role-receipt.js";
 import { showAllAgentsList, showRunningAgents } from "../src/ui/agent-list-views.js";
 import { showCreateWizard } from "../src/ui/agent-wizards.js";
@@ -54,7 +55,7 @@ import { showHealth } from "../src/ui/health-view.js";
 import { showSchedulesMenu } from "../src/ui/schedule-menu.js";
 import { notifyApplied, showSettings } from "../src/ui/settings-menu.js";
 import { renderWorkflowPanel } from "../src/forge/workflows/commands.js";
-import { isFreeModelsOnly, isShowAgentTopWidget, setShowAgentTopWidget } from "../src/agent-registry.js";
+import { isSchedulingBlocked, isFreeModelsOnly, isShowAgentTopWidget, setShowAgentTopWidget } from "../src/agent-registry.js";
 import type { WorkflowState } from "../src/forge/workflows/index.js";
 
 const LABELS = overviewActions().map(action => action.label);
@@ -95,6 +96,7 @@ function makeHarness(options: {
   session?: { id: string };
   isCurrent?: (ctx: unknown, snap: AgentsOverviewSnapshot) => boolean;
   readWorkflowStates?: AgentsMenuDeps["overview"] extends infer O ? O extends { readWorkflowStates?: infer R } ? R : never : never;
+  showWorkflowStatus?: NonNullable<AgentsMenuDeps["overview"]>["showWorkflowStatus"];
 } = {}) {
   const answers = [...(options.answers ?? [])];
   const session = options.session ?? { id: "s1" };
@@ -124,7 +126,11 @@ function makeHarness(options: {
       custom,
     },
   };
-  const read = vi.fn(() => options.snapshot ?? snapshot());
+  const read = vi.fn(() => {
+    const value = options.snapshot ?? snapshot();
+    if (options.showWorkflowStatus) value.showWorkflowStatus = options.showWorkflowStatus;
+    return value;
+  });
   const readForgeStatus = vi.fn(() => ({ ledger: "ok", counts: { agents: 0 } }));
   const readWorkflowStates = vi.fn(options.readWorkflowStates ?? (() => ({ ok: true as const, value: [] as WorkflowState[] })));
   const snap = options.snapshot ?? snapshot();
@@ -132,6 +138,7 @@ function makeHarness(options: {
     read,
     isCurrent: options.isCurrent ?? ((c: unknown) => (c as any).sessionManager.getSessionId() === snap.sessionId && snap.fence === "f1"),
     readWorkflowStates,
+    ...(options.showWorkflowStatus ? { showWorkflowStatus: options.showWorkflowStatus } : {}),
   };
   const manager = {
     listAgents: vi.fn(() => []),
@@ -177,7 +184,11 @@ function makeHarness(options: {
   // Avoid unused snapshot-initializer duplication; tests may supply readForgeStatus.
   const initial = options.snapshot;
   if (initial) initial.readForgeStatus = initial.readForgeStatus ?? readForgeStatus;
-  else (read as any).mockReturnValue({ ...snapshot(), readForgeStatus });
+  else (read as any).mockReturnValue({
+    ...snapshot(),
+    readForgeStatus,
+    ...(options.showWorkflowStatus ? { showWorkflowStatus: options.showWorkflowStatus } : {}),
+  });
   return {
     ctx,
     deps,
@@ -207,6 +218,71 @@ beforeEach(() => {
 });
 
 describe("/agents lightweight overview navigation", () => {
+  it("exposes foreground ownership only while the menu is active and clears it after errors", async () => {
+    const h = makeHarness({ answers: [undefined] });
+    let busyDuringSelect = false;
+    h.ctx.ui.select.mockImplementationOnce(async () => {
+      busyDuringSelect = isAgentsMenuBusy();
+      return undefined;
+    });
+
+    expect(isAgentsMenuBusy()).toBe(false);
+    await showAgentsMenu(h.ctx, h.deps);
+    expect(busyDuringSelect).toBe(true);
+    expect(isAgentsMenuBusy()).toBe(false);
+
+    h.ctx.ui.select.mockRejectedValueOnce(new Error("select failed"));
+    await expect(showAgentsMenu(h.ctx, h.deps)).rejects.toThrow("select failed");
+    expect(isAgentsMenuBusy()).toBe(false);
+  });
+
+  it("routes Crew, Swarm, and Dynamic status rows through the shared workflow status callback", async () => {
+    const showWorkflowStatus = vi.fn(async (_ctx, _kind, alive) => { expect(alive?.()).toBe(true); });
+    const h = makeHarness({
+      answers: [
+        LABELS[2],
+        "Crew status",
+        "Swarm status",
+        "Dynamic runs · /dynamic",
+        "Back",
+        undefined,
+      ],
+      showWorkflowStatus,
+    });
+
+    await showAgentsMenu(h.ctx, h.deps);
+
+    expect(showWorkflowStatus.mock.calls.map(call => call[1])).toEqual(["crew", "swarm", "dynamic"]);
+    expect(showWorkflowStatus.mock.calls.every(call => call[0] === h.ctx)).toBe(true);
+    expect(h.readWorkflowStates).not.toHaveBeenCalled();
+    expect(h.editors).toHaveLength(0);
+  });
+
+  it("keeps the legacy read-only Dynamic page when no shared status callback is supplied", async () => {
+    const dynamicSnapshot = snapshot({ readDynamicRoots: () => [{ runId: "d1", status: "ready" }] as any });
+    const h = makeHarness({
+      snapshot: dynamicSnapshot,
+      answers: [LABELS[2], "Dynamic runs · /dynamic", "Back", "Back", undefined],
+    });
+
+    await showAgentsMenu(h.ctx, h.deps);
+
+    expect(h.editors).toHaveLength(1);
+    expect(h.editors[0].title).toBe("Dynamic runs (read-only)");
+    expect(h.editors[0].text).toContain('"runId": "d1"');
+  });
+
+  it("updates the workflow usage page for status-first Crew, Swarm, and Dynamic commands", async () => {
+    const h = makeHarness({ answers: [LABELS[2], "Original command usage", "Back", undefined] });
+    await showAgentsMenu(h.ctx, h.deps);
+
+    const guide = h.editors.find(entry => entry.title === "Workflow command usage")?.text;
+    expect(guide).toContain("/crew                         status; /crew <request> prepare");
+    expect(guide).toContain("/swarm                        status; /swarm <request> prepare");
+    expect(guide).toContain("/dynamic                      status; /dynamic <request> prepare");
+    expect(guide).not.toContain("/crew list | /crew show");
+  });
+
   it("shows one plain select, returns to one refreshed overview from a category, and cancels cleanly", async () => {
     const h = makeHarness({ answers: [LABELS[0], "Back", undefined] });
     await showAgentsMenu(h.ctx, h.deps);
@@ -322,6 +398,16 @@ describe("/agents lightweight overview navigation", () => {
     await showAgentsMenu(empty.ctx, empty.deps);
     expect(empty.readWorkflowStates).toHaveBeenCalledTimes(1);
     expect(empty.notify).toHaveBeenCalledWith(expect.stringContaining("No goal objects in this session."), "info");
+  });
+
+  it("explains the environment override without enabling schedules", async () => {
+    const h = makeHarness({ answers: [LABELS[3], "Schedules", "Back", undefined] });
+    h.deps.settingsGetters.isSchedulingEnabled = () => false;
+    vi.mocked(isSchedulingBlocked).mockReturnValueOnce(true);
+    await showAgentsMenu(h.ctx, h.deps);
+    expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("PI_FORGE_SCHEDULE_ENABLED=0"), "info");
+    expect(showSchedulesMenu).not.toHaveBeenCalled();
+    expect(h.settingsSetters.setSchedulingEnabled).not.toHaveBeenCalled();
   });
 
   it("routes settings, diagnostics, health criteria and Forge read-only status without side effects", async () => {

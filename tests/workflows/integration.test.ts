@@ -6,11 +6,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+const project = canonicalClaimPath(join(tmpdir(), "forge-in-memory-workflow"));
 
 const plan = () => planFile.renderPlan({ goal: "g", context: "c", approach: "a", tasks: ["t"], risks: "r", acceptance: ["ok"] }, new Date().toISOString());
 const task = (id: string) => ({ id, description: id, dependencies: [] as string[], claims: [], acceptance: [], state: "ready" as const, attempts: [] });
 const state = (): WorkflowState => ({ session: "a", object: "run", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [] });
-function setup() { let handler: any; const api = { on: (name: string, h: any) => { if (name === "tool_call") handler = h; } } as unknown as ExtensionAPI; const w = registerWorkflows(api, { verifyDecision: d => d.id.startsWith("trusted"), verifySnapshot: () => true }); return { w, handler }; }
+function setup() { let handler: any; const api = { on: (name: string, h: any) => { if (name === "tool_call") handler = h; } } as unknown as ExtensionAPI; const w = registerWorkflows(api, { resolveRole: role => `fixture:${role}`, verifyDecision: d => d.id.startsWith("trusted"), verifySnapshot: () => true }); return { w, handler }; }
 const ledger = () => ({ version: 1 as const, runId: "r", owner: "a", objective: "o", revision: 1, seats: 2, state: "active" as const, tasks: Array.from({length: 6}, (_, i) => task(String(i))), ownedChildren: [] });
 
 describe("workflow facade", () => {
@@ -23,7 +24,9 @@ describe("workflow facade", () => {
       const current = w.getState("a", "run");
       w.decide({ id: "trusted-run", session: "a", object: "run", generation: current.generation, digest: w.decisionDigest("a", "run"), action: "run" });
     }
-    expect(w.dispatch("a", "run")).toHaveLength(withGoal ? 0 : mode === "solo" ? 1 : 2);
+    // An approved Plan run is independent execution authority and must not be
+    // blocked by an attached Goal that has no valid supervision authorization.
+    expect(w.dispatch("a", "run")).toHaveLength(withGoal && !withPlan ? 0 : mode === "solo" ? 1 : 2);
   });
   it("rejects forged and replayed decisions and isolates sessions", async () => {
     const {w, handler} = setup(); const s = state(); s.plan = plan(); w.bind(s);
@@ -45,7 +48,7 @@ describe("workflow facade", () => {
     for (const mode of ["swarm", "crew"] as const) { const {w} = setup(); const s = state(); s.mode = mode; const l = ledger(); l.tasks[0]!.state = "running" as any; l.tasks[1]!.state = "reported" as any; s.swarm = l; s.wave = Object.fromEntries(l.tasks.map((t, i) => [t.id, i < 2 ? 1 : 2])); w.bind(s); expect(w.dispatch("a", "run").map(t => t.id)).toEqual(mode === "swarm" ? ["2"] : []); }
   });
   it("persists attached state and rejects stale control", () => {
-    const ledger = new ForgeLedger(":memory:"); ledger.createRun({runId:"r", project:"p", parentSession:"a"}); const generation = ledger.acquireControl("r", "owner");
+    const ledger = new ForgeLedger(":memory:"); ledger.createRun({runId:"r", project, parentSession:"a"}); const generation = ledger.acquireControl("r", "owner");
     const {w} = setup(); w.attach(ledger, "r", generation, "a"); w.bind(state());
     const changed = w.snapshot("a")[0]!; changed.paused = true; w.replace(changed, changed.generation);
     expect(() => w.replace(changed, changed.generation)).toThrow(/stale/);
@@ -66,7 +69,7 @@ describe("workflow facade", () => {
   });
   it("allows only verified closed plans to settle goals without authorizing dispatch or plan edits", async () => {
     const api={on() {}} as unknown as ExtensionAPI;
-    const make=()=>registerWorkflows(api,{verifySnapshot:()=>true,verifyDecision:()=>true,now:()=>1000,runChecks:async()=>[{pass:true,evidence:"proof"}]});
+    const make=()=>registerWorkflows(api,{resolveRole: role => `fixture:${role}`,verifySnapshot:()=>true,verifyDecision:()=>true,now:()=>1000,runChecks:async()=>[{pass:true,evidence:"proof"}]});
     const w=make(), s=state(); s.plan=planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]},new Date().toISOString());
     s.goal={maxMinutes:100,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000}; s.goal.authorization=goalDigest(s.goal); s.swarm=ledger(); s.swarm.tasks.forEach(t=>{t.state="accepted";}); s.swarm.state="closed"; w.bind(s);
     w.decide({id:"approve",session:"a",object:"run",generation:0,digest:w.decisionDigest("a","run"),action:"approve_run"}); w.tick("a","run",1);
@@ -93,48 +96,57 @@ describe("workflow facade", () => {
     const api = {on() {}} as unknown as ExtensionAPI; let pass = false;
     const w = registerWorkflows(api,{verifySnapshot:()=>true,runChecks:async()=>[{pass,evidence:"check"}],now:()=>1000}); const s = state(); s.mode="solo";
     s.goal = {maxMinutes:4320,elapsedMinutes:0,maxTurns:25,turnsUsed:0,noProgress:0,description:"independent",checks:[{kind:"contains",file:"x",text:"yes"}],startedAt:1000}; s.goal.authorization=goalDigest(s.goal); w.bind(s);
-    expect(w.goalDecision("a").action).toBe("continue"); expect((await w.completeGoal("a","run")).failures).toHaveLength(1);
+    expect(w.goalDecision("a").action).toBe("stop"); expect((await w.completeGoal("a","run")).failures).toHaveLength(1);
     pass=true; expect((await w.completeGoal("a","run")).state.goal?.completed).toBe(true); expect(w.goalDecision("a").reason).toBe("completed");
   });
-  it("accounts turns and settlements and applies finite time budgets without resetting old consumption", () => {
+  it("does not charge unbound turns or elapsed queue time", () => {
     let time=1000; const handlers = new Map<string,any>(); const api={on:(name:string,h:any)=>handlers.set(name,h)} as unknown as ExtensionAPI;
     const w=registerWorkflows(api,{verifySnapshot:()=>true,now:()=>time}); const ctx={sessionManager:{getSessionId:()=>"a"}};
     const s=state(); s.mode="solo"; s.goal={maxMinutes:5760,elapsedMinutes:100,turnsUsed:3,maxTurns:10,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:time}; s.goal.authorization=goalDigest(s.goal); w.bind(s);
-    expect(w.goalDecision("a").action).toBe("continue");
-    handlers.get("turn_end")({messageEntryId:"t1",toolResults:[]},ctx); handlers.get("turn_end")({messageEntryId:"t1",toolResults:[]},ctx); expect(w.getState("a","run").goal?.turnsUsed).toBe(4);
-    handlers.get("agent_settled")({aborted:false},ctx); handlers.get("agent_settled")({aborted:false},ctx); expect(w.goalDecision("a").reason).toBe("no-progress");
-    const old=w.getState("a","run"); old.goal!.noProgress=0; w.replace(old,old.generation); w.goalDecision("a"); time += (5760-100)*60000; expect(w.goalDecision("a").reason).toBe("budget-time");
-    const shorter=w.getState("a","run"); shorter.goal!.maxMinutes=4320; expect(shorter.goal!.elapsedMinutes).toBe(100);
+    expect(w.goalDecision("a")).toMatchObject({action:"stop",reason:"supervision-unverified"});
+    const before=w.getState("a","run");
+    handlers.get("turn_end")({messageEntryId:"t1",toolResults:[]},ctx); handlers.get("turn_end")({messageEntryId:"t1",toolResults:[]},ctx);
+    handlers.get("agent_settled")({aborted:false},ctx); handlers.get("agent_settled")({aborted:false},ctx);
+    time += (5760-100)*60000; expect(w.getState("a","run")).toEqual(before);
+    expect(w.goalDecision("a").reason).toBe("supervision-unverified");
   });
-  it("accounts only the persisted queue head", () => {
+  it("does not attribute late events to either persisted queue head", () => {
     let time = 1000; const handlers = new Map<string, any>();
     const api = {on: (name: string, h: any) => handlers.set(name, h)} as unknown as ExtensionAPI;
-    const db = new ForgeLedger(":memory:"); db.createRun({runId:"r",project:"p",parentSession:"a"}); const generation = db.acquireControl("r", "owner");
+    const db = new ForgeLedger(":memory:"); db.createRun({runId:"r",project,parentSession:"a"}); const generation = db.acquireControl("r", "owner");
     const make = () => { const w = registerWorkflows(api,{verifySnapshot:()=>true,now:()=>time}); w.attach(db,"r",generation,"a"); return w; };
     const w = make();
     for (const [object, startedAt] of [["z",1000],["a",2000]] as const) { const s=state(); s.object=object; s.mode="solo"; s.goal={maxMinutes:4320,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:object,checks:[{kind:"contains",file:"x",text:"y"}],startedAt}; s.goal.authorization=goalDigest(s.goal); w.bind(s); }
     expect(w.goalDecision("a").object).toBe("z"); time += 60000;
     handlers.get("turn_end")({messageEntryId:"one",toolResults:[]},{sessionManager:{getSessionId:()=>"a"}});
-    expect(w.getState("a","z").goal!.turnsUsed).toBe(1); expect(w.getState("a","a").goal!.turnsUsed).toBe(0);
+    expect(w.getState("a","z").goal!.turnsUsed).toBe(0); expect(w.getState("a","a").goal!.turnsUsed).toBe(0);
     const first=w.getState("a","z"); first.paused=true; w.replace(first,first.generation);
-    expect(make().goalDecision("a").object).toBe("a"); expect(w.getState("a","z").goal!.elapsedMinutes).toBe(1); expect(w.getState("a","a").goal!.elapsedMinutes).toBe(0);
+    expect(make().goalDecision("a").object).toBe("a"); const snapshot=w.snapshot("a");
+    handlers.get("turn_end")({messageEntryId:"one",toolResults:[]},{sessionManager:{getSessionId:()=>"a"}});
+    handlers.get("agent_settled")({aborted:false},{sessionManager:{getSessionId:()=>"a"}});
+    expect(w.snapshot("a")).toEqual(snapshot); expect(w.getState("a","z").goal!.elapsedMinutes).toBe(0); expect(w.getState("a","a").goal!.elapsedMinutes).toBe(0);
     db.close();
   });
-  for (const minutes of [4320, 5760]) it(`enforces ${minutes} active minutes excluding a paused interval`, () => {
+  for (const minutes of [4320, 5760]) it(`retains ${minutes} minute budget while supervision is unavailable`, () => {
     let time=1000; const api={on() {}} as unknown as ExtensionAPI;
     const w=registerWorkflows(api,{verifySnapshot:()=>true,now:()=>time}); const s=state(); s.mode="solo";
     s.goal={maxMinutes:minutes,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:time}; s.goal.authorization=goalDigest(s.goal); w.bind(s);
-    expect(w.goalDecision("a").action).toBe("continue"); time += 60*60000;
+    expect(w.goalDecision("a").action).toBe("stop"); time += 60*60000;
     const paused=w.getState("a","run"); paused.paused=true; w.replace(paused,paused.generation); expect(w.goalDecision("a").reason).toBe("paused");
-    time += 20000*60000; const resumed=w.getState("a","run"); resumed.paused=false; w.replace(resumed,resumed.generation); expect(w.goalDecision("a").action).toBe("continue");
-    time += (minutes-60)*60000-1; expect(w.goalDecision("a").action).toBe("continue"); time++; expect(w.goalDecision("a").reason).toBe("budget-time");
+    time += 20000*60000; const resumed=w.getState("a","run"); resumed.paused=false; w.replace(resumed,resumed.generation);
+    time += minutes*60000; expect(w.goalDecision("a").reason).toBe("supervision-unverified"); expect(w.getState("a","run").goal!.elapsedMinutes).toBe(0);
   });
   it("runs checks only after an explicit completion signal", async () => {
     let calls=0; const api={on() {}} as unknown as ExtensionAPI;
     const w=registerWorkflows(api,{verifySnapshot:()=>true,now:()=>1000,runChecks:async()=>{calls++;return [{pass:true,evidence:"proof"}];}}); const s=state(); s.mode="solo";
     s.goal={maxMinutes:4320,elapsedMinutes:0,maxTurns:10,turnsUsed:0,noProgress:0,description:"goal",checks:[{kind:"contains",file:"x",text:"y"}],startedAt:1000}; s.goal.authorization=goalDigest(s.goal); w.bind(s);
     w.goalDecision("a"); w.goalDecision("a"); expect(calls).toBe(0); w.requestGoalCompletion("a","run"); expect(calls).toBe(0);
-    expect((await w.completeGoal("a","run")).state.goal?.completed).toBe(true); expect(calls).toBe(1);
+    const checking = w.completeGoal("a", "run");
+    expect(w.goalChecksRunning("a", "run")).toBe(true);
+    await expect(w.completeGoal("a", "run")).rejects.toThrow("Goal checks already running");
+    expect((await checking).state.goal?.completed).toBe(true);
+    expect(w.goalChecksRunning("a", "run")).toBe(false);
+    expect(calls).toBe(1);
   });
   it("keeps queries read-only and attributes pending completion events to the original goal", async () => {
     let time=1000; const handlers=new Map<string,any>(); const api={on:(name:string,h:any)=>handlers.set(name,h)} as unknown as ExtensionAPI;
@@ -143,17 +155,17 @@ describe("workflow facade", () => {
     const before=w.snapshot("a"); const first=w.getState("a","first");
     time+=60000; expect(w.goalDecision("a").object).toBe("first"); expect(w.goalDecision("a").object).toBe("first"); expect(w.snapshot("a")).toEqual(before);
     w.decide({id:"pause",session:"a",object:"first",generation:first.generation,digest:w.decisionDigest("a","first"),action:"pause"});
-    expect(w.getState("a","first").goal!.elapsedMinutes).toBe(1); expect(w.goalDecision("a").object).toBe("second");
+    expect(w.getState("a","first").goal!.elapsedMinutes).toBe(0); expect(w.goalDecision("a").object).toBe("second");
     const second=w.getState("a","second"); w.requestGoalCompletion("a","second"); time+=60000;
     const ctx={sessionManager:{getSessionId:()=>"a"}};
     handlers.get("turn_end")({messageEntryId:"last",toolResults:[]},ctx); handlers.get("agent_settled")({aborted:false},ctx);
-    expect(w.getState("a","second").goal).toMatchObject({turnsUsed:1,noProgress:1,elapsedMinutes:0});
+    expect(w.getState("a","second").goal).toMatchObject({turnsUsed:0,noProgress:0,elapsedMinutes:0});
     expect(w.getState("a","first").goal!.turnsUsed).toBe(0); expect(w.getState("a","third").goal!.turnsUsed).toBe(0); expect(w.getState("a","third").goal!.noProgress).toBe(0); expect(w.goalDecision("a").action).toBe("stop");
     expect(second.generation).toBeLessThan(w.getState("a","second").generation);
     await w.completeGoal("a","second");
     const resume=w.getState("a","first"); w.decide({id:"resume",session:"a",object:"first",generation:resume.generation,digest:w.decisionDigest("a","first"),action:"resume"});
     expect(w.goalDecision("a").object).toBe("first"); time+=60000;
-    const paused=w.getState("a","first"); paused.paused=true; w.replace(paused,paused.generation); expect(w.getState("a","first").goal!.elapsedMinutes).toBe(2);
+    const paused=w.getState("a","first"); paused.paused=true; w.replace(paused,paused.generation); expect(w.getState("a","first").goal!.elapsedMinutes).toBe(0);
   });
   for (const action of ["pause", "stop", "replace-pause", "replace-stop", "aborted", "recovered-pause", "recovered-stop"] as const) it(`releases a ${action} pending completion without blocking the next goal`, () => {
     let time=1000; const handlers=new Map<string,any>(); const api={on:(name:string,h:any)=>handlers.set(name,h)} as unknown as ExtensionAPI;
@@ -162,14 +174,18 @@ describe("workflow facade", () => {
     const ctx={sessionManager:{getSessionId:()=>"a"}};
     if (!action.startsWith("recovered")) {
       time+=60000; w.requestGoalCompletion("a","first");
-      if (action === "aborted") handlers.get("agent_settled")({aborted:true},ctx);
+      if (action === "aborted") {
+        const pending=w.getState("a","first"); handlers.get("agent_settled")({aborted:true},ctx);
+        expect(w.getState("a","first")).toEqual(pending);
+        const pause=w.getState("a","first"); pause.paused=true; w.replace(pause,pause.generation);
+      }
       else if (action.startsWith("replace")) { const s=w.getState("a","first"); s.paused=action === "replace-pause"; s.stopped=action === "replace-stop"; w.replace(s,s.generation); }
       else { const s=w.getState("a","first"); w.decide({id:action,session:"a",object:"first",generation:s.generation,digest:w.decisionDigest("a","first"),action:action as "pause" | "stop"}); }
       expect(w.getState("a","first").goal!.completionRequested).toBeUndefined();
     }
     expect(w.goalDecision("a").object).toBe("second");
     handlers.get("turn_end")({messageEntryId:"next",toolResults:[]},ctx);
-    expect(w.getState("a","first").goal!.turnsUsed).toBe(0); expect(w.getState("a","second").goal!.turnsUsed).toBe(1);
+    expect(w.getState("a","first").goal!.turnsUsed).toBe(0); expect(w.getState("a","second").goal!.turnsUsed).toBe(0);
     if (action.startsWith("recovered")) {
       const s=w.getState("a","first");
       w.decide({id:"resume",session:"a",object:"first",generation:s.generation,digest:w.decisionDigest("a","first"),action:"resume"});
@@ -180,36 +196,33 @@ describe("workflow facade", () => {
   });
   it("never starts an unauthorized goal", () => { const {w}=setup(); const s=state(); s.goal={maxMinutes:4320,elapsedMinutes:0,turnsUsed:0,maxTurns:5,noProgress:0}; w.bind(s); expect(w.goalDecision("a").reason).toBe("unauthorized"); });
   it("defaults to 72 hours and permits longer finite budgets", () => { expect(goalFile.DEFAULT_MAX_MINUTES).toBe(4320); expect(goalFile.validateGoalInput({goal:"g", criteria:["x"], checks:[{kind:"shell",cmd:"true"}], constraints:"c", maxMinutes:5760})).toEqual([]); });
-  it("hands off an attached workflow to the target session run and fences the source", () => {
+  it("keeps attached workflows in the original session", () => {
     const db = new ForgeLedger(":memory:");
-    db.createRun({runId:"ra", project:"p", parentSession:"a"}); const gena = db.acquireControl("ra","ownerA");
+    db.createRun({runId:"ra", project, parentSession:"a"}); const gena = db.acquireControl("ra","ownerA");
     const {w} = setup(); w.attach(db,"ra",gena,"a"); w.bind(state());
-    const handed = w.handoff("a","run","b");
-    expect(handed.session).toBe("b"); expect(handed.generation).toBe(1);
-    expect(w.snapshot("a")).toEqual([]); expect(() => w.getState("a","run")).toThrow();
+    expect(() => w.handoff("a","run","b")).toThrow(/original session/);
+    expect(w.snapshot("a")).toEqual([state()]);
     expect(() => w.getState("b","run")).toThrow();
-    const rb = runIdFor("p","b"); expect(db.openRun({runId:rb, project:"p", parentSession:"b"})).toBe(0);
+    const rb = runIdFor(project,"b"); expect(db.openRun({runId:rb, project, parentSession:"b"})).toBe(0);
     const genb = db.acquireControl(rb,"ownerB"); const {w: wb} = setup(); wb.attach(db,rb,genb,"b");
-    expect(wb.getState("b","run").session).toBe("b"); expect(wb.getState("b","run").generation).toBe(1);
+    expect(wb.snapshot("b")).toEqual([]);
     expect(wb.snapshot("a")).toEqual([]);
     db.close();
   });
-  it("decides a durable handoff once with a trusted decision id", () => {
+  it("refuses durable handoff even with a trusted decision id", () => {
     const db = new ForgeLedger(":memory:");
-    db.createRun({runId:"ra", project:"p", parentSession:"a"}); const gena = db.acquireControl("ra","ownerA");
+    db.createRun({runId:"ra", project, parentSession:"a"}); const gena = db.acquireControl("ra","ownerA");
     const {w} = setup(); w.attach(db,"ra",gena,"a"); w.bind(state());
     const decision = {id:"trusted-handoff", session:"a", object:"run", generation:0, digest:w.decisionDigest("a","run"), action:"handoff" as const, targetSession:"b"};
-    const handed = w.decide(decision);
-    expect(handed.session).toBe("b"); expect(handed.consumed).toContain("trusted-handoff"); expect(handed.generation).toBe(1);
-    expect(w.snapshot("a")).toEqual([]);
-    expect(() => w.decide(decision)).toThrow();
-    const rb = runIdFor("p","b"); const genb = db.acquireControl(rb,"ownerB"); const {w: wb} = setup(); wb.attach(db,rb,genb,"b");
-    expect(wb.getState("b","run").session).toBe("b");
+    expect(() => w.decide(decision)).toThrow(/original session/);
+    expect(w.snapshot("a")).toEqual([state()]);
+    expect(db.getDecision(decision.id)).toBeUndefined();
+    expect(db.runInfo(runIdFor(project,"b"))).toBeUndefined();
     db.close();
   });
   it("keeps early tick/close from completing the plan or stopping dispatch and closes lower layers first", async () => {
     const api = {on() {}} as unknown as ExtensionAPI;
-    const w = registerWorkflows(api, {verifySnapshot:()=>true, verifyDecision:()=>true, now:()=>1000, runChecks:async()=>[{pass:true,evidence:"check"}]});
+    const w = registerWorkflows(api, {resolveRole: role => `fixture:${role}`, verifySnapshot:()=>true, verifyDecision:()=>true, now:()=>1000, runChecks:async()=>[{pass:true,evidence:"check"}]});
     const s = state(); s.mode = "swarm";
     s.plan = planFile.renderPlan({goal:"g",context:"c",approach:"a",tasks:["t1","t2"],risks:"r",acceptance:["ok"],checks:[{kind:"contains",file:"x",text:"y"}]}, new Date().toISOString());
     const swarm = ledger(); swarm.seats = 2; swarm.tasks = swarm.tasks.slice(0, 2).map(t => ({ ...t, claims: [], acceptance: ["done"] }));

@@ -5,7 +5,7 @@ import {
   setPromptCompressionLevel,
 } from "../agent-registry.js";
 import { getLanguage, t } from "../i18n.js";
-import { showCompactionSettingsMenu } from "../forge/compaction-settings.js";
+import { hasSummaryOwner, showCompactionSettingsMenu } from "../forge/compaction-settings.js";
 import { showPermissionModeMenu } from "../forge/permission-settings.js";
 import { currentTrust } from "../current-trust.js";
 import type { SubagentScheduler } from "../schedule.js";
@@ -76,6 +76,7 @@ export async function showSettings(
         modelRegistry: c.modelRegistry,
         getSessionModel: () => c.model,
         getWindowTokens: () => c.getContextUsage()?.contextWindow ?? c.model?.contextWindow,
+        hasSummaryOwner: () => hasSummaryOwner(pi),
         getHostSettings: () => {
           const host = pi.getSettings().compaction;
           return { ...host, ...host?.modelOverrides?.[c.model?.provider + "/" + c.model?.id] };
@@ -393,7 +394,7 @@ export function notifyApplied(
     successMessage,
     (event, payload) => pi.events.emit(event, payload),
     cwd,
-    { settingId, projectTrusted, projectPatch: options?.projectPatch },
+    { settingId, projectTrusted, projectPatch: options?.projectPatch, globalPatch: options?.globalPatch },
   );
   ctx.ui.notify(message, level);
 }

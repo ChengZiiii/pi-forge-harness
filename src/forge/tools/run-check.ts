@@ -41,12 +41,14 @@ export const OUTPUT_LIMIT = 2048
 // child is the interpreter wrapper; the command runs as a grand-child); on
 // POSIX the child is spawned detached so the whole process group can be
 // signalled.
-export const defaultShellRunner: ShellRunner = (cmd, opts) =>
+export const defaultShellRunner: ShellRunner = (cmd, opts) => runProcess(() => shellSpawn(spawn, cmd, { cwd: opts.cwd }), opts)
+
+const runProcess = (start: () => import("node:child_process").ChildProcess, opts: Parameters<ShellRunner>[1]): ReturnType<ShellRunner> =>
   new Promise((resolveRun) => {
     if (opts.signal?.aborted) { resolveRun({ code: null, output: "", timedOut: false, aborted: true }); return }
     let child
     try {
-      child = shellSpawn(spawn, cmd, { cwd: opts.cwd })
+      child = start()
     } catch (err) {
       resolveRun({ code: null, output: "", timedOut: false, spawnError: String(err) })
       return
@@ -213,4 +215,20 @@ export function outcomesAllOk(outcomes: CheckOutcome[]): boolean {
 
 export function formatOutcomes(outcomes: CheckOutcome[]): string {
   return outcomes.map((o) => `#${o.index} [${o.ok ? "PASS" : "FAIL"}] (${o.kind}) ${o.label}\n    ${o.detail}`).join("\n")
+}
+
+// Reviewed argv only; never serialize arguments through a shell or expose raw output.
+export async function runFixedEntry(entry: string, args: string[], cwd: string, signal: AbortSignal, beforeShell: () => number) {
+  const timeoutMs = Math.min(beforeShell(), MAX_TIMEOUT_SEC * 1000)
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || signal.aborted) throw new Error("check disabled or out of time")
+  const start = Date.now()
+  const r = await runProcess(() => spawn(entry, args, {
+    cwd, shell: false, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
+    env: { ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : {}) },
+  }), { cwd, signal, timeoutMs })
+  const durationMs = Date.now() - start
+  const status = r.aborted || signal.aborted ? "cancelled" : r.timedOut || durationMs >= timeoutMs ? "timeout"
+    : r.spawnError || r.code === null || durationMs < 0 ? "unknown" : "exit"
+  return { code: r.code, status, durationMs, stopped: status === "exit",
+    summary: r.output.length > OUTPUT_LIMIT ? "[redacted, truncated]" : r.output ? "[redacted]" : "" }
 }

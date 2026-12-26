@@ -6,6 +6,7 @@
  * snapshot; summaries classify it and project one plain-text select payload.
  */
 
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AgentRecord } from "./types.js";
 import type { WorkflowState } from "./forge/workflows/index.js";
 import { parsePlan } from "./forge/workflows/plan-file.js";
@@ -53,6 +54,13 @@ export interface AgentsOverviewSnapshot {
   circuit: SourceResult<string>;
   /** Explicit read-only detail callbacks; never invoked by the overview itself. */
   readForgeStatus?: () => unknown;
+  readInspector?: () => import("./forge/workflows/inspector.js").Inspection[];
+  readDynamicRoots?: () => ReturnType<typeof import("./forge/workflows/dynamic/entry.js").inspectDynamic>;
+  showWorkflowStatus?: (
+    ctx: ExtensionCommandContext,
+    kind: "crew" | "swarm" | "dynamic",
+    alive?: () => boolean,
+  ) => Promise<void>;
   readWorkflowStates?: () => SourceResult<readonly WorkflowState[]>;
 }
 
@@ -141,11 +149,17 @@ function summarizeWorkflows(
   }
   let runningObjects = 0;
   let pendingApproval = 0;
+  const dynamic = new Set<string>();
   for (const state of states) {
     if (!state || typeof state !== "object" || typeof state.object !== "string") {
       return { kind: "unknown", reason: "workflow object malformed" };
     }
     if (state.stopped) continue;
+    const root = state.composite?.record;
+    if (root?.proposal.adapterId?.startsWith("dynamic.")) {
+      if (state.object !== root.objectId || dynamic.has(root.rootId)) continue;
+      dynamic.add(root.rootId);
+    }
     if (state.plan) {
       try {
         if (parsePlan(state.plan).status === "draft") pendingApproval++;

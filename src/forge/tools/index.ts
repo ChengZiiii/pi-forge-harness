@@ -4,7 +4,8 @@ import { searchPermission, searchPrompt } from "../permission-policy.js"
 import { permissionOwnerFromContext } from "../permission-gate.js"
 import { channel } from "node:diagnostics_channel"
 import { lstat, readdir, opendir, realpath, open } from "node:fs/promises"
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
+import { delimiter, join } from "node:path"
+import { getAgentDir, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent"
 import { Type } from "@sinclair/typebox"
 import { authorizedSearch, SearchStopped, type SearchInput, type SearchKind, type SearchSeams } from "./search-authorized.js"
 import { resolveRgBinaryAsync } from "./search-core.js"
@@ -80,7 +81,9 @@ export async function runForgeSearch(kind: SearchKind, input: SearchInput, cwd: 
     slot = true
     check()
     const wantsRg = options.engine !== "builtin-js"
-    const binary = wantsRg && await resolveRgBinaryAsync(options)
+    const binary = wantsRg && await resolveRgBinaryAsync(options, {
+      pathEnv: [join(getAgentDir(), "bin"), process.env.PATH].join(delimiter),
+    })
     check()
     if (binary && binary.ok) {
       engine = "ripgrep"

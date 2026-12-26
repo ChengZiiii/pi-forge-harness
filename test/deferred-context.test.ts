@@ -15,7 +15,11 @@ const {
   defaultResourceLoaderCtor: vi.fn(),
   getAgentDir: vi.fn(() => "/mock/agent-dir"),
   sessionManagerInMemory: vi.fn(() => ({ kind: "memory-session-manager" })),
-  settingsManagerCreate: vi.fn(() => ({ kind: "settings-manager" })),
+  settingsManagerCreate: vi.fn(() => ({
+    kind: "settings-manager",
+    getCompactionSettings: vi.fn(() => ({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })),
+    applyOverrides: vi.fn(),
+  })),
   buildParentContextFn: vi.fn(
     () => "# Parent Conversation Context\n[User]: prior work\n\n---\n# Your Task (below)\n",
   ),

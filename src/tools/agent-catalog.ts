@@ -2,7 +2,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { readEffectiveRoles, type EffectiveRole } from "../effective-roles.js";
 import { t } from "../i18n.js";
-import { describeAgent, type createAgentTool } from "./agent.js";
+import { describeAgent, refreshAgentSchedule, type createAgentTool } from "./agent.js";
 
 const guidance = `Only when the user explicitly requests delegation to a listed @role, pass its canonical name without @ as subagent_type. Questions, matching filenames and mere mentions are not delegation or authorization. Clarify ambiguity first. For @skill:name, consult only an already model-visible skill as needed; a mention grants no permission.`;
 
@@ -31,12 +31,12 @@ export function bindAgentCatalog(pi: ExtensionAPI, tool: ReturnType<typeof creat
   let errorReported = false;
   let pending: typeof safe | undefined;
 
-  // Ignore precisely the two values we're allowed to change, including when
-  // checking a frozen schema. Do not rebuild the schema from current settings.
+  // During role refresh ignore precisely the two descriptions. Only a full
+  // session load may refresh the scheduling field and its baseline.
   const shape = () => JSON.stringify({ ...tool, description: null, parameters: {
     ...parameters, properties: { ...parameters.properties, subagent_type: { ...field, description: null } },
   } });
-  const initialShape = shape();
+  let initialShape = shape();
   const eligible = (ctx: ExtensionContext) => ctx.mode === "tui" && ctx.hasUI && ready();
   const sameDescription = () => tool.description === expected.top && field.description === expected.sub;
 
@@ -171,6 +171,16 @@ export function bindAgentCatalog(pi: ExtensionAPI, tool: ReturnType<typeof creat
     session = eligible(ctx) ? ctx : undefined;
     closed = false;
     errorReported = false;
+    // Accept only Forge's own session-bound schedule delta, never a foreign
+    // schema change. Keep the registered parameter identity and active set.
+    if (shape() === initialShape) {
+      const top = refreshAgentSchedule(tool);
+      if (top !== undefined) {
+        original.top = top;
+        safe.top = describeAgent(tool, "");
+        initialShape = shape();
+      }
+    }
     lastLoadout = safe;
     if (session) {
       restore(safe);

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
@@ -24,12 +24,43 @@ registerHooks({
   },
 });
 const { registerWorkflowCommands } = await import('../src/forge/workflows/commands.ts');
+const workflowCommandSource = readFileSync(fileURLToPath(new URL('../src/forge/workflows/commands.ts', import.meta.url)), 'utf8');
+const { WORKFLOW_TOOL_GROUPS } = await import('../src/forge/context-loading/index.ts');
 const { approvalDigest: semanticApprovalDigest } = await import('../src/forge/workflows/index.ts');
+const isolatedPiDir = mkdtempSync(join(tmpdir(), 'pi-forge-workflow-commands-'));
+const originalPiDir = process.env.PI_CODING_AGENT_DIR;
+process.env.PI_CODING_AGENT_DIR = isolatedPiDir;
+after(() => {
+  if (originalPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalPiDir;
+  rmSync(isolatedPiDir, { recursive: true, force: true });
+});
 const { registerAgents } = await import('../src/agent-types.ts');
 
 function fixture(options = {}) {
   const commands = new Map(), tools = new Map(), states = new Map(), notices = [];
-  const pi = { registerCommand: (name, value) => commands.set(name, value), registerTool: value => tools.set(value.name, value) };
+  let activeTools = [];
+  const handlers = new Map();
+  const loadoutCalls = { getActiveTools: 0, getAllTools: 0, setActiveTools: 0 };
+  let activeSourcePath = '/fixture/forge-extension.js';
+  let runtimeReady = false;
+  const pi = {
+    registerCommand: (name, value) => commands.set(name, value),
+    on: (name, handler) => { if (name === 'session_start') handlers.set(name, handler); },
+    registerTool: value => {
+      const registered = { ...value, sourceInfo: activeSourcePath ? { path: activeSourcePath } : undefined };
+      tools.set(value.name, registered);
+      activeTools.push(value.name);
+    },
+    getAllTools: () => {
+      loadoutCalls.getAllTools++;
+      if (!runtimeReady) throw new Error('Extension runtime not initialized');
+      return [...tools.values(), { name: 'Agent', sourceInfo: activeSourcePath ? { path: activeSourcePath } : undefined }];
+    },
+    getActiveTools: () => { loadoutCalls.getActiveTools++; return [...activeTools]; },
+    setActiveTools: names => { loadoutCalls.setActiveTools++; activeTools = [...names]; },
+    removeActiveTool: name => { activeTools = activeTools.filter(item => item !== name); },
+  };
   const modes = new Map();
   const getMode = sid => modes.get(sid) ?? { mode: 'normal', epoch: 0 };
   const setMode = (sid, mode, selectedObject, expectedEpoch) => {
@@ -40,6 +71,9 @@ function fixture(options = {}) {
   };
   const approvalDigest = state => createHash('sha256').update(JSON.stringify({ version: 1, plan: state.plan ? state.plan.replace(/^(status|created|updated):.*$/gm, '').replace(/<!-- ticked:[^>]*-->/g, '').trim() : null, execution: { mode: state.mode, ...(state.swarm ? { swarm: state.swarm } : {}), ...(state.wave ? { wave: state.wave } : {}) } })).digest('hex');
   const workflows = {
+    getDynamicHost: () => undefined,
+    reportIndex: () => ({ get: () => undefined }),
+    fileReceipts: () => [],
     bind: s => states.set(s.object, structuredClone(s)),
     snapshot: sid => [...states.values()].filter(s => !sid || s.session === sid).map(s => structuredClone(s)),
     getState: (_sid, object) => { if (!states.has(object)) throw Error('workflow not bound to session'); return structuredClone(states.get(object)); },
@@ -83,16 +117,28 @@ function fixture(options = {}) {
   };
   let hostTrusted = true;
   const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => 'session' }, hasUI: true, isProjectTrusted: () => hostTrusted, setHostTrusted: value => { hostTrusted = value; }, ui: { notify: (s, level) => notices.push([s, level]), confirm: async () => true } };
-  registerWorkflowCommands(pi, workflows, undefined, options.executionChanged, undefined, options.manualAccept);
-  return { commands, tools, states, notices, ctx, modes, workflows };
+  const preparation = registerWorkflowCommands(pi, workflows, undefined, options.executionChanged, undefined, options.manualAccept);
+  runtimeReady = true;
+  return {
+    commands, tools, states, notices, ctx, modes, workflows, loadoutCalls, preparation, handlers,
+    setActiveSourcePath: value => { activeSourcePath = value; },
+    setRuntimeReady: value => { runtimeReady = value; },
+    removeActiveTool: name => pi.removeActiveTool(name),
+  };
 }
 
 test('registers commands and empty command lists bindings', async () => {
   const f = fixture();
-  assert.deepEqual([...f.commands.keys()], ['plan', 'goal', 'crew', 'swarm']);
+  assert.deepEqual([...f.commands.keys()], ['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']);
   await f.commands.get('plan').handler('', f.ctx);
-  assert.deepEqual(JSON.parse(f.notices[0][0]).objects, []);
-  assert.equal(JSON.parse(f.notices[0][0]).mode.mode, 'normal');
+  const entry = JSON.parse(f.notices[0][0]);
+  assert.deepEqual(entry.objects, []);
+  assert.equal(entry.mode.mode, 'normal');
+  assert.match(entry.help, /\/plan help/);
+  assert.doesNotMatch(entry.help, /approve-run|Plan Mode allows|Shell, writes/);
+  await f.commands.get('plan').handler('help', f.ctx);
+  assert.match(f.notices.at(-1)[0], /approve-run/);
+  assert.match(f.notices.at(-1)[0], /Shell, writes, Desktop/);
 });
 
 test('trusted confirmation saves using object CAS', async () => {
@@ -107,29 +153,24 @@ test('trusted confirmation saves using object CAS', async () => {
   // Goal resume cannot release an independent execution pause.
   f.states.get('x').paused = true;
   await f.commands.get('goal').handler('resume x', f.ctx);
-  assert.equal(f.states.get('x').goal.supervisionPaused, false);
+  assert.equal(f.states.get('x').goal.supervisionPaused, true);
   assert.equal(f.states.get('x').paused, true);
-  assert.equal(f.states.get('x').generation, 2);
-});
-
-test('plan handoff requires trusted confirmation and moves ownership', async () => {
-  const f = fixture(); f.states.set('x', base()); const confirms = [];
-  f.ctx.ui.confirm = async (...args) => { confirms.push(args); return true; };
-  await f.commands.get('plan').handler('handoff x target-session', f.ctx);
-  assert.equal(confirms.length, 1); assert.match(confirms[0][0], /handoff/);
-  assert.equal(f.states.get('x').session, 'target-session');
   assert.equal(f.states.get('x').generation, 1);
 });
 
-test('cancelled plan handoff does not exit Plan Mode or mutate workflow', async () => {
-  const f = fixture(); f.states.set('x', base());
+test('both handoff routes keep the original run, Goal and Plan Mode', async () => {
+  const f = fixture();
+  const original = { ...base(), goal: { turnsUsed: 27, maxTurns: 60, supervisionPaused: true } };
+  f.states.set('x', structuredClone(original));
   f.modes.set('session', { mode: 'plan', epoch: 4, selectedObject: 'x' });
-  f.ctx.ui.confirm = async () => false;
+  f.ctx.ui.confirm = async () => assert.fail('transfer must not be offered');
   await f.commands.get('plan').handler('handoff x target-session', f.ctx);
+  assert.equal(JSON.parse(f.notices.at(-1)[0]).status, 'not-transferred');
+  assert.deepEqual(f.states.get('x'), original);
+  const result = await f.tools.get('plan_handoff').execute('handoff', { object: 'x', targetSession: 'target-session' }, undefined, undefined, f.ctx);
+  assert.equal(JSON.parse(result.content[0].text).status, 'not-transferred');
   assert.deepEqual(f.modes.get('session'), { mode: 'plan', epoch: 4, selectedObject: 'x' });
-  assert.equal(f.states.get('x').session, 'session');
-  assert.equal(f.states.get('x').generation, 0);
-  assert.deepEqual(JSON.parse(f.notices.at(-1)[0]), { cancelled: true });
+  assert.deepEqual(f.states.get('x'), original);
 });
 
 test('persisted project denial overrides cached host trust for workflow approval', async () => {
@@ -170,9 +211,196 @@ test('trust revoked while plan approval is awaiting confirmation prevents approv
   }
 });
 
-test('registers the complete governance tool surface', () => {
+test('captures owned tool sources after runtime initialization and stays read-only on partial or unknown origins', () => {
   const f = fixture();
-  assert.deepEqual([...f.tools.keys()].sort(), ['plan_write','plan_tick','plan_approve','plan_approve_run','plan_close','plan_reopen','plan_discard','plan_handoff','plan_help','plan_list','plan_show','plan_new','plan_enter','plan_edit','plan_exit','plan_run','plan_pause','plan_resume','plan_stop','goal_write','goal_check','goal_approve','goal_complete','goal_pause','goal_resume','goal_discard','goal_attach','goal_detach','crew_begin','crew_close','swarm_begin','swarm_update','swarm_status','swarm_close'].sort());
+  const groups = ['plan', 'goal', 'crew', 'swarm'];
+  const registered = [...f.tools.keys()];
+  const commands = [...f.commands.keys()];
+  const expectedSlashActions = {
+    plan: ['entry','help','list','show','status','check','write','new','enter','edit','exit','approve','approve-run','approve_run','run','pause','resume','stop','discard','reopen','handoff','tick','close'],
+    goal: ['list','dashboard','show','status','check','write','approve','pause','resume','discard','complete','attach','detach'],
+    crew: ['help','list','show','begin','close','pause','resume','stop','accept','rework'],
+    swarm: ['help','list','show','status','update','begin','close','pause','resume','stop','accept','rework'],
+  };
+  assert.equal(f.handlers.has('session_start'), true);
+  const actionMapText = workflowCommandSource.match(/const WORKFLOW_COMMAND_ACTIONS: Record<WorkflowGroup, ReadonlySet<string>> = \{([\s\S]*?)\n\};/);
+  assert.ok(actionMapText, 'slash action map is explicitly declared');
+  const mappedActions = Object.fromEntries([...actionMapText[1].matchAll(/(plan|goal|crew|swarm): new Set\(\[([^\]]*)\]\)/g)]
+    .map(([, group, actions]) => [group, [...actions.matchAll(/"([^"]+)"/g)].map(([, action]) => action)]));
+  assert.deepEqual(mappedActions, expectedSlashActions);
+  assert.deepEqual(commands, ['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']);
+  const expectedTools = Object.values(WORKFLOW_TOOL_GROUPS).flat().sort();
+  assert.deepEqual([...registered].sort(), expectedTools, 'tool surface matches the 19/9/2/3/4 inventory');
+  assert.equal(f.loadoutCalls.getAllTools, 0, 'registration must not query Pi before runtime binding');
+  assert.deepEqual(f.preparation.prepareGroups(['plan'], 'internal'), {
+    already: [], added: [], unavailable: [{ group: 'plan', reason: 'unknown-origin', missing: [...WORKFLOW_TOOL_GROUPS.plan] }], changed: false,
+  });
+  assert.equal(f.loadoutCalls.setActiveTools, 0);
+
+  f.handlers.get('session_start')();
+  assert.deepEqual(f.preparation.prepareGroups(groups, 'internal'), {
+    already: groups, added: [], unavailable: [], changed: false,
+  });
+  assert.equal(f.loadoutCalls.setActiveTools, 0);
+  f.removeActiveTool('plan_write');
+  assert.deepEqual(f.preparation.prepareGroups(['plan'], 'internal'), {
+    already: [], added: [], unavailable: [{ group: 'plan', reason: 'unsupported', missing: ['plan_write'] }], changed: false,
+  });
+  assert.equal(f.loadoutCalls.setActiveTools, 0, 'external revocation must not be restored');
+
+  const planWrite = f.tools.get('plan_write');
+  f.tools.set('plan_write', { ...planWrite, sourceInfo: { path: '/fixture/other-extension.js' } });
+  assert.deepEqual(f.preparation.prepareGroups(['plan'], 'model'), {
+    already: [], added: [], unavailable: [{ group: 'plan', reason: 'unsupported', missing: ['plan_write'] }], changed: false,
+  });
+  assert.equal(f.loadoutCalls.setActiveTools, 0);
+
+  const missing = fixture();
+  missing.setRuntimeReady(false);
+  missing.handlers.get('session_start')();
+  assert.deepEqual(missing.preparation.prepareGroups(['plan'], 'internal'), {
+    already: [], added: [], unavailable: [{ group: 'plan', reason: 'stale' }], changed: false,
+  }, 'runtime not initialized must leave the context fail-closed');
+  missing.setRuntimeReady(true);
+  missing.setActiveSourcePath(undefined);
+  // Missing source metadata on the Forge anchor means no workflow origin is inferred by name.
+  for (const [name, tool] of missing.tools) missing.tools.set(name, { ...tool, sourceInfo: undefined });
+  missing.handlers.get('session_start')();
+  assert.deepEqual(missing.preparation.prepareGroups(['plan'], 'command'), {
+    already: [], added: [], unavailable: [{ group: 'plan', reason: 'unknown-origin', missing: [...WORKFLOW_TOOL_GROUPS.plan] }], changed: false,
+  });
+  assert.equal(missing.loadoutCalls.setActiveTools, 0);
+});
+
+test('registers the complete governance tool surface without an unsupported preparation tool', () => {
+  const f = fixture();
+  assert.deepEqual([...f.tools.keys()].sort(), ['plan_write','plan_tick','plan_approve','plan_approve_run','plan_close','plan_reopen','plan_discard','plan_handoff','plan_help','plan_list','plan_show','plan_new','plan_enter','plan_edit','plan_exit','plan_run','plan_pause','plan_resume','plan_stop','goal_write','goal_check','goal_approve','goal_complete','goal_pause','goal_resume','goal_discard','goal_attach','goal_detach','crew_begin','crew_close','swarm_begin','swarm_update','swarm_status','swarm_close','dynamic_prepare','dynamic_status','dynamic_template', 'dynamic_respond', 'dynamic_eval'].sort());
+  assert.equal(f.tools.has('forge_prepare'), false);
+  assert.deepEqual(new Set(f.commands.keys()), new Set(['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']));
+});
+
+test('the /plan entry stays short and directs users to the on-demand help command', async () => {
+  const f = fixture();
+  await f.commands.get('plan').handler('', f.ctx);
+  const entry = JSON.parse(f.notices[0][0]);
+  assert.match(entry.help, /\/plan help/);
+  assert.doesNotMatch(entry.help, /approve-run|Plan Mode allows|Shell, writes/);
+  await f.commands.get('plan').handler('help', f.ctx);
+  assert.match(f.notices.at(-1)[0], /approve-run/);
+  assert.match(f.notices.at(-1)[0], /Shell, writes, Desktop/);
+});
+
+test('all four slash commands query only their matching group and preserve direct business routing', async () => {
+  const f = fixture();
+  f.handlers.get('session_start')();
+  const before = structuredClone([...f.states.entries()]);
+  const preparationCalls = [];
+  const prepare = f.preparation.prepareGroups.bind(f.preparation);
+  f.preparation.prepareGroups = (groups, source) => {
+    preparationCalls.push({ groups: [...groups], source });
+    return prepare(groups, source);
+  };
+  const setBefore = f.loadoutCalls.setActiveTools;
+  const slashCases = [
+    ['plan', 'list', 'plan'],
+    ['goal', 'list', 'goal'],
+    ['crew', 'list', 'crew'],
+    ['swarm', 'list', 'swarm'],
+  ];
+  for (const [name, args, group] of slashCases) {
+    const callsBefore = preparationCalls.length;
+    const noticeStart = f.notices.length;
+    await f.commands.get(name).handler(args, f.ctx);
+    const notices = f.notices.slice(noticeStart);
+    assert.equal(notices.length, 1, `/${name} should return one direct command result`);
+    assert.equal(notices[0][1], 'info');
+    assert.deepEqual(preparationCalls.slice(callsBefore), [{ groups: [group], source: 'command' }], `/${name} prepares only its matching group once`);
+    assert.deepEqual([...f.states.entries()], before, `/${name} mutated workflow state`);
+  }
+  assert.equal(preparationCalls.length, 4);
+  const callsBeforeInvalid = preparationCalls.length;
+  await f.commands.get('goal').handler('not-an-action', f.ctx);
+  assert.equal(preparationCalls.length, callsBeforeInvalid, 'unknown command text must not trigger preparation');
+  assert.equal(f.loadoutCalls.setActiveTools, setBefore, 'slash preparation must never change Pi loadout');
+  assert.equal(f.modes.size, 0, 'read-only slash paths must not switch session mode');
+  assert(preparationCalls.every(call => call.source === 'command'), 'slash actions must use the command-only intent source');
+});
+
+test('unsupported group emits a bounded warning but continues existing slash authorization checks', async () => {
+  const f = fixture();
+  f.handlers.get('session_start')();
+  f.removeActiveTool('plan_write');
+  f.states.set('x', { ...base(), plan: renderPlan({ goal: 'warn-only', context: 'c', approach: 'a', tasks: ['t'], risks: 'r', acceptance: ['done'] }, '2026-01-01') });
+  const warningCount = f.notices.length;
+  await f.commands.get('plan').handler('approve x', f.ctx);
+  assert.equal(f.notices[warningCount][1], 'info', 'the existing confirmation/result path still runs once');
+  assert.equal(f.notices.at(-1)[1], 'warning');
+  assert.match(f.notices.at(-1)[0], /^\/plan: workflow tools remain under the host's current loadout \(unsupported\)/);
+  assert.equal(f.states.get('x').plan.match(/^status: (\w+)/m)[1], 'approved');
+  assert.equal(f.loadoutCalls.setActiveTools, 0);
+
+  const denied = fixture();
+  denied.handlers.get('session_start')();
+  denied.removeActiveTool('plan_write');
+  denied.ctx.setHostTrusted(false);
+  denied.states.set('x', { ...base(), plan: renderPlan({ goal: 'denied', context: 'c', approach: 'a', tasks: ['t'], risks: 'r', acceptance: ['done'] }, '2026-01-01') });
+  await denied.commands.get('plan').handler('approve x', denied.ctx);
+  assert.equal(denied.states.get('x').plan.match(/^status: (\w+)/m)[1], 'draft', 'preparation cannot bypass denied project trust');
+  assert.equal(denied.notices.at(-1)[1], 'warning', 'the unavailable warning follows the existing denial');
+  assert.match(denied.notices.at(-1)[0], /^\/plan: workflow tools remain under the host's current loadout \(unsupported\)/);
+  assert.equal(denied.loadoutCalls.setActiveTools, 0);
+
+  const stale = fixture();
+  stale.handlers.get('session_start')();
+  stale.setRuntimeReady(false);
+  stale.states.set('x', { ...base(), plan: renderPlan({ goal: 'stale', context: 'c', approach: 'a', tasks: ['t'], risks: 'r', acceptance: ['done'] }, '2026-01-01') });
+  await stale.commands.get('plan').handler('approve x', stale.ctx);
+  assert.equal(stale.notices[0][1], 'info', 'a stale loadout query does not replace workflow authorization');
+  assert.equal(stale.notices.at(-1)[1], 'warning');
+  assert.match(stale.notices.at(-1)[0], /^\/plan: workflow tools remain under the host's current loadout \(stale\)/);
+  assert.equal(stale.states.get('x').plan.match(/^status: (\w+)/m)[1], 'approved');
+  assert.equal(stale.loadoutCalls.setActiveTools, 0);
+});
+
+test('all four valid workflow slashes prepare once and run the original business path once', async () => {
+  const f = fixture();
+  f.handlers.get('session_start')();
+  const prepared = [];
+  const originalPrepare = f.preparation.prepareGroups.bind(f.preparation);
+  f.preparation.prepareGroups = (groups, source) => {
+    prepared.push({ groups: [...groups], source });
+    return originalPrepare(groups, source);
+  };
+  let confirms = 0;
+  f.ctx.ui.confirm = async () => { confirms++; return true; };
+  await f.commands.get('plan').handler('new slash-plan', f.ctx);
+  assert.equal(f.modes.get('session')?.mode, 'plan');
+  assert.equal(f.modes.get('session')?.selectedObject, 'slash-plan');
+
+  await f.commands.get('goal').handler('write slash-goal {"description":"check the target","checks":[{"kind":"contains","file":"proof","text":"done"}],"maxTurns":4}', f.ctx);
+  assert.equal(f.states.get('slash-goal')?.goal?.description, 'check the target');
+
+  await f.commands.get('crew').handler('begin slash-crew {"objective":"crew work","tasks":[{"id":"one","description":"one","dependencies":[],"acceptance":["done"],"wave":1}]}', f.ctx);
+  assert.equal(f.states.get('slash-crew')?.mode, 'crew');
+
+  await f.commands.get('swarm').handler('begin slash-swarm {"objective":"swarm work","tasks":[{"id":"one","description":"one","dependencies":[],"acceptance":["done"]}]}', f.ctx);
+  assert.equal(f.states.get('slash-swarm')?.mode, 'swarm');
+  assert.equal(confirms, 3, 'Plan, Crew, and Swarm keep exactly their original confirmation path; Goal write remains a draft');
+  assert.deepEqual(prepared, [
+    { groups: ['plan'], source: 'command' },
+    { groups: ['goal'], source: 'command' },
+    { groups: ['crew'], source: 'command' },
+    { groups: ['swarm'], source: 'command' },
+  ]);
+  assert.equal(f.loadoutCalls.setActiveTools, 0);
+
+  const cancelled = fixture();
+  cancelled.handlers.get('session_start')();
+  cancelled.ctx.ui.confirm = async () => false;
+  await cancelled.commands.get('crew').handler('begin slash-crew {"objective":"work","tasks":[{"id":"one","description":"one","dependencies":[],"acceptance":["done"],"wave":1}]}', cancelled.ctx);
+  assert.equal(cancelled.states.has('slash-crew'), false, 'a cancelled command cannot create an execution');
+  assert.deepEqual(JSON.parse(cancelled.notices.at(-1)[0]), { cancelled: true });
+  assert.equal(cancelled.loadoutCalls.setActiveTools, 0);
 });
 
 const call = (f, name, args) => f.tools.get(name).execute('call', args, undefined, undefined, f.ctx);
@@ -183,51 +411,38 @@ const proposal = { description: 'verify target', checks: [{kind:'contains', file
 const { goalDigest, digestPlan } = await import('../src/forge/workflows/index.ts');
 const { renderPlan, transitionStatus } = await import('../src/forge/workflows/plan-file.ts');
 
-test('goal attach and detach preserve execution and budget requires finite values', async () => {
+test('goal attachment rejects unsafe startup without changing execution or budget', async () => {
   const f = fixture(); f.states.set('x', base());
   await assert.rejects(call(f, 'goal_attach', { object: 'x', maxTurns: Infinity, ...proposal }), /finite/);
-  await call(f, 'goal_attach', { object: 'x', maxTurns: 5, ...proposal });
-  assert.equal(f.states.get('x').goal.maxMinutes, 4320);
-  await call(f, 'swarm_begin', { object: 'x', objective: 'work', seats: 2, tasks: [task('a')] });
-  const before = structuredClone(f.states.get('x').swarm);
-  await call(f, 'goal_detach', { object: 'x' });
-  assert.equal(f.states.get('x').goal, undefined);
-  assert.deepEqual(f.states.get('x').swarm, before);
+  const before = structuredClone(f.states.get('x'));
+  const result = JSON.parse((await call(f, 'goal_attach', { object: 'x', maxTurns: 5, ...proposal })).content[0].text);
+  assert.equal(result.status, 'blocked'); assert.match(result.reason, /pending verification/);
+  assert.deepEqual(f.states.get('x'), before);
 });
 
-test('supervision attach and detach preserve completed work and consumed receipts', async () => {
- const f = fixture();
- const state = base();
- state.consumed = ['receipt-a', 'receipt-b'];
- state.mode = 'swarm';
- state.wave = { a: 1, b: 2 };
- state.swarm = { version: 1, runId: 'run-1', owner: 'session', objective: 'work', revision: 4, seats: 2, state: 'active', ownedChildren: ['child-1'], tasks: [
-  { ...task('a', 1), state: 'accepted', attempts: [{ number: 1, callId: 'call-1', childId: 'child-1', status: 'reported', report: 'done', evidence: ['proof'], checks: [{ kind: 'contains', file: 'proof', text: 'yes' }] }] },
-  { ...task('b', 2), dependencies: ['a'], state: 'ready', attempts: [] },
- ] };
- f.states.set('x', structuredClone(state));
- const progress = () => { const s = f.states.get('x'); return { swarm: s.swarm, consumed: s.consumed, mode: s.mode, wave: s.wave }; };
- const before = structuredClone(progress());
- await call(f, 'goal_attach', { object: 'x', maxTurns: 3, ...proposal });
- assert.deepEqual(progress(), before);
- await call(f, 'goal_pause', { object: 'x' });
- assert.deepEqual(progress(), before);
- await call(f, 'goal_detach', { object: 'x' });
- assert.deepEqual(progress(), before);
- assert.equal(f.states.get('x').goal, undefined);
+test('blocked supervision preserves completed work and consumed receipts', async () => {
+  const f = fixture(); const state = base();
+  state.consumed = ['receipt-a', 'receipt-b']; state.mode = 'swarm'; state.wave = { a: 1, b: 2 };
+  state.swarm = { version: 1, runId: 'run-1', owner: 'session', objective: 'work', revision: 4, seats: 2, state: 'active', ownedChildren: ['child-1'], tasks: [
+    { ...task('a', 1), state: 'accepted', attempts: [{ number: 1, callId: 'call-1', childId: 'child-1', status: 'reported', report: 'done', evidence: ['proof'], checks: [{ kind: 'contains', file: 'proof', text: 'yes' }] }] },
+    { ...task('b', 2), dependencies: ['a'], state: 'ready', attempts: [] },
+  ] };
+  f.states.set('x', structuredClone(state));
+  const before = structuredClone(f.states.get('x'));
+  const result = JSON.parse((await call(f, 'goal_attach', { object: 'x', maxTurns: 3, ...proposal })).content[0].text);
+  assert.equal(result.status, 'blocked'); assert.deepEqual(f.states.get('x'), before);
 });
 
-test('attach displays and freezes explicit proposal once', async () => {
+test('attach displays the frozen proposal but never commits blocked supervision', async () => {
   const f = fixture(); f.states.set('x', base()); let confirms = 0;
   const input = structuredClone(proposal);
   f.ctx.ui.confirm = async (_title, text) => { confirms++; assert.match(text, /verify target/); assert.match(text, /proof/); input.checks[0].text = 'changed'; return true; };
-  await call(f, 'goal_attach', {object:'x', maxTurns:2, ...input});
-  const goal = f.states.get('x').goal;
-  assert.equal(confirms, 1); assert.equal(goal.checks[0].text, 'yes');
-  assert.ok(Number.isFinite(goal.startedAt)); assert.equal(goal.authorization, goalDigest(goal));
+  const before = structuredClone(f.states.get('x'));
+  const result = JSON.parse((await call(f, 'goal_attach', {object:'x', maxTurns:2, ...input})).content[0].text);
+  assert.equal(confirms, 1); assert.equal(result.status, 'blocked'); assert.deepEqual(f.states.get('x'), before);
 });
 
-test('command attach derives only from a matching approved plan', async () => {
+test('command attach derives only from a matching approved plan and does not commit supervision', async () => {
   const f = fixture(); const state = base();
   state.plan = renderPlan({goal:'plan objective', context:'context', approach:'approach', tasks:['task'], risks:'risk', acceptance:['done'], checks:proposal.checks}, '2026-01-01');
   f.states.set('x', structuredClone(state));
@@ -237,10 +452,10 @@ test('command attach derives only from a matching approved plan', async () => {
   const { approvalDigest: semanticDigest } = await import('../src/forge/workflows/index.ts');
   state.approvedDigest = semanticDigest(state);
   state.executionAuthorization = { decisionId: 'approved-run', digest: semanticDigest(state), version: 'sha256:' + semanticDigest(state), session: 'session' };
-  f.states.set('x', state);
+  f.states.set('x', state); const before = structuredClone(state);
   let confirms = 0; f.ctx.ui.confirm = async (_title, text) => { confirms++; assert.match(text, /plan objective/); assert.match(text, /proof/); return true; };
   await f.commands.get('goal').handler('attach x 3', f.ctx);
-  const goal = f.states.get('x').goal; assert.equal(confirms, 1); assert.equal(goal.description, 'plan objective'); assert.equal(goal.authorization, goalDigest(goal));
+  assert.equal(confirms, 1); assert.deepEqual(f.states.get('x'), before);
 });
 
 test('attach rejects missing evidence, abort and session changes', async () => {
@@ -374,6 +589,30 @@ test('crew and swarm control commands enforce ownership, route trusted acceptanc
   f.states.set('plain', solo);
   await f.commands.get('plan').handler('pause plain', f.ctx);
   assert.equal(f.states.get('plain').paused, true);
+});
+
+test('detach requires independent execution and preserves Goals with outstanding usage', async () => {
+  const f = fixture();
+  const state = { ...base(), mode: 'swarm', swarm: { version: 1, runId: 'r', owner: 'session', objective: 'work', revision: 1, seats: 1, state: 'active', ownedChildren: [], tasks: [task('a')] },
+    goal: { ...proposal, maxMinutes: 4320, maxTurns: 3, elapsedMinutes: 0, turnsUsed: 0, noProgress: 0 } };
+  state.goal.startedAt = 1000; state.goal.authorization = goalDigest(state.goal);
+  f.states.set('x', structuredClone(state));
+  await assert.rejects(call(f, 'goal_detach', {object:'x'}), /Independent execution authorization/);
+  assert.deepEqual(f.states.get('x'), state);
+  state.goal.turnsUsed = 1; f.states.set('x', structuredClone(state));
+  await assert.rejects(call(f, 'goal_detach', {object:'x'}), /usage, evidence or unsettled/);
+  assert.deepEqual(f.states.get('x'), state);
+});
+
+test('detaches an unused queued Goal without disturbing independent dispatch', async () => {
+  const f = fixture();
+  const state = { ...base(), consumed: ['launch'], executionAuthorization: { session: 'session', decisionId: 'launch' },
+    goal: { ...proposal, startedAt: 1000, id: 'new', maxMinutes: 60, maxTurns: 3, elapsedMinutes: 0, turnsUsed: 0, noProgress: 0, continuationEvents: ['attach:new'] } };
+  state.goal.authorization = goalDigest(state.goal);
+  f.states.set('x', structuredClone(state));
+  await call(f, 'goal_detach', {object: 'x'});
+  assert.equal(f.states.get('x').goal, undefined);
+  assert.deepEqual(f.states.get('x').executionAuthorization, state.executionAuthorization);
 });
 
 test('goal approval freezes description and checks only after UI confirmation', async () => {
@@ -565,4 +804,25 @@ test('crew/swarm rework requires trusted confirmation, bounds budget, and refuse
   await f.commands.get('swarm').handler('rework x failed 3', f.ctx);
   assert.match(f.notices.at(-1)[0], /not awaiting a rework decision/);
   assert.equal(f.states.get('x').swarm.tasks.find(t => t.id === 'failed').rework.budget, 2);
+});
+
+
+test('restored controls display ledger state and reject a session change during confirmation', async () => {
+  for (const action of ['pause-dispatch', 'resume-dispatch', 'pause-supervision', 'resume-supervision', 'cancel']) {
+    const f = fixture(); let sid = 'session'; let calls = 0;
+    const snapshot = { objectId: 'restored', ownerEpoch: 7, generation: 4 };
+    f.workflows.getLaunchService = () => ({
+      inspect: () => snapshot, controlRef: () => 'restored-ref',
+      control() { calls++; return { status: 'applied' }; },
+    });
+    f.ctx.sessionManager.getSessionId = () => sid;
+    f.ctx.ui.confirm = async (title, message) => {
+      assert.equal(title, `Workflow ${action}: restored`);
+      assert.deepEqual(JSON.parse(message), snapshot);
+      sid = 'changed'; return true;
+    };
+    await f.commands.get('workflow').handler(`${action} restored`, f.ctx);
+    assert.match(f.notices.at(-1)[0], /Session changed during confirmation/);
+    assert.equal(calls, 0);
+  }
 });

@@ -2,8 +2,8 @@
  * compaction-policy.ts — pure context-compaction trigger and summary-target policy.
  *
  * No I/O, no host mutation, no cross-session state: every call resolves one
- * session's own model window. Host Pi values are inherited field-by-field; a
- * Forge setting only overrides the field the user explicitly configured.
+ * session's own model window. The trigger defaults to 88%; Pi controls
+ * automatic enablement and supplies inherited reserve and retention values.
  *
  * Trigger contract probed against Pi 1.10.0:
  * - defaults: enabled true, reserveTokens 16384, keepRecentTokens 20000
@@ -47,7 +47,7 @@ export interface CompactionEndpointInfo {
   hash: string;
 }
 
-/** Persisted global-explicit compaction preferences. Undefined fields inherit. */
+/** Persisted global-explicit compaction preferences; defaults are resolved on read. */
 export interface ForgeCompactionSettings {
   strategy?: CompactionTriggerStrategy;
   /** Overrides host reserveTokens only while strategy is "reserve". */
@@ -105,7 +105,7 @@ export interface EffectiveCompactionPolicy {
   status: "ready" | "disabled" | "fallback";
   /** Effective strategy actually used for the threshold. */
   strategy: CompactionTriggerStrategy;
-  /** Whether the effective threshold comes from an explicit Forge preference or host inheritance. */
+  /** Whether the effective threshold comes from Forge policy or host inheritance. */
   source: "host" | "forge";
   enabled: boolean;
   windowTokens?: number;
@@ -327,7 +327,7 @@ export function resolveCompactionPolicy(input: ResolveCompactionPolicyInput = {}
     );
   }
 
-  let strategy: CompactionTriggerStrategy = "reserve";
+  let strategy: CompactionTriggerStrategy = settings.reserveTokens === undefined ? "percent" : "reserve";
   if (settings.strategy !== undefined) {
     if (isValidCompactionStrategy(settings.strategy)) {
       strategy = settings.strategy;
@@ -445,7 +445,6 @@ export function resolveCompactionPolicy(input: ResolveCompactionPolicyInput = {}
   const forgeActive =
     !useHostFallback &&
     (strategy === "percent" ||
-      settings.strategy === "reserve" ||
       settings.reserveTokens !== undefined);
   const source: "host" | "forge" = forgeActive ? "forge" : "host";
   const status: EffectiveCompactionPolicy["status"] = !host.enabled

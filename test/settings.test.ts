@@ -12,6 +12,7 @@ import {
   type SettingsAppliers,
   saveAndEmitChanged,
   saveSettings,
+  workflowChatAllowed,
 } from "../src/settings.js";
 
 /**
@@ -56,6 +57,26 @@ describe("settings persistence", () => {
 
   it("returns {} when both files are missing", () => {
     expect(loadSettings(projectDir, { projectTrusted: true })).toEqual({});
+  });
+
+  it("defaults all workflow chat origins to allowed without materializing defaults", () => {
+    expect(workflowChatAllowed("crew")).toBe(true);
+    expect(workflowChatAllowed("swarm")).toBe(true);
+    expect(workflowChatAllowed("dynamic")).toBe(true);
+    expect(existsSync(globalFile())).toBe(false);
+  });
+
+  it("resolves workflow chat-origin switches from global settings only on every read", () => {
+    writeGlobal({ allowCrewFromChat: false, allowSwarmFromChat: true, allowDynamicFromChat: false });
+    writeProject({ allowCrewFromChat: true, allowSwarmFromChat: false, allowDynamicFromChat: true });
+    expect(workflowChatAllowed("crew")).toBe(false);
+    expect(workflowChatAllowed("swarm")).toBe(true);
+    expect(workflowChatAllowed("dynamic")).toBe(false);
+
+    writeGlobal({ allowCrewFromChat: true, allowSwarmFromChat: false });
+    expect(workflowChatAllowed("crew")).toBe(true);
+    expect(workflowChatAllowed("swarm")).toBe(false);
+    expect(workflowChatAllowed("dynamic")).toBe(true);
   });
 
   it("returns {} when both files are malformed JSON", () => {
@@ -407,6 +428,7 @@ describe("settings persistence", () => {
         setShowActivityStream: vi.fn(),
         setShowTokenUsage: vi.fn(),
         setShowTurnProgress: vi.fn(),
+        setShowAgentTopWidget: vi.fn(),
         setOrchestrationMode: vi.fn(),
         setDashboardRefreshInterval: vi.fn(),
         setPromptCompressionLevel: vi.fn(),
@@ -430,8 +452,7 @@ describe("settings persistence", () => {
       expect(appliers.setShowActivityStream).not.toHaveBeenCalled();
       expect(appliers.setShowTokenUsage).not.toHaveBeenCalled();
       expect(appliers.setShowTurnProgress).not.toHaveBeenCalled();
-      expect(appliers.setComputerUseEnabled).toHaveBeenCalledWith(false);
-      expect(appliers.setLanguage).toHaveBeenCalledWith("en");
+      for (const setter of Object.values(appliers)) expect(setter).not.toHaveBeenCalled();
     });
 
     it("applies only the fields that are present", () => {
@@ -498,7 +519,6 @@ describe("settings persistence", () => {
       applySettings({ maxAgentsPerSession: 3 }, appliers);
       expect(appliers.setSessionLimits).toHaveBeenCalledWith({
         maxAgentsPerSession: 3,
-        maxTotalTurnsPerSession: undefined,
       });
     });
 
@@ -617,6 +637,7 @@ describe("settings persistence", () => {
         setShowActivityStream: vi.fn(),
         setShowTokenUsage: vi.fn(),
         setShowTurnProgress: vi.fn(),
+        setShowAgentTopWidget: vi.fn(),
         setOrchestrationMode: vi.fn(),
         setDashboardRefreshInterval: vi.fn(),
         setPromptCompressionLevel: vi.fn(),
@@ -638,8 +659,8 @@ describe("settings persistence", () => {
 
       expect(appliers.setMaxConcurrent).toHaveBeenCalledWith(16);
       expect(appliers.setGraceTurns).toHaveBeenCalledWith(7);
-      expect(appliers.setDefaultMaxTurns).not.toHaveBeenCalled();
-      expect(appliers.setDefaultJoinMode).not.toHaveBeenCalled();
+      expect(appliers.setDefaultMaxTurns).toHaveBeenCalledWith(30);
+      expect(appliers.setDefaultJoinMode).toHaveBeenCalledWith("smart");
 
       expect(emit).toHaveBeenCalledTimes(1);
       expect(emit).toHaveBeenCalledWith("subagents:settings_loaded", {
@@ -655,11 +676,13 @@ describe("settings persistence", () => {
 
       expect(emit).toHaveBeenCalledWith("subagents:settings_loaded", { settings: {} });
       expect(result).toEqual({});
-      // No setters fired — defaults preserved
-      expect(appliers.setMaxConcurrent).not.toHaveBeenCalled();
-      expect(appliers.setDefaultMaxTurns).not.toHaveBeenCalled();
-      expect(appliers.setGraceTurns).not.toHaveBeenCalled();
-      expect(appliers.setDefaultJoinMode).not.toHaveBeenCalled();
+      for (const setter of Object.values(appliers)) expect(setter).toHaveBeenCalledTimes(1);
+      expect(appliers.setMaxConcurrent).toHaveBeenCalledWith(3);
+      expect(appliers.setDefaultMaxTurns).toHaveBeenCalledWith(30);
+      expect(appliers.setGraceTurns).toHaveBeenCalledWith(5);
+      expect(appliers.setDefaultJoinMode).toHaveBeenCalledWith("smart");
+      expect(appliers.setComputerUseEnabled).toHaveBeenCalledWith(false);
+      expect(appliers.setLanguage).toHaveBeenCalledWith("en");
     });
   });
 
@@ -693,6 +716,31 @@ describe("settings persistence", () => {
         },
         persisted: true,
       });
+    });
+
+    it("persists each workflow chat-origin preference as an isolated global setting", () => {
+      writeGlobal({ unrelated: "preserve", allowSwarmFromChat: true });
+      const emit = vi.fn();
+      const keys = ["allowCrewFromChat", "allowSwarmFromChat", "allowDynamicFromChat"] as const;
+      for (const key of keys) {
+        saveAndEmitChanged({}, `${key} disabled`, emit, projectDir, {
+          settingId: key,
+          globalPatch: { [key]: false },
+        });
+        expect(workflowChatAllowed(key === "allowCrewFromChat" ? "crew" : key === "allowSwarmFromChat" ? "swarm" : "dynamic")).toBe(false);
+      }
+      expect(JSON.parse(readFileSync(globalFile(), "utf8"))).toEqual({
+        unrelated: "preserve",
+        allowSwarmFromChat: false,
+        allowCrewFromChat: false,
+        allowDynamicFromChat: false,
+      });
+      expect(existsSync(projectFile())).toBe(false);
+      for (const key of keys) {
+        expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
+          settings: { [key]: false }, persisted: true,
+        });
+      }
     });
 
     it("persists, emits with persisted=true, and returns info toast on success", () => {

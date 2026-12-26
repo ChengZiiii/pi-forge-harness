@@ -98,10 +98,14 @@ export function preloadSkills(
     rootIndices: new Map(),
     dirEntries: new Map(),
   };
+  if (skillNames.length === 0) return [];
+  const roots = skillNames.some((name) => !isUnsafeName(name))
+    ? getSkillRoots(cwd, options.projectTrusted === true)
+    : [];
 
   return skillNames.map((name) => ({
     name,
-    content: loadSkillContent(name, cwd, ctx, options.projectTrusted === true),
+    content: loadSkillContent(name, roots, ctx),
   }));
 }
 
@@ -122,14 +126,13 @@ function getSkillRoots(cwd: string, projectTrusted: boolean): string[] {
 
 function loadSkillContent(
   name: string,
-  cwd: string,
+  roots: string[],
   ctx: SkillLoaderContext,
-  projectTrusted: boolean,
 ): string {
   if (isUnsafeName(name)) {
     return `(Skill "${name}" skipped: name contains path traversal characters)`;
   }
-  for (const root of getSkillRoots(cwd, projectTrusted)) {
+  for (const root of roots) {
     const content = findInRoot(root, name, ctx);
     if (content !== undefined) return content;
   }

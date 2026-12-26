@@ -26,6 +26,8 @@ export interface NotificationHubDeps {
   agentActivity: Map<string, AgentActivity>;
   /** Accessor because LiveWidgets is constructed after the hub in index.ts. */
   getWidgets: () => NotificationWidgets | undefined;
+  /** Dynamic leaf receipts are consumed by the runtime, not an owner follow-up. */
+  isDynamicLeaf?: (record: AgentRecord) => boolean;
 }
 
 export class NotificationHub {
@@ -59,7 +61,7 @@ export class NotificationHub {
   }
 
   emitIndividual(record: AgentRecord): void {
-    if (record.resultConsumed) return; // re-check at send time
+    if (record.resultConsumed || this.deps.isDynamicLeaf?.(record)) return; // re-check at send time
 
     const notification = formatTaskNotification(record, 500);
     const footer = record.outputFile ? `\nFull transcript available at: ${record.outputFile}` : "";

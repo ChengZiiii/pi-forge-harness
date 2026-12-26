@@ -8,10 +8,13 @@
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { progressiveDisclosureCapability } from "../forge/context-loading/index.js";
 import type { AgentManager } from "../agent-manager.js";
 import {
   type AnimationStyle,
   getAnimationStyle,
+  getSchedulingPreference,
+  isSchedulingBlocked,
   getDashboardRefreshInterval,
   getPromptCompressionLevel,
   getUiStyle,
@@ -32,6 +35,7 @@ import type { SubagentScheduler } from "../schedule.js";
 import {
   loadProjectSettings,
   loadSettings,
+  workflowChatAllowed,
   type SettingsGetters,
   type SettingsSetters,
   type SubagentsSettings,
@@ -44,6 +48,7 @@ type Ctx = ExtensionCommandContext;
 /** Optional explicit project patch attached to a save notification. */
 export interface SettingsSaveOptions {
   projectPatch?: SubagentsSettings;
+  globalPatch?: Partial<Pick<SubagentsSettings, "progressiveToolDisclosure" | "workflowAutoStart" | "allowCrewFromChat" | "allowSwarmFromChat" | "allowDynamicFromChat">>;
 }
 
 /** Dependency bag threaded through every settings editor. */
@@ -231,11 +236,15 @@ async function askInt(
   return parsed;
 }
 
+function schedulingRestriction(): string {
+  return t("Inactive: PI_FORGE_SCHEDULE_ENABLED=0; reload after removing it", "实际关闭：PI_FORGE_SCHEDULE_ENABLED=0，解除后重新加载");
+}
+
 /** Boolean toggle entry. Persists unless `persist: false`. */
 function toggleEntry(config: {
   id: string;
   group: SettingsGroupId;
-  name: () => string;
+  name: (current: boolean, deps: SettingsUiDeps) => string;
   get: (deps: SettingsUiDeps) => boolean;
   set: (deps: SettingsUiDeps, v: boolean) => void;
   onLabel?: () => string;
@@ -243,6 +252,7 @@ function toggleEntry(config: {
   note?: () => string;
   scope?: () => string;
   persist?: boolean;
+  saveOptions?: (next: boolean) => SettingsSaveOptions | undefined;
 }): SettingEntry {
   const on = config.onLabel ?? (() => t("enabled", "开启"));
   const off = config.offLabel ?? (() => t("disabled", "关闭"));
@@ -253,8 +263,8 @@ function toggleEntry(config: {
       const current = config.get(deps);
       const scope = config.scope?.();
       return t(
-        `${config.name()} (current: ${current ? on() : off()}${scope ? ` · ${scope}` : ""}${config.persist === false ? " — session-only" : ""})`,
-        `${config.name()}（当前：${current ? on() : off()}${scope ? ` · ${scope}` : ""}${config.persist === false ? " — 仅本会话" : ""}）`,
+        `${config.name(current, deps)} (current: ${current ? on() : off()}${scope ? ` · ${scope}` : ""}${config.persist === false ? " — session-only" : ""})`,
+        `${config.name(current, deps)}（当前：${current ? on() : off()}${scope ? ` · ${scope}` : ""}${config.persist === false ? " — 仅本会话" : ""}）`,
       );
     },
     edit: async (ctx, deps) => {
@@ -264,8 +274,8 @@ function toggleEntry(config: {
       if (config.persist === false) {
         ctx.ui.notify(
           t(
-            `${config.name()} ${next ? "enabled" : "disabled"} — session-only, not persisted.`,
-            `${config.name()} 已${next ? "开启" : "关闭"} — 仅本会话生效，未持久化。`,
+            `${config.name(next, deps)} ${next ? "enabled" : "disabled"} — session-only, not persisted.`,
+            `${config.name(next, deps)} 已${next ? "开启" : "关闭"} — 仅本会话生效，未持久化。`,
           ),
           "info",
         );
@@ -276,10 +286,11 @@ function toggleEntry(config: {
       deps.notifyApplied(
         ctx,
         t(
-          `${config.name()} ${valueLabel}${note ? `. ${note}` : ""}`,
-          `${config.name()} 已${next ? "开启" : "关闭"}${note ? `。${note}` : ""}`,
+          `${config.name(next, deps)} ${valueLabel}${note ? `. ${note}` : ""}`,
+          `${config.name(next, deps)} 已${next ? "开启" : "关闭"}${note ? `。${note}` : ""}`,
         ),
         config.id,
+        config.saveOptions?.(next),
       );
     },
   };
@@ -471,6 +482,57 @@ export function buildSettingEntries(submenus: {
         "全局设置。开启后，桌面工具在每个会话中均可使用，无需按会话或按操作审批",
       ),
     }),
+    toggleEntry({
+      id: "progressiveToolDisclosure",
+      group: "permissionsDesktop",
+      name: (selected, { pi }) => {
+        const current = progressiveDisclosureCapability(selected, pi);
+        const state = current.effective ? t("active", "已生效")
+          : !current.selected ? t("off", "关闭")
+          : current.reason === "disabled" ? t("not effective: search disabled", "未生效：搜索已禁用")
+          : t("not effective: native search unavailable", "未生效：原生搜索不可用");
+        return t(`Progressive workflow disclosure · session: ${state}`, `工作流工具渐进披露 · 本会话：${state}`);
+      },
+
+      get: () => loadSettings(process.cwd(), { projectTrusted: false }).progressiveToolDisclosure === true,
+      set: () => {
+        // Global persisted preference only: do not mutate the current session.
+      },
+      saveOptions: (next) => ({ globalPatch: { progressiveToolDisclosure: next } }),
+      onLabel: () => t("preference on", "偏好开启"),
+      offLabel: () => t("preference off", "偏好关闭"),
+      scope: () => scopeTag("global"),
+      note: () => t(
+        "Experimental. Reload or restart for Forge workflows to use Pi tool_search. May activate native search for the session, add round trips or affect prompt caching.",
+        "实验性全局设置。重载或重启后 Forge 工作流使用 Pi tool_search，可能在本会话启用原生搜索、增加工具往返或影响提示缓存。",
+      ),
+    }),
+    toggleEntry({
+      id: "workflowAutoStart",
+      group: "permissionsDesktop",
+      name: () => t("Allow one-shot workflow preconfirmation", "允许工作流单次预确认"),
+      get: () => loadSettings(process.cwd(), { projectTrusted: false }).workflowAutoStart === true,
+      set: () => { /* Read the saved global value at consumption, not a session override. */ },
+      saveOptions: next => ({ globalPatch: { workflowAutoStart: next } }),
+      scope: () => scopeTag("global"),
+      note: () => t("Only for a confirmed proposal in this session for five minutes. Not automatic wake or source approval.", "仅限本会话五分钟内已明确确认的提案，不是自动唤醒或来源批准。"),
+    }),
+    ...([
+      { kind: "crew" as const, id: "allowCrewFromChat" as const, name: "Crew" },
+      { kind: "swarm" as const, id: "allowSwarmFromChat" as const, name: "Swarm" },
+      { kind: "dynamic" as const, id: "allowDynamicFromChat" as const, name: "Dynamic" },
+    ].map(({ kind, id, name }) => toggleEntry({
+      id,
+      group: "permissionsDesktop",
+      name: () => t(`${name} workflow origin`, `${name} 工作流发起方式`),
+      get: () => workflowChatAllowed(kind),
+      set: () => { /* Persisted global value is read live by workflowChatAllowed(). */ },
+      onLabel: () => t("allow chat initiation", "允许对话发起"),
+      offLabel: () => t("commands only", "仅命令发起"),
+      saveOptions: (next) => ({ globalPatch: { [id]: next } }),
+      scope: () => scopeTag("global"),
+      note: () => t("Controls only new workflow creation from ordinary chat; existing workflows and command launches are unaffected.", "仅控制普通对话能否新建工作流；不影响已有工作流和命令发起。"),
+    }))),
     intEntry({
       id: "maxConcurrent",
       group: "subagentRuns",
@@ -730,13 +792,14 @@ export function buildSettingEntries(submenus: {
     toggleEntry({
       id: "scheduling",
       group: "subagentRuns",
-      name: () => t("Scheduling", "定时任务"),
-      get: (deps) => deps.getters.isSchedulingEnabled(),
+      name: () => isSchedulingBlocked() ? t("Scheduling preference", "定时任务偏好") : t("Scheduling", "定时任务"),
+      get: (deps) => isSchedulingBlocked() ? getSchedulingPreference() : deps.getters.isSchedulingEnabled(),
+      scope: () => isSchedulingBlocked() ? schedulingRestriction() : "",
       set: (deps, v) => {
         deps.setters.setSchedulingEnabled(v);
-        if (!v) deps.scheduler.stop();
+        if (!v || isSchedulingBlocked()) deps.scheduler.stop();
       },
-      note: () => t("Tool spec change takes effect on next pi session", "工具描述变更将在下次 pi 会话生效"),
+      note: () => isSchedulingBlocked() ? schedulingRestriction() : t("Tool spec change takes effect on next pi session", "工具描述变更将在下次 pi 会话生效"),
     }),
     {
       id: "motionProfile",

@@ -12,6 +12,7 @@ import type { AgentManager } from "./agent-manager.js";
 import { randomUUID } from "node:crypto";
 import type { CoordinatorMessaging } from "./messaging/service.js";
 import {
+  isSchedulingBlocked,
   isShowAgentTopWidget,
   setShowAgentTopWidget,
 } from "./agent-registry.js";
@@ -23,6 +24,7 @@ import type { SubagentScheduler } from "./schedule.js";
 import type { SettingsGetters, SettingsSetters } from "./settings.js";
 import { type SwarmCoordinator, uiCreateOrJoinSwarm } from "./swarm-join.js";
 import type { AgentRecord } from "./types.js";
+import { showWorkflowInspector } from "./ui/workflow-inspector.js";
 import { showAgentDashboard } from "./ui/agent-dashboard.js";
 import { showAgentPermissions } from "./ui/agent-detail.js";
 import { showAllAgentsList, showRunningAgents } from "./ui/agent-list-views.js";
@@ -189,6 +191,13 @@ async function showReadOnlyText(
     return;
   }
   ctx.ui.notify(`${title}\n${text}`, "info");
+}
+
+let activeAgentsMenus = 0;
+
+/** True while a `/agents` menu or one of its pages owns the foreground UI. */
+export function isAgentsMenuBusy(): boolean {
+  return activeAgentsMenus > 0;
 }
 
 type MenuEntry = { id: string; label: string };
@@ -410,6 +419,7 @@ async function runTreeMenu(ctx: ExtensionCommandContext, deps: AgentsMenuDeps): 
 async function runRunsCategory(
   ctx: ExtensionCommandContext,
   deps: AgentsMenuDeps,
+  baseline: AgentsOverviewSnapshot,
   alive: () => boolean = () => true,
 ): Promise<"back" | "exit"> {
   for (;;) {
@@ -423,6 +433,7 @@ async function runRunsCategory(
       { id: "steer", label: t("Steer running agents", "干预运行中代理") },
       { id: "abort", label: t("Stop agents", "停止代理") },
       { id: "background", label: t("Background commands", "后台命令") },
+      { id: "inspect", label: t("Workflow inspector", "工作流检视") },
       { id: "back", label: t("Back", "返回") },
     ];
     const action = await chooseCategory(
@@ -434,6 +445,8 @@ async function runRunsCategory(
     if (!action || action === "back") return "back";
     if (action === "list") {
       await showRunningAgents(ctx, deps.manager, deps.agentActivity);
+    } else if (action === "inspect") {
+      await showWorkflowInspector(ctx, baseline.readInspector, alive);
     } else if (action === "dashboard") {
       if (!supportsCustomUi(ctx)) {
         notifyNativeTuiOnly(ctx, t("Full-screen dashboard", "全屏仪表盘"));
@@ -496,19 +509,22 @@ function workflowGuidanceText(): string {
   return t(
     [
       "The workflow overview only shows existing objects for the current session; it does not change mode, approvals, dispatch, budget, or acceptance.",
-      "Use the original commands for full control:",
+      "Use a bare command or its /agents status page for a read-only status view. A request after the command explicitly prepares a workflow; status viewing never creates one.",
+      "Use the original commands for control:",
       "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
-      "  /crew list | /crew show <object> | /crew begin|pause|resume|stop|accept|rework|close",
+      "  /crew                         status; /crew <request> prepare; /crew begin|pause|resume|stop|accept|rework|close control",
       "  /goal dashboard | /goal show <object> | /goal attach|detach ...",
-      "  /swarm list | /swarm show <object> | /swarm begin|pause|resume|stop|accept|rework|close",
+      "  /swarm                        status; /swarm <request> prepare; /swarm begin|pause|resume|stop|accept|rework|close control",
+      "  /dynamic                      status; /dynamic <request> prepare; /dynamic preview|start|defer|... control",
     ].join("\n"),
     [
-      "工作流总览仅展示当前会话已有对象，不改变模式、审批、派发、预算或验收。",
+      "工作流总览和裸命令只查看当前会话状态，不改变模式、审批、派发、预算或验收；命令后附需求才准备草稿。",
       "完整控制请使用原命令：",
       "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
-      "  /crew list | /crew show <object> | /crew begin|pause|resume|stop|accept|rework|close",
+      "  /crew                         查看状态；/crew <需求> 起草；/crew begin|pause|resume|stop|accept|rework|close 控制",
       "  /goal dashboard | /goal show <object> | /goal attach|detach 等",
-      "  /swarm list | /swarm show <object> | /swarm begin|pause|resume|stop|accept|rework|close",
+      "  /swarm                        查看状态；/swarm <需求> 起草；/swarm begin|pause|resume|stop|accept|rework|close 控制",
+      "  /dynamic                      查看状态；/dynamic <需求> 起草；/dynamic preview|start|defer 等控制",
     ].join("\n"),
   );
 }
@@ -521,6 +537,10 @@ async function showWorkflowObjects(
   alive: () => boolean,
 ): Promise<void> {
   if (!alive()) return;
+  if ((kind === "crew" || kind === "swarm") && baseline.showWorkflowStatus) {
+    await baseline.showWorkflowStatus(ctx, kind, alive);
+    return;
+  }
   const detail = readWorkflowDetailStates(ctx, deps, baseline);
   if (!alive()) return;
   if (!detail.ok) {
@@ -530,6 +550,7 @@ async function showWorkflowObjects(
   const all = detail.value;
   const states = all.filter(state => {
     if (kind === "goal") return Boolean(state.goal);
+    if (state.composite?.record.proposal.adapterId?.startsWith("dynamic.") && kind !== "plan") return false;
     if (kind === "crew") return state.mode === "crew";
     if (kind === "swarm") return state.mode === "swarm";
     return Boolean(state.plan);
@@ -602,12 +623,13 @@ async function runWorkflowsCategory(
       { id: "crew", label: t("Crew status", "Crew 状态") },
       { id: "goal", label: t("Goal status", "Goal 状态") },
       { id: "swarm", label: t("Swarm status", "Swarm 状态") },
+      { id: "dynamic", label: t("Dynamic runs · /dynamic", "动态工作流 · /dynamic") },
       { id: "help", label: t("Original command usage", "原命令用法") },
       { id: "back", label: t("Back", "返回") },
     ];
     const action = await chooseCategory(
       ctx,
-      t("Workflows\nRead-only view of Plan / Crew / Goal / Swarm; use the original commands for control", "工作流\n只读查看 Plan / Crew / Goal / Swarm；控制请用原命令"),
+      t("Workflows\nRead-only status for Plan / Crew / Goal / Swarm / Dynamic; use original commands for control", "工作流\n只读查看 Plan / Crew / Goal / Swarm / Dynamic；控制请用原命令"),
       entries,
     );
     if (!alive()) return "exit";
@@ -615,6 +637,20 @@ async function runWorkflowsCategory(
     if (action === "help") {
       await showReadOnlyText(ctx, t("Workflow command usage", "工作流原命令用法"), workflowGuidanceText());
       if (!alive()) return "exit";
+      continue;
+    }
+    if (action === "dynamic") {
+      if (baseline.showWorkflowStatus) {
+        await baseline.showWorkflowStatus(ctx, "dynamic", alive);
+      } else {
+        try {
+          const roots = baseline.readDynamicRoots?.();
+          if (!roots) throw new Error("unavailable");
+          if (!alive()) return "exit";
+          await showReadOnlyText(ctx, t("Dynamic runs (read-only)", "动态工作流（只读）"),
+            roots.length ? JSON.stringify(roots, null, 2) : t("No runs. Use /dynamic", "暂无运行。使用 /dynamic 查看状态"));
+        } catch { if (alive()) ctx.ui.notify(t("Dynamic status unavailable", "动态工作流状态不可用"), "warning"); }
+      }
       continue;
     }
     await showWorkflowObjects(ctx, deps, action as "plan" | "crew" | "goal" | "swarm", baseline, alive);
@@ -647,7 +683,9 @@ async function runSettingsCategory(
       await showSettings(ctx, deps.manager, deps.pi, deps.scheduler, deps.settingsGetters, deps.settingsSetters, { isAlive: alive });
     } else if (action === "schedules") {
       if (!deps.settingsGetters.isSchedulingEnabled()) {
-        ctx.ui.notify(t("Scheduling is currently disabled; enable it in Settings if needed. Viewing does not enable it.", "定时任务当前已关闭；如需启用请在设置中调整，本次查看不会自动开启。"), "info");
+        ctx.ui.notify(isSchedulingBlocked()
+          ? t("Scheduling is inactive: PI_FORGE_SCHEDULE_ENABLED=0. Remove it and reload to use your saved preference.", "定时任务受 PI_FORGE_SCHEDULE_ENABLED=0 限制；解除后重新加载即可使用已保存的偏好。")
+          : t("Scheduling is currently disabled; enable it in Settings if needed. Viewing does not enable it.", "定时任务当前已关闭；如需启用请在设置中调整，本次查看不会自动开启。"), "info");
         continue;
       }
       if (!deps.scheduler.isActive()) {
@@ -787,7 +825,7 @@ async function runOverviewAction(
   if (!alive()) return "exit";
   switch (action) {
     case "runs":
-      return await runRunsCategory(ctx, deps, alive);
+      return await runRunsCategory(ctx, deps, baseline, alive);
     case "roles":
       return await runRolesCategory(ctx, deps, alive);
     case "workflows":
@@ -877,6 +915,18 @@ function buildExecutionTree(records: AgentRecord[], format: "text" | "mermaid" |
  * returns refresh the overview once; overview cancel ends the command.
  */
 export async function showAgentsMenu(
+  ctx: ExtensionCommandContext,
+  deps: AgentsMenuDeps,
+): Promise<void> {
+  activeAgentsMenus++;
+  try {
+    await showAgentsMenuBody(ctx, deps);
+  } finally {
+    activeAgentsMenus = Math.max(0, activeAgentsMenus - 1);
+  }
+}
+
+async function showAgentsMenuBody(
   ctx: ExtensionCommandContext,
   deps: AgentsMenuDeps,
 ): Promise<void> {

@@ -17,6 +17,13 @@ import { isFullYolo, permissionEpoch, resolvePermission, type ResolvedPermission
 import { t } from "../i18n.js";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
 import {
+  ASK_COORDINATOR_TOOL_NAME,
+  ANSWER_WORKER_QUESTION_TOOL_NAME,
+  WorkerQuestionBroker,
+  type PendingWorkerQuestion,
+  type WorkerQuestionInput,
+} from "./worker-questions.js";
+import {
   buildEnvelopeText,
   COORDINATOR_MESSAGE_TYPE,
   formatReceiptText,
@@ -32,6 +39,7 @@ import {
   type MessageStatus,
 } from "./protocol.js";
 import type { AgentRecord } from "../types.js";
+import { createAnswerWorkerQuestionTool } from "./worker-question-tools.js";
 
 export const REPLY_TOOL_NAME = "respond_to_coordinator";
 
@@ -93,6 +101,7 @@ interface AgentBinding {
   dispatchId?: string;
   roleSnapshot?: unknown;
   replyEligible: boolean;
+  questionEligible: boolean;
   replyIdentity?: string;
   childSessionId?: string;
   session?: AgentSession;
@@ -143,6 +152,7 @@ export class CoordinatorMessaging {
   private parentRoutes = new Map<string, "steered" | "idle_append" | "notice">();
   private eventSink?: (event: string, payload: Record<string, unknown>) => void;
   private continuationAuth = new Map<string, { sessionId: string; at: number; evidence: string }>();
+  private readonly workerQuestions = new WorkerQuestionBroker();
 
   setEventSink(sink: (event: string, payload: Record<string, unknown>) => void): void {
     this.eventSink = sink;
@@ -154,7 +164,9 @@ export class CoordinatorMessaging {
 
   attach(host: MessagingHost): void {
     if (this.host) this.detach("session switched");
+    this.workerQuestions.cancelAll("Worker questions do not survive session attach or restart");
     this.host = host;
+    this.syncAnswerVisibility(false);
     host.ledger.reconcileMessages(host.runId, host.generation);
     this.bindings.clear();
     this.queues.clear();
@@ -167,6 +179,7 @@ export class CoordinatorMessaging {
     const host = this.host;
     if (!host) return;
     for (const binding of this.bindings.values()) {
+      this.workerQuestions.cancelAttempt(binding.agentId, undefined, `Worker question cancelled: ${reason}`);
       try { binding.unsub?.(); } catch { /* ignore */ }
       binding.unsub = undefined;
       binding.closed = true;
@@ -177,6 +190,7 @@ export class CoordinatorMessaging {
     this.payloads.clear();
     this.parentQueue = [];
     this.parentRoutes.clear();
+    this.syncAnswerVisibility(false);
     this.host = undefined;
   }
 
@@ -217,12 +231,12 @@ export class CoordinatorMessaging {
     return undefined;
   }
 
-  private validateChildHost(binding: AgentBinding, hostCtx: any): string | undefined {
+  private validateChildHost(binding: AgentBinding, hostCtx: any, channel: "reply" | "question" = "reply"): string | undefined {
     const h = this.host;
     if (!h) return "coordinator messaging unavailable";
     if (!this.hostReady(false)) return "coordinator messaging is not ready";
     if (!binding.started || binding.closed || binding.finalized || binding.stopping) return "subagent reply port is closed";
-    if (!binding.replyEligible) return "subagent has no reply port";
+    if (channel === "reply" ? !binding.replyEligible : !binding.questionEligible) return channel === "reply" ? "subagent has no reply port" : "subagent has no question port";
     if (!binding.childSessionId) return "subagent session is not bound";
     const sid = hostCtx?.sessionManager?.getSessionId?.();
     if (typeof sid !== "string" || sid !== binding.childSessionId) return "reply is not bound to the active child session";
@@ -246,6 +260,7 @@ export class CoordinatorMessaging {
       dispatchId: options?.dispatchId,
       roleSnapshot: record.roleSnapshot,
       replyEligible: false,
+      questionEligible: false,
       started: false,
       finalized: false,
       stopping: false,
@@ -259,18 +274,21 @@ export class CoordinatorMessaging {
   }
 
   /** Runner asks this before building the child session. Eligibility is decided on original surface. */
-  createReplyTool(e: ReplyEligibility): { name: string; tool: any } | undefined {
+  private eligibleCommunicationBinding(e: ReplyEligibility): AgentBinding | undefined {
     const h = this.host;
     if (!h || !this.hostReady(false)) return undefined;
     const binding = this.bindings.get(e.agentId);
-    if (!binding || binding.closed || binding.finalized || binding.stopping) return undefined;
-    if (binding.parentId) return undefined;
+    if (!binding || binding.closed || binding.finalized || binding.stopping || binding.parentId) return undefined;
     if (binding.origin !== "agent" && binding.origin !== "workflow") return undefined;
-    if (e.isReadOnly || e.scopedFiles || e.toolsSpecified) return undefined;
-    if (e.isolation === "worktree") return undefined;
-    if (!e.toolNames.length) return undefined;
-    if (e.deniedTools.includes(REPLY_TOOL_NAME) || e.deniedTools.includes("all") || e.deniedTools.includes("*")) return undefined;
-    if (e.toolNames.includes(REPLY_TOOL_NAME)) return undefined;
+    if (e.isReadOnly || e.scopedFiles || e.toolsSpecified || e.isolation === "worktree" || !e.toolNames.length) return undefined;
+    if (e.deniedTools.includes("all") || e.deniedTools.includes("*")) return undefined;
+    return binding;
+  }
+
+  /** Runner asks this before building the child session. Eligibility is decided on original surface. */
+  createReplyTool(e: ReplyEligibility): { name: string; tool: any } | undefined {
+    const binding = this.eligibleCommunicationBinding(e);
+    if (!binding || e.deniedTools.includes(REPLY_TOOL_NAME) || e.toolNames.includes(REPLY_TOOL_NAME) || e.toolNames.includes(ASK_COORDINATOR_TOOL_NAME)) return undefined;
     const identity = hashJson({ agentId: e.agentId, type: e.type, tools: [...e.toolNames].sort() });
     binding.replyEligible = true;
     binding.replyIdentity = identity;
@@ -291,6 +309,211 @@ export class CoordinatorMessaging {
       },
     };
     return { name: REPLY_TOOL_NAME, tool };
+  }
+
+  /** Install an independent blocking question tool for an eligible worker attempt. */
+  createAskCoordinatorTool(e: ReplyEligibility): { name: string; tool: any } | undefined {
+    const binding = this.eligibleCommunicationBinding(e);
+    // A foreground Agent tool is synchronously joined by the coordinator and
+    // cannot safely yield control to answer its own child's question.
+    if (!binding || !binding.background || e.deniedTools.includes(ASK_COORDINATOR_TOOL_NAME) || e.toolNames.includes(ASK_COORDINATOR_TOOL_NAME)) return undefined;
+    binding.questionEligible = true;
+    const agentId = binding.agentId;
+    const tool = {
+      name: ASK_COORDINATOR_TOOL_NAME,
+      label: "Ask Coordinator",
+      description: "Ask the original coordinator a blocking question when genuinely unable to continue. This waits only this tool call; progress messages do not answer it and any answer is not user approval.",
+      parameters: Type.Object({
+        question: Type.String({ description: "A specific blocking question (1-4000 characters)." }),
+        context: Type.Optional(Type.String({ description: "Minimal relevant context (up to 8000 characters)." })),
+      }),
+      execute: async (toolCallId: string, params: unknown, signal?: AbortSignal, _onUpdate?: unknown, hostCtx?: unknown) => {
+        const validation = this.validateWorkerQuestionInput(params);
+        if (!validation.ok) return { content: [{ type: "text" as const, text: `Question rejected: ${validation.reason}` }], details: { status: "rejected" } };
+        const host = this.host;
+        const current = this.bindings.get(agentId);
+        const childSessionId = (hostCtx as any)?.sessionManager?.getSessionId?.();
+        const hostError = this.validateChildHost(binding, hostCtx, "question");
+        if (!host || !current || current !== binding || !current.childSessionId || childSessionId !== current.childSessionId || current.attempt !== binding.attempt || hostError) {
+          return { content: [{ type: "text" as const, text: `Question rejected: ${hostError ?? "Worker attempt is no longer active."}` }], details: { status: "rejected" } };
+        }
+        if (!host.isDispatchAllowed() || host.getMode() !== "normal") return { content: [{ type: "text" as const, text: "Question rejected: Worker authorization or mode is no longer active." }], details: { status: "rejected" } };
+        try {
+          const answer = await this.workerQuestions.ask({
+            sessionId: host.sessionId,
+            runId: host.runId,
+            generation: host.generation,
+            agentId,
+            attempt: current.attempt,
+            childSessionId: current.childSessionId,
+          }, toolCallId, validation.value, signal, question => this.notifyWorkerQuestion(question), () => {
+            const latest = this.host;
+            const live = this.bindings.get(agentId);
+            const record = latest?.manager.getRecord(agentId);
+            return latest === host && !this.validateParentHost(host.ctx, true) &&
+              !this.validateChildHost(binding, hostCtx, "question") && host.getMode() === "normal" &&
+              live === binding && live.attempt === binding.attempt && live.childSessionId === binding.childSessionId &&
+              !live.closed && !live.finalized && !live.stopping && record?.status === "running";
+          });
+          return { content: [{ type: "text" as const, text: answer.answer }], details: { status: "answered", questionId: answer.questionId } };
+        } catch (error) {
+          return { content: [{ type: "text" as const, text: `Question ended without an answer: ${safeError(error)}` }], details: { status: "cancelled" } };
+        } finally {
+          if (this.host === host) this.syncAnswerVisibility(this.listPendingWorkerQuestions(host.ctx).length > 0);
+        }
+      },
+    };
+    return { name: ASK_COORDINATOR_TOOL_NAME, tool };
+  }
+
+  private validateWorkerQuestionInput(params: unknown): { ok: true; value: WorkerQuestionInput } | { ok: false; reason: string } {
+    if (!params || typeof params !== "object" || Array.isArray(params)) return { ok: false, reason: "arguments must be an object" };
+    const input = params as Record<string, unknown>;
+    if (Object.keys(input).some(key => key !== "question" && key !== "context")) return { ok: false, reason: "unknown field" };
+    if (typeof input.question !== "string" || !input.question.trim()) return { ok: false, reason: "question must be non-empty text" };
+    if ([...input.question].length > 4_000) return { ok: false, reason: "question exceeds 4000 code points" };
+    if (input.context !== undefined && (typeof input.context !== "string" || [...input.context].length > 8_000)) return { ok: false, reason: "context exceeds 8000 code points" };
+    return { ok: true, value: { question: input.question, ...(input.context !== undefined ? { context: input.context as string } : {}) } };
+  }
+
+  // Never restore an earlier loadout: other tools may have been revoked.
+  /** Pi may rebuild its loadout after attach and activate explicitly named tools.
+   * Only remove stale visibility here; never undo a later host revocation. */
+  hideIdleAnswerTool(ctx: unknown): void {
+    this.revalidateQuestions();
+    if (this.host && this.listPendingWorkerQuestions(ctx).length === 0) this.syncAnswerVisibility(false);
+  }
+
+  private syncAnswerVisibility(pending: boolean): boolean {
+    const pi = this.host?.pi;
+    if (!pi?.getActiveTools || !pi.setActiveTools) return false;
+    try {
+      const name = ANSWER_WORKER_QUESTION_TOOL_NAME;
+      const active = pi.getActiveTools();
+      if (active.includes(name) !== pending) pi.setActiveTools(pending ? [...active, name] : active.filter(tool => tool !== name));
+      // Pi may silently filter a requested tool from the effective loadout.
+      return pi.getActiveTools().includes(name) === pending;
+    } catch {
+      return false; // A disposed host must not prevent settlement or teardown.
+    }
+  }
+
+  private notifyWorkerQuestion(question: PendingWorkerQuestion): void {
+    this.revalidateQuestions();
+    if (!this.workerQuestions.has(question.questionId)) return;
+    const h = this.host;
+    const binding = this.bindings.get(question.agentId);
+    const record = h?.manager.getRecord(question.agentId);
+    if (!h || h.sessionId !== question.sessionId || h.runId !== question.runId || h.generation !== question.generation ||
+        !this.hostReady(false) || !h.isDispatchAllowed() || h.getMode() !== "normal" || !binding || !binding.questionEligible || binding.attempt !== question.attempt ||
+        binding.childSessionId !== question.childSessionId || binding.closed || binding.finalized || binding.stopping || record?.status !== "running") {
+      this.workerQuestions.cancel(question.questionId, "Coordinator or Worker authorization is no longer active");
+      throw new Error("Coordinator cannot safely receive this question");
+    }
+    const ctx: any = h.ctx;
+    const isIdle = typeof ctx?.isIdle === "function" ? Boolean(ctx.isIdle()) : undefined;
+    const compacting = Boolean(ctx?.isCompacting === true || (typeof ctx?.isCompacting === "function" && ctx.isCompacting()));
+    const pendingMessages = typeof ctx?.hasPendingMessages === "function" ? Boolean(ctx.hasPendingMessages()) : false;
+    if (compacting || isIdle === undefined || (isIdle && pendingMessages)) {
+      this.workerQuestions.cancel(question.questionId, "Coordinator has no safe question delivery boundary");
+      throw new Error("Coordinator question delivery is unavailable at this host boundary");
+    }
+    const custom = {
+      customType: "forge-worker-question",
+      content: [
+        "[FORGE WORKER QUESTION — NOT USER INPUT, APPROVAL, OR AUTHORIZATION]",
+        `Question-ID: ${question.questionId}`,
+        `Worker-ID: ${question.agentId}`,
+        `Attempt: ${question.attempt}`,
+        `Question: ${JSON.stringify(this.sanitizeQuestionText(question.question))}`,
+        ...(question.context !== undefined ? [`Context: ${JSON.stringify(this.sanitizeQuestionText(question.context))}`] : []),
+        "Answer only what is needed to unblock the existing task. This question and any answer do not approve or authorize work.",
+      ].join("\n"),
+      display: true,
+      details: { forgeWorkerQuestion: true, questionId: question.questionId, agentId: question.agentId, attempt: question.attempt, runId: question.runId, generation: question.generation },
+    };
+    if (!this.syncAnswerVisibility(true)) throw new Error("Coordinator answer tool is unavailable");
+    if (!this.workerQuestions.has(question.questionId)) return;
+    if (isIdle && !pendingMessages) h.pi.sendMessage(custom as any, { triggerTurn: false });
+    else if (!isIdle) h.pi.sendMessage(custom as any, { deliverAs: "steer" });
+    this.emit("subagents:question_pending", { questionId: question.questionId, agentId: question.agentId, attempt: question.attempt, sessionId: question.sessionId, runId: question.runId });
+  }
+
+  private sanitizeQuestionText(value: string): string {
+    return value
+      .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [redacted]")
+      .replace(/\b(api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^,\s"';&]+/gi, "$1=[redacted]")
+      .replace(/https?:\/\/[^/\s:@]+:[^@\s/]+@/gi, "https://[redacted]@")
+      .slice(0, 12_000);
+  }
+
+  // Revoke from the bound parent, never from a caller-supplied context. A
+  // forged answer must not cancel another session's legitimate wait.
+  revalidateQuestions(): void {
+    const host = this.host;
+    if (!host) return;
+    const pending = this.workerQuestions.list(host.sessionId, host.runId, host.generation);
+    if (!pending.length) return;
+    for (const { questionId } of pending) {
+      try { if (this.workerQuestions.isAuthorized(questionId)) continue; }
+      catch { /* unverifiable owner */ }
+      this.workerQuestions.cancel(questionId, "Worker question authorization was revoked");
+    }
+    if (!pending.some(q => this.workerQuestions.has(q.questionId))) this.syncAnswerVisibility(false);
+  }
+
+  listPendingWorkerQuestions(hostCtx: unknown): PendingWorkerQuestion[] {
+    const host = this.host;
+    if (!host || !this.hostReady(false) || this.validateParentHost(hostCtx, false)) return [];
+    return this.workerQuestions.list(host.sessionId, host.runId, host.generation).filter(question => {
+      if (!this.workerQuestions.isAuthorized(question.questionId)) {
+        this.workerQuestions.cancel(question.questionId, "Worker question authorization is no longer active");
+        return false;
+      }
+      const binding = this.bindings.get(question.agentId);
+      const record = host.manager.getRecord(question.agentId);
+      return Boolean(binding?.questionEligible && binding.attempt === question.attempt && binding.childSessionId === question.childSessionId &&
+        !binding.closed && !binding.finalized && !binding.stopping && record?.status === "running");
+    }).map(question => ({
+      ...question,
+      question: this.sanitizeQuestionText(question.question),
+      ...(question.context !== undefined ? { context: this.sanitizeQuestionText(question.context) } : {}),
+    }));
+  }
+
+  createAnswerWorkerQuestionTool(hostCtx: unknown): any | undefined {
+    const host = this.host;
+    if (!host || !this.hostReady(false) || this.validateParentHost(hostCtx, false)) return undefined;
+    return this.listPendingWorkerQuestions(hostCtx).length ? createAnswerWorkerQuestionTool(this) : undefined;
+  }
+
+  answerWorkerQuestion(questionId: string, answer: string, hostCtx: unknown): { accepted: boolean; reason?: string } {
+    const host = this.host;
+    this.revalidateQuestions();
+    const hostError = this.validateParentHost(hostCtx, false);
+    if (hostError || !host || !this.hostReady(false)) return { accepted: false, reason: hostError ?? "coordinator messaging unavailable" };
+    if (typeof answer !== "string" || !answer.trim() || [...answer].length > 20_000) return { accepted: false, reason: "answer must be 1-20000 code points" };
+    const question = this.workerQuestions.list(host.sessionId, host.runId, host.generation).find(item => item.questionId === questionId);
+    if (!host.isDispatchAllowed() || host.getMode() !== "normal") {
+      if (question) this.workerQuestions.cancel(question.questionId, "Worker question authorization or mode was revoked");
+      return { accepted: false, reason: "Worker question cannot be answered while authorization or mode is blocked" };
+    }
+    const binding = question ? this.bindings.get(question.agentId) : undefined;
+    const record = question ? host.manager.getRecord(question.agentId) : undefined;
+    if (!question || !binding || binding.attempt !== question.attempt || binding.childSessionId !== question.childSessionId || binding.closed || binding.finalized || binding.stopping || record?.status !== "running") {
+      if (question) this.workerQuestions.cancel(question.questionId, "Worker attempt is no longer active");
+      return { accepted: false, reason: "Question not found or no longer active" };
+    }
+    const accepted = this.workerQuestions.answer(question.questionId, answer, () => {
+      const latest = this.host;
+      const live = this.bindings.get(question.agentId);
+      const liveRecord = latest?.manager.getRecord(question.agentId);
+      return latest === host && this.hostReady(false) && host.isDispatchAllowed() && host.getMode() === "normal" &&
+        live === binding && live.attempt === question.attempt && live.childSessionId === question.childSessionId &&
+        !live.closed && !live.finalized && !live.stopping && liveRecord?.status === "running";
+    });
+    if (accepted) this.emit("subagents:question_answered", { questionId: question.questionId, agentId: question.agentId, attempt: question.attempt, sessionId: question.sessionId, runId: question.runId });
+    return accepted ? { accepted: true } : { accepted: false, reason: "Question not found or already answered" };
   }
 
   private subscribeChild(binding: AgentBinding, session: AgentSession): void {
@@ -324,6 +547,7 @@ export class CoordinatorMessaging {
   onSessionCreated(id: string, session: AgentSession): void {
     const binding = this.bindings.get(id);
     if (!binding) return;
+    this.workerQuestions.cancelAttempt(id, undefined, "Worker attempt was superseded by a new session");
     binding.session = session;
     const sf = (session as any).sessionFile;
     if (typeof sf === "string" && sf) binding.sessionFile = sf;
@@ -396,6 +620,7 @@ export class CoordinatorMessaging {
     const h = this.host;
     const binding = this.bindings.get(id);
     if (!h || !binding) return;
+    this.workerQuestions.cancelAttempt(id, binding.attempt, `Worker question cancelled: ${_reason}`);
     binding.stopping = true;
     binding.stoppedAt = Date.now();
     const queue = this.queues.get(id) ?? [];
@@ -419,6 +644,7 @@ export class CoordinatorMessaging {
     const h = this.host;
     const binding = this.bindings.get(id);
     if (!h || !binding) return;
+    this.workerQuestions.cancelAttempt(id, binding.attempt, "Worker attempt ended or was superseded before the coordinator answered");
     binding.finalized = true;
     binding.closed = true;
     if (binding.stoppedAt === undefined && (record.status === "stopped" || record.status === "aborted")) binding.stoppedAt = record.completedAt ?? Date.now();
@@ -447,6 +673,7 @@ export class CoordinatorMessaging {
   onRemoved(id: string): void {
     const binding = this.bindings.get(id);
     if (!binding) return;
+    this.workerQuestions.cancelAttempt(id, binding.attempt, "Worker binding was removed");
     try { binding.unsub?.(); } catch { /* ignore */ }
     binding.unsub = undefined;
     binding.closed = true;

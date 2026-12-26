@@ -389,7 +389,7 @@ export async function nativeGrep(deps: NativeGrepDeps): Promise<void> {
   results.visitedExact = false
   results.binaryExact = false
   const radius = input.context ?? 0
-  const args = ["--no-config", "--json", "--line-buffered", results.limit <= 10 ? "--trace" : "--debug", "--no-ignore-parent", "--no-ignore-exclude",
+  const args = ["--no-config", "--json", "--line-buffered", results.limit <= 10 ? "--trace" : "--debug", "--no-ignore-exclude",
     ...(!deps.globalRules ? ["--no-ignore-global", "--no-require-git"] : []),
     ...(deps.hidden ? ["--hidden"] : []), GIT_EXCLUSION_GLOB,
     ...(input.literal ? ["--fixed-strings"] : []), ...(input.caseSensitive === false ? ["--ignore-case"] : []),
@@ -397,7 +397,7 @@ export async function nativeGrep(deps: NativeGrepDeps): Promise<void> {
     ...(results.limit <= 10 ? ["--threads", "1"] : []), "-e", input.pattern, "--", root]
   if (!deps.singleFile) await checkRootBeforeLaunch(root, deps.rootIdentity, deps.stat, deps.realpath)
   check()
-  const sp = (deps.process ?? new NativeSearchProcess()).launch(deps.binary, args)
+  const sp = (deps.process ?? new NativeSearchProcess()).launch(deps.binary, args, deps.singleFile ? undefined : root)
   const abort = () => sp.kill()
   signal.addEventListener("abort", abort, { once: true })
   let active: string | undefined

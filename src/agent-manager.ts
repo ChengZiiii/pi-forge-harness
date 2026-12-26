@@ -41,6 +41,8 @@ import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js"
 import type { DesktopBinding, DesktopConfirmRequest, DesktopController } from "./forge/desktop/index.js";
 import { desktopServerDisabled } from "./forge/desktop/index.js";
 import { isComputerUseEnabled } from "./agent-registry.js";
+import { captureDispatchBudget } from "./dispatch-budget.js";
+import { SETTINGS_DEFAULTS } from "./settings-defaults.js";
 import { loadSettings } from "./settings.js";
 import { findAvailableExact, modelRefOf } from "./model-resolver.js";
 import { selectWorkerDesktopTools } from "./forge/desktop/worker-policy.js";
@@ -89,16 +91,13 @@ function generateCorrelationId(): string {
   return randomUUID().replace(/-/g, "").slice(0, 8);
 }
 
-/** Default max concurrent background agents. */
-/** Fresh-install default: keep typical fan-out in the 1–3 agent range. */
-const DEFAULT_MAX_CONCURRENT = 3;
-
 export interface SessionLimits {
   maxAgentsPerSession?: number;
   maxTotalTurnsPerSession?: number;
 }
 
 interface SpawnArgs {
+  dispatchBudget: ReturnType<typeof captureDispatchBudget>;
   pi: ExtensionAPI;
   ctx: ExtensionContext;
   type: SubagentType;
@@ -117,7 +116,27 @@ export type SpawnPolicyInfo = {
 };
 export type SpawnPolicyResult = { ok: boolean; reason?: string } | string | boolean | undefined;
 
+export type WorkflowStartBatch = { ledger: ForgeLedger; reserved: number; starts: Array<() => void> };
+export type WorkflowAdmissionRequest = {
+  dynamic?: import("./forge/ledger.js").DynamicReservation;
+  rootId: string;
+  objectId: string;
+  workflowTaskId: string;
+  ownerEpoch: number;
+  definitionDigest: string;
+  expectedRoleDigest: string;
+  decisionId?: string;
+  modelBinding?: { provider?: string; modelId?: string; source: string };
+  expectedWorkflowState: string;
+  nextWorkflowState: string;
+  validateBeforeAdmission: () => string | undefined;
+  validateBeforePrompt: () => string | undefined;
+};
+
 export interface SpawnOptions {
+  /** Internal Dynamic lane. Acquired only after the normal durable reservation. */
+  workerLease?: { pool: import("./forge/workflows/dynamic/dispatch.js").WorkerLeasePool;
+    channel: string; lane: number; max: number };
   description: string;
   model?: Model<any>;
   /** Explicit task model input (raw provider/model or fuzzy query). */
@@ -177,6 +196,8 @@ export interface SpawnOptions {
   origin?: SpawnOrigin;
   /** Set only by the workflow reconciler for already-authorized internal refill. */
   authorizedWorkflow?: boolean;
+  /** One-shot workflow admission supplied by the active reconciler; never accepted from model or RPC input. */
+  workflowAdmission?: WorkflowAdmissionRequest;
   /**
    * Optional synchronous revalidation run at the actual start boundary
    * (immediate or dequeued). Returning a reason blocks the start without
@@ -261,6 +282,7 @@ interface DurableAttemptState {
   runId: string;
   generation: number;
   childId?: string;
+  workerSessionId?: string;
   started: boolean;
   readOnly: boolean;
   background: boolean;
@@ -410,7 +432,10 @@ export class AgentManager {
   private trackDurableTool(id: string, activity: ToolActivity): void {
     const d = this.durable.get(id);
     if (!d) return;
-    const safe = ["read", "grep", "find", "ls", "write", "edit"].includes(activity.toolName);
+    // In-process messaging cannot leave an external writer. Still require paired
+    // lifecycle events: answering a question alone never proves a Worker stopped.
+    const safe = ["read", "grep", "find", "ls", "write", "edit"].includes(activity.toolName) ||
+      (activity.coordinatorPort === true && ["respond_to_coordinator", "ask_coordinator"].includes(activity.toolName));
     const bash = activity.toolName === "bash";
     if (!safe && !bash) this.noteUncertainty(d, `Unbounded or external tool observed: ${activity.toolName}`);
     if (!activity.toolCallId) { this.noteUncertainty(d, `Tool event lacks call identity: ${activity.toolName}`); return; }
@@ -1238,7 +1263,7 @@ export class AgentManager {
         d.ledger.notStarted(record.id, d.generation);
         return;
       }
-      d.ledger.recordResult(record.id, d.generation, d.childId!, record.id, JSON.stringify({ id: record.id, type: record.type, description: record.description, status: record.status, result: record.result, error: record.error, outcome: record.outcome, outcomeReason: record.outcomeReason, background: d.background }));
+      d.ledger.recordResult(record.id, d.generation, d.childId!, record.id, JSON.stringify({ id: record.id, workerSessionId: d.workerSessionId, type: record.type, description: record.description, status: record.status, result: record.result, error: record.error, outcome: record.outcome, outcomeReason: record.outcomeReason, background: d.background }));
       const backgroundActive = [...d.backgroundBashTasks.values()]
         .filter(task => task.status === "running" || task.status === "stopping");
       const reason = !d.resolved
@@ -1263,7 +1288,8 @@ export class AgentManager {
           d.ledger.retainForObservation(record.id, reason);
         }
       } else {
-        d.ledger.confirmStopped(record.id, "Runner resolved without cancellation; root Bash exits and background task lifecycles observed, no whole-tree stop proof claimed");
+        const evidence = record.status === "error" ? "Pi idle and not retrying after provider error; " : "";
+        d.ledger.confirmStopped(record.id, `${evidence}Runner resolved without cancellation; root Bash exits and background task lifecycles observed, no whole-tree stop proof claimed`);
         this.activeAttemptClaims.delete(record.id);
       }
     } catch (error) {
@@ -1288,9 +1314,9 @@ export class AgentManager {
    */
   private firedBudgetThresholds = new Set<string>();
   /** Per-agent token cap for spend warnings (0 = off). */
-  private perAgentTokenLimit = 0;
-  private sessionMaxSpawns = 0;
-  private sessionMaxTurns = 0;
+  private perAgentTokenLimit: number = SETTINGS_DEFAULTS.perAgentTokenLimit;
+  private sessionMaxSpawns: number = SETTINGS_DEFAULTS.maxAgentsPerSession;
+  private sessionMaxTurns: number = SETTINGS_DEFAULTS.maxTotalTurnsPerSession;
   hooks?: HookRegistry;
   onBudgetWarning?: OnBudgetWarning;
 
@@ -1648,7 +1674,7 @@ export class AgentManager {
 
   constructor(
     onComplete?: OnAgentComplete,
-    maxConcurrent = DEFAULT_MAX_CONCURRENT,
+    maxConcurrent: number = SETTINGS_DEFAULTS.maxConcurrent,
     onStart?: OnAgentStart,
     onCompact?: OnAgentCompact,
     /**
@@ -1695,10 +1721,11 @@ export class AgentManager {
   setSessionLimits(limits: SessionLimits): void {
     const agents = limits.maxAgentsPerSession;
     const turns = limits.maxTotalTurnsPerSession;
-    this.setSessionMaxSpawns(
+    // A partial edit omits the sibling; full loads always supply both keys.
+    if (Object.hasOwn(limits, "maxAgentsPerSession")) this.setSessionMaxSpawns(
       agents !== undefined && Number.isInteger(agents) && agents > 0 ? agents : 0,
     );
-    this.setSessionMaxTurns(
+    if (Object.hasOwn(limits, "maxTotalTurnsPerSession")) this.setSessionMaxTurns(
       turns !== undefined && Number.isInteger(turns) && turns > 0 ? turns : 0,
     );
   }
@@ -1766,6 +1793,15 @@ export class AgentManager {
 
   getPerAgentTokenLimit(): number {
     return this.perAgentTokenLimit;
+  }
+
+  /** Exact, terminal top-level delegation only; never recover results by name. */
+  dynamicCandidate(id: string, version: number, session: string, project: string): string {
+    const record = this.agents.get(id), owner = this.agentContexts.get(id)?.ctx;
+    if (!record || record.parentId || record.status !== "completed" || record.outcome !== "executed" ||
+        record.completedAt !== version || !record.result || !owner || owner.cwd !== project ||
+        owner.sessionManager?.getSessionId?.() !== session || this.getActiveAgentId()) throw new Error("Stale or foreign delegation");
+    return record.result;
   }
 
   /** Get the ID of the agent executing in this async context. */
@@ -1856,6 +1892,10 @@ export class AgentManager {
   }
 
   /** Resolve the effective role snapshot under trusted precedence and parent restrictions. */
+  workflowRoleDigest(type: string, pi: ExtensionAPI, ctx: ExtensionContext): string | undefined {
+    return this.roleSnapshotFor(type, { description: "Workflow role verification" }, undefined, { pi, ctx })?.digest;
+  }
+
   private roleSnapshotFor(
     type: SubagentType,
     options: SpawnOptions,
@@ -1974,10 +2014,15 @@ export class AgentManager {
     type: SubagentType,
     prompt: string,
     options: SpawnOptions,
+    batch?: WorkflowStartBatch,
   ): string {
     this.assertDispatchAllowed();
+    if (options.workerLease && (!batch || !options.workflowAdmission?.dynamic || !options.dispatchId ||
+        options.inheritContext || options.resumeSessionFile || options.isolation)) throw new Error("Invalid Worker lease admission");
+    const staged = batch?.reserved ?? 0;
+    if (batch && this.getActiveAgentId()) throw new Error("workflow launch requires a top-level owner");
     const maxAgents = this.sessionLimits.maxAgentsPerSession;
-    if (maxAgents !== undefined && this.sessionUsage.spawnedAgents >= maxAgents) {
+    if (maxAgents !== undefined && this.sessionUsage.spawnedAgents + staged >= maxAgents) {
       throw new Error(`Session agent limit reached (${this.sessionUsage.spawnedAgents}/${maxAgents})`);
     }
 
@@ -2018,6 +2063,7 @@ export class AgentManager {
     }
 
     const id = options.dispatchId ?? randomUUID().slice(0, 17);
+    if (options.workflowAdmission && JSON.stringify([options.workflowAdmission.objectId, options.workflowAdmission.workflowTaskId]) !== options.taskId) throw new Error("workflow admission task identity mismatch");
     if (this.agents.has(id)) throw new Error("Duplicate dispatch identity");
     if (this.roleRegistryReady() && !this.roleAvailable(type)) throw new Error(`role "${type}" is unavailable or disabled`);
     const roleSnapshot = this.roleSnapshotFor(type, options, parentRecord, { pi, ctx });
@@ -2026,7 +2072,13 @@ export class AgentManager {
       ...(parentRecord ? { parentRecord } : {}),
       verifiedReadOnly: this.verifiedReadOnlyCapability(type, options, roleSnapshot),
     });
-    const willQueue = options.isBackground === true && (this.backgroundOccupancy() >= this.maxConcurrent);
+    const atCapacity = options.isBackground === true && this.backgroundOccupancy() + staged >= this.maxConcurrent;
+    if (atCapacity && options.workflowAdmission) {
+      const reason = `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`;
+      // No reservation has been committed. Leave this task ready for the next seat release.
+      throw new Error(reason);
+    }
+    const willQueue = atCapacity;
     if (willQueue) {
       this.persistQueueIntent(id, type, prompt, options, `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`);
     }
@@ -2035,7 +2087,7 @@ export class AgentManager {
     // fall back to a fresh one so the record is never missing one.
     const correlationId = options.correlationId ?? generateCorrelationId();
     const abortController = new AbortController();
-    const completionPromise = this.createCompletionGate(id);
+
     const record: AgentRecord = {
       id,
       type,
@@ -2045,7 +2097,7 @@ export class AgentManager {
       spawnedAt: Date.now(),
       startedAt: Date.now(),
       abortController,
-      promise: completionPromise,
+
       lifetimeUsage: { input: 0, output: 0, cacheWrite: 0 },
       compactionCount: 0,
       invocation: Object.keys(childInvocation).length > 0 ? childInvocation : undefined,
@@ -2057,6 +2109,24 @@ export class AgentManager {
       correlationId,
       ...(roleSnapshot ? { roleSnapshot } : {}),
     };
+    const args: SpawnArgs = { pi, ctx, type, prompt, options, dispatchBudget: captureDispatchBudget() };
+    // A launch reserves the full first batch before publishing any record,
+    // messaging event, hook, or Worker. Nothing in this phase awaits I/O.
+    if (batch) {
+      if (!options.workflowAdmission || !options.isBackground || options.isolation === "worktree" || this.persistence?.ledger !== batch.ledger)
+        throw new Error("atomic workflow reservation unavailable for this execution");
+      const prepared = this.reserveDurable(id, type, prompt, options, ctx.cwd, { pi, ctx }, record);
+      batch.reserved++;
+      batch.starts.push(() => this.publishSpawn(id, record, args, false, prepared));
+    } else this.publishSpawn(id, record, args, willQueue);
+    return id;
+  }
+
+  private publishSpawn(id: string, record: AgentRecord, args: SpawnArgs, willQueue: boolean,
+    prepared?: { scopedFiles?: ReturnType<typeof prepareScopedFiles>; publish?: () => void }): void {
+    const { pi, ctx, type, prompt, options } = args;
+    prepared?.publish?.();
+    record.promise = this.createCompletionGate(id);
     this.agents.set(id, record);
     this.agentContexts.set(id, { pi, ctx, constraints: {
       description: options.description, isolated: options.isolated, isolation: options.isolation,
@@ -2067,7 +2137,7 @@ export class AgentManager {
     const owner = this.ownerKey(ctx);
     if (owner) this.agentOwners.set(id, owner);
     this.assignAttemptToken(record);
-    this.messaging?.registerSpawn(record, options as Record<string, any>, prompt);
+    if (!options.workerLease) this.messaging?.registerSpawn(record, options as Record<string, any>, prompt);
     this.sessionUsage.spawnedAgents++;
 
     // Dispatch subagent:spawn hook (non-blocking, fire-and-forget)
@@ -2081,14 +2151,14 @@ export class AgentManager {
         logger.warn(`Hook dispatch failed:`, { error: err instanceof Error ? err.message : String(err) });
       });
 
-    const args: SpawnArgs = { pi, ctx, type, prompt, options };
+
 
     if (willQueue) {
       record.status = "queued";
       record.waitReason = `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`;
       this.queuedPermissions.set(id, this.permissionSnapshotFor(record, ctx));
       this.queue.push({ id, args });
-      return id;
+      return;
     }
 
     // Reserve a capacity seat synchronously before any async worktree setup so
@@ -2097,7 +2167,7 @@ export class AgentManager {
     if (slot.held) this.startingBackground++;
     // startAgent is async (worktree creation is non-blocking) — catch
     // late startup failures and clean up the record.
-    this.startAgent(id, record, args, slot).catch((err) => {
+    this.startAgent(id, record, args, slot, prepared).catch((err) => {
       if (slot.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
       // Clean up orphaned record on startup failure (e.g. worktree creation).
       this.sessionUsage.spawnedAgents--;
@@ -2111,7 +2181,6 @@ export class AgentManager {
       this.removeRecord(id, record);
       this.drainQueue();
     });
-    return id;
   }
 
   private requestDigest(type: SubagentType, prompt: string, options: SpawnOptions): string {
@@ -2142,8 +2211,9 @@ export class AgentManager {
   private reserveDurable(
     id: string, type: SubagentType, prompt: string, options: SpawnOptions, effectiveCwd: string,
     runtime?: { pi?: ExtensionAPI; ctx?: ExtensionContext },
-  ): { scopedFiles?: ReturnType<typeof prepareScopedFiles> } {
-    const record = this.agents.get(id);
+    stagedRecord?: AgentRecord,
+  ): { scopedFiles?: ReturnType<typeof prepareScopedFiles>; publish?: () => void } {
+    const record = stagedRecord ?? this.agents.get(id);
     const parentRecord = record?.parentId ? this.agents.get(record.parentId) : undefined;
     const freshRole = this.roleSnapshotFor(type, options, parentRecord, runtime);
     if (record?.roleSnapshot && freshRole) {
@@ -2155,6 +2225,7 @@ export class AgentManager {
     }
     const roleSnapshot = record?.roleSnapshot;
     const d = this.persistence;
+    if (!d && options.workflowAdmission) throw new Error("workflow admission requires current durable ledger control");
     if (!d) return {};
     const config = getConfig(type);
     const disallowed = new Set(getAgentConfig(type)?.disallowedTools ?? []);
@@ -2200,41 +2271,83 @@ export class AgentManager {
     const reverseConflict = this.backgroundConflictForReservation(ledgerClaims, effectiveCwd, unknownWrite, autoTask);
     if (reverseConflict) throw new Error(reverseConflict);
     const taskId = options.taskId ?? id;
-    d.ledger.defineTask(d.runId, d.generation, taskId, JSON.stringify({
-      type, prompt, description: options.description, claims: ledgerClaims,
-      ...(roleSnapshot ? {
-        role: {
-          roleName: roleSnapshot.roleName, source: roleSnapshot.source, model: roleSnapshot.model ?? null,
-          modelMode: roleSnapshot.modelMode, provider: roleSnapshot.provider ?? null,
-          modelId: roleSnapshot.modelId ?? null, reasoning: roleSnapshot.reasoning ?? null,
-          tools: roleSnapshot.tools, skills: roleSnapshot.skills, extensions: roleSnapshot.extensions,
-          digest: roleSnapshot.digest,
-        },
-      } : {}),
-    }));
-    d.ledger.reserve(
-      { runId: d.runId, taskId, attempt: options.attempt ?? 1, dispatchId: id, generation: d.generation, requestId: id, requestDigest: this.requestDigest(type, prompt, options) },
-      ledgerClaims,
-      { workspaceRoot: effectiveCwd, unknownWrite, autoTask },
-    );
-    this.queuedRequests.delete(id);
-    d.ledger.checkpoint(d.runId, d.generation, taskId, `reserved:${id}`, JSON.stringify({ dispatchId: id, attempt: options.attempt ?? 1 }));
-    this.durable.set(id, {
-      ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(),
-      resolved: false, uncertainty: undefined, trustedAttemptId: randomUUID(),
-      seenToolCallIds: new Set(), trustedBashSettlements: new Set(), bashSettlementEvidence: new Map(), backgroundBashTasks: new Map(),
-      terminalBackgroundUncertaintyOnly: false, settled: false,
-      ...(roleSnapshot ? { roleSnapshot: roleSnapshot as RoleSnapshot } : {}),
-    });
-    // Track live claims for background-command admission (spec: bound-shell —
-    // 冲突准入双向复核). The entry is removed when the attempt is confirmed
-    // stopped; unresolved observations keep their protection.
-    this.activeAttemptClaims.set(id, { ledger: d.ledger, claims: ledgerClaims, ...(effectiveCwd ? { scopeRoot: (() => { try { return canonicalClaimPath(effectiveCwd); } catch { return undefined; } })() } : {}), unknownWrite, autoTask });
+      const taskDefinition = JSON.stringify({
+        type, prompt, description: options.description, claims: ledgerClaims,
+        ...(roleSnapshot ? {
+          role: {
+            roleName: roleSnapshot.roleName, source: roleSnapshot.source, model: roleSnapshot.model ?? null,
+            modelMode: roleSnapshot.modelMode, provider: roleSnapshot.provider ?? null,
+            modelId: roleSnapshot.modelId ?? null, reasoning: roleSnapshot.reasoning ?? null,
+            tools: roleSnapshot.tools, skills: roleSnapshot.skills, extensions: roleSnapshot.extensions,
+            digest: roleSnapshot.digest,
+          },
+        } : {}),
+      });
+      if (options.workflowAdmission) {
+        if (options.origin !== "workflow" || options.authorizedWorkflow !== true || !options.dispatchId || options.dispatchId !== id
+          || JSON.stringify([options.workflowAdmission.objectId, options.workflowAdmission.workflowTaskId]) !== taskId) throw new Error("workflow admission identity mismatch");
+        const preflight = options.workflowAdmission.validateBeforeAdmission();
+        if (preflight) throw new Error(preflight);
+        const dState = this.persistence;
+        if (!dState) throw new Error("workflow admission requires current durable ledger control");
+        const admitted = options.workflowAdmission;
+        if (!admitted.expectedRoleDigest || roleSnapshot?.digest !== admitted.expectedRoleDigest) throw new Error("workflow role binding changed before admission");
+        const committed = dState.ledger.admit(dState.runId, dState.generation, {
+          session: dState.ledger.runInfo(dState.runId)?.parent_session ?? "",
+          objectId: admitted.objectId,
+          ...(admitted.dynamic ? { dynamic: admitted.dynamic, sessionCapacity: this.maxConcurrent } : {}),
+          rootId: admitted.rootId,
+          taskId,
+          workflowTaskId: admitted.workflowTaskId,
+          taskDefinition,
+          attemptId: id,
+          ownerEpoch: admitted.ownerEpoch,
+          expectedWorkflowState: admitted.expectedWorkflowState,
+          nextWorkflowState: admitted.nextWorkflowState,
+          attempt: options.attempt ?? 1,
+          claims: ledgerClaims,
+          workspaceRoot: effectiveCwd,
+          unknownWrite,
+          autoTask,
+          decisionId: admitted.decisionId,
+          requestId: id,
+          definitionDigest: admitted.definitionDigest,
+          role: type,
+          roleDigest: admitted.expectedRoleDigest,
+          modelBinding: roleSnapshot ? { provider: roleSnapshot.provider, modelId: roleSnapshot.modelId, source: roleSnapshot.modelMode } : admitted.modelBinding,
+        });
+        if (!committed.admitted) throw new Error("workflow transactional admission refused");
+      } else {
+        d.ledger.defineTask(d.runId, d.generation, taskId, taskDefinition);
+        d.ledger.reserve(
+          { runId: d.runId, taskId, attempt: options.attempt ?? 1, dispatchId: id, generation: d.generation, requestId: id, requestDigest: this.requestDigest(type, prompt, options) },
+          ledgerClaims,
+          { workspaceRoot: effectiveCwd, unknownWrite, autoTask },
+        );
+      }
+
+    const publish = () => {
+      this.queuedRequests.delete(id);
+      if (!options.workflowAdmission) d.ledger.checkpoint(d.runId, d.generation, taskId, `reserved:${id}`, JSON.stringify({ dispatchId: id, attempt: options.attempt ?? 1 }));
+      this.durable.set(id, {
+        ...d, started: false, readOnly, background: options.isBackground === true, active: new Map(),
+        resolved: false, uncertainty: undefined, trustedAttemptId: randomUUID(),
+        seenToolCallIds: new Set(), trustedBashSettlements: new Set(), bashSettlementEvidence: new Map(), backgroundBashTasks: new Map(),
+        terminalBackgroundUncertaintyOnly: false, settled: false,
+        ...(roleSnapshot ? { roleSnapshot: roleSnapshot as RoleSnapshot } : {}),
+      });
+      // Track live claims for background-command admission (spec: bound-shell —
+      // 冲突准入双向复核). The entry is removed when the attempt is confirmed
+      // stopped; unresolved observations keep their protection.
+      this.activeAttemptClaims.set(id, { ledger: d.ledger, claims: ledgerClaims, ...(effectiveCwd ? { scopeRoot: (() => { try { return canonicalClaimPath(effectiveCwd); } catch { return undefined; } })() } : {}), unknownWrite, autoTask });
+    };
+    if (stagedRecord) return { scopedFiles, publish };
+    publish();
     return { scopedFiles };
   }
 
   /** Actually start an agent (called immediately or from queue drain). */
-  private async startAgent(id: string, record: AgentRecord, { pi, ctx, type, prompt, options }: SpawnArgs, slot?: { held: boolean }) {
+  private async startAgent(id: string, record: AgentRecord, { pi, ctx, type, prompt, options, dispatchBudget }: SpawnArgs, slot?: { held: boolean }, reserved?: { scopedFiles?: ReturnType<typeof prepareScopedFiles> }) {
     // Re-check the runtime gate at the actual start boundary: queued or
     // worktree-deferred agents must not slip past a degrade/control loss.
     this.assertDispatchAllowed();
@@ -2243,9 +2356,10 @@ export class AgentManager {
       if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
     };
     // Caller-supplied final admission check at the real start boundary.
-    if (options.preStartCheck) {
+    const checkBeforeStart = reserved ? options.workflowAdmission?.validateBeforePrompt : options.workflowAdmission?.validateBeforeAdmission ?? options.preStartCheck;
+    if (checkBeforeStart) {
       let blocked: string | void;
-      try { blocked = options.preStartCheck(); }
+      try { blocked = checkBeforeStart(); }
       catch (error) { blocked = error instanceof Error ? error.message : String(error); }
       if (blocked) { releaseSlot(); throw new Error(blocked); }
     }
@@ -2322,10 +2436,10 @@ export class AgentManager {
       // Worktree creation yields after dequeue. Recheck the caller's live
       // authorization before acquiring claims or starting the Worker.
       if (record.worktree) {
-        const blocked = options.preStartCheck?.();
+        const blocked = options.workflowAdmission?.validateBeforeAdmission() ?? options.preStartCheck?.();
         if (blocked) throw new Error(blocked);
       }
-      prepared = this.reserveDurable(id, type, prompt, options, worktreeCwd ?? ctx.cwd, { pi, ctx });
+      prepared = reserved ?? this.reserveDurable(id, type, prompt, options, worktreeCwd ?? ctx.cwd, { pi, ctx });
     } catch (error) {
       detach(); releaseSlot();
       this.releaseQueuedRequest(id, "rejected", error instanceof Error ? error.message : String(error));
@@ -2362,19 +2476,26 @@ export class AgentManager {
     const childPartitions = record.invocation?.partitions;
 
     let finalizing = false;
-    const promise = activeAgentStorage.run(id, () => {
+    const promise = activeAgentStorage.run(id, async () => {
+      const lane = options.workerLease;
+      const admission = options.workflowAdmission;
+      const continuation = lane && admission?.dynamic ? lane.pool.acquire(lane.channel, lane.lane,
+        JSON.stringify([this.ownerKey(ctx), this.persistence?.runId, this.persistence?.generation, admission.rootId,
+          admission.ownerEpoch, admission.decisionId, admission.dynamic.template, admission.expectedRoleDigest]), id, lane.max) : undefined;
       return runAgent(ctx, type, prompt, {
+        continuation,
         pi,
         agentId: id,
         model: options.model,
         modelInput: options.modelInput,
         roleSnapshot: record.roleSnapshot,
         maxTurns: options.maxTurns,
+        dispatchBudget,
         quotas: options.maxSpendTokens ? { maxTokens: options.maxSpendTokens } : undefined,
         isolated: options.isolated,
         scopedFiles,
         permissionOwner: this.permissionOwnerFor(record, ctx),
-        desktopToolsFor: (input) => this.createWorkerDesktopTools(id, record, ctx, input),
+        desktopToolsFor: continuation ? undefined : (input) => this.createWorkerDesktopTools(id, record, ctx, input),
         searchApproval: async (resources, signal, purpose) => {
           if (!ctx?.hasUI || typeof ctx.ui?.confirm !== "function" || signal?.aborted) return false;
           try {
@@ -2448,31 +2569,48 @@ export class AgentManager {
           this.assertDispatchAllowed();
           const d = this.durable.get(id);
           if (d) {
-            const childId = session.sessionId;
-            if (!childId) throw new Error("child session identity unavailable");
+            if (!session.sessionId) throw new Error("child session identity unavailable");
+            // attempts.child_id is UNIQUE. Bind the exact session/request pair.
+            if (continuation) d.workerSessionId = session.sessionId;
+            const childId = continuation ? JSON.stringify([session.sessionId, id]) : session.sessionId;
             d.ledger.bind(id, d.generation, childId);
             d.childId = childId;
             d.ledger.start(id, d.generation);
             d.started = true;
           }
           await this.messaging?.onBeforePrompt(id, session);
+          this.assertDispatchAllowed();
+          if (options.workflowAdmission && (!options.workflowAdmission.expectedRoleDigest || this.workflowRoleDigest(type, pi, ctx) !== options.workflowAdmission.expectedRoleDigest)) throw new Error("workflow role binding changed before prompt");
+          const refusal = options.workflowAdmission?.validateBeforePrompt();
+          if (refusal) throw new Error(refusal);
         },
         onSessionCreated: (session) => {
           record.session = session;
           this.messaging?.onSessionCreated(id, session);
           return options.onSessionCreated?.(session);
         },
-        messaging: this.messaging ? { createReplyTool: (input: ReplyEligibility) => this.messaging!.createReplyTool(input) } : undefined,
+        messaging: this.messaging && !continuation ? {
+          createReplyTool: (input: ReplyEligibility) => this.messaging!.createReplyTool(input),
+          createAskCoordinatorTool: (input: ReplyEligibility) => this.messaging!.createAskCoordinatorTool?.(input),
+        } : undefined,
       });
     })
       .then(async ({ responseText, session, aborted, timedOut, steered, validationResults, validated, error, outcome, outcomeReason }) => {
         const durable = this.durable.get(id);
         if (durable) {
           durable.resolved = true;
-          if (aborted || timedOut || error) durable.uncertainty ??= `Runner interrupted or failed: ${error ?? (timedOut ? "timeout" : "aborted")}`;
+          if (options.workerLease && (!session.isIdle || session.isRetrying || session.sessionId !== durable.workerSessionId))
+            durable.uncertainty ??= "Worker request is not idle on its admitted session";
+          if (aborted || timedOut) durable.uncertainty ??= `Runner interrupted: ${timedOut ? "timeout" : "aborted"}`;
+          // A provider error can be the final turn of a normally settled Pi run.
+          // Require positive host evidence; never infer settlement from the error.
+          else if (error && !(session?.isIdle === true && session.isRetrying === false)) {
+            durable.uncertainty ??= "Provider error without confirmation that Pi is idle and not retrying";
+          }
         }
         record.result = responseText;
-        record.session = session;
+        // A leased session belongs to its lane, never to a historical request.
+        record.session = options.workerLease ? undefined : session;
         // A surfaced model/provider error (no thrown exception) is still a
         // failure: record it as an error status so dashboards and automation
         // do not treat a model-less run as completed.
@@ -2534,6 +2672,7 @@ export class AgentManager {
         return responseText;
       })
       .catch(async (err) => {
+        if (options.workerLease) record.session = undefined;
         if (finalizing) throw err;
         const errorMsg = err instanceof Error ? err.message : String(err);
         // Map the runner's error-code vocabulary to the outcome contract (R4)

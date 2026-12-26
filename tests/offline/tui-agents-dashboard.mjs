@@ -14,7 +14,7 @@ const root = mkdtempSync(path.join(here, '.tui-'));
 const readLog = p => { try { return readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
 const delay = ms => new Promise(r => setTimeout(r, ms));
 let child, raw = '', stderr = '';
-const term = new Terminal({ cols: 120, rows: 40, allowProposedApi: true });
+const term = new Terminal({ cols: 120, rows: 160, allowProposedApi: true });
 const stages = [];
 
 function screenLines() {
@@ -22,7 +22,7 @@ function screenLines() {
     term.write('', () => {
       const buf = term.buffer.active;
       const lines = [];
-      for (let i = 0; i < term.rows; i++) lines.push((buf.getLine(buf.baseY + i)?.translateToString(true) ?? '').replace(/\s+$/, ''));
+      for (let i = 0; i < term.rows; i++) lines.push((buf.getLine(buf.viewportY + i)?.translateToString(true) ?? '').replace(/\s+$/, ''));
       resolve(lines);
     });
   });
@@ -32,6 +32,10 @@ async function screenText() {
   return (await screenLines()).join('\n');
 }
 function send(data) {
+  if (data.startsWith('/') && data.endsWith('\r')) {
+    child.stdin.write(`\x1b[200~${data.slice(0, -1)}\x1b[201~`);
+    data = '\r';
+  }
   child.stdin.write(data);
   return delay(140);
 }
@@ -54,7 +58,9 @@ async function waitLog(fn, label, timeout = 15000) {
     if (child.exitCode !== null) throw new Error(`Pi exited ${child.exitCode} while waiting for ${label}`);
     await delay(100);
   }
-  throw new Error(`Timed out waiting for log: ${label}; log=${JSON.stringify(readLog(provider))}`);
+  throw new Error(`Timed out waiting for log: ${label}; log=${JSON.stringify(readLog(provider))}
+--- screen ---
+${await screenText()}`);
 }
 const detailText = input => {
   const lines = Array.isArray(input) ? input : String(input).split('\n');
@@ -105,10 +111,13 @@ let network, provider, controlDir, server, port;
 try {
   const agent = path.join(root, 'agent'), work = path.join(root, 'work');
   mkdirSync(agent); mkdirSync(work);
-  mkdirSync(path.join(work, '.pi', 'agents'), { recursive: true });
-  writeFileSync(path.join(work, '.pi', 'agents', 'fixture-reader.md'),
+  mkdirSync(path.join(agent, 'agents'));
+  mkdirSync(path.join(work, '.pi'));
+  // Exercise trust with a resource Pi actually treats as project configuration.
+  writeFileSync(path.join(work, '.pi', 'settings.json'), '{}');
+  writeFileSync(path.join(agent, 'agents', 'fixture-reader.md'),
     '---\nname: fixture-reader\ndescription: Restricted fixture reader\ntools: read\nextensions: false\nskills: false\nprompt_mode: replace\n---\nROLE-TUI-FIXTURE Read the assigned fixture task.\n');
-  writeFileSync(path.join(work, '.pi', 'forgeharness.json'), JSON.stringify({ maxConcurrent: 1 }));
+  writeFileSync(path.join(agent, 'forgeharness.json'), JSON.stringify({ maxConcurrent: 1 }));
   controlDir = path.join(root, 'control'); mkdirSync(controlDir);
   network = path.join(root, 'network.jsonl');
   provider = path.join(root, 'provider.jsonl');
@@ -132,15 +141,18 @@ try {
       let body = ''; for await (const chunk of req) body += chunk;
       const request = JSON.parse(body);
       const toolNames = (request.tools || []).map(t => t.function?.name ?? t.name);
-      const raw = JSON.stringify(request.messages ?? []);
-      const isParent = toolNames.includes('Agent');
+      const messages = request.messages ?? [];
+      const userText = JSON.stringify(messages.filter(m => m.role === 'user').map(m => m.content));
+      const results = messages.filter(m => m.role === 'tool' && /^tui-agent-[012]$/.test(m.tool_call_id));
+      const isParent = userText.includes('launch fixture agents') || results.length > 0;
+      if (results.length) plog({ event: 'parent-tool-results', results });
       const id = `fixture-${++seq}`;
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       if (isParent) {
         parentRequests++;
-        plog({ event: 'parent-stream-start', request: parentRequests });
+        plog({ event: 'parent-stream-start', request: parentRequests, toolNames });
         if (parentRequests === 1) {
-          const calls = tasks.map((t, i) => ({ index: i, id: `tui-agent-${i}`, type: 'function', function: { name: 'Agent', arguments: JSON.stringify({ prompt: t.prompt, description: t.description, subagent_type: 'fixture-reader', isolated: true, run_in_background: true }) } }));
+          const calls = tasks.map((t, i) => ({ index: i, id: `tui-agent-${i}`, type: 'function', function: { name: 'Agent', arguments: JSON.stringify({ prompt: t.prompt, description: t.description, subagent_type: 'fixture-reader', isolated: true, model: 'offline-script/script', run_in_background: true }) } }));
           plog({ event: 'parent-dispatch', count: tasks.length });
           sse(res, id, request.model, { role: 'assistant', tool_calls: calls }, null);
           sse(res, id, request.model, {}, 'tool_calls', { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
@@ -152,8 +164,8 @@ try {
         return;
       }
 
-      const task = tasks.find(t => raw.includes(t.prompt))?.key ?? 'unknown';
-      const hasSteer = raw.includes('steer-marker');
+      const task = tasks.find(t => userText.includes(t.prompt))?.key ?? 'unknown';
+      const hasSteer = userText.includes('steer-marker');
       plog({ event: 'child-stream-start', task, hasSteer });
       plog({ event: 'child-turn', task, hasSteer, request: parentRequests });
       sse(res, id, request.model, { role: 'assistant', content: `working on ${task}` }, null);
@@ -202,17 +214,22 @@ try {
     NODE_OPTIONS: ['network-guard.cjs', 'tui-pipe.cjs'].map(f => `--require="${path.join(here, f).replaceAll('\\', '/')}"`).join(' '),
   };
   const versions = checkVersions(pi, env, path.join(root, 'coverage'));
-  const args = ['--no-session', '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files',
+  const args = ['--no-session', '--offline', '--approve', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files',
     '--provider', 'offline-script', '--model', 'script',
-    '--extension', path.resolve(here, '../../src/index.ts')];
+    '--extension', path.resolve(here, '../../dist/index.js')];
   const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
   child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
-  child.stdout.on('data', x => { const text = x.toString(); raw += text; term.write(text); });
+  child.stdout.setEncoding('utf8').on('data', text => { raw += text; term.write(text); });
   child.stderr.on('data', x => { stderr += x.toString(); });
 
-  await waitFor(/Trust project folder\?/, 'project trust prompt');
-  await send('\u001b[B\u001b[B\r');
-  await waitFor(/offline-script|Script/i, 'Pi TUI ready');
+  const trust = /Trust project folder\?|Trust \(this session only\)/;
+  const ready = /offline-script|\bscript\b/i;
+  const startup = await waitFor(t => trust.test(t) || ready.test(t), 'isolated project trust or Pi TUI ready', 30000);
+  if (trust.test(startup)) {
+    await pickOption('Trust (this session only)', 'isolated project trust');
+    await waitFor(t => !trust.test(t) && ready.test(t), 'Pi TUI ready', 30000);
+    stages.push('session-only-trust');
+  } else stages.push('ready-without-trust-prompt');
   await delay(2500);
   stages.push('startup');
 
@@ -220,6 +237,11 @@ try {
   // Dispatch three background subagents: alpha starts, beta/gamma queue on maxConcurrent=1.
   await send('launch fixture agents\r');
   await waitLog(e => e.event === 'parent-stream-start', 'parent first turn');
+  for (const task of tasks) {
+    const prompt = await waitFor(t => t.includes('Start this background Agent?') && t.includes(task.description), `approval for ${task.description}`);
+    assert(prompt.includes(task.prompt), `approval task mismatch:\n${prompt}`);
+    await pickOption('Yes', `approve ${task.description}`);
+  }
   await waitLog(e => e.event === 'child-stream-start' && e.task === 'alpha', 'alpha child start');
   await delay(600); // batch settle (smart join mode)
   stages.push('dispatch-alpha-running-beta-gamma-queued');

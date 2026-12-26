@@ -18,7 +18,11 @@ const {
   loadSettingsMock: vi.fn((): Record<string, unknown> => ({})),
   sessionManagerInMemory: vi.fn(() => ({ kind: "memory-session-manager" })),
   sessionManagerCreate: vi.fn(() => ({ kind: "disk-session-manager" })),
-  settingsManagerCreate: vi.fn(() => ({ kind: "settings-manager" })),
+  settingsManagerCreate: vi.fn(() => ({
+    kind: "settings-manager",
+    getCompactionSettings: vi.fn(() => ({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })),
+    applyOverrides: vi.fn(),
+  })),
 }));
 
 vi.mock("@earendil-works/pi-coding-agent", async () => {
@@ -1060,6 +1064,21 @@ describe("silent-run diagnostics", () => {
     createAgentSession.mockResolvedValue({ session });
     const result = await runAgent(ctx, "Explore", "do work", { pi, signal: controller.signal });
     expectDiagnostic(result.responseText, "aborted");
+  });
+
+  it.each([0, 1])("uses the dispatched fallback %i rather than a later default", async fallback => {
+    const { session, listeners } = createSession("done");
+    (session.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      for (let turn = 0; turn < 2; turn++) {
+        for (const listener of listeners) listener({ type: "turn_end" } as AgentSessionEvent);
+      }
+    });
+    createAgentSession.mockResolvedValue({ session });
+    await runAgent(ctx, "Explore", "do work", {
+      pi, dispatchBudget: { defaultMaxTurns: fallback, graceTurns: 1, maxEndHookRevisions: 0 },
+    });
+    expect(session.steer).toHaveBeenCalledTimes(fallback);
+    expect(session.abort).toHaveBeenCalledTimes(fallback);
   });
 
   it("reports an empty completion after a soft-limit steer", async () => {

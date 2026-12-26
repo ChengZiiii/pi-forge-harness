@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -11,27 +12,34 @@ const lock = JSON.parse(read("package-lock.json"));
 describe("Forge distribution contract", () => {
   it("is the current local harness package, not a configured public release pipeline", () => {
     expect(pkg.name).toBe("pi-forge-harness");
-    expect(pkg.version).toBe("0.6.0");
+    expect(pkg.version).toBe("0.9.1");
     expect(pkg.publishConfig?.access).not.toBe("public");
     expect(pkg.scripts.prepublishOnly).toBeUndefined();
     expect(existsSync(resolve(root, ".github/workflows/release.yml"))).toBe(false);
   });
   it("packs the declared extension, skill and legal files without development sources", () => {
     const npm = process.env.npm_execpath;
+    const home = mkdtempSync(resolve(tmpdir(), "forge-pack-"));
+    const { PATH, SystemRoot, ComSpec, PATHEXT, WINDIR } = process.env;
+    const env = { PATH, SystemRoot, ComSpec, PATHEXT, WINDIR, HOME: home, USERPROFILE: home,
+      APPDATA: home, LOCALAPPDATA: home, TEMP: home, TMP: home, npm_config_cache: home,
+      npm_config_userconfig: resolve(home, "user.npmrc"), npm_config_globalconfig: resolve(home, "global.npmrc"),
+      npm_config_offline: "true", npm_config_update_notifier: "false" };
     const result = npm
-      ? spawnSync(process.execPath, [npm, "pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, encoding: "utf8" })
-      : spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, encoding: "utf8", shell: process.platform === "win32" });
+      ? spawnSync(process.execPath, [npm, "pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, env, encoding: "utf8" })
+      : spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, env, encoding: "utf8", shell: process.platform === "win32" });
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
     expect(result.status, result.stderr).toBe(0);
     const report = JSON.parse(result.stdout);
     expect(report).toHaveLength(1);
     expect(report[0].name).toBe(pkg.name);
     expect(report[0].version).toBe(pkg.version);
     const files: string[] = report[0].files.map((file: { path: string }) => file.path);
-    for (const required of ["package.json", "dist/index.js", "dist/index.d.ts", "skills/computer-use/SKILL.md", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"]) expect(files).toContain(required);
+    for (const required of ["package.json", "dist/index.js", "dist/index.d.ts", "skills/computer-use/SKILL.md", "skills/dynamic-workflow/SKILL.md", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"]) expect(files).toContain(required);
     expect(files.filter((file) => /^(src|test|tests|openspec)\//.test(file))).toEqual([]);
   });
   it("pins package and lock metadata and the supported Node minimum", () => {
-    expect(pkg.version).toBe("0.6.0");
+    expect(pkg.version).toBe("0.9.1");
     expect(pkg.engines.node).toBe(">=22.22.3");
     expect(lock.name).toBe(pkg.name);
     expect(lock.version).toBe(pkg.version);
@@ -45,7 +53,7 @@ describe("Forge distribution contract", () => {
     expect(pkg.types).toBe("./dist/index.d.ts");
     expect(pkg.pi.extensions).toEqual(["./dist/index.js"]);
     expect(pkg.pi.skills).toEqual(["./skills"]);
-    for (const path of [pkg.main, pkg.types, "skills/computer-use/SKILL.md", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"]) {
+    for (const path of [pkg.main, pkg.types, "skills/computer-use/SKILL.md", "skills/dynamic-workflow/SKILL.md", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"]) {
       expect(existsSync(resolve(root, path)), path).toBe(true);
       expect(read(path).trim().length, path).toBeGreaterThan(0);
     }

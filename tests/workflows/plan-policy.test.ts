@@ -21,7 +21,7 @@ const swarm = () => ({
 function setup(deps: Parameters<typeof registerWorkflows>[1] = {}) {
   let handler: any;
   const api = { on: (name: string, h: any) => { if (name === "tool_call") handler = h; } } as unknown as ExtensionAPI;
-  const w = registerWorkflows(api, { verifyDecision: d => d.id.startsWith("trusted"), verifySnapshot: () => true, ...deps });
+  const w = registerWorkflows(api, { resolveRole: role => `fixture:${role}`, verifyDecision: d => d.id.startsWith("trusted"), verifySnapshot: () => true, ...deps });
   return { w, handler };
 }
 const decision = (w: ReturnType<typeof setup>["w"], action: any, extra: any = {}) => ({
@@ -60,7 +60,7 @@ describe("Plan Mode tool policy", () => {
     for (const name of ["read", "grep", "find", "ls", "get_subagent_result", "swarm_status", "goal_check", "swarm_update", "plan_help", "plan_exit", "plan_approve_run", "plan_list", "plan_show", "plan_write"]) {
       expect(evaluatePlanTool({ mode: "plan", epoch: 1, selectedObject: "plan" }, { toolName: name, input: { object: "plan" } })).toBeUndefined();
     }
-    for (const name of ["bash", "write", "edit", "desktop", "mcp__x", "unknown"]) {
+    for (const name of ["bash", "write", "edit", "desktop", "mcp__x", "unknown", "forge_prepare", "tool_search", "dynamic_prepare", "dynamic_eval", "dynamic_respond", "crew_begin"]) {
       expect(evaluatePlanTool({ mode: "plan", epoch: 1, selectedObject: "plan" }, { toolName: name, input: {} })).toMatch(/read-only|blocked/);
     }
     expect(evaluatePlanTool({ mode: "plan", epoch: 1, selectedObject: "plan" }, { toolName: "plan_write", input: { object: "other" } })).toMatch(/bound to plan/);
@@ -71,7 +71,7 @@ describe("Plan Mode tool policy", () => {
     for (const name of ["read", "grep", "find", "ls", "get_subagent_result", "plan_help"]) {
       expect(evaluatePlanTool({ mode: "corrupt", epoch: 4 }, { toolName: name, input: {} })).toBeUndefined();
     }
-    for (const name of ["bash", "write", "Agent", "plan_write", "plan_exit", "plan_approve"]) {
+    for (const name of ["bash", "write", "Agent", "plan_write", "plan_exit", "plan_approve", "forge_prepare", "tool_search", "dynamic_prepare", "dynamic_eval", "dynamic_respond", "crew_begin"]) {
       expect(evaluatePlanTool({ mode: "corrupt", epoch: 4 }, { toolName: name, input: {} })).toMatch(/corrupt/);
     }
   });
@@ -135,7 +135,7 @@ describe("explicit mode, draft separation and one-time decisions", () => {
     expect(executionAuthorized(w.getState("a", "plan"))).toBe(false);
   });
 
-  it("requires quiescence for reopen and handoff, and handoff clears authorization", () => {
+  it("requires quiescence for reopen and handoff, and handoff cannot move authorization", () => {
     const { w } = setup();
     const s = baseState(); s.mode = "swarm"; s.swarm = swarm(); s.swarm.tasks[0]!.state = "running"; w.bind(s);
     w.decide(decision(w, "approve_run", { id: "trusted-auth", expiresAt: Date.now() + 60000 }));
@@ -143,10 +143,9 @@ describe("explicit mode, draft separation and one-time decisions", () => {
     expect(() => w.decide(decision(w, "reopen", { id: "trusted-reopen", expiresAt: Date.now() + 60000 }))).toThrow(/not quiescent/);
     expect(() => w.decide(decision(w, "handoff", { id: "trusted-handoff", expiresAt: Date.now() + 60000, targetSession: "b" }))).toThrow(/not quiescent/);
     const quiet = w.getState("a", "plan"); quiet.swarm!.tasks[0]!.state = "accepted"; w.replace(quiet, quiet.generation);
-    w.decide(decision(w, "handoff", { id: "trusted-handoff", expiresAt: Date.now() + 60000, targetSession: "b" }));
-    const moved = w.getState("b", "plan");
-    expect(moved.executionAuthorization).toBeUndefined();
-    expect(executionAuthorized(moved)).toBe(false);
+    expect(() => w.decide(decision(w, "handoff", { id: "trusted-handoff", expiresAt: Date.now() + 60000, targetSession: "b" }))).toThrow(/original session/);
+    expect(w.snapshot("b")).toEqual([]);
+    expect(executionAuthorized(w.getState("a", "plan"))).toBe(true);
     expect(w.getMode("b").mode).toBe("normal");
   });
 });
@@ -163,6 +162,7 @@ describe("durable mode corruption and isolation", () => {
       ledger.workflowBind("run-1", generation, "session-1", "plan", JSON.stringify(baseState()));
       const { w, handler } = setup();
       w.attach(ledger, "run-1", generation, "session-1");
+      w.configureRoleResolver("session-1", role => `fixture:${role}`);
       w.setMode("session-1", "plan", "plan");
       expect(w.getMode("session-1")).toMatchObject({ mode: "plan", selectedObject: "plan" });
       expect(w.getMode("other-session").mode).toBe("normal");

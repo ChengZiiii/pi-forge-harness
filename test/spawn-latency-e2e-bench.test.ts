@@ -38,6 +38,8 @@ const {
   sessionManagerInMemory: vi.fn(() => ({ kind: "memory-session-manager" })),
   settingsManagerCreate: vi.fn(() => ({
     kind: "settings-manager",
+    getCompactionSettings: vi.fn(() => ({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })),
+    applyOverrides: vi.fn(),
     // runAgent resolves Worker Bash shell settings through the same accessors
     // Pi's native Bash uses; defaults mean no shell override.
     getShellPath: vi.fn(() => undefined),
@@ -469,51 +471,61 @@ describe("Benchmark: AgentManager queueing pipeline", () => {
     });
 
     const { AgentManager } = await import("../src/agent-manager.js");
-    const manager = new AgentManager(() => {}, 1); // maxConcurrent = 1
     const ctx = buildCtx(0);
     const pi = {} as any;
+    const spawnSamples: number[] = [];
+    const drainSamples: number[] = [];
 
-    const t0 = performance.now();
+    // A single short sample is sensitive to host scheduling noise around the
+    // 10ms bound. Keep the bound unchanged and use the median of independent
+    // identical queue batches, as the other latency benchmarks do.
+    for (let sample = 0; sample < 5; sample++) {
+      sessionCount = 0;
+      const manager = new AgentManager(() => {}, 1); // maxConcurrent = 1
+      const t0 = performance.now();
 
-    // Spawn 3 background agents — only 1 runs, the rest are queued
-    const id1 = manager.spawn(pi, ctx, "Explore", "task1", {
-      description: "queue test 1",
-      isBackground: true,
-    });
-    const id2 = manager.spawn(pi, ctx, "Explore", "task2", {
-      description: "queue test 2",
-      isBackground: true,
-    });
-    const id3 = manager.spawn(pi, ctx, "Explore", "task3", {
-      description: "queue test 3",
-      isBackground: true,
-    });
+      // Spawn 3 background agents — only 1 runs, the rest are queued
+      const id1 = manager.spawn(pi, ctx, "Explore", "task1", {
+        description: "queue test 1",
+        isBackground: true,
+      });
+      const id2 = manager.spawn(pi, ctx, "Explore", "task2", {
+        description: "queue test 2",
+        isBackground: true,
+      });
+      const id3 = manager.spawn(pi, ctx, "Explore", "task3", {
+        description: "queue test 3",
+        isBackground: true,
+      });
 
-    const t1 = performance.now();
-    const spawnOverhead = t1 - t0;
+      const t1 = performance.now();
+      spawnSamples.push(t1 - t0);
 
-    // Synchronous spawns — queued agents should have status "queued" immediately
-    expect(manager.getRecord(id1)!.status).toBe("running");
-    expect(manager.getRecord(id2)!.status).toBe("queued");
-    expect(manager.getRecord(id3)!.status).toBe("queued");
+      // Synchronous spawns — queued agents should have status "queued" immediately
+      expect(manager.getRecord(id1)!.status).toBe("running");
+      expect(manager.getRecord(id2)!.status).toBe("queued");
+      expect(manager.getRecord(id3)!.status).toBe("queued");
 
-    // Wait for all to complete (drainQueue fires after each completion)
-    await manager.waitForAll();
-    const t2 = performance.now();
-    const drainTotal = t2 - t0;
+      // Wait for all to complete (drainQueue fires after each completion)
+      await manager.waitForAll();
+      const t2 = performance.now();
+      drainSamples.push(t2 - t0);
 
-    // All should now be completed
-    expect(manager.getRecord(id1)!.status).toBe("completed");
-    expect(manager.getRecord(id2)!.status).toBe("completed");
-    expect(manager.getRecord(id3)!.status).toBe("completed");
+      // All should now be completed
+      expect(manager.getRecord(id1)!.status).toBe("completed");
+      expect(manager.getRecord(id2)!.status).toBe("completed");
+      expect(manager.getRecord(id3)!.status).toBe("completed");
+      manager.dispose();
+    }
 
-    benchmarkLog("queue-spawn overhead (3 bg, maxConcurrent=1)", spawnOverhead, 10);
-    benchmarkLog("queue-drain total (3 bg, maxConcurrent=1)", drainTotal, 150);
+    const median = (samples: number[]) => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+    const spawnOverhead = median(spawnSamples);
+    const drainTotal = median(drainSamples);
+    benchmarkLog("queue-spawn overhead (3 bg, maxConcurrent=1; median of 5)", spawnOverhead, 10);
+    benchmarkLog("queue-drain total (3 bg, maxConcurrent=1; median of 5)", drainTotal, 150);
 
     expect(spawnOverhead).toBeLessThan(10);
     expect(drainTotal).toBeLessThan(150);
-
-    manager.dispose();
   });
 });
 

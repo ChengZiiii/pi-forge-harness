@@ -16,6 +16,7 @@ import { showCompactionSettingsMenu } from "../src/forge/compaction-settings.js"
 import { resetLanguage, setLanguage } from "../src/i18n.js";
 import type { SettingsGetters, SettingsSetters } from "../src/settings.js";
 import { showSettings } from "../src/ui/settings-menu.js";
+import { buildSettingsSnapshot } from "../src/ui/settings-snapshot.js";
 import {
   buildSettingEntries,
   groupMenuLabel,
@@ -115,9 +116,9 @@ describe("grouped settings menu", () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("exposes the 19 grouped entries with scope markers and no free-models toggle", () => {
+  it("exposes the 24 grouped entries with scope markers and no free-models toggle", () => {
     const entries = buildSettingEntries(noopSubmenus);
-    expect(entries).toHaveLength(19);
+    expect(entries).toHaveLength(24);
     expect(entries.filter((entry) => entry.id === "freeModelsOnly")).toHaveLength(0);
 
     const byGroup = Object.fromEntries(
@@ -125,7 +126,7 @@ describe("grouped settings menu", () => {
     );
     expect(byGroup).toEqual({
       general: ["language"],
-      permissionsDesktop: ["permissionMode", "computerUse"],
+      permissionsDesktop: ["permissionMode", "computerUse", "progressiveToolDisclosure", "workflowAutoStart", "allowCrewFromChat", "allowSwarmFromChat", "allowDynamicFromChat"],
       contextCompression: ["contextCompaction"],
       subagentRuns: [
         "maxConcurrent",
@@ -156,6 +157,73 @@ describe("grouped settings menu", () => {
     expect(computerUse?.label({ getters: fakeAccessors().getters } as any)).toContain("全局");
     expect(groupMenuLabel("general")).toBe("通用（全局）");
     expect(groupMenuLabel("advanced")).toBe("高级设置（项目）");
+    const preference = entries.find((entry) => entry.id === "progressiveToolDisclosure");
+    expect(preference?.label({ getters: fakeAccessors().getters } as any)).toContain("偏好关闭");
+    expect(buildSettingsSnapshot(fakeManager(), fakeAccessors().getters).progressiveToolDisclosure).toBe(false);
+  });
+
+  it("saves progressive disclosure only as a global preference without enabling the current runtime", async () => {
+    const { getters, setters } = fakeAccessors();
+    const entries = buildSettingEntries(noopSubmenus);
+    const label = entries.find((entry) => entry.id === "progressiveToolDisclosure")?.label({ getters, setters } as any);
+    expect(label).toContain("preference off");
+    const ctx = fakeCtx(projectDir, [
+      "Permissions & desktop (session / trusted project / global)",
+      label,
+      undefined,
+      undefined,
+    ]);
+    const emit = vi.fn();
+
+    await showSettings(ctx as any, fakeManager(), { events: { emit } } as any, {} as any, getters, setters);
+
+    expect(JSON.parse(readFileSync(join(projectDir, "forgeharness.json"), "utf8"))).toEqual({
+      progressiveToolDisclosure: true,
+    });
+    expect(existsSync(join(projectDir, ".pi", "forgeharness.json"))).toBe(false);
+    expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
+      settings: { progressiveToolDisclosure: true },
+      persisted: true,
+    });
+    expect(buildSettingsSnapshot(fakeManager(), getters).progressiveToolDisclosure).toBe(false);
+  });
+
+  it("shows three independent global workflow-origin toggles with bilingual choice labels", async () => {
+    const { getters, setters } = fakeAccessors();
+    const entries = buildSettingEntries(noopSubmenus);
+    const workflowEntries = entries.filter((entry) => entry.id.startsWith("allow") && entry.id.endsWith("FromChat"));
+    expect(workflowEntries.map((entry) => entry.id)).toEqual([
+      "allowCrewFromChat", "allowSwarmFromChat", "allowDynamicFromChat",
+    ]);
+    for (const entry of workflowEntries) {
+      const label = entry.label({ getters, setters } as any);
+      expect(label).toContain("allow chat initiation");
+      expect(label).toContain("global");
+    }
+    writeFileSync(join(projectDir, "forgeharness.json"), JSON.stringify({
+      allowCrewFromChat: false, allowSwarmFromChat: false, allowDynamicFromChat: false,
+    }));
+    setLanguage("zh");
+    for (const entry of workflowEntries) {
+      expect(entry.label({ getters, setters } as any)).toContain("仅命令发起");
+    }
+    rmSync(join(projectDir, "forgeharness.json"));
+    const crew = workflowEntries[0].label({ getters, setters } as any);
+    const ctx = fakeCtx(projectDir, [
+      "权限与桌面（会话 / 可信项目 / 全局）",
+      crew,
+      undefined,
+      undefined,
+    ]);
+    const emit = vi.fn();
+    await showSettings(ctx, fakeManager(), { events: { emit } } as any, {} as any, getters, setters);
+    expect(JSON.parse(readFileSync(join(projectDir, "forgeharness.json"), "utf8"))).toEqual({
+      allowCrewFromChat: false,
+    });
+    expect(existsSync(join(projectDir, ".pi", "forgeharness.json"))).toBe(false);
+    expect(emit).toHaveBeenCalledWith("subagents:settings_changed", {
+      settings: { allowCrewFromChat: false }, persisted: true,
+    });
   });
 
   it("opens Context compaction directly without an empty one-item page", async () => {

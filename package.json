@@ -1,6 +1,6 @@
 {
   "name": "pi-forge-harness",
-  "version": "0.6.0",
+  "version": "0.9.1",
   "description": "Pi Forge extension for Pi agents",
   "license": "MIT",
   "files": [
@@ -28,10 +28,18 @@
     }
   },
   "dependencies": {
+    "@babel/parser": "7.29.7",
     "croner": "^10.0.1",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "@babel/types": "7.29.7",
+    "@babel/helper-string-parser": "7.29.7",
+    "@babel/helper-validator-identifier": "7.29.7"
   },
   "bundleDependencies": [
+    "@babel/parser",
+    "@babel/types",
+    "@babel/helper-string-parser",
+    "@babel/helper-validator-identifier",
     "croner",
     "yaml"
   ],

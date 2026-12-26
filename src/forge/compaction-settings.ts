@@ -5,7 +5,7 @@
  * Persistence lives only in the user-level forgeharness.json (`compaction`
  * key). Project files and model output are never consulted; Pi's own
  * settings.json is never rewritten. Reads are fail-closed: corrupt, oversized
- * or hard-linked files yield empty inherited settings and are never repaired
+ * or hard-linked files yield no explicit overrides and are never repaired
  * on read. Writes preserve unrelated global keys, refuse corrupt/symlink bases,
  * and atomically replace the file.
  *
@@ -29,7 +29,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { t } from "../i18n.js";
 import {
@@ -57,7 +57,6 @@ import {
   resolveSummaryModelTarget,
   shouldTriggerCompaction,
   type CompactionEndpointInfo,
-  type CompactionTriggerStrategy,
   type CompactionWarning,
   type CrossProviderConsent,
   type EffectiveCompactionPolicy,
@@ -155,13 +154,29 @@ function sanitizeStoredSettings(raw: unknown): ForgeCompactionSettings {
  * Workers may pass a precomputed agentDir; omitted, getAgentDir() is used.
  */
 export function readCompactionSettings(agentDir?: string): ForgeCompactionSettings {
+  return sanitizeStoredSettings(readStoredCompaction(agentDir));
+}
+
+// Unlike the editor, policy resolution must see malformed overrides for safe fallback.
+export function readRuntimeCompaction(agentDir?: string): ForgeCompactionSettings {
+  const raw = readStoredCompaction(agentDir);
+  const settings = sanitizeStoredSettings(raw);
+  if (isPlainObject(raw)) {
+    for (const key of ["strategy", "percent", "reserveTokens", "keepRecentTokens"] as const) {
+      if (Object.hasOwn(raw, key)) Object.assign(settings, { [key]: raw[key] });
+    }
+  }
+  return settings;
+}
+
+function readStoredCompaction(agentDir?: string): unknown {
   try {
     const file = globalSettingsPath(agentDir);
     const info = lstatSync(file);
     if (!info.isFile() || info.nlink !== 1 || info.size > MAX_SETTINGS_FILE_BYTES) return {};
     const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
     if (!isPlainObject(parsed)) return {};
-    return sanitizeStoredSettings(parsed[COMPACTION_SETTINGS_KEY]);
+    return parsed[COMPACTION_SETTINGS_KEY];
   } catch {
     return {};
   }
@@ -947,9 +962,18 @@ export interface CompactionMenuCtx {
   ui: MenuUi;
 }
 
+// Pi 1.10 does not expose the host handler registry to extensions. Cooperating
+// providers can claim this event without sharing a transcript or credentials.
+export function hasSummaryOwner(pi: ExtensionAPI) {
+  const claim = { claimed: false };
+  pi.events.emit("pi-forge:summary-owner", claim);
+  return claim.claimed;
+}
+
 export interface CompactionMenuEnvironment {
   modelRegistry?: ModelRegistry;
   getSessionModel?: () => SessionModelInfo | undefined;
+  hasSummaryOwner?: () => boolean;
   getHostSettings?: () => HostCompactionSettings | undefined;
   getWindowTokens?: () => number | undefined;
   /** Guards UI continuations and async persistence after session changes. */
@@ -1112,13 +1136,10 @@ export function buildCompactionMenuItems(
   policy: EffectiveCompactionPolicy,
   host?: HostCompactionSettings | null,
 ): CompactionMenuItem[] {
-  const hostReserve = isValidCompactionTokenCount(host?.reserveTokens)
-    ? host.reserveTokens
-    : DEFAULT_COMPACTION_RESERVE_TOKENS;
   const hostKeep = isValidCompactionTokenCount(host?.keepRecentTokens)
     ? host.keepRecentTokens
     : DEFAULT_COMPACTION_KEEP_RECENT_TOKENS;
-  const selectedStrategy: CompactionTriggerStrategy = settings.strategy ?? "reserve";
+  const selectedStrategy = policy.strategy;
   const items: CompactionMenuItem[] = [];
 
   items.push({
@@ -1139,7 +1160,7 @@ export function buildCompactionMenuItems(
       ),
     });
   } else {
-    const reserve = settings.reserveTokens ?? hostReserve;
+    const reserve = policy.reserveTokens;
     items.push({
       id: "reserve",
       label: t(
@@ -1181,7 +1202,7 @@ export function buildCompactionMenuItems(
     const cacheLabel =
       settings.reuseCache === false
         ? t("Off", "关闭")
-        : t("Best effort", "尽量复用");
+        : settings.reuseCache === true ? t("Best effort", "尽量复用") : t("Pi default", "Pi 默认");
     items.push({
       id: "reuseCache",
       label: t(`Reuse context cache (current: ${cacheLabel})`, `复用上下文缓存（当前：${cacheLabel}）`),
@@ -1190,7 +1211,7 @@ export function buildCompactionMenuItems(
 
   items.push({
     id: "resetAll",
-    label: t("↺ Reset all compaction settings to inherit", "↺ 重置全部压缩设置并恢复继承"),
+    label: t("↺ Reset compaction to defaults (88%, Pi summaries)", "↺ 重置全部压缩设置（88%，Pi 摘要）"),
   });
   return items;
 }
@@ -1319,14 +1340,16 @@ export async function showCompactionSettingsMenu(
 ): Promise<void> {
   while (true) {
     if (env.isCurrent && !env.isCurrent()) return;
-    const settings = readCompactionSettings();
+    const runtime = readRuntimeCompaction();
+    const settings = sanitizeStoredSettings(runtime);
+    const claimed = env.hasSummaryOwner?.() ?? false;
     const session = env.getSessionModel?.();
     const host = env.getHostSettings?.() ?? {};
     const windowTokens = env.getWindowTokens?.() ?? session?.contextWindow;
     const policy = resolveCompactionPolicy({
       windowTokens,
       host,
-      settings,
+      settings: runtime,
       maxOutputTokens: session?.maxTokens,
     });
     const items = buildCompactionMenuItems(settings, policy, host);
@@ -1361,9 +1384,18 @@ export async function showCompactionSettingsMenu(
             "Auto compaction: disabled (host-controlled; manual compaction remains available)",
             "自动压缩：关闭（由宿主控制；手动压缩始终可用）",
           ),
-      policyPreviewText(policy),
+      ...(claimed ? [t("Another extension claimed summaries. Pi controls the trigger; Forge preferences are inactive.",
+        "其他扩展已接管摘要。触发由 Pi 控制，Forge 偏好暂停生效。"),
+        policyPreviewText(resolveCompactionPolicy({ windowTokens, host, settings: { strategy: "reserve" } }))] : [policyPreviewText(policy)]),
     ];
-    if (settings.summaryModel) {
+    if (!claimed && !policy.fallbackReason) {
+      titleLines.push(policy.source === "host"
+        ? t("Trigger: Pi model reserve", "触发来源：Pi 模型预留量")
+        : settings.strategy !== undefined || settings.percent !== undefined || settings.reserveTokens !== undefined
+          ? t("Trigger: Forge preference", "触发来源：Forge 已保存偏好")
+          : t("Trigger: Forge default", "触发来源：Forge 默认值"));
+    }
+    if (!claimed && settings.summaryModel) {
       titleLines.push(
         t(
           "Independent summary model: thinking applies to summaries only; session-model cache reuse is inactive.",
@@ -1381,11 +1413,11 @@ export async function showCompactionSettingsMenu(
       if (endpointNotice) {
         titleLines.push(t(`Endpoint notice: ${endpointNotice}`, `端点提示：${endpointNotice}`));
       }
-    } else {
+    } else if (!claimed) {
       titleLines.push(
         t(
-          "Follow mode: thinking is set by the session model; cache reuse is best effort.",
-          "跟随模式：思考档位由会话模型决定；缓存仅尽力复用。",
+          settings.reuseCache === undefined ? "Pi generates summaries. Select a cache preference to use Forge summaries." : "Forge summaries follow the session model.",
+          settings.reuseCache === undefined ? "摘要由 Pi 生成。选择缓存偏好可使用 Forge 摘要。" : "Forge 摘要跟随会话模型。",
         ),
       );
     }
@@ -1677,8 +1709,9 @@ export async function showCompactionSettingsMenu(
     }
 
     if (item.id === "reuseCache") {
-      const current = settings.reuseCache !== false;
+      const current = settings.reuseCache;
       const options = [
+        { value: undefined, label: t("Pi default — native summaries", "Pi 默认 — 原生摘要") },
         {
           value: true,
           label: t(
@@ -1689,8 +1722,8 @@ export async function showCompactionSettingsMenu(
         {
           value: false,
           label: t(
-            `Off — do not reuse the session prefix${!current ? " ◀ current" : ""}`,
-            `关闭 — 不复用会话前缀${!current ? " ◀ 当前" : ""}`,
+            `Off — do not reuse the session prefix${current === false ? " ◀ current" : ""}`,
+            `关闭 — 不复用会话前缀${current === false ? " ◀ 当前" : ""}`,
           ),
         },
       ];
@@ -1716,15 +1749,15 @@ export async function showCompactionSettingsMenu(
       const approved = await ctx.ui.confirm(
         t("Reset compaction settings?", "重置压缩设置？"),
         t(
-          "All Forge compaction overrides are removed; compaction inherits Pi host settings again.",
-          "将移除全部 Forge 压缩覆盖；压缩重新继承 Pi 宿主设置。",
+          "All Forge compaction overrides are removed; restore the 88% trigger and Pi summaries.",
+          "将移除全部 Forge 压缩覆盖；恢复 88% 触发和 Pi 原生摘要。",
         ),
       );
       if (env.isCurrent && !env.isCurrent()) return;
       if (!approved) continue;
       if (resetCompactionSettings()) {
         ctx.ui.notify(
-          t("Compaction settings reset to host inheritance.", "压缩设置已重置为继承宿主。"),
+          t("Restored the 88% trigger and Pi summaries.", "已恢复 88% 触发和 Pi 原生摘要。"),
           "info",
         );
       } else {

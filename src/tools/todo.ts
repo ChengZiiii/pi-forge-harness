@@ -7,18 +7,14 @@ export function createTodoTool(controller: TodoController) {
     name: "todo",
     label: "Todo",
     description:
-      "Maintain a lightweight per-session task list for multi-step work without creating a workflow object or approval. " +
-      "Actions: create(subject, optional status/priority/activeForm), update(id plus at least one field), get(id), delete(id), list, clear. " +
-      "Every successful call returns the full ordered task snapshot; failed calls change nothing. " +
-      "Use it for multi-step tasks or when the user asks for a checklist; skip it for simple Q&A. " +
-      "It does not grant permissions, approve plans, or advance goals/workflows.",
+      "Per-session checklist, not workflow or approval. " +
+      "Actions: create/update/get/delete/list/clear; success returns the ordered snapshot and failure changes nothing. " +
+      "For multi-step work, not simple Q&A. It grants no permission and approves no plan. After a session or branch switch, list before updating.",
     promptSnippet: "todo — lightweight task list for multi-step work (does not grant approval or execution).",
     promptGuidelines: [
-      "Use todo to track multi-step tasks or when the user explicitly asks for a checklist; skip it for simple questions.",
-      "Mark at most one item in_progress, and only after actually starting it; update status as soon as work changes.",
-      "After resuming a session or switching branches, call todo with action \"list\" before updating items.",
-      "Never put secrets or sensitive data in todo subjects or activeForm text.",
-      "Completing a todo item is progress tracking only; it does not approve a plan, satisfy a goal check, or authorize any workflow action.",
+      "Use todo for multi-step work or a requested checklist, not simple Q&A.",
+      "Keep at most one item in_progress, and only after starting it; update status when work changes.",
+      "After a session or branch switch, list before updating. Never store secrets; completion is progress, not approval.",
     ],
     exposure: "model-only",
     executionMode: "sequential",

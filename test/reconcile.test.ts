@@ -34,6 +34,17 @@ describe("pure reconciliation", () => {
   });
 });
 
+// Freeze the graph before any synthetic crash boundary, never on reopen.
+function authorizeFixture(workflows: ReturnType<typeof registerWorkflows>, api: ConstructorParameters<typeof WorkflowReconciler>[0], cwd: string) {
+  registerAgents(new Map());
+  const resolver = new AgentManager();
+  try {
+    workflows.configureRoleResolver("s", role => resolver.workflowRoleDigest(role, api, { cwd } as any));
+    workflows.decide({ id: "fixture-run", action: "run", session: "s", object: "o",
+      generation: workflows.getState("s", "o").generation, digest: workflows.decisionDigest("s", "o") });
+  } finally { resolver.dispose(); }
+}
+
 describe("durable workflow manager bridge", () => {
   it("dispatches via the real manager and unlocks only after independent acceptance", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "forge-bridge-"));
@@ -41,7 +52,7 @@ describe("durable workflow manager bridge", () => {
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner");
     const api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     const first = task("first", "ready"), next = task("next", "ready", ["first"]);
     mkdirSync(path.join(dir, "ActualCase")); writeFileSync(path.join(dir, "ActualCase", "File.ts"), "fixture");
@@ -49,7 +60,7 @@ describe("durable workflow manager bridge", () => {
     next.claims = [{ path: "ActualCase/File.ts", mode: "read" }];
     first.acceptance = ["verified"];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 2, state: "active", ownedChildren: [], tasks: [first, next] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager();
     manager.setPersistence(ledger, "r", generation);
     
@@ -82,7 +93,7 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     const first = task("first", "ready"), next = task("next", "ready", ["first"]);
     writeFileSync(path.join(dir, "result.txt"), "not yet");
@@ -91,7 +102,7 @@ describe("durable workflow manager bridge", () => {
     first.acceptance = ["result has expected content"];
     first.checks = [{ kind: "contains", file: "result.txt", text: "verified" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 2, state: "active", ownedChildren: [], tasks: [first, next] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); 
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -128,12 +139,12 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     const first = task("first", "ready"); first.claims = [{ path: "proof.txt", mode: "read" }];
     first.acceptance = ["proof"]; first.checks = [{ kind: "contains", file: "proof.txt", text: "good" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [first] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); 
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -162,12 +173,12 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     mkdirSync(path.join(dir, "dir-claim"));
     const missing = task("missing", "ready"); missing.claims = [{ path: "dir-claim", mode: "write" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [missing] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -194,12 +205,12 @@ describe("durable workflow manager bridge", () => {
       const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
       ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
       const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-      const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+      const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
       workflows.attach(ledger, "r", generation, "s");
       writeFileSync(path.join(dir, "proof.txt"), "existing proof");
       const t = task("t", "ready"); t.claims = [{ path: "proof.txt", mode: "read" }]; t.acceptance = ["proof"];
       workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [t] } });
-      registerAgents(new Map());
+      authorizeFixture(workflows, api, dir);
       const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
       const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
       try {
@@ -224,13 +235,13 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     writeFileSync(path.join(dir, "result.txt"), "already verified");
     const t = task("t", "ready"); t.claims = [{ path: "result.txt", mode: "read" }];
     t.acceptance = ["result is verified"]; t.checks = [{ kind: "contains", file: "result.txt", text: "verified" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [t] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -263,13 +274,14 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     const first = task("first", "reported"), next = task("next", "ready", ["first"]);
     first.claims = []; next.claims = []; first.acceptance = ["proof"];
     const attempt = { number: 1, callId: "call-crash", childId: "child", agent: "Explore", status: "reported" as const, report: "worker report" };
     first.attempts = [attempt];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [first, next] } });
+    authorizeFixture(workflows, api, dir);
     const taskKey = JSON.stringify(["o", "first"]);
     ledger.reserve({ runId: "r", taskId: taskKey, attempt: 1, dispatchId: "call-crash", generation }, []);
     ledger.bind("call-crash", generation, "child"); ledger.start("call-crash", generation);
@@ -277,7 +289,6 @@ describe("durable workflow manager bridge", () => {
     ledger.confirmStopped("call-crash", "confirmed");
     // Crash after durable acceptance, before the workflow state was updated.
     ledger.accept("call-crash", generation, ["independent verification"], "r");
-    registerAgents(new Map());
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -295,14 +306,14 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     writeFileSync(path.join(dir, "bad.txt"), "bad"); writeFileSync(path.join(dir, "other.txt"), "other");
     const a = task("a", "ready"); a.claims = [{ path: "bad.txt", mode: "write" }];
     a.acceptance = ["proof"]; a.checks = [{ kind: "contains", file: "bad.txt", text: "good" }];
     const b = task("b", "ready"); b.claims = [{ path: "other.txt", mode: "read" }]; b.acceptance = ["proof"];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 2, state: "active", ownedChildren: [], tasks: [a, b] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -346,13 +357,13 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     writeFileSync(path.join(dir, "proof.txt"), "bad");
     const t = task("t", "ready"); t.claims = [{ path: "proof.txt", mode: "read" }];
     t.acceptance = ["proof"]; t.checks = [{ kind: "contains", file: "proof.txt", text: "good" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [t] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -384,7 +395,7 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     writeFileSync(path.join(dir, "a-proof.txt"), "bad");
     writeFileSync(path.join(dir, "b-proof.txt"), "bad");
@@ -393,7 +404,7 @@ describe("durable workflow manager bridge", () => {
     const b = task("b", "ready", ["a"]); b.claims = [{ path: "b-proof.txt", mode: "write" }];
     b.acceptance = ["b proof"]; b.checks = [{ kind: "contains", file: "b-proof.txt", text: "good" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 2, state: "active", ownedChildren: [], tasks: [a, b] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(undefined, 10); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     const currentTask = (id: string) => workflows.getState("s", "o").swarm!.tasks.find(t => t.id === id)!;
@@ -514,13 +525,13 @@ describe("durable workflow manager bridge", () => {
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     writeFileSync(path.join(dir, "proof.txt"), "bad");
     const t = task("t", "ready"); t.claims = [{ path: "proof.txt", mode: "write" }];
     t.acceptance = ["proof"]; t.checks = [{ kind: "contains", file: "proof.txt", text: "good" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [t] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {
@@ -558,12 +569,13 @@ describe("durable workflow manager bridge", () => {
     let ledger = new ForgeLedger(file);
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const g1 = ledger.acquireControl("r", "owner1"), api = { on: vi.fn() } as any;
-    const workflows1 = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows1 = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows1.attach(ledger, "r", g1, "s");
     const first = task("first", "reported"), next = task("next", "ready", ["first"]);
     first.claims = []; next.claims = []; first.acceptance = ["proof"];
     first.attempts = [{ number: 1, callId: "call-r04", childId: "child", agent: "Explore", status: "reported", report: "worker report" }];
     workflows1.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [first, next] } });
+    authorizeFixture(workflows1, api, dir);
     const taskKey = JSON.stringify(["o", "first"]);
     ledger.reserve({ runId: "r", taskId: taskKey, attempt: 1, dispatchId: "call-r04", generation: g1 }, []);
     ledger.bind("call-r04", g1, "child"); ledger.start("call-r04", g1);
@@ -577,10 +589,9 @@ describe("durable workflow manager bridge", () => {
     ledger = new ForgeLedger(file);
     const g2 = ledger.acquireControl("r", "owner2");
     expect(g2).toBeGreaterThan(g1);
-    const workflows2 = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows2 = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows2.attach(ledger, "r", g2, "s");
     expect(workflows2.getState("s", "o").swarm!.tasks.map(t => t.state)).toEqual(["reported", "ready"]);
-    registerAgents(new Map());
     const manager = new AgentManager(undefined, 10); manager.setPersistence(ledger, "r", g2);
     const bridge = new WorkflowReconciler(api, manager, workflows2, ledger, "r", g2, "s", { cwd: dir } as any);
     try {
@@ -606,12 +617,13 @@ describe("durable workflow manager bridge", () => {
     let ledger = new ForgeLedger(file);
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const g1 = ledger.acquireControl("r", "owner1"), api = { on: vi.fn() } as any;
-    const workflows1 = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows1 = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows1.attach(ledger, "r", g1, "s");
     const first = task("first", "reported"), next = task("next", "ready", ["first"]);
     first.claims = []; next.claims = []; first.acceptance = ["proof"];
     first.attempts = [{ number: 1, callId: "call-r04b", childId: "child", agent: "Explore", status: "reported", report: "worker report" }];
     workflows1.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [first, next] } });
+    authorizeFixture(workflows1, api, dir);
     ledger.reserve({ runId: "r", taskId: JSON.stringify(["o", "first"]), attempt: 1, dispatchId: "call-r04b", generation: g1 }, []);
     ledger.bind("call-r04b", g1, "child"); ledger.start("call-r04b", g1);
     ledger.recordResult("call-r04b", g1, "child", "receipt-r04b", JSON.stringify({ status: "completed", outcome: "executed", result: "worker report" }));
@@ -622,9 +634,8 @@ describe("durable workflow manager bridge", () => {
 
     ledger = new ForgeLedger(file);
     const g2 = ledger.acquireControl("r", "owner2");
-    const workflows2 = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows2 = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows2.attach(ledger, "r", g2, "s");
-    registerAgents(new Map());
     const manager = new AgentManager(undefined, 10); manager.setPersistence(ledger, "r", g2);
     const bridge = new WorkflowReconciler(api, manager, workflows2, ledger, "r", g2, "s", { cwd: dir } as any);
     try {
@@ -651,11 +662,11 @@ describe("durable workflow manager bridge", () => {
     ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
     const generation = ledger.acquireControl("r", "owner");
     const api = { on: vi.fn() } as any;
-    const workflows = registerWorkflows(api, { verifySnapshot: () => true });
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
     workflows.attach(ledger, "r", generation, "s");
     const invalid = task("invalid", "ready"); invalid.claims = [{ path: "missing-read.txt", mode: "read" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [invalid] } });
-    registerAgents(new Map());
+    authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
     const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
     try {

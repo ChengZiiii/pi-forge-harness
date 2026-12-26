@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -7,16 +7,21 @@ import { pathToFileURL } from 'node:url'
 
 const root = mkdtempSync(path.join(tmpdir(), 'forge-compact-rounds-'))
 const agentDir = path.join(root, 'agent'), cwd = path.join(root, 'work')
-for (const d of [agentDir, cwd]) mkdirSync(d)
-Object.assign(process.env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
-  PI_CODING_AGENT_DIR: agentDir, PI_CODING_AGENT_SESSION_DIR: path.join(root, 'sessions'), PI_OFFLINE: '1',
-  PI_FORGE_DATA_DIR: path.join(root, 'forge'), PI_FORGE_ENABLED: '1', PI_FORGE_SCHEDULE_ENABLED: '0',
-  XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root, XDG_STATE_HOME: root })
+mkdirSync(cwd)
+const { createIsolatedEnv, readJsonl } = await import('./hardened-env.mjs')
+const { env, networkLog } = createIsolatedEnv(root, { extra: { PI_FORGE_ENABLED: '1', PI_FORGE_SCHEDULE_ENABLED: '0' } })
+const extension = path.resolve(process.env.PI_FORGE_DIST ?? 'dist/index.js')
+for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key]
+process.chdir(cwd)
+Object.assign(process.env, env)
+await import('./network-guard.cjs')
 const sdk = await import('@earendil-works/pi-coding-agent')
 const { createAssistantMessageEventStream } = await import('@earendil-works/pi-ai')
-const main = (await import(pathToFileURL(path.resolve(process.env.PI_FORGE_DIST ?? 'dist/index.js')).href)).default
+const main = (await import(pathToFileURL(extension).href)).default
 const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: null,
   modelsStorePath: path.join(agentDir, 'store.json'), refreshOnCreate: false, allowModelNetwork: false })
+assert.equal(path.resolve(process.cwd()), cwd)
+console.log({ extension, sdk: JSON.parse(readFileSync(new URL('../../node_modules/@earendil-works/pi-coding-agent/package.json', import.meta.url))).version })
 const requests = []
 let failure = '', usage = 100, delaySummary = false, overflow = false
 const facts = { goal: 'deliver 39', constraints: 'limit 32', decisions: 'green replaces red', completed: 'probe', inProgress: 'test', blockers: 'E_FAIL', evidence: 'E_FAIL 503', files: 'a.ts', next: 'verify 39', unanswered: 'deadline?' }
@@ -45,7 +50,7 @@ const hash = createHash('sha256').update(JSON.stringify([other.provider, other.i
 const independent = { thinking: 'high', summaryModel: 'secondary/local', summaryEndpointHash: hash, crossProviderConsent: { provider: 'secondary', modelRef: 'secondary/local', endpointHash: hash } }
 function save(compaction) { writeFileSync(path.join(agentDir, 'forgeharness.json'), JSON.stringify({ compaction })) }
 async function open(sm, enabled, selected = model, automatic = true, extra = []) {
-  const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: automatic, reserveTokens: 16384, keepRecentTokens: 1 } })
+  const settingsManager = sdk.SettingsManager.inMemory({ extensions: extra.length ? ['./observer.js'] : [], compaction: { enabled: automatic, reserveTokens: 16384, keepRecentTokens: 1 } })
   const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: enabled ? [{ name: 'forge', factory: main }, ...extra] : [] })
   await loader.reload()
@@ -55,7 +60,195 @@ async function open(sm, enabled, selected = model, automatic = true, extra = [])
   return session
 }
 async function close(session) { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); session.dispose() }
-if (process.argv.includes('--timeout')) {
+const config = path.join(agentDir, 'forgeharness.json')
+const snapshot = () => existsSync(config) ? readFileSync(config, 'utf8') : null
+async function probe(check = false) {
+  for (const settings of [undefined, { strategy: 'percent' }, { strategy: 'percent', percent: 88 }, { strategy: 'reserve' }, {}, { reuseCache: true }, { reuseCache: false }]) {
+    if (settings) save(settings); else rmSync(config, { force: true })
+    const observer = { name: 'observer', factory: pi => { pi.on('session_before_compact', () => {}) } }
+    const before = snapshot(), sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true, model, true, check ? [observer] : [])
+    const events = []
+    session.subscribe(e => { if (e.type === 'compaction_end') events.push([e.reason, e.aborted]) })
+    try {
+      usage = 100
+      await session.prompt('first')
+      usage = 235000
+      const start = requests.length
+      await session.prompt('second'); await session.waitForIdle()
+      const automatic = sm.getBranch().filter(e => e.type === 'compaction').length
+      const autoCalls = requests.length - start - 1
+      const autoEvents = events.slice()
+      if (!automatic) await session.compact()
+      const calls = requests.slice(start + 1)
+      const prefix = sm.getBranch().find(e => e.type === 'compaction')?.details?.prefixMessages
+      console.log(JSON.stringify({ settings: settings ?? null, automatic, autoEvents, autoCalls, totalSummaryCalls: calls.length, structured: calls.at(-1)?.structured, prefix, unchanged: before === snapshot() }))
+      if (check) {
+        const expected = settings?.strategy !== 'reserve'
+        const forge = settings?.reuseCache !== undefined
+        assert.equal(automatic, Number(expected))
+        assert.deepEqual(autoEvents, expected ? [['manual', false]] : [])
+        assert.equal(autoCalls, expected ? (forge ? 1 : 2) : 0)
+        assert.equal(calls.length, forge ? 1 : 2)
+        assert.equal(calls.at(-1).structured, forge)
+        if (forge) assert.equal(prefix, settings.reuseCache ? 4 : 0)
+        else assert.equal(prefix, undefined)
+        usage = 100
+        await session.prompt('continue'); await session.waitForIdle()
+        assert.match(JSON.stringify(requests.at(-1).messages), /E_FAIL 503/)
+        assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 1)
+      }
+      assert.equal(snapshot(), before)
+    } finally { await close(session) }
+  }
+  usage = 100
+}
+async function conflict() {
+  save({ reuseCache: true })
+  let calls = 0
+  const owner = { name: 'summary-owner', factory: pi => {
+    pi.events.on('pi-forge:summary-owner', claim => { claim.claimed = true })
+    pi.on('session_before_compact', event => {
+      calls++
+      const { firstKeptEntryId, tokensBefore } = event.preparation
+      return { compaction: { summary: 'owned summary', firstKeptEntryId, tokensBefore } }
+    })
+  } }
+  const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true, model, true, [owner])
+  try {
+    usage = 100; await session.prompt('first')
+    usage = 235000; await session.prompt('second'); await session.waitForIdle()
+    assert.equal(calls, 0)
+    assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 0)
+    usage = 100
+    const n = requests.length
+    assert.equal((await session.compact()).summary, 'owned summary')
+    assert.equal(requests.length, n); assert.equal(calls, 1)
+  } finally { await close(session) }
+}
+
+// Exercise the actual Worker launcher and Pi session. Replace only the model
+// stream, keeping Worker settings, event hooks, projection and storage intact.
+async function workers() {
+  rmSync(config, { force: true })
+  const { runAgent } = await import('../../dist/agent-runner.js')
+  const { registerAgents } = await import('../../dist/agent-types.js')
+  const { loadCustomAgents } = await import('../../dist/custom-agents.js')
+  mkdirSync(path.join(agentDir, 'agents'), { recursive: true })
+  writeFileSync(path.join(agentDir, 'agents/compact-reader.md'), `---
+name: compact-reader
+description: Read fixture
+tools: read
+extensions: false
+skills: false
+---
+Read only the fixture.`)
+  registerAgents(await loadCustomAgents(cwd, { projectTrusted: false, agentDir }))
+  const windows = [32768, 262144]
+  const modelsPath = path.join(agentDir, 'models.json')
+  writeFileSync(modelsPath, JSON.stringify({ providers: { 'compact-script': {
+    baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'synthetic',
+    models: windows.map(contextWindow => ({ id: `w${contextWindow}`, name: 'Worker', contextWindow,
+      maxTokens: 512, reasoning: false, input: ['text'], cost: model.cost })),
+  } } }))
+  const registry = new sdk.ModelRegistry(await sdk.ModelRuntime.create({ modelsPath, refreshOnCreate: true, allowModelNetwork: false }))
+  await registry.refresh()
+  for (const enabled of [true, false]) {
+    writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ compaction: { enabled, keepRecentTokens: 1 } }))
+    await Promise.all(windows.map(async window => {
+      const selected = registry.find('compact-script', `w${window}`)
+      assert.equal(selected.contextWindow, window)
+      const ctx = { cwd, modelRegistry: registry, model: selected, scopedModels: [], hasUI: false, mode: 'print',
+        sessionManager: { getSessionId: () => 'compact-parent' }, isProjectTrusted: () => false, getSystemPrompt: () => 'isolated fixture' }
+      const events = [], calls = []
+      const critical = Math.floor(window * 88 / 100)
+      let tokens = 100
+      const result = await runAgent(ctx, 'compact-reader', 'worker-first', {
+        pi: { getThinkingLevel: () => undefined }, model: selected, agentId: `compact-${window}-${enabled}`, isolated: true,
+        signal: new AbortController().signal, maxTurns: 8, quotas: { maxDurationMs: 30000, maxTokens: 2000000, maxToolCalls: 2 },
+        onSessionCreated(session) {
+          session.subscribe(e => { if (e.type === 'compaction_end') events.push([e.reason, e.aborted]) })
+          session.agent.streamFunction = (m, context) => {
+            const stream = createAssistantMessageEventStream()
+            const payload = JSON.stringify(context.messages)
+            calls.push(payload)
+            const text = /summarization assistant/i.test(JSON.stringify([context.systemPrompt, context.messages[0]])) ? 'WORKER_SUMMARY' : 'WORKER_OK'
+            const msg = { role: 'assistant', content: [{ type: 'text', text }], api: m.api, provider: m.provider, model: m.id,
+              usage: { input: tokens - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: tokens, cost: { ...m.cost, total: 0 } },
+              stopReason: 'stop', timestamp: Date.now() }
+            stream.push({ type: 'start', partial: msg }); stream.push({ type: 'done', reason: 'stop', message: msg }); stream.end(msg)
+            return stream
+          }
+        },
+      })
+      const { session } = result
+      const entries = () => session.sessionManager.getBranch().filter(e => e.type === 'compaction')
+      try {
+        assert(!result.error && !result.aborted, result.error)
+        assert.equal(result.responseText.trim(), 'WORKER_OK')
+        assert.equal(session.getContextUsage().contextWindow, window)
+        assert.deepEqual(session.settingsManager.getCompactionSettings(session.model), { enabled, reserveTokens: window - critical, keepRecentTokens: 1 })
+        tokens = critical
+        await session.prompt('worker-equal'); await session.waitForIdle()
+        assert.equal(entries().length, 0); assert.equal(calls.length, 2)
+        tokens++
+        await session.prompt('worker-over'); await session.waitForIdle()
+        assert.equal(entries().length, Number(enabled))
+        if (!enabled) { assert.equal(calls.length, 3); await session.compact() }
+        assert.deepEqual(events, [[enabled ? 'threshold' : 'manual', false]])
+        assert.equal(calls.length, 5)
+        assert.equal(entries()[0].details?.anchors, undefined)
+        tokens = 100
+        await session.prompt('worker-continue'); await session.waitForIdle()
+        assert.equal(calls.length, 6); assert.equal(entries().length, 1)
+        assert.match(entries()[0].summary, /WORKER_SUMMARY/)
+        assert.match(calls.at(-1), /WORKER_SUMMARY/)
+        console.log(JSON.stringify({ worker: window, enabled, critical, events, calls: calls.length }))
+      } finally { session.dispose() }
+    }))
+  }
+  assert.equal(snapshot(), null)
+}
+
+async function thresholds(native) {
+  for (const window of [32768, 131072, 262144, 1048576]) for (const automatic of [true, false]) {
+    if (native) rmSync(config, { force: true })
+    else save({ strategy: 'percent', percent: 88, keepRecentTokens: 1, reuseCache: false })
+    const sm = sdk.SessionManager.inMemory(cwd)
+    const session = await open(sm, true, { ...model, contextWindow: window }, automatic)
+    const events = []
+    session.subscribe(e => { if (e.type === 'compaction_end') events.push([e.reason, e.aborted]) })
+    try {
+      const threshold = window - Math.ceil(window * 12 / 100)
+      const start = requests.length
+      for (const offset of [-1, 0, 1]) {
+        usage = threshold + offset
+        await session.prompt('critical point ' + offset)
+        await new Promise(resolve => setTimeout(resolve, 80))
+        const saved = sm.getBranch().filter(e => e.type === 'compaction').length
+        console.log(JSON.stringify({ window, automatic, offset, saved, events, actual: session.getContextUsage(), calls: requests.length - start }))
+        assert.equal(saved, Number(automatic && offset === 1))
+      }
+      assert.equal(requests.length - start, automatic ? (native ? 5 : 4) : 3)
+      if (!automatic) await session.compact()
+      assert.equal(events.filter(([, aborted]) => !aborted).length, 1)
+      assert.equal(requests.length - start, native ? 5 : 4)
+      usage = 100
+      await session.prompt('continue'); await session.waitForIdle()
+      assert.match(JSON.stringify(requests.at(-1).messages), /E_FAIL 503/)
+      if (native) assert.equal(snapshot(), null)
+      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 1)
+    } finally { await close(session) }
+  }
+}
+
+if (process.argv.length === 2) {
+  await probe(true)
+  await conflict()
+  await thresholds(true)
+  await workers()
+}
+if (process.argv.includes('--probe')) await probe()
+else if (process.argv.includes('--timeout')) {
   save({ reuseCache: false })
   const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true)
   try {
@@ -88,23 +281,7 @@ if (process.argv.includes('--timeout')) {
     assert.deepEqual(requests.filter(r => r.structured).map(r => r.provider), ['secondary'])
   } finally { await close(session) }
 } else if (process.argv.includes('--conflict')) {
-  save({ reuseCache: true })
-  let calls = 0
-  const owner = { name: 'summary-owner', factory: pi => {
-    pi.events.on('pi-forge:summary-owner', claim => { claim.claimed = true })
-    pi.on('session_before_compact', event => {
-      calls++
-      const { firstKeptEntryId, tokensBefore } = event.preparation
-      return { compaction: { summary: 'owned summary', firstKeptEntryId, tokensBefore } }
-    })
-  } }
-  const sm = sdk.SessionManager.inMemory(cwd), session = await open(sm, true, model, true, [owner])
-  try {
-    await session.prompt('first'); await session.prompt('second')
-    const n = requests.length
-    assert.equal((await session.compact()).summary, 'owned summary')
-    assert.equal(requests.length, n); assert.equal(calls, 1)
-  } finally { await close(session) }
+  await conflict()
 } else if (process.argv.includes('--races')) {
   for (const mode of ['cancel', 'overflow', 'queue']) {
     save({ strategy: 'percent', percent: 88, reuseCache: false })
@@ -197,28 +374,7 @@ if (process.argv.includes('--timeout')) {
     } finally { await close(session) }
   }
 } else if (process.argv.includes('--threshold')) {
-  for (const window of [32768, 131072, 262144, 1048576]) for (const automatic of [true, false]) {
-    save({ strategy: 'percent', percent: 88, keepRecentTokens: 1, reuseCache: false })
-    const sm = sdk.SessionManager.inMemory(cwd)
-    const session = await open(sm, true, { ...model, contextWindow: window }, automatic)
-    const events = []
-    session.subscribe(e => { if (e.type === 'compaction_end') events.push([e.reason, e.aborted]) })
-    try {
-      const threshold = window - Math.ceil(window * 12 / 100)
-      const start = requests.length
-      for (const offset of [-1, 0, 1]) {
-        usage = threshold + offset
-        await session.prompt('critical point ' + offset)
-        await new Promise(resolve => setTimeout(resolve, 80))
-        const saved = sm.getBranch().filter(e => e.type === 'compaction').length
-        console.log(JSON.stringify({ window, automatic, offset, saved, events, actual: session.getContextUsage(), calls: requests.length - start }))
-        assert.equal(saved, Number(automatic && offset === 1))
-      }
-      assert.equal(requests.length - start, automatic ? 4 : 3)
-      if (!automatic) await session.compact()
-      assert.equal(sm.getBranch().filter(e => e.type === 'compaction').length, 1)
-    } finally { await close(session) }
-  }
+  await thresholds(false)
 } else for (const mode of ['native', 'prefix', 'independent']) {
   save(mode === 'independent' ? independent : { reuseCache: true })
   const sm = sdk.SessionManager.create(cwd, path.join(root, mode))
@@ -283,4 +439,5 @@ if (process.argv.includes('--timeout')) {
     assert.match(JSON.stringify(requests.at(-1).messages), /E_FAIL 503/)
   } finally { await close(reopened) }
 }
+assert.deepEqual(readJsonl(networkLog), [])
 console.log(JSON.stringify({ passed: true, realInference: 0, root }))

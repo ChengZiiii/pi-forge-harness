@@ -1,14 +1,30 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
-import { canonicalClaimPath, type ForgeLedger } from "../ledger.js";
+import { canonicalClaimPath, type DecisionInput, type ForgeLedger } from "../ledger.js";
+import { missingBindings } from "./project-workflow-files.js";
+import { atomicWorkflowFile, readWorkflowFile, workflowPath } from "./workflow-files.js";
+import { readdirSync, existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { resolvePermission } from "../permission-mode.js";
 import { currentTrust } from "../../current-trust.js";
 import { runCheck } from "../tools/run-check.js";
 import { isAbsolute } from "node:path";
 export const MAX_FROZEN_CHECKS = 24;
 export const MAX_TOTAL_CHECK_MS = 600_000;
-import { appendReopenSection, closeCheckFailures, parsePlan, tickTask, transitionStatus, type CloseCheck, type PlanCheck } from "./plan-file.js";
+import { renderPlan, appendReopenSection, closeCheckFailures, parsePlan, tickTask, transitionStatus, type CloseCheck, type PlanCheck } from "./plan-file.js";
 import { approvalDigest as semanticApprovalDigest, evaluatePlanTool, planVersion as formatPlanVersion, type PlanModeState } from "../plan-policy.js";
-import { selectSwarmReady, swarmClaimsConflict, type SwarmLedger, type SwarmTask } from "./swarm-scheduler.js";
+import { compatibleGoal } from "./composite-admission.js";
+import { WorkflowLaunchService } from "./launch-service.js";
+import { validateWorkflowTaskGraph } from "./launch-control.js";
+import { selectModeReady, type SwarmLedger, type SwarmTask } from "./swarm-scheduler.js";
+import type { WorkflowLaunchServiceContract, WorkflowLaunchDependencies } from "./workflow-launch-types.js";
+import { liveGoal, markGoalLive, matchesGoalBinding, judgeSupervision, goalBudgetReason, supervisionUnverified, goalAuthorized, goalDigest, goalResumeMismatch, noteGoalContinuation, noteGoalProgress } from "./workflow-state.js";
+import type { Decision, ExecutionAuthorization, GoalState, WorkflowState } from "./workflow-types.js";
+
+export { judgeSupervision, goalBudgetReason, supervisionUnverified, goalAuthorized, goalDigest, noteGoalContinuation, noteGoalProgress } from "./workflow-state.js";
+export type { Decision, ExecutionAuthorization, GoalState, WorkflowState } from "./workflow-types.js";
+export type { WorkflowLaunchDependencies } from "./workflow-launch-types.js";
+export { WorkflowLaunchService };
 
 export * as planFile from "./plan-file.js";
 export * as goalFile from "./goal-file.js";
@@ -16,11 +32,9 @@ export * as crewGate from "./crew-gate.js";
 export * as swarmScheduler from "./swarm-scheduler.js";
 export { canonicalPlanContent, canonicalExecutionScope, evaluatePlanTool, planVersion } from "../plan-policy.js";
 
-export type Decision = { id: string; session: string; object: string; generation: number; digest: string; action: "approve" | "approve_run" | "run" | "pause" | "resume" | "stop" | "reopen" | "discard" | "handoff"; targetSession?: string; shownVersion?: string; expiresAt?: number; source?: string; scope?: string };
-export type ExecutionAuthorization = { decisionId: string; digest: string; version: string; session: string; scope?: string; authorizedAt?: number };
-export type GoalState = { maxMinutes: number; elapsedMinutes: number; turnsUsed: number; maxTurns: number; noProgress: number; completed?: boolean; description?: string; checks?: PlanCheck[]; authorization?: string; startedAt?: number; lastTurnId?: string; progressSinceSettlement?: boolean; progressEventIds?: string[]; continuationEvents?: string[]; supervisionPaused?: boolean; completionEvidence?: Array<{pass: boolean; evidence: string}>; activeSince?: number; completionRequested?: boolean; completionFailures?: string[] };
-export type WorkflowState = { session: string; object: string; generation: number; revision?: number; plan?: string; approvedDigest?: string; executionAuthorization?: ExecutionAuthorization; planCompletion?: { digest: string; evidence: CloseCheck[]; checks: Array<{ pass: boolean; evidence: string }> }; mode: "solo" | "crew" | "swarm"; paused: boolean; stopped: boolean; goal?: GoalState; swarm?: SwarmLedger; wave?: Record<string, number>; consumed: string[] };
 export type WorkflowDependencies = {
+  /** Embedded rules facades have no attached manager. Never substitute this for a durable resolver. */
+  resolveRole?: (role: string) => string | undefined;
   /** Trusted host verifier, never connected to model text; must enforce expiration and one-time use transactionally. */
   verifyDecision?: (decision: Decision) => boolean;
   /** Must run the exact frozen checks and return evidence; no implementation means fail closed. */
@@ -30,43 +44,35 @@ export type WorkflowDependencies = {
   /** Resolve live project trust against the attached workflow owner, not a worker cwd. */
   isProjectTrusted?: (owner: ExtensionContext, project: string) => boolean;
   now?: () => number;
+  launch?: Omit<WorkflowLaunchDependencies, "workflows" | "ledger" | "runId" | "ownerGeneration" | "currentSession" | "now">;
 };
 export function digestPlan(plan: string): string { return createHash("sha256").update(plan).digest("hex"); }
 export function approvalDigest(state: WorkflowState): string { return semanticApprovalDigest(state); }
+export function workflowTaskRole(task: SwarmTask): string {
+  return task.agent ?? (task.claims?.length && task.claims.every(c => c.mode === "read") ? "Explore" : "general-purpose");
+}
 export function workflowVersion(state: WorkflowState): string { return formatPlanVersion(approvalDigest(state)); }
 export function executionAuthorized(state: WorkflowState): boolean {
-  if (!state.plan) return true;
+  if (state.rootId && state.proposalKind) {
+    const auth = state.executionAuthorization;
+    if (!state.targetId || !state.ownerEpoch || !auth || !hasIndependentExecutionAuthorization(state)) return false;
+    const digest = approvalDigest(state);
+    if (auth.digest !== digest || auth.version !== formatPlanVersion(digest)) return false;
+  }
+  if (!state.plan) return Boolean(state.swarm || hasIndependentExecutionAuthorization(state));
   const digest = approvalDigest(state);
   const auth = state.executionAuthorization;
   return parsePlan(state.plan).status === "approved" && state.approvedDigest === digest &&
     Boolean(auth && auth.digest === digest && auth.version === formatPlanVersion(digest) && auth.session === state.session);
 }
-export function goalDigest(goal: GoalState): string { return digestPlan(JSON.stringify({description:goal.description, checks:goal.checks, maxMinutes:goal.maxMinutes, maxTurns:goal.maxTurns})); }
-export function goalAuthorized(goal: GoalState): boolean { return Boolean(goal.description?.trim() && goal.checks?.length && goal.authorization === goalDigest(goal) && Number.isFinite(goal.startedAt)); }
-/** Record an attributed goal progress event once; repeated IDs are ignored. */
-export function noteGoalProgress(state: WorkflowState, eventId: string, continuation = false): boolean {
-  const goal = state.goal;
-  if (!goal || goal.completed || !goalAuthorized(goal) || typeof eventId !== "string" || !eventId.trim()) return false;
-  goal.progressEventIds ??= [];
-  if (goal.progressEventIds.includes(eventId)) return false;
-  goal.progressEventIds.push(eventId);
-  goal.progressSinceSettlement = true;
-  if (continuation) {
-    goal.continuationEvents ??= [];
-    if (!goal.continuationEvents.includes(eventId)) goal.continuationEvents.push(eventId);
-  }
-  return true;
-}
-/** Queue a continuation event (e.g. explicit goal activation/resume) once. */
-export function noteGoalContinuation(state: WorkflowState, eventId: string): boolean {
-  const goal = state.goal;
-  if (!goal || goal.completed || !goalAuthorized(goal) || typeof eventId !== "string" || !eventId.trim()) return false;
-  goal.continuationEvents ??= [];
-  if (goal.continuationEvents.includes(eventId)) return false;
-  goal.continuationEvents.push(eventId);
-  return true;
-}
 
+/** A Goal may supervise an independently committed ordinary execution. */
+function hasIndependentExecutionAuthorization(state: WorkflowState): boolean {
+  const authorization = state.executionAuthorization;
+  // Goal-only authority lives in goal.authorization; the separately consumed
+  // execution decision is the legacy-compatible ordinary dispatch authority.
+  return Boolean(authorization && authorization.session === state.session && authorization.decisionId && state.consumed.includes(authorization.decisionId));
+}
 /** A closed plan is usable only for goal settlement, never as dispatch approval. */
 export function verifiedPlanCompletion(state: WorkflowState): boolean {
   if (!state.plan || !state.planCompletion || state.planCompletion.digest !== digestPlan(state.plan)) return false;
@@ -79,12 +85,45 @@ export function goalPlanReady(state: WorkflowState): boolean {
   return !state.plan || (parsePlan(state.plan).status === "approved" && state.approvedDigest === approvalDigest(state)) || verifiedPlanCompletion(state);
 }
 
+export function activeMinutes(goal: GoalState, now: () => number): number {
+  return liveGoal(goal) && goal.activeSince !== undefined ? Math.max(0, now() - goal.activeSince) / 60000 : 0;
+}
+
+/** Queue eligibility for frozen checks is distinct from supervision authority. */
+function queueBlockReason(s: WorkflowState, now: () => number, planning: () => boolean): string | undefined {
+  const g = s.goal!;
+  if (g.completed) return "completed";
+  if (s.stopped || s.swarm?.state === "stopped") return "stopped";
+  if (!goalAuthorized(g)) return "unauthorized";
+  const budget = goalBudgetReason(g, now());
+  if (budget === "invalid-budget") return budget;
+  if (s.paused || g.supervisionPaused || s.userIntervened) return "paused";
+  if (g.completionRequested) return "completion-pending";
+  if (budget && budget !== "supervision-unverified") return budget;
+  if (planning()) return "planning";
+  if (!goalPlanReady(s)) return "plan-not-approved";
+  return undefined;
+}
+
+export function goalBlockReason(s: WorkflowState, now: () => number, planning: () => boolean): string | undefined {
+  const reason = queueBlockReason(s, now, planning);
+  if (reason) return reason;
+  const verdict = judgeSupervision(s, undefined, "inspect", undefined, now());
+  if (verdict.status === "eligible") return undefined;
+  return verdict.reasons[0] === supervisionUnverified ? "supervision-unverified" : verdict.reasons[0];
+}
+
 /** In-memory rules facade. Durable storage, transactional claims and dispatch remain host responsibilities. */
+import { deliverySummary, type Delivery } from "./dynamic/artifacts.js";
+import { DynamicStore } from "./dynamic/store.js";
+
 export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDependencies = {}) {
   const states = new Map<string, WorkflowState>();
   const modes = new Map<string, PlanModeState>();
-  let attached: { ledger: ForgeLedger; runId: string; generation: number; session: string; project: string; owner?: ExtensionContext } | undefined;
+  let attached: { ledger: ForgeLedger; runId: string; generation: number; session: string; project: string; owner?: ExtensionContext; resolveRole?: (role: string) => string | undefined } | undefined;
   const ownerContexts = new Map<string, ExtensionContext>();
+  let dynamicHost: import("./dynamic/entry.js").DynamicHost | undefined;
+  let launchService: WorkflowLaunchServiceContract | undefined;
   const normalMode = (): PlanModeState => ({ mode: "normal", epoch: 0 });
   pi.on("session_start", (_event, ctx) => {
     try {
@@ -207,10 +246,32 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     }
     return undefined;
   };
-  const persist = (before: WorkflowState, after: WorkflowState) => {
+  const persist = (before: WorkflowState, after: WorkflowState, goalDecision?: DecisionInput) => {
+    // Lossless lazy migration: legacy intervals have no request credential.
+    // Never close one against wall time, even during pause or restart.
+    const previous = before.goal;
+    if (before.goalHistory) after.goalHistory = structuredClone(before.goalHistory);
+    if (previous && (previous.authorization || previous.activeSince !== undefined || previous.completed)) {
+      const next = after.goal;
+      if (!next || previous.id !== next.id || previous.startedAt !== next.startedAt) {
+        after.goalHistory = [...(before.goalHistory ?? []), structuredClone(previous)];
+      } else if (previous.activeSince !== undefined && liveGoal(previous) && next.activity &&
+          (after.paused || after.stopped || after.userIntervened || next.supervisionPaused)) {
+        const pausedAt = now();
+        if (Number.isFinite(pausedAt) && pausedAt >= previous.activeSince) {
+          next.elapsedMinutes = previous.elapsedMinutes + (pausedAt - previous.activeSince) / 60000;
+          delete next.activeSince;
+        }
+      } else if (previous.activeSince !== undefined && !liveGoal(previous)) {
+        next.activeSince = previous.activeSince;
+        next.elapsedMinutes = previous.elapsedMinutes;
+        next.turnsUsed = previous.turnsUsed;
+        next.noProgress = previous.noProgress;
+      }
+    }
     if (attached) {
       if (before.session !== attached.session || after.session !== attached.session || before.object !== after.object) throw new Error("attachment binding mismatch");
-      attached.ledger.workflowReplace(attached.runId, attached.generation, before.session, before.object, JSON.stringify(before), JSON.stringify(after));
+      attached.ledger.workflowReplace(attached.runId, attached.generation, before.session, before.object, JSON.stringify(before), JSON.stringify(after), goalDecision);
     } else {
       const existing = states.get(key(before.session, before.object));
       if (!existing || JSON.stringify(existing) !== JSON.stringify(before)) throw new Error("stale or missing workflow state");
@@ -226,93 +287,124 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
   const digest = (state: WorkflowState) => approvalDigest(state);
   const now = () => (dependencies.now ?? Date.now)();
   const list = (session: string) => attached ? (session === attached.session ? attached.ledger.workflowSnapshot(attached.runId, attached.generation, session).map(text => JSON.parse(text) as WorkflowState) : []) : [...states.values()].filter(s => s.session === session).map(snapshot);
-  const activeMinutes = (g: GoalState): number => {
-    if (g.activeSince === undefined) return 0;
-    const current = now();
-    if (!Number.isFinite(current) || !Number.isFinite(g.activeSince)) return Number.NaN;
-    return Math.max(0, current - g.activeSince) / 60000;
-  };
-  const reason = (s: WorkflowState): string | undefined => {
-    const g = s.goal!;
-    if (!goalAuthorized(g)) return "unauthorized";
-    if (g.completed) return "completed";
-    if (!Number.isFinite(g.maxMinutes) || g.maxMinutes <= 0 || !Number.isFinite(g.elapsedMinutes) || g.elapsedMinutes < 0 || !Number.isSafeInteger(g.maxTurns) || g.maxTurns <= 0 || !Number.isSafeInteger(g.turnsUsed) || g.turnsUsed < 0 || !Number.isSafeInteger(g.noProgress) || g.noProgress < 0) return "invalid-budget";
-    if (s.stopped) return "stopped";
-    if (s.paused) return "paused";
-    if (g.supervisionPaused) return "paused";
-    if (g.completionRequested) return "completion-pending";
-    if (!goalPlanReady(s)) return "plan-not-approved";
-    const active = activeMinutes(g);
-    if (!Number.isFinite(active)) return "invalid-budget";
-    if (g.elapsedMinutes + active >= g.maxMinutes) return "budget-time";
-    if (g.turnsUsed >= g.maxTurns) return "budget-turns";
-    if (g.noProgress >= 2) return "no-progress";
-    return undefined;
-  };
+  const reason = (s: WorkflowState) => queueBlockReason(s, now, () => readMode(s.session).mode !== "normal");
   const queue = (session: string) => list(session).filter(s => s.goal).sort((a, b) => {
     const aa = Number.isFinite(a.goal!.startedAt) ? a.goal!.startedAt! : Infinity;
     const bb = Number.isFinite(b.goal!.startedAt) ? b.goal!.startedAt! : Infinity;
     return aa - bb || a.object.localeCompare(b.object);
   });
-  const pendingCompletion = (s: WorkflowState) => Boolean(s.goal?.completionRequested && !s.goal.completed && !s.paused && !s.stopped && !s.goal.supervisionPaused);
+  const pendingCompletion = (s: WorkflowState) => Boolean(s.goal?.completionRequested && !s.goal.completed && !s.paused && !s.stopped && !s.goal.supervisionPaused && !s.userIntervened);
+  const readyForGoal = (state: WorkflowState) => {
+    if (!state.goal?.binding || !state.goal.id || reason(state)) return false;
+    if (state.goal.activity) return true;
+    if (state.composite?.record.proposal.adapterId?.startsWith("dynamic.") && state.rootId) {
+      return Boolean(dynamicHost?.goalEvent?.(state.session, state.rootId));
+    }
+    return !state.swarm?.tasks.some(t => t.state === "reserved" || t.state === "running" || t.state === "unknown");
+  };
   const select = (session: string) => {
     const goals = queue(session);
     if (goals.some(pendingCompletion)) return undefined;
-    return goals.find(s => !reason(s))?.object;
+    return (goals.find(readyForGoal) ?? goals.find(s => !reason(s)))?.object;
   };
-  const reconcile = (session: string) => {
-    const goals = queue(session);
-    const head = select(session);
-    const timestamp = now();
-    for (const before of goals) {
-      const g = before.goal!;
-      const active = before.object === head;
-      if ((g.activeSince !== undefined) === active) continue;
-      if (active && (!Number.isFinite(timestamp) || timestamp < 0)) continue;
-      const next = snapshot(before), goal = next.goal!;
-      if (active) goal.activeSince = timestamp;
-      else {
-        if (g.activeSince !== undefined && Number.isFinite(timestamp) && Number.isFinite(g.activeSince)) {
-          goal.elapsedMinutes += Math.max(0, timestamp - g.activeSince) / 60000;
-          if (!Number.isFinite(goal.elapsedMinutes) || goal.elapsedMinutes < 0) goal.elapsedMinutes = 0;
-        }
-        delete goal.activeSince;
-      }
-      next.generation++; persist(before, next);
-    }
-    return head;
-  };
-  const account = (session: string, event: "turn" | "settled", id?: string, _progress = false, aborted = false) => {
-    const pending = queue(session).find(pendingCompletion);
-    const head = pending?.object ?? select(session);
-    for (const before of list(session)) {
-      if (!before.goal || before.object !== head || (!pending && reason(before))) continue;
-      const s = snapshot(before), g = s.goal!;
-      if (event === "turn") {
-        if (!id || g.lastTurnId === id) continue;
-        g.lastTurnId = id; g.turnsUsed++;
-      } else {
-        if (aborted) { g.supervisionPaused = true; delete g.completionRequested; }
-        else { g.noProgress = g.progressSinceSettlement ? 0 : g.noProgress + 1; g.progressSinceSettlement = false; }
-      }
-      s.generation++; persist(before, s);
-    }
-    reconcile(session);
-  };
-  // Progress is attributed only through workflow-owned event IDs; an ordinary
-  // main-model write or poll is not progress for the Goal.
-  pi.on("turn_end", (event, ctx) => account(ctx.sessionManager.getSessionId(), "turn", event.messageEntryId, false));
-  pi.on("agent_settled", (event, ctx) => account(ctx.sessionManager.getSessionId(), "settled", undefined, false, event.aborted));
+  // Ordinary host events do not carry the original supervision request key.
+  // Observe them without mutating queue, clock, counters or pending checks.
+  pi.on("turn_end", () => { /* uncorrelated host event */ });
+  pi.on("agent_settled", () => { /* uncorrelated host event */ });
   pi.on("tool_call", async (event, ctx) => {
     const session = ctx.sessionManager.getSessionId();
     const blocked = evaluatePlanTool(readMode(session), { toolName: event.toolName, input: event.input });
     return blocked ? { block: true, reason: blocked } : undefined;
   });
-  return {
+  // Mode changes keep the execution graph intact. Only the scheduling policy
+  // changes; accepted work remains available as dependency evidence.
+  const switchPreview = (session: string, object: string, mode: WorkflowState["mode"], wave?: Record<string, number>) => {
+    const before = get(session, object), next = snapshot(before);
+    const graph = next.swarm;
+    const composite = before.proposalKind === "composite" && before.composite;
+    if (!attached || attached.session !== session || readMode(session).mode !== "normal" || before.stopped ||
+        !graph || graph.state !== "active" || !before.rootId || !before.targetId || !before.ownerEpoch ||
+        (before.proposalKind !== "direct" && (!composite || !compatibleGoal(before) || composite.record.proposal.supervision !== "none")) || !executionAuthorized(before) || !hasIndependentExecutionAuthorization(before))
+      throw new Error("Switch requires an active authorized execution in its original session");
+    if (!["crew", "swarm", "solo"].includes(mode) || mode === before.mode) throw new Error("Choose a different execution mode");
+    const remaining = graph.tasks.filter(task => task.state !== "accepted");
+    if (!remaining.length) throw new Error("No unfinished tasks to transfer");
+    for (const task of remaining) {
+      const frozen = before.roleDigests?.[task.id];
+      if (!frozen || attached.resolveRole?.(workflowTaskRole(task)) !== frozen) throw new Error(`Role binding changed for ${task.id}; review before switching`);
+    }
+    if (mode === "crew") {
+      if (wave && (Object.keys(wave).length !== remaining.length || remaining.some(t => !Object.hasOwn(wave, t.id) || !Number.isSafeInteger(wave[t.id]) || wave[t.id]! < 1)))
+        throw new Error("Provide a positive wave for each unfinished task only");
+      next.wave = Object.fromEntries(graph.tasks.map(t => [t.id, t.state === "accepted" ? 1 : wave?.[t.id] ?? 1]));
+    } else {
+      if (wave) throw new Error("Only Crew accepts waves");
+      delete next.wave;
+    }
+    validateWorkflowTaskGraph(mode, graph.tasks.map(t => ({ id: t.id, dependencies: t.dependencies, wave: next.wave?.[t.id] })));
+    next.mode = mode;
+    next.ownerEpoch = before.ownerEpoch + 1;
+    next.generation++;
+    const cursor = composite && composite.record.proposal.adapterId?.startsWith("dynamic.")
+      ? attached.ledger.dynamicCheckpoint(attached.runId, before.rootId) : undefined;
+    const suffix = composite ? `:${createHash("sha256").update(JSON.stringify([before.executionAuthorization!.scope, cursor?.seq ?? 0])).digest("hex")}` : "";
+    const scope = `launch:${before.rootId}:${before.targetId}:${approvalDigest(next)}` + suffix;
+    const pending = Boolean(cursor && JSON.parse(cursor.checkpoint).snapshot.state.control.flights.length) || graph.ownedChildren.length > 0 || remaining.some(t => !["ready", "failed"].includes(t.state) || t.decision === "unknown");
+    return { before, next, scope, pending };
+  };
+  const runningChecks = new Set<string>();
+  const api = {
+    switchPreview,
+    switchExecution(decision: Decision, mode: WorkflowState["mode"], wave?: Record<string, number>) {
+      const { session, object } = decision;
+      const { before, next, scope, pending } = switchPreview(session, object, mode, wave);
+      if (!attached || decision.action !== "run" || decision.source !== "trusted-ui" || decision.generation !== before.generation ||
+          decision.digest !== digest(before) || decision.shownVersion !== workflowVersion(before) || decision.scope !== scope ||
+          !decision.expiresAt || decision.expiresAt <= now() || before.consumed.includes(decision.id) || !dependencies.verifyDecision?.(decision))
+        throw new Error("Stale or untrusted switch decision");
+      const freezeOriginal = () => {
+        if (!before.paused) {
+          persist(before, { ...before, paused: true, generation: before.generation + 1 });
+        }
+      };
+      if (pending) {
+        freezeOriginal();
+        throw new Error("Dispatch frozen; verify writer stops and settle outstanding acceptance before confirming a switch again");
+      }
+      const proposed = digest(next);
+      if (next.plan) next.approvedDigest = proposed;
+      next.executionAuthorization = { decisionId: decision.id, session, digest: proposed, version: formatPlanVersion(proposed), scope,
+        authorizedAt: before.composite ? before.executionAuthorization!.authorizedAt : now() };
+      next.consumed.push(decision.id);
+      let publish: (() => void) | undefined;
+      if (before.composite) {
+        if (!(launchService instanceof WorkflowLaunchService)) throw new Error("Composite launch owner unavailable");
+        publish = launchService.prepareCompositeSwitch(before, next, attached.ledger, attached.runId, attached.generation);
+      }
+      try {
+        attached.ledger.freezeWorkflow(attached.runId, attached.generation, session, object, JSON.stringify(before), JSON.stringify(next), next.ownerEpoch!, "switch", decision);
+      } catch (error) {
+        // A stopped graph projection can race a still-unconfirmed durable writer.
+        // Never pause a newer owner if the exchange already won elsewhere.
+        if (JSON.stringify(get(session, object)) === JSON.stringify(before)) freezeOriginal();
+        throw error;
+      }
+      publish?.();
+      return next;
+    },
+    configureRoleResolver(session: string, resolve: (role: string) => string | undefined) {
+      if (!attached || attached.session !== session) throw new Error("workflow role resolver requires the attached session");
+      attached.resolveRole = resolve;
+    },
     attach(ledger: ForgeLedger, runId: string, generation: number, sessionId: string) {
       ledger.workflowSnapshot(runId, generation, sessionId);
       const scope = ledger.workflowScope(runId, generation, sessionId);
       attached = { ledger, runId, generation, session: sessionId, project: scope.project, owner: ownerContexts.get(sessionId) };
+      ledger.attachFiles?.(runId, () => {
+        const project = requireTrustedOwner();
+        if (resolvePermission({ sessionId, project, projectTrusted: true }).mode === "readOnly") throw new Error("read-only project");
+        return project;
+      });
       // Restore only this session's explicit row; a missing row is normal, never inferred from drafts.
       readMode(sessionId);
     },
@@ -330,7 +422,9 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       }
       return readMode(session);
     },
+    trustedCheckRoot: requireTrustedOwner,
     executionAuthorized(session: string, object: string) { return executionAuthorized(get(session, object)); },
+    hasIndependentExecutionAuthorization(session: string, object: string) { return hasIndependentExecutionAuthorization(get(session, object)); },
     version(session: string, object: string) { return workflowVersion(get(session, object)); },
     replace(state: WorkflowState, expectedGeneration: number) {
       const previous = get(state.session, state.object);
@@ -339,7 +433,6 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if ((previous.paused || previous.stopped || next.paused || next.stopped || previous.goal?.supervisionPaused || next.goal?.supervisionPaused) && next.goal) delete next.goal.completionRequested;
       next.generation++;
       persist(previous, next);
-      reconcile(state.session);
       return get(state.session, state.object);
     },
     bind(state: WorkflowState) {
@@ -352,7 +445,6 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         if (state.session !== attached.session) throw new Error("attachment binding mismatch");
         attached.ledger.workflowBind(attached.runId, attached.generation, state.session, state.object, JSON.stringify(state));
       } else states.set(key(state.session, state.object), snapshot(state));
-      reconcile(state.session);
     },
     getState(session: string, object: string) { return snapshot(get(session, object)); },
     snapshot(session: string) {
@@ -363,28 +455,19 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       return [...states.values()].filter(s => s.session === session).map(snapshot);
     },
     goalDecision(session: string) {
-      const object = select(session);
-      const candidates = queue(session).map(s => ({ object: s.object, reason: reason(s) }));
-      return { action: object ? "continue" as const : "stop" as const, object, reason: object ? undefined : candidates[0]?.reason ?? "no-goal", queue: candidates };
+      const goals = queue(session);
+      const candidates = goals.map(s => ({ object: s.object, reason: reason(s) }));
+      const head = goals.some(pendingCompletion) ? undefined : goals.find(readyForGoal)
+        ?? goals.find((s, i) => !candidates[i]?.reason && !s.goal?.binding);
+      const verdict = head && judgeSupervision(head, head.goal?.binding, "enqueue", undefined, now());
+      const blocked = verdict?.status === "blocked" ? "supervision-unverified" : undefined;
+      return { action: verdict?.status === "eligible" ? "continue" as const : "stop" as const,
+        object: head?.object, reason: blocked ?? (head ? undefined : goals.some(pendingCompletion) ? "completion-pending" : candidates[0]?.reason ?? "no-goal"), queue: candidates };
     },
     decisionDigest(session: string, object: string) { return digest(get(session, object)); },
-    handoff(session: string, object: string, targetSession: string) {
-      const s = get(session, object), before = snapshot(s);
-      if (!targetSession || targetSession === session) throw new Error("invalid handoff target");
-      const blocked = quiescenceIssue(s);
-      if (blocked) throw new Error(`handoff refused: object is not quiescent (${blocked}); stop writers and reconcile first`);
-      if (!attached && states.has(key(targetSession, object))) throw new Error("invalid handoff target");
-      s.session = targetSession;
-      s.generation++;
-      delete s.executionAuthorization;
-      if (attached) {
-        attached.ledger.handoffWorkflow(attached.runId, attached.generation, session, object, JSON.stringify(before), targetSession, JSON.stringify(s));
-      } else {
-        states.delete(key(session, object));
-        states.set(key(targetSession, object), snapshot(s));
-      }
-      reconcile(targetSession);
-      return snapshot(s);
+    handoff(session: string, object: string, _targetSession: string): never {
+      get(session, object);
+      throw new Error("handoff refused: resume in the original session or prepare a new draft");
     },
     decide(decision: Decision) {
       const s = get(decision.session, decision.object);
@@ -399,6 +482,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         const blocked = quiescenceIssue(s);
         if (blocked) throw new Error(`${decision.action} refused: object is not quiescent (${blocked})`);
       }
+      if (decision.action === "handoff") throw new Error("handoff refused: resume in the original session or prepare a new draft");
       if (["approve", "approve_run", "reopen"].includes(decision.action) && !s.plan) throw new Error("no plan");
       if (decision.action === "run") {
         if (s.stopped) throw new Error("execution is stopped; explicit approval of a new revision is required");
@@ -406,24 +490,64 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         if (readMode(decision.session).mode === "plan") throw new Error("Exit Plan Mode before explicit run");
       }
       if (decision.action === "approve_run" && s.stopped) throw new Error("execution is stopped; reopen or discard before approving");
+      if (decision.action === "attach_goal" || decision.action === "resume_goal") {
+        const definition = decision.goal;
+        if (!definition || !definition.description?.trim() || !Array.isArray(definition.checks) || !definition.checks.length) throw new Error("Goal decision requires a description and frozen checks");
+        if (definition.checks.some(check => !check || (check.kind === "shell" ? typeof check.cmd !== "string" || !check.cmd.trim() : check.kind !== "contains" || typeof check.file !== "string" || !check.file.trim() || typeof check.text !== "string" || !check.text.trim()))) throw new Error("invalid frozen Goal check");
+        if ((definition.maxMinutes !== undefined && (!Number.isFinite(definition.maxMinutes) || definition.maxMinutes <= 0)) || (definition.maxTurns !== undefined && (!Number.isSafeInteger(definition.maxTurns) || definition.maxTurns <= 0))) throw new Error("invalid Goal budget");
+        if (s.stopped || s.paused) throw new Error("stopped or paused execution cannot change Goal supervision");
+        if (s.plan && !executionAuthorized(s)) throw new Error("Goal change cannot bypass existing Plan execution authorization");
+        if (decision.action === "attach_goal" && ((s.goal && !s.goal.completed) ||
+            (s.rootId && list(s.session).some(other => other.rootId === s.rootId && other.goal && !other.goal.completed && !other.stopped)))) throw new Error("an active Goal is already attached");
+        if (decision.action === "resume_goal") {
+          if (!s.goal) throw new Error("there is no original Goal to resume");
+          const mismatch = goalResumeMismatch(s.goal, definition);
+          if (mismatch) throw new Error(mismatch);
+          if (s.goal.activity || !matchesGoalBinding(s.goal, launchService?.currentGoalBinding?.(s.session))) throw new Error(supervisionUnverified);
+        }
+        const binding = launchService?.currentGoalBinding?.(s.session);
+        if (!binding || (!definition.maxTurns && decision.action === "attach_goal")) throw new Error(supervisionUnverified);
+        if (decision.action === "attach_goal") {
+          s.goal = { id: definition.id ?? decision.id, description: definition.description, checks: structuredClone(definition.checks), binding,
+            maxMinutes: definition.maxMinutes ?? 4320, maxTurns: definition.maxTurns!, noProgress: 0, turnsUsed: 0, elapsedMinutes: 0, startedAt: now() };
+          s.goal.authorization = goalDigest(s.goal);
+        }
+        s.goal!.supervisionPaused = false;
+        delete s.userIntervened;
+        const verdict = judgeSupervision(s, binding, "enqueue", undefined, now());
+        if (verdict.status === "blocked") throw new Error(verdict.reasons.join("; "));
+        noteGoalContinuation(s, `decision:${decision.id}`);
+      }
       if (decision.action === "approve" || decision.action === "approve_run") {
         const status = parsePlan(s.plan!).status;
         if (status !== "draft" && status !== "approved") throw new Error(`plan status ${status} cannot be approved`);
       }
       if (!dependencies.verifyDecision?.(decision)) throw new Error("trusted decision unavailable");
+      // Freeze the entire graph, including later waves, before consuming the decision.
+      const roles = (decision.action === "run" || decision.action === "approve_run") && s.swarm
+        ? Object.fromEntries(s.swarm.tasks.map(task => {
+            const digest = (attached ? attached.resolveRole : dependencies.resolveRole)?.(workflowTaskRole(task));
+            if (!digest) throw new Error(`Workflow role binding unavailable for ${task.id}; verify before execution`);
+            return [task.id, digest];
+          })) : undefined;
+      let goalDecision: DecisionInput | undefined;
       if (attached) {
         const identity = attached.ledger.workflowIdentity(attached.runId, s.session, s.object);
         if (!identity?.workflow_id) throw new Error("workflow identity unavailable for decision");
-        attached.ledger.recordDecision(attached.runId, attached.generation, {
+        const input = {
           decisionId: decision.id, workflowId: identity.workflow_id, action: decision.action,
           scope: decision.scope ?? decision.object, digest: decision.digest, shownVersion: displayedVersion,
           session: decision.session, source: decision.source ?? "trusted-ui",
           ...(decision.expiresAt !== undefined ? { expiresAt: decision.expiresAt } : {}),
-        });
-        if (!attached.ledger.consumeDecision(attached.runId, attached.generation, decision.id, {
-          workflowId: identity.workflow_id, action: decision.action, digest: decision.digest,
-          shownVersion: displayedVersion, session: decision.session,
-        })) throw new Error("trusted decision could not be consumed or expired");
+        };
+        if (decision.action === "attach_goal" || decision.action === "resume_goal") goalDecision = input;
+        else {
+          attached.ledger.recordDecision(attached.runId, attached.generation, input);
+          if (!attached.ledger.consumeDecision(attached.runId, attached.generation, decision.id, {
+            workflowId: identity.workflow_id, action: decision.action, digest: decision.digest,
+            shownVersion: displayedVersion, session: decision.session,
+          })) throw new Error("trusted decision could not be consumed or expired");
+        }
       }
       const stamp = new Date(now()).toISOString();
       const approveCurrent = () => {
@@ -435,12 +559,13 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         delete s.planCompletion;
       };
       const authorize = () => {
+        if (roles) s.roleDigests = roles;
         const d = digest(s), v = formatPlanVersion(d);
         s.executionAuthorization = { decisionId: decision.id, digest: d, version: v, session: decision.session, ...(decision.scope ? { scope: decision.scope } : {}), authorizedAt: now() };
       };
       if (decision.action === "approve") { approveCurrent(); delete s.executionAuthorization; }
-      if (decision.action === "approve_run") { approveCurrent(); authorize(); if (s.goal) noteGoalContinuation(s, `run:${s.object}:${decision.id}`); }
-      if (decision.action === "run") { authorize(); if (s.goal) noteGoalContinuation(s, `run:${s.object}:${decision.id}`); }
+      if (decision.action === "approve_run") { approveCurrent(); authorize(); }
+      if (decision.action === "run") { authorize(); }
       if (decision.action === "reopen") {
         if (parsePlan(s.plan!).status === "done") {
           s.plan = transitionStatus(appendReopenSection(s.plan!, stamp, decision.scope), "approved", stamp);
@@ -453,7 +578,6 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (decision.action === "pause") s.paused = true;
       if (decision.action === "resume") {
         s.paused = false;
-        if (s.goal) noteGoalContinuation(s, `resume:${s.object}:${s.generation + 1}`);
       }
       if (decision.action === "stop") { s.stopped = true; delete s.executionAuthorization; if (s.swarm) s.swarm.state = "stopped"; }
       if (decision.action === "discard") {
@@ -466,21 +590,11 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       }
       if ((before.paused || before.stopped || s.paused || s.stopped || before.goal?.supervisionPaused || s.goal?.supervisionPaused) && s.goal) delete s.goal.completionRequested;
       s.consumed.push(decision.id); s.generation++;
-      if (decision.action === "handoff") {
-        const targetSession = decision.targetSession!;
-        s.session = targetSession;
-        delete s.executionAuthorization;
-        if (attached) attached.ledger.handoffWorkflow(attached.runId, attached.generation, decision.session, decision.object, JSON.stringify(before), targetSession, JSON.stringify(s));
-        else { states.delete(key(decision.session, decision.object)); states.set(key(targetSession, decision.object), snapshot(s)); }
-        reconcile(decision.session);
-        reconcile(targetSession);
-        return snapshot(s);
-      }
-      persist(before, s);
-      reconcile(decision.session);
+      persist(before, s, goalDecision);
       return get(decision.session, decision.object);
     },
     tick(session: string, object: string, task: number) {
+
       const s = get(session, object);
       if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digest(s) || parsePlan(s.plan).status !== "approved") throw new Error("plan not approved or changed");
       const before = snapshot(s);
@@ -507,7 +621,6 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (!noteGoalProgress(next, eventId, options.continuation === true)) return false;
       next.generation++;
       persist(before, next);
-      reconcile(session);
       return true;
     },
     noteContinuation(session: string, object: string, eventId: string) {
@@ -517,8 +630,47 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (!noteGoalContinuation(next, eventId)) return false;
       next.generation++;
       persist(before, next);
-      reconcile(session);
       return true;
+    },
+    beginGoalActivity(session: string, object: string, goalId: string, wakeId: string) {
+      const s = get(session, object), goal = s.goal;
+      if (!goal || goal.id !== goalId || goal.activity || goal.activeSince !== undefined || goal.completed) return false;
+      const before = snapshot(s);
+      goal.activity = { wakeId, turns: [] };
+      goal.activeSince = now();
+      s.generation++;
+      persist(before, s);
+      markGoalLive(wakeId, true);
+      return true;
+    },
+    accountGoalActivity(session: string, object: string, wakeId: string, event: { turnId: string } | { aborted: boolean }) {
+      const s = get(session, object), goal = s.goal;
+      if (!goal?.activity || goal.activity.wakeId !== wakeId || !liveGoal(goal)) return;
+      const before = snapshot(s);
+      if ("turnId" in event) {
+        if (!event.turnId || goal.activity.turns.includes(event.turnId)) return;
+        goal.activity.turns.push(event.turnId);
+        goal.lastTurnId = event.turnId;
+        goal.turnsUsed++;
+      } else {
+        const ended = now();
+        if (!Number.isFinite(ended) || (goal.activeSince !== undefined && ended < goal.activeSince)) {
+          markGoalLive(wakeId, false);
+          return;
+        }
+        if (goal.activeSince !== undefined) goal.elapsedMinutes += (ended - goal.activeSince) / 60000;
+        delete goal.activeSince;
+        if (event.aborted || !goal.activity.turns.length) goal.supervisionPaused = true;
+        delete goal.activity;
+        if (!goal.supervisionPaused && !s.userIntervened && !s.paused && !s.stopped && !goal.completed && !goal.completionRequested) {
+          goal.noProgress = goal.progressSinceSettlement ? 0 : goal.noProgress + 1;
+          goal.progressSinceSettlement = false;
+          if (!goalBudgetReason(goal, ended)) noteGoalContinuation(s, `settled:${goal.lastTurnId}`);
+        }
+      }
+      s.generation++;
+      persist(before, s);
+      if ("aborted" in event) markGoalLive(wakeId, false);
     },
     goalContinuations(session: string, object: string): string[] {
       const goal = get(session, object).goal;
@@ -555,58 +707,127 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     },
     requestGoalCompletion(session: string, object: string) {
       const s = get(session, object), before = snapshot(s);
-      if (!s.goal || !goalAuthorized(s.goal) || s.goal.completed || s.paused || s.stopped || s.goal.supervisionPaused || select(session) !== object) throw new Error("active authorized queue head required");
+      if (!s.goal || !goalAuthorized(s.goal) || s.goal.completed || s.paused || s.stopped || s.userIntervened || s.goal.supervisionPaused || select(session) !== object) throw new Error("active authorized queue head required");
       const current = get(session, object);
       if (current.generation !== before.generation) throw new Error("workflow changed; retry completion request");
       s.goal.completionRequested = true; delete s.goal.completionFailures; s.generation++; persist(before, s);
-      reconcile(session);
       return get(session, object);
     },
     failGoalCompletion(session: string, object: string, error: string) {
       const s = get(session, object), before = snapshot(s);
       if (!s.goal?.completionRequested) return;
-      delete s.goal.completionRequested; s.goal.completionFailures = [error]; s.paused = true; s.generation++; persist(before, s); reconcile(session);
+      delete s.goal.completionRequested; s.goal.completionFailures = [error]; s.goal.supervisionPaused = true; s.generation++; persist(before, s);
     },
+    goalChecksRunning(session: string, object: string) { return runningChecks.has(key(session, object)); },
     async completeGoal(session: string, object: string, signal?: AbortSignal) {
       const s = get(session, object), before = snapshot(s);
-      if (!s.goal || s.goal.completed || s.paused || s.stopped || s.goal.supervisionPaused) throw new Error("active goal required");
+      if (!s.goal || s.goal.completed || s.paused || s.stopped || s.userIntervened || s.goal.supervisionPaused) throw new Error("active goal required");
       if (goalAuthorized(s.goal)) {
         if (s.plan && !verifiedPlanCompletion(s)) throw new Error("verified plan completion evidence required");
-        if (s.swarm && (s.swarm.state !== "closed" || s.swarm.tasks.some(t => t.state !== "accepted") || s.swarm.ownedChildren.length)) throw new Error("execution not verified complete");
+        if (s.composite?.record.proposal.adapterId?.startsWith("dynamic.") && s.rootId) {
+          // A Dynamic task is a template; the checkpoint holds accepted instances.
+          const root = api.dynamicStore<Delivery & { complete?: boolean }>(session).read(s.rootId);
+          if (!root.state.complete || s.swarm?.state !== "closed" || root.definition.decisionId !== s.executionAuthorization?.decisionId ||
+              root.definition.version !== s.composite.record.digest) throw new Error("Dynamic execution not verified complete");
+          deliverySummary(root);
+        } else if (s.swarm && (s.swarm.state !== "closed" || s.swarm.tasks.some(t => t.state !== "accepted") || s.swarm.ownedChildren.length)) throw new Error("execution not verified complete");
         if (s.plan && parsePlan(s.plan).status !== "done") throw new Error("plan not complete");
         if (signal?.aborted) throw new Error("goal completion cancelled");
-        const checks = s.goal.checks!; const results = await checkPlan(before, checks, signal); if (signal?.aborted) throw new Error("goal completion cancelled"); checkState(before);
+        const checkKey = key(session, object);
+        if (runningChecks.has(checkKey)) throw new Error("Goal checks already running");
+        runningChecks.add(checkKey);
+        const checks = s.goal.checks!;
+        let results: Awaited<ReturnType<typeof checkPlan>>;
+        try {
+          results = await checkPlan(before, checks, signal);
+          if (signal?.aborted) throw new Error("goal completion cancelled");
+          checkState(before);
+        } finally {
+          runningChecks.delete(checkKey);
+        }
         if (results.length !== checks.length || results.some(r => !r.pass || !r.evidence?.trim())) {
-          if (s.goal.completionRequested) { delete s.goal.completionRequested; s.goal.completionFailures = ["frozen checks failed or missing evidence"]; s.paused = true; s.generation++; persist(before, s); reconcile(session); }
+          if (s.goal.completionRequested) { delete s.goal.completionRequested; s.goal.completionFailures = ["frozen checks failed or missing evidence"]; s.goal.supervisionPaused = true; s.generation++; persist(before, s); }
           return { failures: ["frozen checks failed or missing evidence"], state: snapshot(s) };
         }
-        delete s.goal.completionRequested; s.goal.completed = true; s.goal.completionEvidence = results; s.generation++; persist(before, s); reconcile(session); return { failures: [], state: get(session, object) };
+        delete s.goal.completionRequested; s.goal.completed = true; s.goal.completionEvidence = results; s.generation++; persist(before, s); return { failures: [], state: get(session, object) };
       }
       throw new Error("trusted goal approval required");
     },
     dispatch(session: string, object: string): SwarmTask[] {
       const s = get(session, object);
-      if (s.paused || s.stopped || (s.plan && !executionAuthorized(s))) return [];
-      if (s.goal) {
-        if (reason(s)) return [];
-        // Only the executable queue head may receive Goal-supervised work.
-        // Resource-short tasks are skipped inside the head without promoting
-        // another Goal ahead of it.
-        if (select(session) !== object) return [];
-      }
+      if (s.paused || s.stopped || readMode(session).mode !== "normal" || !executionAuthorized(s)) return [];
+      // Deferred composite stages belong exclusively to the registered root adapter.
+      if (s.proposalKind === "composite") return [];
+      // A queue position cannot substitute for a pre-send model veto.
+      if ((s.goal || s.goalHistory?.length) && !hasIndependentExecutionAuthorization(s)) return [];
       if (!s.swarm) return [];
-      const ledger = snapshot(s).swarm!;
-      if (s.mode === "solo") ledger.seats = 1;
-      if (s.mode === "crew") {
-        const pending = ledger.tasks.filter(t => t.state !== "accepted");
-        if (!pending.length || !s.wave || pending.some(t => !Number.isInteger(s.wave![t.id]))) return [];
-        const wave = Math.min(...pending.map(t => s.wave![t.id]));
-        for (const t of ledger.tasks) if (t.state === "ready" && s.wave[t.id] !== wave) t.state = "failed";
-      }
-      // A report frees a seat, but does not prove the writer stopped. Without
-      // an authoritative stop receipt, conservatively retain its claims.
-      const quarantined = ledger.tasks.filter(t => t.state === "reported" || t.state === "failed");
-      return selectSwarmReady(ledger).filter(t => !quarantined.some(q => q.claims.some(a => t.claims.some(b => swarmClaimsConflict(a, b)))));
+      return selectModeReady({ swarm: s.swarm, mode: s.mode, wave: s.wave });
     },
+    configureDynamic(host: import("./dynamic/entry.js").DynamicHost) { dynamicHost = host; },
+    getDynamicHost() { return dynamicHost; },
+    dynamicStore<T = unknown>(session: string) {
+      if (!attached || attached.session !== session) throw new Error("Dynamic requires the current controlled session");
+      return new DynamicStore<T>(attached.ledger, attached.runId, attached.generation, session, attached.project);
+    },
+    reportIndex(session: string) {
+      if (!attached || attached.session !== session) throw new Error("current owner required");
+      return attached.ledger.workflowFileIndex(requireTrustedOwner());
+    },
+    fileReceipts() { return attached?.ledger.fileReceipts?.() ?? []; },
+    projectFileAction(session: string, args: string): unknown {
+      if (!attached || attached.session !== session) throw new Error("current owner required");
+      const project = requireTrustedOwner();
+      const [action = "list", kind, id, next] = args.trim() ? args.trim().split(/\s+/) : [];
+      const ledger = attached.ledger, root = ledger.templateRoot();
+      if (["personal", "use", "derive", "export"].includes(action) && resolvePermission({ sessionId: session, project, projectTrusted: true }).mode === "readOnly") throw new Error("read-only project");
+      if (action === "preview" || action === "export") return ledger.exportProjectDefinitions(project, action === "export");
+      if (action === "personal") {
+        const template = api.dynamicStore(session).view(kind);
+        const relative = `templates/${template.revision}.json`;
+        const text = JSON.stringify(template, null, 2) + String.fromCharCode(10);
+        if (readWorkflowFile(root, relative) !== text) atomicWorkflowFile(root, relative, text, undefined);
+        return { scope: "personal", path: relative, name: template.name, revision: template.revision };
+      }
+      const entries = ledger.listProjectWorkflowFiles(project);
+      if (action === "templates") {
+        const dir = dirname(workflowPath(root, "templates/probe"));
+        const personal = (existsSync(dir) ? readdirSync(dir) : []).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
+          const t = JSON.parse(readWorkflowFile(root, `templates/${name}`)!);
+          return { scope: "personal", name: t.name, revision: t.revision };
+        });
+        return [...entries.filter(x => x.item?.kind === "template").map(x => ({ scope: "project", name: x.item!.title, revision: x.item!.revision })), ...personal];
+      }
+      if (action === "use") {
+        if (!["project", "personal"].includes(kind) || !/^[a-f0-9]{64}$/.test(id)) throw new Error("use <project|personal> <revision>");
+        const raw = kind === "personal" ? JSON.parse(readWorkflowFile(root, `templates/${id}.json`)!) : entries.find(e => e.item?.kind === "template" && e.item.revision === id)?.item?.definition;
+        const { v, name, parent, program, parameters, sourceDraft } = raw;
+        const value = JSON.stringify({ v, name, parent, program, parameters, sourceDraft });
+        if (createHash("sha256").update(value).digest("hex") !== id) throw new Error("template changed; review before deriving");
+        ledger.saveDynamicTemplate(attached.runId, attached.generation, id, value);
+        return { name, revision: id, dispatched: false, missing: ["bindings", ...Object.keys(parameters)] };
+      }
+      if (action === "list") return entries.map(({ path, item, error }) => ({ path, kind: item?.kind, id: item?.id, revision: item?.revision, error }));
+      const entry = entries.find(e => e.item && e.item.kind === kind && e.item.id === id);
+      if (!entry?.item) throw new Error("select kind and id from files list");
+      const { item } = entry;
+      if (action === "view") return { ...entry, source: readWorkflowFile(project, entry.path), missing: missingBindings(item) };
+      if (action !== "derive" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(next ?? "")) throw new Error("derive <kind> <id> <new-id>");
+      if (entries.some(e => e.item && e.item.kind === kind && e.item.id === next)) throw new Error("new id required");
+      if (kind === "plan") {
+        const d = item.definition as import("./plan-file.js").PlanInput;
+        api.bind({ session, object: next, mode: "solo", generation: 0, revision: 0, paused: false, stopped: false, consumed: [], plan: renderPlan({ goal: d.goal, context: d.context, approach: d.approach, risks: d.risks, tasks: d.tasks, acceptance: d.acceptance }, new Date().toISOString()) });
+        return { files: ledger.fileReceipts(), dispatched: false };
+      }
+      if (!["goal", "crew", "swarm", "dynamic"].includes(kind)) throw new Error("unsupported draft kind");
+      const missing = missingBindings(item);
+      const draft = { kind: item.kind, title: item.title, definition: item.definition, missing };
+      const state = { session, object: next, mode: "solo" as const, generation: 0, revision: 0, paused: false, stopped: false, consumed: [], projectDraft: draft,
+        ...(kind === "goal" ? { goal: { description: String((item.definition as any).description ?? ""), checks: [], maxMinutes: 4320, maxTurns: 1, elapsedMinutes: 0, turnsUsed: 0, noProgress: 0 } } : {}) };
+      api.bind(state);
+      return { files: ledger.fileReceipts(), missing, dispatched: false };
+    },
+    getLaunchService() { return launchService; },
+    configureLaunch(service: WorkflowLaunchServiceContract) { launchService = service; },
   };
+  return api;
 }

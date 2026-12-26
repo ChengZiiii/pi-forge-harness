@@ -26,28 +26,28 @@ const base = (object: string, startedAt?: number): WorkflowState => ({
 const setup = (now = () => 1000) => {
   const handlers = new Map<string, any>();
   const api = { on: (name: string, handler: any) => { handlers.set(name, handler); } } as unknown as ExtensionAPI;
-  const w = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: () => true, now });
+  const w = registerWorkflows(api, { resolveRole: role => `fixture:${role}`, verifySnapshot: () => true, verifyDecision: () => true, now });
   return { w, handlers };
 };
 
 describe("Stage 6 G01 queue head and supervision controls", () => {
-  it("only the executable Goal head receives supervised work while independent objects stay unaffected", () => {
+  it("even the Goal head needs a pre-send veto while independent objects stay unaffected", () => {
     const { w } = setup();
     w.bind(base("first", 1000));
     w.bind(base("second", 2000));
     w.bind(base("independent"));
-    expect(w.goalDecision("a")).toMatchObject({ action: "continue", object: "first" });
-    expect(w.dispatch("a", "first").map(t => t.id)).toEqual(["t1"]);
+    expect(w.goalDecision("a")).toMatchObject({ action: "stop", object: "first" });
+    expect(w.dispatch("a", "first")).toEqual([]);
     expect(w.dispatch("a", "second")).toEqual([]);
     expect(w.dispatch("a", "independent").map(t => t.id)).toEqual(["t1"]);
 
-    // A paused/supervision-paused head yields; the next Goal may execute.
+    // A paused/supervision-paused head yields; the next Goal is selected but still cannot dispatch.
     const first = w.getState("a", "first");
     first.goal!.supervisionPaused = true;
     w.replace(first, first.generation);
-    expect(w.goalDecision("a")).toMatchObject({ action: "continue", object: "second" });
+    expect(w.goalDecision("a")).toMatchObject({ action: "stop", object: "second" });
     expect(w.dispatch("a", "first")).toEqual([]);
-    expect(w.dispatch("a", "second").map(t => t.id)).toEqual(["t1"]);
+    expect(w.dispatch("a", "second")).toEqual([]);
 
     // Resuming supervision restores queue order without clearing consumption.
     const resumed = w.getState("a", "first");
@@ -65,13 +65,33 @@ describe("Stage 6 G01 queue head and supervision controls", () => {
     expect(w.goalDecision("a").queue.find((item: any) => item.object === "first")?.reason).toBe("paused");
     expect(w.dispatch("a", "first")).toEqual([]);
 
-    // Detaching removes Goal restriction while retaining the independent graph.
+    // Detaching cannot convert legacy Goal-only work into independent execution.
     const detached = w.getState("a", "first");
     detached.paused = false;
     delete detached.goal;
     w.replace(detached, detached.generation);
     expect(detached.swarm?.tasks).toHaveLength(1);
-    expect(w.dispatch("a", "first").map(t => t.id)).toEqual(["t1"]);
+    expect(w.dispatch("a", "first")).toEqual([]);
+  });
+
+  it("keeps separately authorized ordinary dispatch available while Goal supervision is paused", () => {
+    const { w } = setup();
+    const independent = base("independent", 1000);
+    independent.goal!.supervisionPaused = true;
+    independent.executionAuthorization = {
+      decisionId: "ordinary-run-decision", digest: "ordinary-execution-digest",
+      version: "workflow-v1:ordinary-execution-digest", session: "a", authorizedAt: 1000,
+    };
+    independent.consumed.push("ordinary-run-decision");
+    w.bind(independent);
+
+    const supervisionOnly = base("supervision-only", 2000);
+    supervisionOnly.goal!.supervisionPaused = true;
+    w.bind(supervisionOnly);
+
+    expect(w.dispatch("a", "independent").map(item => item.id)).toEqual(["t1"]);
+    expect(w.dispatch("a", "supervision-only")).toEqual([]);
+    expect(w.goalDecision("a").queue.find(item => item.object === "independent")?.reason).toBe("paused");
   });
 
   it("keeps elapsed time and turn budgets across pause, head switch, reload and 4320/5760 finite limits", () => {
@@ -88,10 +108,10 @@ describe("Stage 6 G01 queue head and supervision controls", () => {
       w.bind(first); w.bind(second);
       time += 60000;
       handlers.get("turn_end")({ messageEntryId: "t1", toolResults: [] }, { sessionManager: { getSessionId: () => "a" } });
-      expect(w.getState("a", "first").goal).toMatchObject({ elapsedMinutes: 5, turnsUsed: 3 });
+      expect(w.getState("a", "first").goal).toMatchObject({ elapsedMinutes: 5, turnsUsed: 2 });
       expect(w.getState("a", "second").goal!.turnsUsed).toBe(0);
 
-      // Head switch settles first's active minute and starts second; head switch back keeps both totals.
+      // No verified activity: switching queue heads cannot charge either Goal.
       const p = w.getState("a", "first"); p.goal!.supervisionPaused = true; w.replace(p, p.generation);
       time += 120000;
       expect(w.goalDecision("a").object).toBe("second");
@@ -100,8 +120,8 @@ describe("Stage 6 G01 queue head and supervision controls", () => {
       // Reload with a new facade attached to the same durable ledger.
       const reloaded = setup(() => time).w;
       reloaded.attach(ledger, "r", generation, "a");
-      expect(reloaded.getState("a", "first").goal).toMatchObject({ elapsedMinutes: 6, turnsUsed: 3, maxMinutes: 4320 });
-      expect(reloaded.getState("a", "second").goal!.elapsedMinutes).toBe(2);
+      expect(reloaded.getState("a", "first").goal).toMatchObject({ elapsedMinutes: 5, turnsUsed: 2, maxMinutes: 4320 });
+      expect(reloaded.getState("a", "second").goal!.elapsedMinutes).toBe(0);
       expect(reloaded.getState("a", "first").goal!.continuationEvents ?? []).toEqual([]);
 
       // Explicit longer finite limits are preserved; invalid budgets fail closed.
@@ -116,13 +136,14 @@ describe("Stage 6 G01 queue head and supervision controls", () => {
       expect(reloaded.goalDecision("a").queue.find((item: any) => item.object === "first")?.reason).toBe("invalid-budget");
       expect(reloaded.dispatch("a", "first")).toEqual([]);
 
-      // Time budget only accrues on the active head and exhausts exactly at finite maxMinutes.
+      // Waiting in the queue cannot consume the time budget.
       const bounded = setup(() => time);
       const s = base("bounded", 1000);
       s.goal = goal("bounded", 1000, { maxMinutes: 4320 }) as any;
       bounded.w.bind(s);
       time += 4320 * 60000;
-      expect(bounded.w.goalDecision("a").reason).toBe("budget-time");
+      expect(bounded.w.goalDecision("a").reason).toBe("supervision-unverified");
+      expect(bounded.w.getState("a", "bounded").goal!.elapsedMinutes).toBe(0);
       expect(bounded.w.dispatch("a", "bounded")).toEqual([]);
     } finally { ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
@@ -135,55 +156,46 @@ describe("Stage 6 G01 queue head and supervision controls", () => {
     time = 660000;
     // A backward clock jump cannot subtract elapsed consumption.
     const moved = w.getState("a", "run"); moved.goal!.supervisionPaused = true; w.replace(moved, moved.generation);
-    expect(w.getState("a", "run").goal!.elapsedMinutes).toBe(10);
+    expect(w.getState("a", "run").goal!.elapsedMinutes).toBe(0);
     time = 0;
     const resumed = w.getState("a", "run"); resumed.goal!.supervisionPaused = false; w.replace(resumed, resumed.generation);
     time = 600000;
     const pausedAgain = w.getState("a", "run"); pausedAgain.goal!.supervisionPaused = true; w.replace(pausedAgain, pausedAgain.generation);
-    expect(w.getState("a", "run").goal!.elapsedMinutes).toBe(20);
+    expect(w.getState("a", "run").goal!.elapsedMinutes).toBe(0);
     // Invalid clock while active fails closed instead of granting infinite time.
     const active = w.getState("a", "run"); active.goal!.supervisionPaused = false; w.replace(active, active.generation);
     time = Number.NaN;
     expect(w.goalDecision("a").action).toBe("stop");
     expect(w.goalDecision("a").reason).toBe("invalid-budget");
     time = 600000 + 60000;
-    expect(w.goalDecision("a").action).toBe("continue");
+    expect(w.goalDecision("a").action).toBe("stop");
     handlers.get("turn_end")({ messageEntryId: "t1", toolResults: [] }, { sessionManager: { getSessionId: () => "a" } });
-    expect(w.getState("a", "run").goal!.turnsUsed).toBe(1);
+    expect(w.getState("a", "run").goal!.turnsUsed).toBe(0);
   });
 });
 
 describe("Stage 6 G02 attributed progress, stalls and budgets", () => {
-  it("counts two distinct receipt/acceptance progress events across settlements but ignores repeats and unrelated writes", () => {
+  it("records distinct progress without attributing unbound Pi turns or settlements", () => {
     const { w, handlers } = setup();
     const s = base("run", 1000); s.goal = goal("run", 1000, { maxTurns: 3 }) as any;
     w.bind(s);
     const ctx = { sessionManager: { getSessionId: () => "a" } };
     expect(w.recordProgress("a", "run", "receipt:t1:attempt-1", { continuation: true })).toBe(true);
     expect(w.recordProgress("a", "run", "receipt:t1:attempt-1", { continuation: true })).toBe(false);
+    const before = w.getState("a", "run");
     handlers.get("turn_end")({ messageEntryId: "turn-1", toolResults: [{ toolName: "write", isError: false }] }, ctx);
     handlers.get("turn_end")({ messageEntryId: "turn-1", toolResults: [] }, ctx);
     handlers.get("agent_settled")({ aborted: false }, ctx);
-    expect(w.getState("a", "run").goal).toMatchObject({ turnsUsed: 1, noProgress: 0, progressSinceSettlement: false });
-
-    // Two valid rounds with new events never stall even if each round is distinct.
+    expect(w.getState("a", "run")).toEqual(before);
     expect(w.recordProgress("a", "run", "accept:t1:attempt-1", { continuation: true })).toBe(true);
-    handlers.get("turn_end")({ messageEntryId: "turn-2", toolResults: [{ toolName: "edit", isError: false }] }, ctx);
-    handlers.get("agent_settled")({ aborted: false }, ctx);
-    expect(w.getState("a", "run").goal).toMatchObject({ turnsUsed: 2, noProgress: 0 });
-    expect(w.goalDecision("a").action).toBe("continue");
-
-    // Waiting for a worker without a new attributed event is not progress; two
-    // consecutive empty settlements stop new work.
-    handlers.get("turn_end")({ messageEntryId: "turn-3", toolResults: [] }, ctx);
-    expect(w.getState("a", "run").goal).toMatchObject({ turnsUsed: 3, noProgress: 0 });
-    // Turn budget is exhausted before the stall counter matters.
-    expect(w.goalDecision("a").reason).toBe("budget-turns");
-    const bumped = w.getState("a", "run"); bumped.goal!.maxTurns = 10; bumped.goal!.authorization = goalDigest(bumped.goal!); w.replace(bumped, bumped.generation);
-    handlers.get("agent_settled")({ aborted: false }, ctx);
-    handlers.get("agent_settled")({ aborted: false }, ctx);
-    expect(w.getState("a", "run").goal!.noProgress).toBe(2);
-    expect(w.goalDecision("a").reason).toBe("no-progress");
+    const after = w.getState("a", "run");
+    for (const messageEntryId of ["turn-2", "turn-3", "turn-3"]) {
+      handlers.get("turn_end")({ messageEntryId, toolResults: [] }, ctx);
+      handlers.get("agent_settled")({ aborted: false }, ctx);
+    }
+    expect(w.getState("a", "run")).toEqual(after);
+    expect(after.goal).toMatchObject({ turnsUsed: 0, noProgress: 0, progressSinceSettlement: true });
+    expect(w.goalDecision("a")).toMatchObject({ action: "stop", reason: "supervision-unverified" });
     expect(w.dispatch("a", "run")).toEqual([]);
   });
 
@@ -199,7 +211,7 @@ describe("Stage 6 G02 attributed progress, stalls and budgets", () => {
     const ctx = { sessionManager: { getSessionId: () => "a" } };
     handlers.get("turn_end")({ messageEntryId: "u1", toolResults: [{ toolName: "write", isError: false }] }, ctx);
     handlers.get("agent_settled")({ aborted: false }, ctx);
-    expect(w.getState("a", "run").goal!.noProgress).toBe(1);
+    expect(w.getState("a", "run").goal!.noProgress).toBe(0);
     w.tick("a", "run", 1);
     expect(w.getState("a", "run").goal!.progressEventIds?.some(id => id.startsWith("plan:run:1:"))).toBe(true);
     handlers.get("agent_settled")({ aborted: false }, ctx);
@@ -215,8 +227,8 @@ describe("Stage 6 G02 attributed progress, stalls and budgets", () => {
     // A running worker produces no main-model turn or progress by itself.
     handlers.get("agent_settled")({ aborted: false }, ctx);
     handlers.get("agent_settled")({ aborted: false }, ctx);
-    expect(w.getState("a", "run").goal).toMatchObject({ turnsUsed: 0, noProgress: 2 });
-    expect(w.goalDecision("a").reason).toBe("no-progress");
+    expect(w.getState("a", "run").goal).toMatchObject({ turnsUsed: 0, noProgress: 0 });
+    expect(w.goalDecision("a").reason).toBe("supervision-unverified");
     time += 5 * 60000;
     // A blocked Goal is out of the active queue, so remaining paused time is not consumed.
     expect(w.getState("a", "run").goal!.elapsedMinutes).toBe(0);

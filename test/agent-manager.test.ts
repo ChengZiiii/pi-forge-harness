@@ -65,6 +65,30 @@ describe("dispatch fencing", () => {
 });
 
 describe("durable manager dispatch", () => {
+  it.each(["idle", "busy", "retrying", "unknown", "unfinished", "aborted"])("keeps provider failure separate from stop evidence: %s", async kind => {
+    const dir = mkdtempSync(path.join(tmpdir(), "forge-provider-stop-"));
+    const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
+    const manager = new AgentManager();
+    try {
+      ledger.createRun({ runId: "r", project: dir, parentSession: "p" });
+      manager.setPersistence(ledger, "r", ledger.acquireControl("r", "owner"));
+      registerAgents(new Map([["test-writer", { name: "test-writer", builtinToolNames: ["read", "write"], extensions: false, skills: false } as any]]));
+      vi.mocked(runAgent).mockImplementationOnce(async (_ctx, _type, _prompt, options: any) => {
+        const session = { sessionId: options.agentId, dispose: vi.fn(),
+          isIdle: kind === "unknown" ? undefined : kind !== "busy", isRetrying: kind === "retrying" } as any;
+        options.onBeforePrompt(session);
+        if (kind === "unfinished") options.onToolActivity({ type: "start", toolName: "write", toolCallId: "call" });
+        return { session, responseText: "provider failed", error: "400 fixture", aborted: kind === "aborted", steered: false } as any;
+      });
+      const id = manager.spawn(mockPi, { cwd: dir } as any, "test-writer", "test", { description: "test", claims: [{ path: path.join(dir, "one"), mode: "write" }] });
+      await manager.getRecord(id)!.promise;
+      expect(manager.getRecord(id)?.status).toBe("error");
+      const row = ledger.getAttempt(id);
+      expect(row).toMatchObject({ state: "reported", accepted: 0, stopped: kind === "idle" ? 1 : 0 });
+      if (kind === "idle") expect(row.stop_evidence).toContain("Pi idle and not retrying");
+      else expect(row.observation_reason).toBeTruthy();
+    } finally { registerAgents(new Map()); manager.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
   it.each(["write", "bash", "unfinished", "abort"])("tracks %s before releasing writable claims", async (kind) => {
     const dir = mkdtempSync(path.join(tmpdir(), "forge-manager-writes-"));
     const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));

@@ -17,7 +17,7 @@ registerHooks({
   },
 });
 const { percentageOf, renderGoalDashboard, goalPresentation, Box, fit } = await import('../src/forge/workflows/goal-dashboard.ts');
-const { goalDigest } = await import('../src/forge/workflows/index.ts');
+const { goalDigest, markGoalLive } = await import('../src/forge/workflows/workflow-state.ts');
 const { visibleWidth } = await import('@earendil-works/pi-tui');
 const { registerWorkflows } = await import('../src/forge/workflows/index.ts');
 const { registerWorkflowCommands } = await import('../src/forge/workflows/commands.ts');
@@ -41,11 +41,15 @@ test('box respects column width and truncates', () => {
 });
 
 test('supervision status reflects queue, active time, checks and blockers', () => {
-  const goal = { maxMinutes:60, elapsedMinutes:10, maxTurns:10, turnsUsed:2, noProgress:0, description:'ship', checks:[{kind:'contains',file:'x',text:'y'}], startedAt:1 };
+  const goal = { id:'goal-x', binding:{provider:'test',modelId:'test',source:'explicit'}, maxMinutes:60, elapsedMinutes:10, maxTurns:10, turnsUsed:2, noProgress:0, description:'ship', checks:[{kind:'contains',file:'x',text:'y'}], startedAt:1 };
   goal.authorization = goalDigest(goal);
   const state = { session:'s', object:'x', generation:0, mode:'solo', paused:false, stopped:false, consumed:[], goal };
   assert.equal(goalPresentation(state, 120000).status, 'queued');
   goal.activeSince = 60000;
+  assert.equal(goalPresentation(state, 120000).status, 'blocked: supervision unverified');
+  goal.activity = { wakeId:'dashboard-test', turns:[] };
+  markGoalLive('dashboard-test', true);
+  try {
   assert.deepEqual(goalPresentation(state, 120000), { status:'active', elapsed:11 });
   goal.completionRequested = true; assert.equal(goalPresentation(state, 120000).status, 'pending checks');
   delete goal.completionRequested;
@@ -53,6 +57,7 @@ test('supervision status reflects queue, active time, checks and blockers', () =
   goal.elapsedMinutes = 10; goal.turnsUsed = 10; assert.equal(goalPresentation(state, 120000).status, 'blocked: turn budget');
   goal.turnsUsed = 2; goal.noProgress = 2; assert.equal(goalPresentation(state, 120000).status, 'blocked: no progress');
   goal.noProgress = 0; state.paused = true; assert.equal(goalPresentation(state, 120000).status, 'paused');
+  } finally { markGoalLive('dashboard-test', false); }
 });
 
 test('goal dashboard projects session state without mutation or dispatch', async () => {

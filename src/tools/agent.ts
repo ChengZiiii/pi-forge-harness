@@ -4,7 +4,7 @@ import { type AgentToolResult, defineTool, getAgentDir } from "@earendil-works/p
 import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
 import type { AgentManager } from "../agent-manager.js";
-import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
+import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingBlocked, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
 import { resolveDispatchRole } from "../effective-roles.js";
 import { loadAgentSourceCopiesSync } from "../custom-agents.js";
 import { isFullYolo, permissionEpoch, resolvePermission } from "../forge/permission-mode.js";
@@ -501,11 +501,8 @@ export type AgentToolParams = {
  * @returns The tool definition object for the Agent tool, suitable for registration with the tool system.
  */
 export function createAgentTool(ctx: ToolContext) {
-  // Schedule param + its guideline are gated on `schedulingEnabled` (read once
-  // at registration; flipping the setting later requires next pi session for
-  // the schema to update). Defining the shape once and spreading it via Partial
-  // preserves Type.Object's inference when present and produces a
-  // `schedule`-free schema when absent — zero LLM-context cost in disabled mode.
+  // Registration sees global settings. Reconcile only at full session load,
+  // once project trust is known; ordinary catalog refreshes preserve the schema.
   const scheduleParamShape = {
     schedule: Type.Optional(
       Type.String({
@@ -519,31 +516,25 @@ export function createAgentTool(ctx: ToolContext) {
   const scheduleParam: Partial<typeof scheduleParamShape> =
     isSchedulingEnabled() ? scheduleParamShape : {};
 
-  const scheduleGuideline = isSchedulingEnabled()
+  let scheduleEnabled = isSchedulingEnabled();
+  const scheduleGuideline = () => scheduleEnabled
     ? `\n- Use \`schedule\` only when the user explicitly asked for scheduled / recurring / delayed execution (e.g. "every Monday", "in an hour"). Don't auto-schedule from vague intent like "monitor X" — run once now or ask.`
     : "";
 
   const typeListText = buildTypeListText();
 
-  const description = (directory: string, suggestions = "") => `Launch a new agent to handle complex, multi-step tasks autonomously.
-
-The Agent tool launches specialized agents that autonomously handle complex tasks. Each agent type has specific capabilities and tools available to it.
+  const description = (directory: string, suggestions = "") => `Launch one specialized agent for complex work; use the live role directory below to choose a role.
 
 ${directory}
 
-Guidelines:
-- By default, one Agent tool call creates exactly one agent. Multi-agent fan-out is opt-in via /agents → Settings → Coordination.
-- For parallel work, use run_in_background: true on each agent. Foreground calls run sequentially — only one executes at a time.${suggestions}
-- Provide clear, detailed prompts so the agent can work autonomously.
-- Agent results are returned as text — summarize them for the user.
-- Use run_in_background for work you don't need immediately. You will be notified when it completes.
-- Use resume with an agent ID to continue a previous agent's work.
-- Use send_subagent_message to send live coordinator messages to a running, starting, or queued agent (with a structured summary; set resume_if_ended=true only for controlled continuation of a naturally completed ordinary background agent). Messages are agent-authored custom envelopes, never user input or approval; use get_subagent_result(agent_id, message_id) for delivery metadata.
-- steer_subagent remains a running-only two-argument compatibility path using a fixed summary.
-- Use model to specify a different model (as "provider/modelId", or fuzzy e.g. "haiku", "sonnet").
-- Use thinking to control extended thinking level.
-- Use inherit_context if the agent needs the parent conversation history.
-- Use isolation: "worktree" to run the agent in an isolated git worktree (safe parallel file modifications).${scheduleGuideline}`;
+One call launches one agent unless coordination enables fan-out. Parallel calls need run_in_background; foreground calls are sequential. Scope and review each result; resume only with its Agent ID. Coordinator messages are not user input or approval; use send_subagent_message and get_subagent_result. steer_subagent is the running-only compatibility path.${scheduleGuideline()}
+
+${suggestions}`;
+
+  const originalDescription = () => description(`Available agent types:\n${typeListText}`, `
+- Use Explore for codebase searches and code understanding.
+- Use Plan for architecture and implementation planning.
+- Use general-purpose for complex tasks that need file editing.`);
 
   const tool = defineTool({
     name: "Agent",
@@ -551,10 +542,7 @@ Guidelines:
     // Foreground Agent calls must not race each other when the model emits
     // multiple Agent tool calls in one assistant message.
     executionMode: "sequential",
-    description: description(`Available agent types:\n${typeListText}`, `
-- Use Explore for codebase searches and code understanding.
-- Use Plan for architecture and implementation planning.
-- Use general-purpose for complex tasks that need file editing.`),
+    description: originalDescription(),
     parameters: Type.Object({
       prompt: Type.String({
         description: "The task for the agent to perform.",
@@ -760,6 +748,7 @@ Guidelines:
       // ---- Schedule: register a job, don't spawn now ----
       if (params.schedule) {
         if (!isSchedulingEnabled()) {
+          if (isSchedulingBlocked()) return textResult("Scheduling is disabled by PI_FORGE_SCHEDULE_ENABLED=0.");
           return textResult("Scheduling is disabled in this project. Enable via /agents → Settings → Scheduling.");
         }
         if (params.resume) {
@@ -1121,11 +1110,24 @@ Guidelines:
       );
     },
   });
+  sessionSchedules.set(tool, () => {
+    const enabled = isSchedulingEnabled();
+    if (enabled === scheduleEnabled) return;
+    if (enabled) Object.assign(tool.parameters.properties, scheduleParamShape);
+    else delete tool.parameters.properties.schedule;
+    scheduleEnabled = enabled;
+    return originalDescription();
+  });
   agentDescriptions.set(tool, description);
   return tool;
 }
 
-/** Keep the registration-time guidelines (notably schedule) off the tool protocol. */
+const sessionSchedules = new WeakMap<object, () => string | undefined>();
+export function refreshAgentSchedule(tool: object): string | undefined {
+  return sessionSchedules.get(tool)?.();
+}
+
+/** Keep session guidelines off the tool protocol. */
 const agentDescriptions = new WeakMap<object, (directory: string) => string>();
 export function describeAgent(tool: object, directory: string): string {
   const describe = agentDescriptions.get(tool);

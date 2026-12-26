@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import { canonicalClaimPath, type ForgeLedger } from "../../ledger.js";
+import { freeze, need, text } from "./data.js";
+import { checkChannels } from "./channels.js";
+import type { EngineState } from "./engine.js";
+import { parseProgram, type Preview, type Program, type ValueType } from "./program.js";
+
+import { portableDynamic } from "../project-workflow-files.js";
+export function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+export type Template = { sourceDraft?: import("./typed-adapter.js").SourceDraft; v: 1; name: string; parent?: string; program: Program; parameters: Record<string, ValueType> };
+function parameters(preview: Preview) {
+  return Object.fromEntries(Object.entries(preview.bindings.inputs).map(([key, input]) => [key, input.type]));
+}
+function template(row: { value: string; revision: string }) {
+  const value = JSON.parse(row.value) as Template;
+  need(value.v === 1 && digest(value) === row.revision, "template", "corrupt revision");
+  return freeze({ ...value, revision: row.revision });
+}
+import type { Definition, DynamicRoot } from "./checkpoint-types.js";
+export type { Definition, DynamicRoot, Succession } from "./checkpoint-types.js";
+export function instanceKey(root: string, revision: string, node: string, path: readonly (string | number)[]) {
+  return JSON.stringify([root, revision, node, path]);
+}
+
+/** Session runId is the ledger controller, not the individual Dynamic root. */
+export class DynamicStore<T> {
+  readonly project: string;
+  constructor(private readonly ledger: ForgeLedger, private readonly runId: string, private readonly generation: number,
+    private readonly session: string, project: string) {
+    const run = ledger.runInfo(runId);
+    this.project = canonicalClaimPath(project);
+    need(run && run.parent_session === session && canonicalClaimPath(run.project) === this.project, "dynamic", "scope mismatch");
+  }
+  templates() { return this.ledger.dynamicTemplates(this.runId).map(template); }
+  view(revision: string) {
+    const row = this.ledger.dynamicTemplates(this.runId, revision)[0];
+    need(row, "template", "unknown revision");
+    return template(row);
+  }
+  save(name: string, preview: Preview, parent?: string, sourceDraft?: import("./typed-adapter.js").SourceDraft) {
+    text(name, "template.name");
+    if (parent !== undefined) this.view(parent);
+    const clean = parseProgram(JSON.stringify(preview.program), JSON.stringify(preview.bindings));
+    const candidate: Template = { v: 1, name, parent, program: clean.program, parameters: parameters(clean), ...(sourceDraft && { sourceDraft }) };
+    const revision = digest(candidate);
+    this.ledger.saveDynamicTemplate(this.runId, this.generation, revision, JSON.stringify(candidate));
+    this.ledger.saveWorkflowFiles?.(this.project, [portableDynamic(name, revision, clean.program, clean.bindings, name)]);
+    return this.view(revision);
+  }
+  derive(revision: string, preview: Preview, sourceDraft?: import("./typed-adapter.js").SourceDraft) {
+    const before = this.view(revision);
+    const candidate = this.save(before.name, preview, revision, sourceDraft);
+    const changed = (["limits", "body", "final", "channels"] as const).filter(key => digest(before.program[key] ?? null) !== digest(candidate.program[key] ?? null));
+    return { before, candidate, changed, parametersChanged: digest(before.parameters) !== digest(candidate.parameters) };
+  }
+  rebind(revision: string, bindings: string) {
+    const saved = this.view(revision);
+    const preview = parseProgram(JSON.stringify(saved.program), bindings);
+    need(digest(parameters(preview)) === digest(saved.parameters), "parameters", "type drift");
+    return preview;
+  }
+  list() {
+    return this.ledger.dynamicRoots(this.runId).map(root => {
+      try { return { root, snapshot: this.read(root) }; }
+      catch { return { root, error: "corrupt dynamic checkpoint" }; }
+    });
+  }
+  read(root: string) {
+    const row = this.ledger.dynamicCheckpoint(this.runId, root);
+    need(row, "dynamic", "unknown root");
+    const { snapshot, hash } = JSON.parse(row.checkpoint) as { snapshot: DynamicRoot<T>; hash: string };
+    need(snapshot.v === 1 && snapshot.root === root && snapshot.session === this.session && snapshot.project === this.project &&
+      snapshot.runId === this.runId && snapshot.seq === row.seq && row.event && snapshot.eventDigest === digest(row.event) &&
+      digest(snapshot) === hash, "dynamic", "corrupt checkpoint");
+    if (snapshot.definition.preview.program.channels) checkChannels(snapshot.definition.preview, (snapshot.state as { engine: EngineState }).engine);
+    return freeze(snapshot);
+  }
+  history(root: string) {
+    const snapshot = this.read(root);
+    const events = this.ledger.dynamicHistory(this.runId, root);
+    need(events.length === snapshot.seq, "dynamic", "incomplete history");
+    return { snapshot, events: events.map(({ seq, operation, event }, index) => {
+      const data = JSON.parse(event);
+      need(data.v === 1 && data.operation === operation && seq === index + 1, "dynamic", "corrupt event");
+      return { seq, ...data };
+    }) };
+  }
+  // Only call inside the unified owner's launch transaction. Never issue authority here.
+  successor(predecessor: string) {
+    const matches = this.list().filter(item => {
+      need(item.snapshot, "dynamic history");
+      return item.snapshot.definition.succession?.predecessor === predecessor;
+    });
+    need(matches.length <= 1, "ambiguous successor");
+    return matches[0]?.snapshot;
+  }
+  create(root: string, definition: Definition, state: T) {
+    for (const key of ["source", "version", "decisionId", "revision"] as const) text(definition[key], key);
+    if (definition.succession) {
+      const { predecessor, seq, review } = definition.succession;
+      const prior = this.read(predecessor);
+      need(root !== predecessor && seq === prior.seq && /^[a-f0-9]{64}$/.test(review) &&
+        definition.source === prior.definition.source && !this.successor(predecessor), "stale successor");
+    }
+    const { program, bindings } = definition.preview;
+    const preview = parseProgram(JSON.stringify(program), JSON.stringify(bindings));
+    const event = JSON.stringify({ v: 1, operation: "create", kind: "create", definition: digest(definition), initial: digest(state) });
+    return this.ledger.commitDynamic(this.runId, this.generation, root, 0, "create", event, () =>
+      this.encode(root, 1, { ...definition, preview }, state, event));
+  }
+  commit(root: string, expected: number, operation: string, change: unknown, reduce: (state: T, current: DynamicRoot<T>) => void) {
+    need(expected > 0 && operation !== "create", "dynamic.cursor");
+    const event = JSON.stringify({ v: 1, operation, change });
+    return this.ledger.commitDynamic(this.runId, this.generation, root, expected, operation, event, () => {
+      const current = this.read(root);
+      const state = structuredClone(current.state);
+      const result = reduce(state, current);
+      need(result === undefined, "dynamic", "expected synchronous reducer");
+      return this.encode(root, expected + 1, current.definition, state, event);
+    });
+  }
+  private encode(root: string, seq: number, definition: Definition, state: T, event: string) {
+    const snapshot: DynamicRoot<T> = { v: 1, project: this.project, session: this.session, runId: this.runId,
+      root, definition, seq, generation: this.generation, eventDigest: digest(event), state };
+    return JSON.stringify({ snapshot, hash: digest(snapshot) });
+  }
+}

@@ -46,3 +46,19 @@ export function selectSwarmReady(ledger: SwarmLedger): SwarmTask[] {
   }
   return chosen
 }
+
+// Both direct workflows and Dynamic child owners use the same wave and seat rules.
+export function selectModeReady(s: { swarm: SwarmLedger; mode: "solo" | "crew" | "swarm"; wave?: Record<string, number> }): SwarmTask[] {
+  const ledger = structuredClone(s.swarm);
+  const quarantined = ledger.tasks.filter(t => t.state === "reported" || t.state === "failed");
+  if (s.mode === "solo") ledger.seats = 1;
+  if (s.mode === "crew") {
+    const pending = ledger.tasks.filter(t => t.state !== "accepted");
+    if (!pending.length || !s.wave || pending.some(t => !Number.isInteger(s.wave![t.id]))) return [];
+    const wave = Math.min(...pending.map(t => s.wave![t.id]));
+    for (const t of ledger.tasks) if (t.state === "ready" && s.wave[t.id] !== wave) t.state = "failed";
+  }
+  // A report frees a seat, but does not prove the writer stopped. Without
+  // an authoritative stop receipt, conservatively retain its claims.
+  return selectSwarmReady(ledger).filter(t => !quarantined.some(q => q.claims.some(a => t.claims.some(b => swarmClaimsConflict(a, b)))));
+}

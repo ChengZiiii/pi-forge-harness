@@ -1,7 +1,11 @@
+import type { Decision, WorkflowState } from "./workflows/workflow-types.js";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { workflowDigestText } from "./workflows/workflow-files.ts";
+import { checkpointFile, workflowRelativePath, listProjectWorkflowFiles, portableProjectDefinition, portableTemplate, portableWorkflowState, previewProjectWorkflowFile, saveProjectWorkflowFile, type ProjectFile, type ProjectFileIndex, type ProjectFileIndexStore } from "./workflows/project-workflow-files.ts";
+import { claimProjectDefinitionRecord, readProjectDefinitionClaim, reconcileProjectDefinitionRecord, settleProjectDefinitionRecord } from "./workflows/project-definition-storage.ts";
 import path from "node:path";
 
 let sqliteCtor: typeof DatabaseSyncType | undefined;
@@ -15,7 +19,7 @@ export type RunScope = { runId: string; project: string; parentSession: string }
 export type Reservation = { runId: string; taskId: string; attempt: number; dispatchId: string; generation: number; requestId?: string; requestDigest?: string };
 
 /** Current durable schema version. Version 3 separates resource-claim release from attempt stop eligibility. */
-export const LEDGER_SCHEMA_VERSION = 3;
+export const LEDGER_SCHEMA_VERSION = 4;
 
 /** Resolve existing ancestors so symlinks and Windows aliases share a lock namespace. */
 export function canonicalClaimPath(input: string): string {
@@ -46,6 +50,20 @@ export function runIdFor(project: string, sessionId: string): string {
 
 export type LedgerOptions = { migrationBackupPath?: string; migrationFault?: string; now?: () => number };
 export type DecisionInput = { decisionId: string; workflowId: string; action: string; scope: string; digest: string; shownVersion: string; session: string; source: string; expiresAt?: number };
+export type DynamicReservation = { template: string; child: string; resources: string[]; commit: () => void };
+export type AdmitInput = { dynamic?: DynamicReservation; sessionCapacity?: number; session: string; objectId: string; rootId: string; taskId: string; workflowTaskId: string; taskDefinition: string; attemptId: string; ownerEpoch: number; expectedWorkflowState: string; nextWorkflowState: string; attempt: number; claims: Claim[]; workspaceRoot?: string; unknownWrite?: boolean; autoTask?: boolean; decisionId?: string; requestId?: string; definitionDigest: string; role: string; roleDigest: string; modelBinding?: { provider?: string; modelId?: string; source: string } };
+export type AdmitResult = { admitted: true; attemptId: string; ownerEpoch: number; state: string };
+export type WorkflowAdmissionIntent = { requestId: string; rootId: string; objectId: string; taskId: string; attemptId: string; ownerEpoch: number; definitionDigest: string; role: string; roleDigest: string; modelBinding?: { provider?: string; modelId?: string; source: string } };
+export type WorkflowStartCommit = {
+  session: string;
+  objectId: string;
+  workflowId: string;
+  expectedState?: string;
+  nextState: string;
+  decision: DecisionInput;
+  projectDefinitionId?: string;
+  executionId: string;
+};
 
 /** All participants must use the same database. No expiry implies no unsafe lock stealing. */
 export class ForgeLedger {
@@ -55,7 +73,9 @@ export class ForgeLedger {
   private diagnosticOnly = false;
   private migrationBackup?: string;
   private nowFn: () => number;
+  private readonly filename: string;
   constructor(filename: string, options: LedgerOptions = {}) {
+    this.filename = filename;
     this.nowFn = options.now ?? (() => Date.now());
     const fresh = !existsSync(filename) || statSync(filename).size === 0;
     if (fresh) {
@@ -136,6 +156,10 @@ export class ForgeLedger {
   private applySchema(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS dynamic_templates(project TEXT NOT NULL, revision TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(project,revision));
+      CREATE TABLE IF NOT EXISTS dynamic_roots(run_id TEXT NOT NULL REFERENCES runs(run_id), root TEXT NOT NULL, seq INTEGER NOT NULL, checkpoint TEXT NOT NULL, PRIMARY KEY(run_id,root));
+      CREATE TABLE IF NOT EXISTS dynamic_events(run_id TEXT NOT NULL, root TEXT NOT NULL, seq INTEGER NOT NULL, operation TEXT NOT NULL, event TEXT NOT NULL,
+        PRIMARY KEY(run_id,root,seq), UNIQUE(run_id,root,operation), FOREIGN KEY(run_id,root) REFERENCES dynamic_roots(run_id,root));
       CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, project TEXT NOT NULL, parent_session TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, owner TEXT);
       CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, claims_released INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, bash_evidence TEXT NOT NULL DEFAULT '[]', unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, scope_root TEXT, unknown_write INTEGER NOT NULL DEFAULT 0, auto_task INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,task_id,attempt));
       CREATE TABLE IF NOT EXISTS claims(dispatch_id TEXT NOT NULL REFERENCES attempts(dispatch_id), path TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(dispatch_id,path));
@@ -146,6 +170,10 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS checkpoints(run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, checkpoint_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(run_id,task_id,checkpoint_id), FOREIGN KEY(run_id,task_id) REFERENCES tasks(run_id,task_id));
       CREATE TABLE IF NOT EXISTS control_recoveries(run_id TEXT NOT NULL, old_owner TEXT NOT NULL, old_generation INTEGER NOT NULL, new_owner TEXT NOT NULL, evidence TEXT NOT NULL, recovered_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS workflows(run_id TEXT NOT NULL REFERENCES runs(run_id), session_id TEXT NOT NULL, object_id TEXT NOT NULL, state TEXT NOT NULL, workflow_id TEXT, state_version INTEGER NOT NULL DEFAULT 0, created_at INTEGER, updated_at INTEGER, PRIMARY KEY(run_id,session_id,object_id));
+      CREATE TABLE IF NOT EXISTS project_definitions(project TEXT NOT NULL, definition_id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(project,definition_id));
+      CREATE TABLE IF NOT EXISTS project_file_index(project TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, relative TEXT NOT NULL, digest TEXT NOT NULL, content TEXT NOT NULL, summary TEXT, PRIMARY KEY(project,kind,object_id));
+      CREATE TABLE IF NOT EXISTS workflow_admissions(run_id TEXT NOT NULL REFERENCES runs(run_id),session_id TEXT NOT NULL,object_id TEXT NOT NULL,root_id TEXT NOT NULL,task_id TEXT NOT NULL,attempt_id TEXT NOT NULL,owner_epoch INTEGER NOT NULL,definition_digest TEXT NOT NULL,role TEXT NOT NULL,role_digest TEXT NOT NULL,model_provider TEXT,model_id TEXT,model_source TEXT,created_at INTEGER NOT NULL,PRIMARY KEY(run_id,root_id,task_id),UNIQUE(run_id,attempt_id),UNIQUE(run_id,session_id,object_id,task_id,owner_epoch));
+      CREATE TABLE IF NOT EXISTS supervised_bindings(run_id TEXT NOT NULL REFERENCES runs(run_id),session_id TEXT NOT NULL,request_id TEXT NOT NULL,provider TEXT NOT NULL,model_id TEXT NOT NULL,source TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(run_id,session_id,request_id));
       CREATE TABLE IF NOT EXISTS workflow_transfers(transfer_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, project TEXT NOT NULL, object_id TEXT NOT NULL, from_run_id TEXT NOT NULL, from_session TEXT NOT NULL, from_generation INTEGER NOT NULL, to_run_id TEXT NOT NULL, to_session TEXT NOT NULL, to_generation INTEGER, evidence TEXT NOT NULL, transferred_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS request_intents(run_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, task_id TEXT NOT NULL, dispatch_id TEXT, state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(run_id,request_id));
       CREATE TABLE IF NOT EXISTS decisions(decision_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL, shown_version TEXT NOT NULL, session_id TEXT NOT NULL, run_id TEXT NOT NULL, generation INTEGER NOT NULL, source TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, consumed_at INTEGER, expires_at INTEGER);
@@ -160,6 +188,7 @@ export class ForgeLedger {
       CREATE INDEX IF NOT EXISTS idx_wakes_run_state ON wakes(run_id,state);
       CREATE INDEX IF NOT EXISTS idx_workflows_run_session ON workflows(run_id,session_id);
       CREATE INDEX IF NOT EXISTS idx_transfers_workflow ON workflow_transfers(workflow_id,transferred_at);
+      CREATE INDEX IF NOT EXISTS idx_project_definitions_project ON project_definitions(project,definition_id);
     `);
     const ensureColumn = (table: string, column: string, definition: string) => {
       if (!(this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(c => c.name === column)) {
@@ -183,6 +212,8 @@ export class ForgeLedger {
     ensureColumn("workflows", "created_at", "INTEGER");
     ensureColumn("workflows", "updated_at", "INTEGER");
     ensureColumn("decisions", "expires_at", "INTEGER");
+    ensureColumn("decisions", "execution_binding", "TEXT");
+    ensureColumn("decisions", "composite_extra_turns", "INTEGER NOT NULL DEFAULT 0");
     ensureColumn("session_modes", "selected_object", "TEXT");
     ensureColumn("session_modes", "corrupt", "INTEGER NOT NULL DEFAULT 0");
     ensureColumn("wakes", "reason", "TEXT");
@@ -213,22 +244,176 @@ export class ForgeLedger {
   }
   close(): void { this.db.close(); }
   private now(): number { return this.nowFn(); }
+  private fileOwner?: { run: string; trusted: () => string };
+  private fileResults: Array<{ id: string; path: string; revision: number | string; error?: string }> = [];
+  attachFiles(run: string, trusted: () => string) { this.fileOwner = { run, trusted }; }
+  templateRoot() { return path.dirname(path.resolve(this.filename)); }
+  fileReceipts() { return this.fileResults; }
+  saveWorkflowFiles(project: string, items: readonly ProjectFile[], progressOnly = false) {
+    const root = canonicalClaimPath(project);
+    this.fileResults = items.map(item => {
+      try {
+        if (root !== this.fileOwner?.trusted()) throw new Error("project trust unavailable");
+        return { id: item.id, ...saveProjectWorkflowFile(root, item, this.workflowFileIndex(root), progressOnly) };
+      } catch (error) { return { id: item.id, path: workflowRelativePath(item), revision: item.revision, error: `Ledger saved; file not saved. Preserve and merge before retry: ${String(error)}` }; }
+    });
+    return this.fileResults;
+  }
+  private mirrorState(run: string, raw: string) {
+    if (run !== this.fileOwner?.run) return;
+    try {
+      const state = JSON.parse(raw), project = this.runInfo(run)!.project;
+      const identity = this.workflowIdentity(run, state.session, state.object);
+      const items = portableWorkflowState(state, identity?.workflow_id);
+      if (state.rootId && state.proposalKind === "composite") {
+        const row = this.dynamicCheckpoint(run, state.rootId);
+        const root = row && JSON.parse(row.checkpoint).snapshot;
+        const d = root?.definition;
+        if (d?.preview) { const item = checkpointFile(root); if (item) items.push(item); }
+      }
+      if (state.proposalKind !== "composite" && state.swarm && ["crew", "swarm"].includes(state.mode)) {
+        const item = portableProjectDefinition(state.targetId ?? state.object, state.revision ?? 0, { proposal: { ...state.swarm, mode: state.mode,
+          tasks: state.swarm.tasks.map((task: any) => ({ ...task, wave: state.wave?.[task.id] })) } });
+        if (item) {
+          item.progress = state.swarm.tasks.filter((t: any) => t.state === "accepted").map((t: any) => t.id);
+          item.pending = state.swarm.tasks.filter((t: any) => t.state !== "accepted").map((t: any) => t.id);
+          this.saveWorkflowFiles(project, [item], true);
+        }
+      }
+      if (items.length) this.saveWorkflowFiles(project, items);
+    } catch { /* never invalidate a committed run */ }
+  }
+  projectWorkflowPreview(project: string, items: readonly ProjectFile[]) {
+    const canonical = canonicalClaimPath(project), index = this.workflowFileIndex(canonical);
+    return items.map(item => ({ kind: item.kind, id: item.id, ...previewProjectWorkflowFile(canonical, item, index) }));
+  }
+  listProjectWorkflowFiles(project: string) { return listProjectWorkflowFiles(project); }
+  exportProjectDefinitions(project: string, apply = false) {
+    const canonical = canonicalClaimPath(project);
+    const items: ProjectFile[] = [];
+    for (const row of this.db.prepare("SELECT definition_id,revision,value FROM project_definitions WHERE project=? AND definition_id NOT LIKE 'claim:%' AND json_extract(value,'$.removedAt') IS NULL").all(canonical)) {
+      const item = portableProjectDefinition(String(row.definition_id), Number(row.revision), JSON.parse(String(row.value)));
+      if (item) items.push(item);
+    }
+    for (const row of this.db.prepare("SELECT state,workflow_id FROM workflows JOIN runs USING(run_id) WHERE project=?").all(canonical)) items.push(...portableWorkflowState(JSON.parse(String(row.state)), String(row.workflow_id)));
+    for (const row of this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=?").all(canonical)) items.push(portableTemplate(String(row.revision), JSON.parse(String(row.value))));
+    for (const row of this.db.prepare("SELECT checkpoint FROM dynamic_roots JOIN runs USING(run_id) WHERE project=?").all(canonical)) {
+      const root = JSON.parse(String(row.checkpoint)).snapshot;
+      const d = root?.definition;
+      if (d?.preview) { const item = checkpointFile(root); if (item) items.push(item); }
+    }
+    const preview = this.projectWorkflowPreview(canonical, items);
+    return { preview, ...(apply ? { exported: this.saveWorkflowFiles(canonical, items.filter((_, i) => preview[i].status === "new")) } : {}) };
+  }
   workflowBind(runId: string, generation: number, session: string, object: string, state: string): void {
     this.writable(); text(session, "session"); text(object, "object"); text(state, "state");
-    this.tx(() => {
+    this.workflowTx(() => {
       this.controller(runId, generation);
       const now = this.now();
       const workflowId = createHash("sha256").update(JSON.stringify([runId, session, object, now, Math.random()])).digest("hex");
       this.db.prepare("INSERT INTO workflows(run_id,session_id,object_id,state,workflow_id,state_version,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)").run(runId, session, object, state, workflowId, now, now);
     });
+    this.mirrorState(runId, state);
   }
-  workflowReplace(runId: string, generation: number, session: string, object: string, expectedState: string, state: string): void {
-    this.writable(); text(state, "state");
-    this.tx(() => {
+  /** Atomically persist one trusted launch decision, optional workflow creation, and project definition claim. */
+  private reservingLaunch = false;
+  private joiningDynamic?: { runId: string; root: string; create?: boolean };
+  commitWorkflowStart(runId: string, generation: number, input: WorkflowStartCommit, reserve: () => number): { created: boolean; revision: number } {
+    this.writable();
+    text(input.session, "session"); text(input.objectId, "object"); text(input.executionId, "execution");
+    text(input.nextState, "workflow state");
+    const result = this.workflowTx(() => {
       this.controller(runId, generation);
+      const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
+      if (!run || run.parent_session !== input.session) throw new Error("workflow start session mismatch");
+      const existing = this.db.prepare("SELECT state,workflow_id,state_version FROM workflows WHERE run_id=? AND session_id=? AND object_id=?").get(runId, input.session, input.objectId) as { state: string; workflow_id: string; state_version: number } | undefined;
+      if (input.expectedState === undefined ? Boolean(existing) : !existing || existing.state !== input.expectedState) throw new Error("workflow changed before start commit");
+      if (input.decision.workflowId !== input.workflowId || input.decision.session !== input.session || input.decision.action !== "run" || input.decision.source !== "trusted-ui") {
+        throw new Error("workflow start decision identity or source mismatch");
+      }
+      const prior = this.db.prepare("SELECT * FROM decisions WHERE decision_id=?").get(input.decision.decisionId) as any;
+      if (prior) {
+        if (prior.workflow_id !== input.workflowId || prior.action !== input.decision.action || prior.scope !== input.decision.scope || prior.digest !== input.decision.digest || prior.shown_version !== input.decision.shownVersion || prior.session_id !== input.session || prior.run_id !== runId || prior.source !== input.decision.source) throw new Error("decision collision");
+        // A transaction that committed before a caller lost its response is
+        // idempotent only when the exact next state is already durable.
+        if (prior.consumed === 1 && existing?.state === input.nextState) return { created: false, revision: existing.state_version };
+        throw new Error("decision already exists with a different or uncertain workflow state");
+      }
+      if (input.decision.expiresAt !== undefined && (!Number.isSafeInteger(input.decision.expiresAt) || input.decision.expiresAt <= this.now())) throw new Error("decision already expired");
+      const project = canonicalClaimPath(run.project);
+      if (input.projectDefinitionId) {
+        if (!input.decision.scope.startsWith(`launch:${input.executionId}:`)) {
+          throw new Error("project definition claim is not bound to the committed launch root");
+        }
+        const claimId = `claim:${input.projectDefinitionId}`;
+        const claim = this.db.prepare("SELECT revision,value FROM project_definitions WHERE project=? AND definition_id=?").get(project, claimId) as { revision: number; value: string } | undefined;
+        const current = claim ? readProjectDefinitionClaim(claim.value) : undefined;
+        if (claim && !current) throw new Error("project definition claim is corrupt or unsupported; reconcile before start");
+        const transition = claimProjectDefinitionRecord(current, input.session, input.executionId, runId, this.now());
+        if (!transition.claimed || transition.state !== "active") {
+          throw new Error("reason" in transition ? transition.reason : "project definition claim was not acquired");
+        }
+        if (!transition.unchanged) {
+          if (claim) {
+            const updated = this.db.prepare("UPDATE project_definitions SET revision=?,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?").run(claim.revision + 1, JSON.stringify(transition.value), this.now(), project, claimId, claim.revision);
+            if (updated.changes !== 1) throw new Error("project definition claim CAS failed");
+          } else {
+            this.db.prepare("INSERT INTO project_definitions(project,definition_id,revision,value,updated_at) VALUES(?,?,1,?,?)").run(project, claimId, JSON.stringify(transition.value), this.now());
+          }
+        }
+      }
+      const workflowId = existing?.workflow_id ?? input.workflowId;
+      const revision = existing ? existing.state_version + 1 : 1;
+      if (existing) {
+        const updated = this.db.prepare("UPDATE workflows SET state=?,state_version=?,updated_at=? WHERE run_id=? AND session_id=? AND object_id=? AND state=?").run(input.nextState, revision, this.now(), runId, input.session, input.objectId, existing.state);
+        if (updated.changes !== 1) throw new Error("workflow start CAS failed");
+      } else {
+        this.db.prepare("INSERT INTO workflows(run_id,session_id,object_id,state,workflow_id,state_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(runId, input.session, input.objectId, input.nextState, workflowId, revision, this.now(), this.now());
+      }
+      this.db.prepare("INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at,consumed_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)").run(input.decision.decisionId, workflowId, input.decision.action, input.decision.scope, input.decision.digest, input.decision.shownVersion, input.session, runId, generation, input.decision.source, this.now(), this.now(), input.decision.expiresAt ?? null);
+      const launched = JSON.parse(input.nextState) as WorkflowState;
+      if (launched.proposalKind === "composite") {
+        if (!launched.composite || launched.rootId !== input.executionId || launched.targetId !== input.projectDefinitionId ||
+            this.db.prepare(`SELECT 1 FROM workflows WHERE run_id=? AND session_id=? AND object_id<>?
+              AND json_extract(state,'$.rootId')=?`).get(runId, input.session, input.objectId, input.executionId))
+          throw new Error("missing or duplicate composite root");
+        this.bindExecution(input.decision.decisionId, launched);
+      }
+      if (launched.proposalKind === "direct") this.bindExecution(input.decision.decisionId, launched);
+      // Only admit() and initial Dynamic checkpoint creation may join this transaction. No hooks, child creation or
+      // asynchronous work may be published by the reservation callback.
+      this.reservingLaunch = true;
+      try {
+        const expected = reserve();
+        const row = this.db.prepare(`SELECT count(*) AS n FROM workflow_admissions wa
+          JOIN attempts a ON a.dispatch_id=wa.attempt_id AND a.run_id=wa.run_id
+          WHERE wa.run_id=? AND wa.session_id=? AND wa.object_id=? AND wa.root_id=?
+            AND wa.owner_epoch=? AND a.generation=? AND a.state='reserved'`).get(
+          runId, input.session, input.objectId, input.executionId, JSON.parse(input.nextState).ownerEpoch, generation,
+        ) as { n: number };
+        if (!Number.isSafeInteger(expected) || expected < (launched.composite?.initialTaskIds?.length === 0 && launched.proposalKind === "composite" ? 0 : 1) || row.n !== expected) throw new Error("initial reservations do not match the launch batch");
+      } finally { this.reservingLaunch = false; }
+      return { created: true, revision };
+    });
+    if (result.created) this.mirrorState(runId, input.nextState);
+    return result;
+  }
+  workflowReplace(runId: string, generation: number, session: string, object: string, expectedState: string, state: string, goalDecision?: DecisionInput): void {
+    this.writable(); text(state, "state");
+    this.workflowTx(() => {
+      this.controller(runId, generation);
+      if (goalDecision) {
+        const d = goalDecision, now = this.now();
+        if (d.session !== session || d.source !== "trusted-ui" || !["attach_goal", "resume_goal"].includes(d.action) ||
+            this.workflowIdentity(runId, session, object)?.workflow_id !== d.workflowId ||
+            (d.expiresAt !== undefined && (!Number.isSafeInteger(d.expiresAt) || d.expiresAt <= now))) throw new Error("stale Goal decision");
+        this.db.prepare(`INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at,consumed_at,expires_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)`).run(d.decisionId, d.workflowId, d.action, d.scope, d.digest, d.shownVersion, session, runId, generation, d.source, now, now, d.expiresAt ?? null);
+      }
       const result = this.db.prepare("UPDATE workflows SET state=?,state_version=state_version+1,updated_at=? WHERE run_id=? AND session_id=? AND object_id=? AND state=?").run(state, this.now(), runId, session, object, expectedState);
       if (result.changes !== 1) throw new Error("stale or missing workflow state");
     });
+    this.mirrorState(runId, state);
   }
   /** Atomically transfer a workflow object to the target session's stable run. */
   handoffWorkflow(runId: string, generation: number, session: string, object: string, expectedState: string, targetSession: string, state: string, evidence = "workflow handoff", options: { fault?: string } = {}): void {
@@ -237,7 +422,7 @@ export class ForgeLedger {
     if (targetSession === session) throw new Error("invalid handoff target");
     const parsed = JSON.parse(state) as { session?: unknown; object?: unknown };
     if (parsed.session !== targetSession || parsed.object !== object) throw new Error("handoff state mismatch");
-    this.tx(() => {
+    this.workflowTx(() => {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project FROM runs WHERE run_id=?").get(runId) as { project: string } | undefined;
       if (!run) throw new Error("unknown run");
@@ -343,6 +528,842 @@ export class ForgeLedger {
     }
     return rows.map(row => row.state);
   }
+  /** Persist project-scoped workflow definitions in the session ledger with CAS. */
+  setProjectDefinition(runId: string, generation: number, project: string, definitionId: string, expectedRevision: number | undefined, value: string): number {
+    this.writable(); text(definitionId, "definition id"); text(value, "definition value");
+    const canonicalProject = canonicalClaimPath(project);
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project?: string; parent_session?: string } | undefined;
+      if (!run || canonicalClaimPath(run.project ?? "") !== canonicalProject) throw new Error("project definition scope mismatch");
+      const row = this.db.prepare("SELECT revision,value FROM project_definitions WHERE project=? AND definition_id=?").get(canonicalProject, definitionId) as { revision: number; value: string } | undefined;
+      // A new save may reuse a removed name, never a previously confirmed revision.
+      const removed = row && !definitionId.startsWith("claim:") && JSON.parse(row.value)?.removedAt != null;
+      if ((removed ? undefined : row?.revision) !== expectedRevision) throw new Error("stale project definition revision");
+      let durableValue = value;
+      if (definitionId.startsWith("claim:")) {
+        const current = row ? readProjectDefinitionClaim(row.value) : undefined;
+        const next = readProjectDefinitionClaim(value);
+        if (!current || !next || current.state !== "active" || next.state !== "unknown"
+          || current.session !== next.session || current.executionId !== next.executionId
+          || current.session !== run.parent_session
+          || (current.ownerRunId !== undefined && current.ownerRunId !== runId)
+          || (next.ownerRunId !== undefined && next.ownerRunId !== runId)) {
+          throw new Error("project claim records require an identity-matched active-to-unknown transition");
+        }
+        durableValue = JSON.stringify({ ...next, ...(current.ownerRunId ? { ownerRunId: current.ownerRunId } : { ownerRunId: runId }) });
+      }
+      const revision = (row?.revision ?? 0) + 1;
+      if (row) this.db.prepare("UPDATE project_definitions SET revision=?,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?").run(revision, durableValue, this.now(), canonicalProject, definitionId, row.revision);
+      else this.db.prepare("INSERT INTO project_definitions(project,definition_id,revision,value,updated_at) VALUES(?,?,?,?,?)").run(canonicalProject, definitionId, revision, durableValue, this.now());
+      return revision;
+    });
+  }
+  removeProjectDefinition(runId: string, generation: number, session: string, project: string, id: string, revision: number): void {
+    this.writable();
+    const canonical = canonicalClaimPath(project);
+    this.tx(() => {
+      this.controller(runId, generation);
+      const run = this.runInfo(runId);
+      if (!run || run.parent_session !== session || canonicalClaimPath(run.project) !== canonical || /^claim:/i.test(id)) throw new Error("project definition scope mismatch");
+      const row = this.getProjectDefinition(canonical, id);
+      if (!row || row.revision !== revision || JSON.parse(row.value)?.definitionId !== id) throw new Error("stale project definition revision");
+      const claim = this.getProjectDefinition(canonical, `claim:${id}`);
+      if (claim && readProjectDefinitionClaim(claim.value)?.state !== "released") throw new Error("project definition active or uncertain");
+      // Executions bind by target ID, not by a separately versioned definition pointer.
+      const references = this.db.prepare(`SELECT DISTINCT r.project FROM workflows w JOIN runs r ON r.run_id=w.run_id
+        WHERE json_valid(w.state) AND json_extract(w.state,'$.targetId')=?`).all(id);
+      if (references.some(r => canonicalClaimPath(String(r.project)) === canonical)) throw new Error("project definition referenced by workflow history");
+      this.db.prepare(`UPDATE project_definitions SET value=json_set(value,'$.removedAt',?),updated_at=?
+        WHERE project=? AND definition_id=? AND revision=?`).run(this.now(), this.now(), canonical, id, revision);
+    });
+  }
+  /** Atomically claim a project definition for one execution; uncertain owners are never stolen. */
+  claimProjectDefinition(runId: string, generation: number, project: string, definitionId: string, session: string, executionId: string): { claimed: boolean; state: "active" | "unknown"; reason?: string } {
+    this.writable(); text(definitionId, "definition id"); text(session, "session"); text(executionId, "execution");
+    const canonicalProject = canonicalClaimPath(project), claimId = `claim:${definitionId}`;
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project?: string; parent_session?: string } | undefined;
+      if (!run || canonicalClaimPath(run.project ?? "") !== canonicalProject || run.parent_session !== session) throw new Error("project definition scope mismatch");
+      const row = this.db.prepare("SELECT revision,value FROM project_definitions WHERE project=? AND definition_id=?").get(canonicalProject, claimId) as { revision: number; value: string } | undefined;
+      const current = row ? readProjectDefinitionClaim(row.value) : undefined;
+      if (row && !current) return { claimed: false, state: "unknown" as const, reason: "project definition claim is corrupt or unsupported; reconcile the original execution before reuse" };
+      const transition = claimProjectDefinitionRecord(current, session, executionId, runId, this.now());
+      if (!transition.claimed || transition.state !== "active") return { claimed: false, state: transition.state, reason: transition.reason };
+      if (transition.unchanged) return { claimed: true, state: "active" as const };
+      if (row) {
+        const updated = this.db.prepare("UPDATE project_definitions SET revision=?,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?").run(row.revision + 1, JSON.stringify(transition.value), this.now(), canonicalProject, claimId, row.revision);
+        if (updated.changes !== 1) throw new Error("project definition claim CAS failed");
+      } else {
+        this.db.prepare("INSERT INTO project_definitions(project,definition_id,revision,value,updated_at) VALUES(?,?,1,?,?)").run(canonicalProject, claimId, JSON.stringify(transition.value), this.now());
+      }
+      return { claimed: true, state: "active" as const };
+    });
+  }
+  /** Release or quarantine a project definition claim with identity-checked CAS. */
+  settleProjectDefinition(runId: string, generation: number, project: string, definitionId: string, session: string, executionId: string, state: "released" | "unknown"): boolean {
+    this.writable(); text(definitionId, "definition id"); text(session, "session"); text(executionId, "execution");
+    const canonicalProject = canonicalClaimPath(project);
+    const claimId = `claim:${definitionId}`;
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project?: string; parent_session?: string } | undefined;
+      if (!run || canonicalClaimPath(run.project ?? "") !== canonicalProject || run.parent_session !== session) throw new Error("project definition scope mismatch");
+      const row = this.db.prepare("SELECT revision,value FROM project_definitions WHERE project=? AND definition_id=?").get(canonicalProject, claimId) as { revision: number; value: string } | undefined;
+      if (!row) return false;
+      const current = readProjectDefinitionClaim(row.value);
+      if (!current) return false;
+      const next = settleProjectDefinitionRecord(current, session, executionId, runId, state, this.now());
+      if (!next) return false;
+      if (next === current) return true;
+      const updated = this.db.prepare("UPDATE project_definitions SET revision=?,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?").run(row.revision + 1, JSON.stringify(next), this.now(), canonicalProject, claimId, row.revision);
+      return updated.changes === 1;
+    });
+  }
+  /** Clear an unknown claim only after identity-matched independent evidence; stores a digest, never evidence text. */
+  reconcileProjectDefinitionClaim(runId: string, generation: number, project: string, definitionId: string, session: string, executionId: string, evidence: string): boolean {
+    this.writable(); text(definitionId, "definition id"); text(session, "session"); text(executionId, "execution"); text(evidence, "reconciliation evidence");
+    const canonicalProject = canonicalClaimPath(project), claimId = `claim:${definitionId}`;
+    return this.tx(() => {
+      this.controller(runId, generation);
+      const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project?: string; parent_session?: string } | undefined;
+      if (!run || canonicalClaimPath(run.project ?? "") !== canonicalProject || run.parent_session !== session) throw new Error("project definition scope mismatch");
+      const row = this.db.prepare("SELECT revision,value FROM project_definitions WHERE project=? AND definition_id=?").get(canonicalProject, claimId) as { revision: number; value: string } | undefined;
+      if (!row) return false;
+      const current = readProjectDefinitionClaim(row.value);
+      const next = reconcileProjectDefinitionRecord(current, session, executionId, runId, evidence, this.now());
+      if (!next) return false;
+      const updated = this.db.prepare("UPDATE project_definitions SET revision=?,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?").run(row.revision + 1, JSON.stringify(next), this.now(), canonicalProject, claimId, row.revision);
+      return updated.changes === 1;
+    });
+  }
+  getProjectDefinition(project: string, definitionId: string): Readonly<{ revision: number; value: string; updated_at: number }> | undefined {
+    text(project, "project"); text(definitionId, "definition id");
+    return this.db.prepare("SELECT revision,value,updated_at FROM project_definitions WHERE project=? AND definition_id=? AND CASE WHEN definition_id NOT LIKE 'claim:%' AND json_valid(value) THEN json_extract(value,'$.removedAt') END IS NULL").get(canonicalClaimPath(project), definitionId) as any;
+  }
+  listProjectDefinitions(project: string, cursor?: string, limit = 20): { items: unknown[]; nextCursor?: string } {
+    text(project, "project");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && typeof cursor !== "string")) throw new Error("invalid project definition page");
+    const after = cursor ?? "";
+    const rows = this.db.prepare("SELECT d.definition_id,d.revision,d.value,d.updated_at,c.value AS claim FROM project_definitions d LEFT JOIN project_definitions c ON c.project=d.project AND c.definition_id='claim:'||d.definition_id WHERE d.project=? AND d.definition_id>? AND d.definition_id NOT LIKE 'claim:%' AND CASE WHEN json_valid(d.value) THEN json_extract(d.value,'$.removedAt') END IS NULL ORDER BY d.definition_id LIMIT ?").all(canonicalClaimPath(project), after, limit + 1) as Array<any>;
+    const page = rows.slice(0, limit).map(row => {
+      const claim = row.claim ? readProjectDefinitionClaim(row.claim) : undefined;
+      const item = { definitionId: row.definition_id, revision: row.revision, value: row.value, updatedAt: row.updated_at };
+      if (row.claim == null) return item;
+      // No authorization, execution state blob or Worker messages cross sessions.
+      if (!claim) return { ...item, lastExecution: { state: "unknown" } };
+      const lastExecution = { session: claim.session, state: claim.state, updatedAt: claim.updatedAt };
+      if (!claim.ownerRunId) return { ...item, lastExecution };
+      const saved = this.db.prepare(`SELECT w.state,w.updated_at FROM workflows w JOIN runs r ON r.run_id=w.run_id
+        WHERE w.run_id=? AND w.session_id=? AND r.parent_session=w.session_id AND r.project=? AND json_valid(w.state)
+        AND json_extract(w.state,'$.rootId')=? AND json_extract(w.state,'$.targetId')=? LIMIT 1`)
+        .get(claim.ownerRunId, claim.session, canonicalClaimPath(project), claim.executionId, row.definition_id) as { state: string; updated_at: number } | undefined;
+      if (!saved) return { ...item, lastExecution };
+      const snapshot = JSON.parse(saved.state) as WorkflowState;
+      const tasks = snapshot.swarm?.tasks;
+      if (!Array.isArray(tasks)) return { ...item, lastExecution };
+      const accepted = tasks.filter(task => task?.state === "accepted").length;
+      const lastStatus = snapshot.stopped ? "stopped" : snapshot.paused ? "paused" : accepted === tasks.length && tasks.length ? "accepted"
+        : tasks.some(t => t?.state === "reported") ? "awaiting-review" : tasks.some(t => t?.state === "failed") ? "failed" : "unfinished";
+      return { ...item, lastExecution: { ...lastExecution, lastStatus, accepted, total: tasks.length, observedAt: saved.updated_at } };
+    });
+    return { items: page, ...(rows.length > limit ? { nextCursor: String(rows[limit - 1].definition_id) } : {}) };
+  }
+  /** The scheduler may reserve one successor, not replace the execution or its balances. */
+  private reserveWorkflowSuccessor(runId: string, input: AdmitInput, predecessor: string): void {
+    const before = JSON.parse(input.expectedWorkflowState) as WorkflowState;
+    const after = JSON.parse(input.nextWorkflowState) as WorkflowState;
+    const task = before.swarm?.tasks.find(t => t.id === input.workflowTaskId);
+    const prior = task?.attempts.at(-1);
+    const next = after.swarm?.tasks.find(t => t.id === input.workflowTaskId)?.attempts.at(-1);
+    const auth = before.executionAuthorization;
+    if (!task || !prior || prior.callId !== predecessor || prior.number + 1 !== input.attempt || !next || next.callId !== input.attemptId ||
+        task.state !== "ready" || task.decision === "unknown" || before.paused || before.stopped || before.swarm?.state !== "active" ||
+        (before.rootId ?? before.swarm.runId) !== input.rootId || before.ownerEpoch !== input.ownerEpoch ||
+        before.roleDigests?.[task.id] !== input.roleDigest || (auth && (auth.decisionId !== input.decisionId || auth.session !== input.session || !before.consumed.includes(auth.decisionId))))
+      throw new Error("workflow successor no longer authorized for the original task");
+    if (before.proposalKind === "direct") {
+      if (!auth || !this.db.prepare(`SELECT 1 FROM decisions WHERE decision_id=? AND run_id=? AND session_id=? AND consumed=1
+          AND source='trusted-ui' AND action='run' AND scope=? AND execution_binding=json_array(digest,shown_version,generation,?)`)
+        .get(auth.decisionId, runId, input.session, auth.scope ?? "", this.executionBinding(before)))
+        throw new Error("workflow successor lacks original execution binding");
+    }
+    const readRetry = task.attempts.length === 1 && task.claims.length > 0 && task.claims.every(c => c.mode === "read") &&
+      prior.checkFailure?.startsWith("Contains check failed");
+    if (!readRetry) {
+      const grant = task.rework;
+      if (!grant?.decisionId || !Number.isSafeInteger(grant.used) || !Number.isSafeInteger(grant.budget) || grant.used < 0 || grant.used >= grant.budget)
+        throw new Error("workflow successor has no remaining rework budget");
+      grant.used++;
+    }
+    before.generation++;
+    task.state = "reserved"; delete task.decision; delete task.waitReason;
+    task.attempts.push(next);
+    if (JSON.stringify(before) !== input.nextWorkflowState) throw new Error("workflow successor changed frozen scope or balances");
+    // Same predecessor key as agent-resume. Any subsequent SQL failure rolls this back too.
+    const kind = `workflow:${createHash("sha256").update(input.nextWorkflowState).digest("hex")}`;
+    if (!this.db.prepare("INSERT OR IGNORE INTO continuation_claims(run_id,predecessor_id,successor_id,kind,created_at) VALUES(?,?,?,?,?)")
+      .run(runId, predecessor, input.attemptId, kind, this.now()).changes) throw new Error("workflow predecessor already has a successor");
+  }
+  /** Commit authorization, stable task ownership and one attempt reservation atomically. */
+  // Called under the same BEGIN IMMEDIATE as reservation or turn consumption.
+  private compositeOwner(runId: string, generation: number, state: WorkflowState, switching = false, revisionReview = false) {
+    const auth = state.executionAuthorization;
+    const scope = state.composite;
+    if (!auth || !scope || state.proposalKind !== "composite" || state.stopped || (state.paused && !switching) || state.swarm?.state !== "active" ||
+        !state.consumed.includes(auth.decisionId) || !state.rootId || !state.targetId || !state.ownerEpoch ||
+        (state.goal && !scope.record.proposal.adapterId?.startsWith("dynamic.") &&
+          (!state.goal.supervisionPaused || state.goal.completed || state.goal.activeSince !== undefined)))
+      throw new Error("inactive composite execution");
+    let elapsed = this.now() - (auth.authorizedAt ?? NaN);
+    const checkpoint = scope.record.proposal.adapterId?.startsWith("dynamic.") && this.dynamicCheckpoint(runId, state.rootId);
+    if (checkpoint) {
+      const { snapshot, hash } = JSON.parse(checkpoint.checkpoint);
+      const b = snapshot.state.budget;
+      if (hash !== createHash("sha256").update(JSON.stringify(snapshot)).digest("hex") || snapshot.definition.decisionId !== auth.decisionId ||
+          snapshot.seq !== checkpoint.seq || b.blocked || !Number.isSafeInteger(b.last) || this.now() < b.last || !Number.isSafeInteger(b.elapsedMs) ||
+          b.elapsedMs < 0 || (b.activeSince !== null && b.activeSince !== b.last)) throw new Error("unverified Dynamic clock");
+      elapsed = b.elapsedMs + (b.activeSince === null ? 0 : this.now() - b.last);
+    }
+    if (!(elapsed >= 0 && elapsed < (scope.record.proposal.maxMinutes ?? 0) * 60000)) throw new Error("composite deadline expired or invalid");
+    const run = this.workflowScope(runId, generation, state.session);
+    const decision = this.db.prepare(`SELECT d.composite_extra_turns AS used FROM decisions d JOIN workflows w
+      ON w.workflow_id=d.workflow_id AND w.run_id=d.run_id AND w.session_id=d.session_id
+      WHERE d.decision_id=? AND d.run_id=? AND d.session_id=? AND w.object_id=? AND w.state=? AND d.generation<=?
+      AND (d.source='trusted-ui' OR (d.source='dynamic-derived' AND d.decision_id=('revision-' || ?))) AND d.action='run' AND d.consumed=1 AND d.scope=?
+      AND d.execution_binding=json_array(d.digest,d.shown_version,d.generation,?)`)
+      .get(auth.decisionId, runId, state.session, state.object, JSON.stringify(state), generation, state.rootId, auth.scope ?? "", this.executionBinding(state)) as { used: number } | undefined;
+    if (!decision) throw new Error("composite decision mismatch");
+    const claim = this.getProjectDefinition(run.project, "claim:" + state.targetId);
+    const owner = claim && readProjectDefinitionClaim(claim.value);
+    if (!owner || owner.session !== state.session || owner.ownerRunId !== runId || owner.executionId !== state.rootId ||
+        (owner.state !== "active" && !(revisionReview && owner.state === "unknown")))
+      throw new Error("composite project claim requires reconciliation");
+    return { scope, auth, used: decision.used };
+  }
+
+  /** Reconcile only the original, independently stopped and accepted execution. Never expose a free claim between owners. */
+  // A failed receipt remains failed. It can appear in a settled journal only
+  // when a later, independently accepted retry closes that exact instance.
+  private settledRetry(runId: string, journal: import("./workflows/dynamic/checkpoint-types.js").Journal,
+    a: import("./workflows/dynamic/checkpoint-types.js").Attempt) {
+    if (!a.rejectedForRetry || a.acceptance || !a.stop || !a.receipt || a.receipt.id !== a.dispatch) return false;
+    const actual = this.row(a.dispatch), raw = this.receiptForDispatch(runId, a.dispatch);
+    return actual.run_id === runId && actual.state === "reported" && actual.stopped === 1 && actual.accepted === 0 &&
+      actual.stop_evidence === a.stop && actual.child_id === a.child && actual.observation_state !== "unknown" &&
+      actual.observation_state !== "blocked" && !!raw && JSON.parse(raw).result === a.receipt.result &&
+      journal.attempts.slice(journal.attempts.indexOf(a) + 1).some(other => other.instance === a.instance && other.acceptance && other.stop);
+  }
+
+  restoreDynamicOwner(runId: string, generation: number, state: WorkflowState) {
+    this.writable();
+    this.tx(() => {
+      const run = this.workflowScope(runId, generation, state.session);
+      const project = canonicalClaimPath(run.project), key = `claim:${state.targetId}`;
+      const row = this.getProjectDefinition(project, key);
+      const claim = row && readProjectDefinitionClaim(row.value);
+      if (row && claim?.state === "unknown" && claim.ownerRunId === runId && state.rootId) {
+        const checkpoint = this.dynamicCheckpoint(runId, state.rootId);
+        if (!checkpoint) throw new Error("missing Dynamic checkpoint");
+        const { snapshot } = JSON.parse(checkpoint.checkpoint) as { snapshot: import("./workflows/dynamic/checkpoint-types.js").DynamicRoot<import("./workflows/dynamic/checkpoint-types.js").Journal> };
+        const ids = new Set<string>();
+        for (const a of snapshot.state.attempts) {
+          if (a.sent === false && a.resumed === false && !a.child && !a.receipt && !a.stop && !a.acceptance && a.id === a.dispatch) {
+            const s = snapshot.state as typeof snapshot.state & { control: import("./workflows/dynamic/control.js").RootControl;
+              engine: import("./workflows/dynamic/engine.js").EngineState; pending: Record<string, unknown>;
+              budget: import("./workflows/dynamic/checkpoint-types.js").Budget };
+            const i = Object.values(s.engine.instances).find(x => x.state === "pending" && x.intent?.step.op === "check" &&
+              a.instance === JSON.stringify([snapshot.root, snapshot.definition.revision, x.intent.step.id, [x.intent.path]]))?.intent;
+            const event = this.db.prepare("SELECT event FROM dynamic_events WHERE run_id=? AND root=? AND operation=?")
+              .get(runId, state.rootId, `prepare-check:${a.id}`);
+            const preparedGeneration = event?.event && JSON.parse(String(event.event)).change?.generation;
+            if (!Number.isSafeInteger(preparedGeneration) || preparedGeneration < 1 || preparedGeneration > snapshot.generation || i?.step.op !== "check" || !Object.hasOwn(snapshot.definition.preview.bindings.checks, i.step.ref) ||
+                snapshot.runId !== runId || snapshot.root !== state.rootId || snapshot.session !== state.session || snapshot.project !== project ||
+                snapshot.generation > generation || snapshot.generation < 1 || s.control.ownerEpoch !== state.ownerEpoch || i.ownerEpoch !== state.ownerEpoch ||
+                s.control.runId !== state.rootId || s.control.flights.length !== 1 || s.control.flights[0].attempt !== a.id ||
+                Object.keys(s.pending).length || !s.budget.charged.includes(a.id) || ids.has(a.id) ||
+                event?.event !== JSON.stringify({ v: 1, operation: `prepare-check:${a.id}`,
+                  change: { id: a.id, ref: i.step.ref, instance: a.instance, generation: preparedGeneration } }) ||
+                this.db.prepare("SELECT 1 FROM attempts WHERE dispatch_id=? OR (run_id=? AND task_id=?)").get(a.id, runId, JSON.stringify([state.object, `check.${a.id}`])) ||
+                this.db.prepare("SELECT 1 FROM workflow_admissions WHERE run_id=? AND attempt_id=?").get(runId, a.id))
+              throw new Error("unverified Dynamic check");
+            ids.add(a.id);
+            continue;
+          }
+          const actual = this.row(a.dispatch);
+          if ((!this.settledRetry(runId, snapshot.state, a) && (actual.run_id !== runId || actual.state !== "reported" || actual.stopped !== 1 || actual.accepted !== 1 ||
+              actual.observation_state === "unknown" || actual.child_id !== a.child || !actual.stop_evidence || !a.receipt ||
+              !a.acceptance || !a.stop || !this.receiptForDispatch(runId, a.dispatch))) || ids.has(a.dispatch)) throw new Error("unverified Dynamic attempt");
+          ids.add(a.dispatch);
+        }
+        const rows = this.db.prepare(`SELECT attempt_id FROM workflow_admissions WHERE run_id=? AND root_id=?`).all(runId, state.rootId);
+        if (rows.some(r => !ids.has(String(r.attempt_id)))) throw new Error("unverified Dynamic admission");
+        const resolved = reconcileProjectDefinitionRecord(claim, state.session, state.rootId, runId,
+          JSON.stringify([checkpoint.seq, snapshot.eventDigest, [...ids]]), this.now());
+        if (!resolved) throw new Error("unverified Dynamic claim");
+        const next = claimProjectDefinitionRecord(resolved, state.session, state.rootId, runId, this.now());
+        if (!next.claimed || this.db.prepare("UPDATE project_definitions SET revision=revision+1,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?")
+          .run(JSON.stringify({ ...resolved, ...next.value }), this.now(), project, key, row.revision).changes !== 1) throw new Error("changed Dynamic claim");
+      }
+      this.assertDynamicOwner(runId, generation, state);
+    });
+  }
+
+  // Local inputs may be recorded while an old writer remains fenced. This
+  // validates identity only; it never reconciles a claim or admits work.
+  assertDynamicInbox(runId: string, generation: number, state: WorkflowState) {
+    const { scope } = this.compositeOwner(runId, generation, state, false, true);
+    if (!scope.record.proposal.adapterId?.startsWith("dynamic.") || !this.dynamicCheckpoint(runId, state.rootId!))
+      throw new Error("missing Dynamic checkpoint");
+  }
+
+  assertDynamicOwner(runId: string, generation: number, state: WorkflowState) {
+    const { scope } = this.compositeOwner(runId, generation, state);
+    if (!scope.record.proposal.adapterId?.startsWith("dynamic.") || !this.dynamicCheckpoint(runId, state.rootId!))
+      throw new Error("missing Dynamic checkpoint");
+  }
+
+  publishedCompositeStage(runId: string, generation: number, state: WorkflowState, task: string, attempt: string): boolean {
+    this.compositeOwner(runId, generation, state);
+    return Boolean(this.db.prepare(`SELECT 1 FROM attempts a JOIN workflow_admissions w
+      ON w.run_id=a.run_id AND w.attempt_id=a.dispatch_id AND w.task_id=a.task_id
+      WHERE a.run_id=? AND a.task_id=? AND a.dispatch_id=? AND a.child_id=? AND a.state IN ('running','reported')
+      AND w.session_id=? AND w.object_id=? AND w.root_id=? AND w.owner_epoch=?`)
+      .get(runId, JSON.stringify([state.object, task]), attempt, "composite:" + attempt, state.session, state.object, state.rootId!, state.ownerEpoch!));
+  }
+
+  startCompositeStage(runId: string, generation: number, state: WorkflowState, task: string, attempt: string): void {
+    this.writable();
+    this.tx(() => {
+      this.compositeOwner(runId, generation, state);
+      const key = JSON.stringify([state.object, task]);
+      const owner = this.workflowAdmission(runId, state.rootId!, key);
+      if (owner?.attempt_id !== attempt || owner.owner_epoch !== state.ownerEpoch || owner.session_id !== state.session ||
+          !state.swarm!.tasks.some(item => item.id === task && item.state === "reserved" && item.attempts[0]?.callId === attempt))
+        throw new Error("composite reservation changed");
+      // Logical stage IDs are root-local, unlike the globally unique child column.
+      const result = this.db.prepare(`UPDATE attempts SET state='running',child_id=? WHERE run_id=? AND generation=?
+        AND task_id=? AND dispatch_id=? AND state='reserved' AND stopped=0 AND child_id IS NULL`)
+        .run("composite:" + attempt, runId, generation, key, attempt);
+      if (result.changes !== 1) throw new Error("stage already published or superseded");
+    });
+  }
+
+  takeCompositeTurn(runId: string, generation: number, state: WorkflowState, attempt: string): boolean {
+    this.writable();
+    return this.tx(() => {
+      const { scope, auth, used } = this.compositeOwner(runId, generation, state);
+      const limit = scope.record.proposal.maxTurns! - scope.stages.length;
+      if (!Number.isSafeInteger(limit) || used < 0 || used >= limit || !this.db.prepare(`SELECT 1 FROM attempts a
+          JOIN workflow_admissions w ON w.attempt_id=a.dispatch_id AND w.run_id=a.run_id
+          WHERE a.run_id=? AND a.generation=? AND a.dispatch_id=? AND a.stopped=0 AND a.state='running'
+          AND w.root_id=? AND w.object_id=? AND w.owner_epoch=?`).get(runId, generation, attempt, state.rootId!, state.object, state.ownerEpoch!)) return false;
+      return this.db.prepare("UPDATE decisions SET composite_extra_turns=composite_extra_turns+1 WHERE decision_id=? AND composite_extra_turns=?")
+        .run(auth.decisionId, used).changes === 1;
+    });
+  }
+
+  admit(runId: string, generation: number, input: AdmitInput): AdmitResult {
+    this.writable();
+    for (const [name, value] of Object.entries(input)) if (name !== "claims" && name !== "nextWorkflowState") text(String(value), name);
+    if (!Number.isSafeInteger(input.ownerEpoch) || input.ownerEpoch < 0 || !Number.isSafeInteger(input.attempt) || input.attempt < 1) throw new Error("invalid workflow admission epoch or attempt");
+    const scopeRoot = input.workspaceRoot ? canonicalClaimPath(input.workspaceRoot) : null;
+    const unknownWrite = input.unknownWrite === true, autoTask = input.autoTask === true;
+    const merged = new Map<string, Claim["mode"]>();
+    const order = { read: 0, write: 1, exclusive: 2 } as const;
+    for (const claim of input.claims) {
+      if (!claim || !["read", "write", "exclusive"].includes(claim.mode)) throw new Error("invalid workflow claim");
+      const pathValue = canonicalClaimPath(claim.path), prior = merged.get(pathValue);
+      if (!prior || order[claim.mode] > order[prior]) merged.set(pathValue, claim.mode);
+    }
+    const claims = [...merged].map(([pathValue, mode]) => ({ path: pathValue, mode }));
+    const reserve = (): AdmitResult => {
+      this.controller(runId, generation);
+      const workflow = this.db.prepare("SELECT state,workflow_id FROM workflows WHERE run_id=? AND session_id=? AND object_id=?").get(runId, input.session, input.objectId) as { state: string; workflow_id: string } | undefined;
+      if (!workflow) throw new Error("workflow changed before admission");
+      const active = this.db.prepare("SELECT * FROM workflow_admissions WHERE run_id=? AND root_id=? AND task_id=?").get(runId, input.rootId, input.taskId) as { attempt_id: string; owner_epoch: number } | undefined;
+      const savedRoot = JSON.parse(workflow.state) as WorkflowState;
+      if (savedRoot.proposalKind === "composite") {
+        const { scope, auth } = this.compositeOwner(runId, generation, savedRoot);
+        const { dynamic } = input;
+        const template = dynamic?.template ?? input.workflowTaskId;
+        const stage = scope.stages.find(item => item.taskId === template);
+        const definition = scope.record.proposal.tasks.find(item => item.id === template);
+        if (!stage || !definition || input.decisionId !== auth.decisionId || input.rootId !== savedRoot.rootId ||
+            input.ownerEpoch !== savedRoot.ownerEpoch || input.roleDigest !== savedRoot.roleDigests?.[stage.taskId] ||
+            input.taskId !== JSON.stringify([savedRoot.object, input.workflowTaskId]) ||
+            (!dynamic && (input.taskDefinition !== JSON.stringify({ stage, definition }) || input.claims.length)) ||
+            input.role !== definition.agent || input.attempt !== 1 || active)
+          throw new Error("composite stage does not match exclusive root owner");
+        const task = savedRoot.swarm!.tasks.find(item => item.id === stage.taskId);
+        if (dynamic) {
+          if (!task || !scope.record.proposal.adapterId?.startsWith("dynamic.") || !this.dynamicCheckpoint(runId, input.rootId) ||
+              !scopeRoot || scopeRoot !== scope.project || input.workflowTaskId !== `leaf.${input.attemptId}` ||
+              !input.modelBinding || dynamic.resources.length !== claims.length ||
+              dynamic.resources.some(file => !claims.some(c => c.mode !== "read" && c.path === canonicalClaimPath(path.resolve(scope.project, file)))) ||
+              !definition.claims.every(c => dynamic.resources.some(file => file.toLowerCase() === c.path.toLowerCase())))
+            throw new Error("dynamic stage scope mismatch");
+          if (savedRoot.mode === "crew") {
+            // Templates can occur repeatedly. Only expanded, pending stage instances participate.
+            const { snapshot } = JSON.parse(this.dynamicCheckpoint(runId, input.rootId)!.checkpoint) as {
+              snapshot: import("./workflows/dynamic/checkpoint-types.js").DynamicRoot<{
+                engine: import("./workflows/dynamic/engine.js").EngineState;
+                children: Record<string, NonNullable<WorkflowState["swarm"]>>;
+              }>;
+            };
+            const unfinished: string[] = [];
+            for (const instance of Object.values(snapshot.state.engine.instances)) {
+              const i = instance.intent;
+              if (instance.state !== "pending" || i?.step.op !== "stage") continue;
+              for (const t of snapshot.state.children[i.key].tasks)
+                if (t.state !== "accepted") unfinished.push(`g.${i.step.group}.${t.id}`);
+            }
+            const wave = savedRoot.wave?.[template];
+            if (!wave || !unfinished.includes(template) || unfinished.some(id => !(savedRoot.wave?.[id]! >= wave)))
+              throw new Error("waiting for current Dynamic Crew wave");
+          }
+          this.joiningDynamic = { runId, root: input.rootId };
+          try { dynamic.commit(); } finally { this.joiningDynamic = undefined; }
+        } else if (!task || task.state !== "ready" || task.attempts.length || definition.dependencies.some(id =>
+            !savedRoot.swarm!.tasks.some(item => item.id === id && item.state === "accepted")) ||
+            savedRoot.mode === "crew" && scope.record.proposal.tasks.some(other => (savedRoot.wave?.[other.id] ?? 1) < (savedRoot.wave?.[definition.id] ?? 1) &&
+              !savedRoot.swarm!.tasks.some(item => item.id === other.id && item.state === "accepted")))
+          throw new Error("composite prerequisites not accepted");
+        const seats = this.db.prepare(`SELECT count(*) AS total, count(w.attempt_id) AS local FROM attempts a
+          LEFT JOIN workflow_admissions w ON w.run_id=a.run_id AND w.attempt_id=a.dispatch_id AND w.root_id=?
+          WHERE a.run_id=? AND a.stopped=0`).get(input.rootId, runId) as { total: number; local: number };
+        const capacity = input.sessionCapacity ?? savedRoot.swarm!.seats;
+        if (!Number.isSafeInteger(capacity) || seats.total >= capacity || seats.local >= (savedRoot.mode === "solo" ? 1 : savedRoot.swarm!.seats)) throw new Error("waiting for a real seat release");
+        if (!task) throw new Error("missing task");
+        if (!dynamic) {
+          task.state = "reserved";
+          task.attempts.push({ number: 1, callId: input.attemptId, childId: stage.objectId, status: "reserved", agent: definition.agent });
+        }
+        savedRoot.generation++;
+        if (JSON.stringify(savedRoot) !== input.nextWorkflowState) throw new Error("unexpected composite state transition");
+      }
+      if (active?.attempt_id === input.attemptId) {
+        const priorAttempt = this.db.prepare("SELECT state FROM attempts WHERE dispatch_id=? AND run_id=?").get(input.attemptId, runId) as { state?: string } | undefined;
+        let stateContainsAttempt = false;
+        try {
+          const saved = JSON.parse(workflow.state) as { ownerEpoch?: unknown; swarm?: { tasks?: Array<{ id?: unknown; attempts?: Array<{ callId?: unknown }> }> } };
+          stateContainsAttempt = saved.ownerEpoch === input.ownerEpoch && saved.swarm?.tasks?.some(task => task.id === input.workflowTaskId && task.attempts?.some(attempt => attempt.callId === input.attemptId)) === true;
+        } catch { stateContainsAttempt = false; }
+        if (priorAttempt?.state === "reserved" && workflow.state === input.nextWorkflowState && active.owner_epoch === input.ownerEpoch && stateContainsAttempt) return { admitted: true as const, attemptId: input.attemptId, ownerEpoch: Number(active.owner_epoch), state: workflow.state };
+        throw new Error("workflow admission replay does not match the durable attempt");
+      }
+      if (workflow.state !== input.expectedWorkflowState) throw new Error("workflow changed before admission");
+      if (active && active.owner_epoch !== input.ownerEpoch) throw new Error("stable workflow task belongs to another owner epoch");
+      const previous = this.db.prepare("SELECT dispatch_id,accepted,state,stopped,attempt FROM attempts WHERE run_id=? AND task_id=? ORDER BY attempt DESC LIMIT 1").get(runId, input.taskId) as { dispatch_id: string; accepted: number; state: string; stopped: number; attempt: number } | undefined;
+      if (previous && (!previous.stopped || !["reported", "not-started"].includes(previous.state))) throw new Error("previous workflow attempt is unresolved");
+      if (previous && (previous.accepted || active?.attempt_id !== previous.dispatch_id)) throw new Error("workflow predecessor is accepted or not owned by this execution");
+      if (previous) this.reserveWorkflowSuccessor(runId, input, previous.dispatch_id);
+      if (previous && input.attempt !== previous.attempt + 1) throw new Error("workflow attempt number changed during admission");
+      if (!input.workflowTaskId || !input.taskDefinition) throw new Error("workflow task definition is required");
+      const taskRow = this.db.prepare("SELECT definition FROM tasks WHERE run_id=? AND task_id=?").get(runId, input.taskId) as { definition?: string } | undefined;
+      if (taskRow && taskRow.definition !== input.taskDefinition) throw new Error("workflow task definition changed during admission");
+      if (input.decisionId) {
+        const decision = this.db.prepare("SELECT consumed,session_id,run_id,generation,workflow_id,action FROM decisions WHERE decision_id=?").get(input.decisionId) as { workflow_id: string; action: string; consumed: number; session_id: string; run_id: string; generation: number } | undefined;
+        if (!decision || decision.consumed !== 1 || decision.session_id !== input.session || decision.run_id !== runId || decision.workflow_id !== workflow.workflow_id || decision.generation > generation) throw new Error("workflow authorization decision is not consumed by this owner epoch");
+        if (decision.generation !== generation) {
+          // Controller takeover never consumes a second decision. Only the same
+          // durable execution may continue under its original owner epoch.
+          const saved = JSON.parse(workflow.state);
+          if (!["run", "approve_run"].includes(decision.action) || saved.executionAuthorization?.decisionId !== input.decisionId ||
+              saved.executionAuthorization.session !== input.session || !Array.isArray(saved.consumed) || !saved.consumed.includes(input.decisionId) ||
+              (saved.ownerEpoch ?? 1) !== input.ownerEpoch || saved.roleDigests?.[input.dynamic?.template ?? input.workflowTaskId] !== input.roleDigest || !input.roleDigest || saved.stopped || saved.paused)
+            throw new Error("workflow authorization does not match recovered execution");
+        }
+      }
+      const activeRows = this.db.prepare("SELECT a.dispatch_id,c.path,c.mode,a.scope_root,a.unknown_write,a.auto_task FROM attempts a LEFT JOIN claims c USING(dispatch_id) WHERE a.stopped=0 AND a.claims_released=0").all() as Array<{ dispatch_id: string; path?: string; mode?: string; scope_root?: string; unknown_write?: number; auto_task?: number }>;
+      for (const active of activeRows) {
+        if (active.dispatch_id === input.attemptId) continue;
+        if (active.path && claims.some(claim => overlaps(claim.path, active.path!) && (claim.mode !== "read" || active.mode !== "read"))) throw new Error("resource conflict");
+        if (unknownWrite && scopeRoot && active.path && active.mode !== "read" && overlaps(scopeRoot, active.path)) throw new Error("resource conflict");
+        if (unknownWrite && active.unknown_write && scopeRoot && active.scope_root === scopeRoot && (autoTask || active.auto_task)) throw new Error("resource conflict");
+        if (active.unknown_write && claims.some(claim => claim.mode !== "read" && (!active.scope_root || overlaps(claim.path, active.scope_root)))) throw new Error("resource conflict");
+      }
+      const currentState = JSON.parse(input.expectedWorkflowState) as { session?: unknown; object?: unknown; generation?: unknown };
+      const nextState = JSON.parse(input.nextWorkflowState) as { session?: unknown; object?: unknown; generation?: unknown; ownerEpoch?: unknown; revision?: unknown; swarm?: { tasks?: Array<{ id?: unknown; state?: unknown; attempts?: Array<Record<string, unknown>>; rework?: { used?: unknown } }> } };
+      if (currentState.session !== input.session || currentState.object !== input.objectId
+        || nextState.session !== input.session || nextState.object !== input.objectId
+        || nextState.ownerEpoch !== input.ownerEpoch
+        || !Number.isSafeInteger(currentState.generation) || nextState.generation !== Number(currentState.generation) + 1) {
+        throw new Error("workflow state owner epoch or generation mismatch");
+      }
+      const workflowTask = nextState.swarm?.tasks?.find(task => task.id === input.workflowTaskId);
+      const admittedAttempt = workflowTask?.attempts?.find(attempt => attempt.callId === input.attemptId);
+      if (input.dynamic ? savedRoot.proposalKind !== "composite" : (!workflowTask || workflowTask.state !== "reserved" || !admittedAttempt || admittedAttempt.status !== "reserved" || admittedAttempt.number !== input.attempt)) throw new Error("next workflow state does not contain the reserved task attempt");
+      if (taskRow && taskRow.definition !== input.taskDefinition) throw new Error("workflow task definition changed during admission");
+      const result = this.db.prepare("UPDATE workflows SET state=?,state_version=state_version+1,updated_at=? WHERE run_id=? AND session_id=? AND object_id=? AND state=?").run(input.nextWorkflowState, this.now(), runId, input.session, input.objectId, input.expectedWorkflowState);
+      if (result.changes !== 1) throw new Error("workflow admission CAS failed");
+      if (!taskRow) this.db.prepare("INSERT INTO tasks(run_id,task_id,definition) VALUES(?,?,?)").run(runId, input.taskId, input.taskDefinition);
+      if (active) {
+        const updated = this.db.prepare("UPDATE workflow_admissions SET session_id=?,object_id=?,attempt_id=?,owner_epoch=?,definition_digest=?,role=?,role_digest=?,model_provider=?,model_id=?,model_source=?,created_at=? WHERE run_id=? AND root_id=? AND task_id=? AND attempt_id=? AND owner_epoch=?").run(
+          input.session, input.objectId, input.attemptId, input.ownerEpoch, input.definitionDigest, input.role, input.roleDigest,
+          input.modelBinding?.provider ?? null, input.modelBinding?.modelId ?? null, input.modelBinding?.source ?? null, this.now(),
+          runId, input.rootId, input.taskId, active.attempt_id, active.owner_epoch,
+        );
+        if (updated.changes !== 1) throw new Error("workflow task admission owner changed");
+      } else {
+        this.db.prepare("INSERT INTO workflow_admissions(run_id,session_id,object_id,root_id,task_id,attempt_id,owner_epoch,definition_digest,role,role_digest,model_provider,model_id,model_source,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(runId, input.session, input.objectId, input.rootId, input.taskId, input.attemptId, input.ownerEpoch, input.definitionDigest, input.role, input.roleDigest, input.modelBinding?.provider ?? null, input.modelBinding?.modelId ?? null, input.modelBinding?.source ?? null, this.now());
+      }
+      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task) VALUES(?,?,?,?,?,'reserved',?,?,?,?)").run(input.attemptId, runId, input.taskId, input.attempt, generation, input.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0);
+      const insert = this.db.prepare("INSERT INTO claims VALUES(?,?,?)");
+      for (const claim of claims) insert.run(input.attemptId, claim.path, claim.mode);
+      if (input.requestId) {
+        const now = this.now();
+        this.db.prepare("INSERT INTO request_intents(run_id,request_id,digest,task_id,dispatch_id,state,reason,created_at,updated_at) VALUES(?,?,?,?,?,'reserved','workflow admission',?,?)").run(runId, input.requestId, input.definitionDigest, input.taskId, input.attemptId, now, now);
+      }
+      return { admitted: true, attemptId: input.attemptId, ownerEpoch: input.ownerEpoch, state: input.nextWorkflowState };
+    };
+    return this.reservingLaunch ? reserve() : this.workflowTx(reserve);
+  }
+  persistSupervisedBinding(runId: string, generation: number, session: string, requestId: string, binding: { provider: string; modelId: string; source: string }): void {
+    this.writable();
+    text(session, "session"); text(requestId, "request"); text(binding.provider, "provider"); text(binding.modelId, "model"); text(binding.source, "binding source");
+    this.tx(() => {
+      this.controller(runId, generation);
+      const run = this.db.prepare("SELECT parent_session FROM runs WHERE run_id=?").get(runId) as { parent_session?: string } | undefined;
+      if (!run || run.parent_session !== session) throw new Error("supervised binding session mismatch");
+      const prior = this.db.prepare("SELECT provider,model_id,source FROM supervised_bindings WHERE run_id=? AND session_id=? AND request_id=?").get(runId, session, requestId) as { provider: string; model_id: string; source: string } | undefined;
+      if (prior) {
+        if (prior.provider !== binding.provider || prior.model_id !== binding.modelId || prior.source !== binding.source) throw new Error("supervised request binding collision");
+        return;
+      }
+      this.db.prepare("INSERT INTO supervised_bindings(run_id,session_id,request_id,provider,model_id,source,created_at) VALUES(?,?,?,?,?,?,?)").run(runId, session, requestId, binding.provider, binding.modelId, binding.source, this.now());
+    });
+  }
+  supervisedBinding(runId: string, session: string, requestId: string): { provider: string; modelId: string; source: string } | undefined {
+    const row = this.db.prepare("SELECT provider,model_id,source FROM supervised_bindings WHERE run_id=? AND session_id=? AND request_id=?").get(runId, session, requestId) as { provider?: string; model_id?: string; source?: string } | undefined;
+    return row?.provider && row.model_id && row.source ? { provider: row.provider, modelId: row.model_id, source: row.source } : undefined;
+  }
+  workflowAdmission(runId: string, rootId: string, taskId: string): Readonly<Record<string, unknown>> | undefined {
+    return this.db.prepare("SELECT * FROM workflow_admissions WHERE run_id=? AND root_id=? AND task_id=?").get(runId, rootId, taskId) as any;
+  }
+  // The UI signs the prior snapshot; ownership belongs to the resulting snapshot.
+  // Keep both identities together without treating mutable object revisions as controller epochs.
+  private executionBinding(state: WorkflowState): string {
+    const auth = state.executionAuthorization;
+    if (state.proposalKind === "composite" && state.composite && auth && auth.session === state.session &&
+        auth.version === "sha256:" + auth.digest && auth.scope?.startsWith("launch:" + state.rootId + ":" + state.targetId + ":" + auth.digest + ":")) {
+      // Dynamic execution is authorized independently. Keep the old empty slot
+      // so ordinary runs survive attaching, pausing and removing supervision.
+      const goalScope = state.composite.record.proposal.adapterId?.startsWith("dynamic.") ? undefined : state.goal?.authorization;
+      const frozen = JSON.stringify([state.composite, state.roleDigests, state.swarm?.seats, goalScope,
+        (state as WorkflowState & { sourceReceipt?: unknown }).sourceReceipt]);
+      return JSON.stringify([state.object, state.ownerEpoch, state.mode, auth.digest, auth.version, auth.authorizedAt,
+        createHash("sha256").update(frozen).digest("hex")]);
+    }
+    if (!auth || auth.session !== state.session || auth.version !== `sha256:${auth.digest}` ||
+        auth.scope !== `launch:${state.rootId}:${state.targetId}:${auth.digest}`)
+      throw new Error("invalid direct execution binding");
+    return JSON.stringify([state.object, state.ownerEpoch, state.mode, auth.digest, auth.version, auth.authorizedAt]);
+  }
+
+  private bindExecution(id: string, state: WorkflowState): void {
+    const auth = state.executionAuthorization;
+    if (!auth || auth.decisionId !== id || !state.consumed.includes(id) ||
+        this.db.prepare(`UPDATE decisions SET execution_binding=json_array(digest,shown_version,generation,?)
+          WHERE decision_id=? AND session_id=? AND scope=? AND consumed=1 AND execution_binding IS NULL`)
+          .run(this.executionBinding(state), id, state.session, auth.scope ?? "").changes !== 1)
+      throw new Error("execution decision binding failed");
+  }
+
+  // Read-only eligibility for revision review. A quarantined claim cannot dispatch;
+  // only the revision transaction may reconcile it after checking every receipt.
+  assertRevisionOwner(runId: string, generation: number, state: WorkflowState) {
+    const { scope } = this.compositeOwner(runId, generation, state, false, true);
+    if (!scope.record.proposal.adapterId?.startsWith("dynamic.") || !this.dynamicCheckpoint(runId, state.rootId!))
+      throw new Error("missing Dynamic checkpoint");
+  }
+
+  commitDynamicRevision(runId: string, generation: number, before: WorkflowState, root: string,
+    initialize: () => { next: WorkflowState; succession: { predecessor: string; seq: number; review: string } }) {
+    this.writable();
+    this.workflowTx(() => {
+      this.assertRevisionOwner(runId, generation, before);
+      const { session, object, rootId: prior } = before, old = before.executionAuthorization!;
+      const identity = this.workflowIdentity(runId, session, object), row = this.dynamicCheckpoint(runId, prior!);
+      if (!identity || !row || this.dynamicCheckpoint(runId, root) || this.joiningDynamic)
+        throw new Error("invalid revision cursor");
+      const { snapshot } = JSON.parse(row.checkpoint);
+      const state = snapshot.state;
+      if (!state.error || !state.formatFailure || state.complete || state.control.frozen || state.control.paused ||
+          state.control.flights.length || Object.keys(state.pending).length || state.control.ownerEpoch !== before.ownerEpoch ||
+          state.budget.activeSince !== null || snapshot.definition.version !== before.composite!.record.digest)
+        throw new Error("revision requires settled format failure");
+      const ids = new Set<string>();
+      for (const a of state.attempts) {
+        const actual = this.row(a.dispatch), raw = this.receiptForDispatch(runId, a.dispatch);
+        if (ids.has(a.dispatch) || actual.run_id !== runId || actual.stopped !== 1 || actual.state !== "reported" ||
+            actual.child_id !== a.child || !a.stop || actual.stop_evidence !== a.stop || !raw || !a.receipt ||
+            actual.observation_state === "unknown" || actual.observation_state === "blocked" ||
+            actual.accepted !== Number(Boolean(a.acceptance)) || JSON.parse(raw).result !== a.receipt.result)
+          throw new Error("unverified revision attempt");
+        ids.add(a.dispatch);
+      }
+      const rows = this.db.prepare("SELECT attempt_id,owner_epoch FROM workflow_admissions WHERE run_id=? AND session_id=? AND object_id=? AND root_id=?")
+        .all(runId, session, object, prior!);
+      if (!rows.length || rows.some(r => r.owner_epoch !== before.ownerEpoch || !ids.has(String(r.attempt_id))))
+        throw new Error("unsettled revision admission");
+      // Reconcile inside the same transaction as freeze + successor creation.
+      // The failed result stays unaccepted; rollback retains quarantine on any drift.
+      const project = canonicalClaimPath(before.composite!.project), key = `claim:${before.targetId}`;
+      const claim = this.getProjectDefinition(project, key)!;
+      const priorClaim = readProjectDefinitionClaim(claim.value);
+      if (priorClaim?.state === "unknown") {
+        const resolved = reconcileProjectDefinitionRecord(priorClaim, session, prior!, runId,
+          JSON.stringify([row.seq, snapshot.eventDigest, [...ids]]), this.now());
+        if (!resolved) throw new Error("unverified revision claim");
+        const nextClaim = claimProjectDefinitionRecord(resolved, session, prior!, runId, this.now());
+        if (!nextClaim.claimed || this.db.prepare("UPDATE project_definitions SET revision=revision+1,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?")
+          .run(JSON.stringify({ ...resolved, ...nextClaim.value }), this.now(), project, key, claim.revision).changes !== 1)
+          throw new Error("revision claim changed");
+      }
+      this.assertDynamicOwner(runId, generation, before);
+      // Replay under the old owner; only the exact successor create may join.
+      this.joiningDynamic = { runId, root, create: true };
+      let result: ReturnType<typeof initialize>;
+      try { result = initialize(); } finally { this.joiningDynamic = undefined; }
+      const { next, succession } = result, auth = next.executionAuthorization!, created = this.dynamicCheckpoint(runId, root);
+      const child = created && JSON.parse(created.checkpoint).snapshot;
+      if (succession.predecessor !== prior || succession.seq !== row.seq || !child || created?.seq !== 1 ||
+          JSON.stringify(child.definition.succession) !== JSON.stringify(succession) || child.definition.decisionId !== auth.decisionId ||
+          child.definition.version !== next.composite?.record.digest || next.session !== session || next.object !== object ||
+          JSON.stringify(next.goal) !== JSON.stringify(before.goal) || JSON.stringify(next.goalHistory) !== JSON.stringify(before.goalHistory) ||
+          next.targetId !== before.targetId || next.rootId !== root || next.ownerEpoch !== before.ownerEpoch! + 1 ||
+          next.generation !== before.generation + 1 || auth.digest !== old.digest || auth.authorizedAt !== old.authorizedAt ||
+          child.state.budget.elapsedMs < state.budget.elapsedMs || JSON.stringify(child.state.budget.charged) !== JSON.stringify(state.budget.charged))
+        throw new Error("invalid revision successor");
+      this.assertDynamicOwner(runId, generation, before);
+      const now = this.now(), operation = `superseded:${root}`;
+      const event = JSON.stringify({ v: 1, operation, change: { root, review: succession.review } });
+      const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+      state.control.frozen = true; snapshot.seq++; snapshot.eventDigest = hash(event); snapshot.generation = generation;
+      this.joiningDynamic = { runId, root: prior! };
+      try {
+        if (!this.commitDynamic(runId, generation, prior!, row.seq, operation, event, () => JSON.stringify({ snapshot, hash: hash(snapshot) })))
+          throw new Error("duplicate revision");
+      } finally { this.joiningDynamic = undefined; }
+      const activeClaim = this.getProjectDefinition(project, key)!;
+      if (this.db.prepare("UPDATE project_definitions SET revision=revision+1,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?")
+          .run(JSON.stringify({ ...JSON.parse(activeClaim.value), executionId: root, updatedAt: now }), now, project, key, activeClaim.revision).changes !== 1)
+        throw new Error("revision claim changed");
+      this.db.prepare(`INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at,consumed_at,composite_extra_turns)
+        SELECT ?,workflow_id,'run',?,digest,shown_version,session_id,run_id,?,'dynamic-derived',1,?,?,composite_extra_turns FROM decisions WHERE decision_id=? AND workflow_id=?`)
+        .run(auth.decisionId, auth.scope!, generation, now, now, old.decisionId, identity.workflow_id);
+      this.bindExecution(auth.decisionId, next);
+      if (this.db.prepare("UPDATE workflows SET state=?,state_version=state_version+1,updated_at=? WHERE workflow_id=? AND run_id=? AND state=?")
+          .run(JSON.stringify(next), now, identity.workflow_id, runId, JSON.stringify(before)).changes !== 1) throw new Error("revision owner changed");
+      this.assertDynamicOwner(runId, generation, next);
+    });
+  }
+
+  // Join the workflow CAS. A switch may rotate unanswered references, never an external action.
+  private rotateDynamicOwner(runId: string, generation: number, before: WorkflowState, next: WorkflowState) {
+    const root = before.rootId!, row = this.dynamicCheckpoint(runId, root);
+    if (!row?.event) throw new Error("missing Dynamic switch cursor");
+    type Live = import("./workflows/dynamic/checkpoint-types.js").Journal & {
+      control: import("./workflows/dynamic/control.js").RootControl;
+      engine: import("./workflows/dynamic/engine.js").EngineState;
+      overlay?: import("./workflows/dynamic/hole.js").Overlay;
+      budget: import("./workflows/dynamic/checkpoint-types.js").Budget;
+      pending: Record<string, unknown>; error?: string; complete?: boolean;
+    };
+    const { snapshot } = JSON.parse(row.checkpoint) as { snapshot: import("./workflows/dynamic/checkpoint-types.js").DynamicRoot<Live> };
+    const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const s = snapshot.state, epoch = next.ownerEpoch!, id = next.executionAuthorization!.decisionId;
+    if (snapshot.v !== 1 || snapshot.session !== before.session || snapshot.project !== before.composite!.project ||
+        snapshot.root !== root || snapshot.runId !== runId || snapshot.eventDigest !== hash(row.event) ||
+        snapshot.definition.version !== before.composite!.record.digest || s.control.ownerEpoch !== before.ownerEpoch ||
+        s.engine.ownerEpoch !== before.ownerEpoch || s.control.frozen || s.complete || s.error || s.control.flights.length ||
+        Object.keys(s.pending).length || s.attempts.some(a => (!a.acceptance && !this.settledRetry(runId, s, a)) || !a.stop || !a.receipt))
+      throw new Error("unresolved Dynamic owner or attempt");
+    for (const a of s.attempts) {
+      if (this.settledRetry(runId, s, a)) continue;
+      const actual = this.row(a.dispatch);
+      if (actual.run_id !== runId || actual.stopped !== 1 || actual.accepted !== 1 || !actual.stop_evidence ||
+          actual.observation_state === "unknown" || actual.child_id !== a.child || !this.receiptForDispatch(runId, a.dispatch))
+        throw new Error("unverified Dynamic switch evidence");
+    }
+    for (const instance of Object.values(s.engine.instances)) {
+      const i = instance.intent;
+      if (!i || instance.state !== "pending") continue;
+      if (i.ownerEpoch !== before.ownerEpoch) throw new Error("stale Dynamic intent");
+      i.ownerEpoch = epoch;
+      if (i.step.op === "ask" || i.step.op === "hole") {
+        const prior = i.requestId;
+        i.requestId = `${i.key}:${epoch}`;
+        if (i.site) {
+          const priorId = hash(prior), nextId = hash(i.requestId);
+          const site = i.site;
+          const pending = s.overlay?.pending.find(p => p.staticSiteId === site.staticSiteId && p.instancePath === site.instancePath);
+          const reservation = pending?.reservation ?? priorId;
+          const charge = s.overlay?.charges.find(c => c.requestId === reservation);
+          const index = s.budget.charged.indexOf(reservation);
+          if (!pending || !charge || index < 0 || pending.ownerEpoch !== before.ownerEpoch ||
+              pending.instancePath !== i.site.instancePath || pending.staticSiteId !== i.site.staticSiteId)
+            throw new Error("unresolved Dynamic fill");
+          i.site.ownerEpoch = pending.ownerEpoch = epoch;
+          pending.requestId = nextId;
+          pending.reservation = reservation;
+        }
+        for (const wait of s.control.waits) if (wait.requestId === prior) {
+          wait.requestId = i.requestId; wait.generation = epoch;
+        }
+      }
+    }
+    s.control.ownerEpoch = s.engine.ownerEpoch = epoch;
+    for (const a of s.attempts) a.producerDecision ??= snapshot.definition.decisionId;
+    snapshot.definition.decisionId = id;
+    const operation = `switch:${epoch}`, event = JSON.stringify({ v: 1, operation, change: { id, mode: next.mode, epoch } });
+    snapshot.generation = generation; snapshot.eventDigest = hash(event); snapshot.seq++;
+    this.joiningDynamic = { runId, root };
+    try {
+      if (!this.commitDynamic(runId, generation, root, row.seq, operation, event, () => JSON.stringify({ snapshot, hash: hash(snapshot) })))
+        throw new Error("duplicate Dynamic handoff");
+    } finally { this.joiningDynamic = undefined; }
+  }
+
+  freezeWorkflow(runId: string, generation: number, session: string, objectId: string, expectedState: string, nextState: string,
+    ownerEpoch: number, reason: string, decision?: Decision): void {
+    this.writable();
+    this.workflowTx(() => {
+      this.controller(runId, generation);
+      const row = this.db.prepare("SELECT workflow_id,state FROM workflows WHERE run_id=? AND session_id=? AND object_id=?")
+        .get(runId, session, objectId) as { workflow_id: string; state: string } | undefined;
+      if (!row?.workflow_id || row.state !== expectedState) throw new Error("workflow freeze CAS failed");
+      const before = JSON.parse(expectedState) as WorkflowState, next = JSON.parse(nextState) as WorkflowState;
+      const old = before.executionAuthorization, auth = next.executionAuthorization, now = this.now();
+      const composite = before.proposalKind === "composite" && before.composite;
+      const dynamic = composite && composite.record.proposal.adapterId?.startsWith("dynamic.");
+      const cursor = dynamic ? this.dynamicCheckpoint(runId, before.rootId!) : undefined;
+      const suffix = composite ? ":" + createHash("sha256").update(JSON.stringify([old?.scope, cursor?.seq ?? 0])).digest("hex") : "";
+      if (reason !== "switch" || !decision?.id || decision.source !== "trusted-ui" || decision.action !== "run" ||
+          decision.session !== session || decision.object !== objectId || decision.generation !== before.generation ||
+          !Number.isSafeInteger(decision.expiresAt) || decision.expiresAt! <= now || before.consumed.includes(decision.id) ||
+          !old || !auth || old.session !== session || !before.consumed.includes(old.decisionId) || old.digest !== decision.digest ||
+          old.version !== decision.shownVersion || auth.decisionId !== decision.id || auth.session !== session ||
+          auth.version !== "sha256:" + auth.digest || !auth.digest || auth.scope !== decision.scope ||
+          decision.scope !== "launch:" + before.rootId + ":" + before.targetId + ":" + auth.digest + suffix)
+        throw new Error("invalid or expired switch decision");
+      if (before.session !== session || before.object !== objectId || before.stopped || !before.rootId || !before.targetId ||
+          (!composite && before.proposalKind !== "direct") || !before.swarm || before.swarm.state !== "active" || before.swarm.ownedChildren.length ||
+          before.swarm.tasks.some(t => !["accepted", "ready", "failed"].includes(t.state) || t.decision === "unknown") ||
+          !Number.isSafeInteger(before.ownerEpoch) || !Number.isSafeInteger(ownerEpoch) || before.ownerEpoch! + 1 !== ownerEpoch ||
+          !Number.isSafeInteger(before.generation) || next.mode === before.mode || !["solo", "crew", "swarm"].includes(next.mode) ||
+          next.paused !== before.paused || next.stopped !== before.stopped || next.swarm?.state !== before.swarm.state)
+        throw new Error("freeze owner epoch or pending task mismatch");
+      // Only scheduler policy and its matching approval may change. Controller
+      // generation, object revision and execution ownership are distinct clocks.
+      const allowed = structuredClone(before);
+      allowed.mode = next.mode;
+      if (next.mode === "crew") allowed.wave = next.wave; else delete allowed.wave;
+      allowed.ownerEpoch = ownerEpoch; allowed.generation++;
+      if (allowed.plan) allowed.approvedDigest = auth.digest;
+      allowed.executionAuthorization = auth; allowed.consumed.push(decision.id);
+      if (JSON.stringify(allowed) !== nextState) throw new Error("switch changed frozen execution scope");
+      const original = this.db.prepare(`SELECT 1 FROM decisions WHERE decision_id=? AND workflow_id=? AND run_id=? AND session_id=?
+        AND consumed=1 AND action='run' AND (source='trusted-ui' OR (source='dynamic-derived' AND decision_id=('revision-' || ?))) AND scope=? AND generation<=?
+        AND execution_binding=json_array(digest,shown_version,generation,?)`)
+        .get(old.decisionId, row.workflow_id, runId, session, dynamic ? before.rootId! : "", old.scope ?? "", generation, this.executionBinding(before));
+      if (!original) throw new Error("original execution decision unavailable");
+      if (composite) {
+        const mode = this.getSessionModeRecord(composite.project, session);
+        if (auth.authorizedAt !== old.authorizedAt || composite.record.proposal.supervision !== "none" ||
+            (mode && (mode.corrupt || mode.mode !== "normal")) || (mode?.epoch ?? 0) !== composite.modeEpoch)
+          throw new Error("invalid composite switch authority");
+        this.compositeOwner(runId, generation, before, true);
+        if (dynamic) this.rotateDynamicOwner(runId, generation, before, next);
+      }
+      const unresolved = this.db.prepare(`SELECT 1 FROM workflow_admissions wa LEFT JOIN attempts a ON a.dispatch_id=wa.attempt_id AND a.run_id=wa.run_id
+        WHERE wa.run_id=? AND wa.session_id=? AND wa.object_id=? AND NOT EXISTS (
+        SELECT 1 FROM dynamic_roots d, json_each(d.checkpoint,'$.snapshot.state.attempts') j
+          WHERE ?=1 AND d.run_id=wa.run_id AND d.root=wa.root_id AND d.root=? AND wa.owner_epoch=?
+          AND json_extract(j.value,'$.dispatch')=a.dispatch_id AND json_extract(j.value,'$.rejectedForRetry')=1
+          AND a.stopped=1 AND a.accepted=0 AND a.state='reported') AND NOT EXISTS (
+        SELECT 1 FROM dynamic_roots d WHERE ?=1 AND d.run_id=wa.run_id AND d.root=wa.root_id AND d.root<>?
+          AND a.stopped=1 AND a.state='reported' AND a.stop_evidence IS NOT NULL AND coalesce(a.observation_state,'') NOT IN ('unknown','blocked')
+          AND json_extract(d.checkpoint,'$.snapshot.state.control.frozen')=1
+          AND EXISTS (SELECT 1 FROM dynamic_events e WHERE e.run_id=d.run_id AND e.root=d.root AND e.seq=d.seq AND e.operation LIKE 'superseded:%'))
+        AND (wa.owner_epoch<>? OR wa.root_id<>? OR a.dispatch_id IS NULL OR a.stopped<>1
+        OR a.state IN ('reserved','running','unknown','blocked') OR a.observation_state='unknown' OR (a.state IN ('reported','accepted') AND a.accepted<>1)) LIMIT 1`)
+        .get(runId, session, objectId, dynamic ? 1 : 0, before.rootId, before.ownerEpoch!, dynamic ? 1 : 0, before.rootId, before.ownerEpoch!, before.rootId);
+      if (unresolved) throw new Error("workflow owner handoff blocked by unresolved attempt or writer");
+      this.db.prepare("INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at,consumed_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)")
+        .run(decision.id, row.workflow_id, decision.action, decision.scope, decision.digest, old.version, session, runId, generation, decision.source, now, now, decision.expiresAt!);
+      if (composite) this.db.prepare(`UPDATE decisions SET composite_extra_turns=
+        (SELECT composite_extra_turns FROM decisions WHERE decision_id=?) WHERE decision_id=?`).run(old.decisionId, decision.id);
+      this.bindExecution(decision.id, next);
+      const updated = this.db.prepare("UPDATE workflows SET state=?,state_version=state_version+1,updated_at=? WHERE run_id=? AND session_id=? AND object_id=? AND state=?")
+        .run(nextState, now, runId, session, objectId, expectedState);
+      if (updated.changes !== 1) throw new Error("workflow freeze CAS failed");
+      const admissions = this.db.prepare("UPDATE workflow_admissions SET owner_epoch=? WHERE run_id=? AND session_id=? AND object_id=? AND root_id=? AND owner_epoch=?")
+        .run(ownerEpoch, runId, session, objectId, before.rootId, before.ownerEpoch!);
+      if (!admissions.changes && !(composite && composite.initialTaskIds?.length === 0)) throw new Error("workflow owner handoff has no prior admission to transfer");
+    });
+  }
+  dynamicTemplates(runId: string, revision?: string) {
+    const run = this.runInfo(runId);
+    if (!run) throw new Error("unknown session run");
+    return this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=? AND (? IS NULL OR revision=?) ORDER BY revision")
+      .all(canonicalClaimPath(run.project), revision ?? null, revision ?? null) as Array<{ revision: string; value: string }>;
+  }
+  saveDynamicTemplate(runId: string, generation: number, revision: string, value: string): void {
+    this.writable();
+    const project = canonicalClaimPath(this.runInfo(runId)!.project);
+    this.tx(() => {
+      this.controller(runId, generation);
+      this.db.prepare("INSERT INTO dynamic_templates VALUES(?,?,?) ON CONFLICT(project,revision) DO NOTHING").run(project, revision, value);
+      if (this.dynamicTemplates(runId, revision)[0]?.value !== value) throw new Error("dynamic revision conflict");
+    });
+    if (runId === this.fileOwner?.run) this.saveWorkflowFiles(project, [portableTemplate(revision, JSON.parse(value))]);
+  }
+  dynamicRoots(runId: string): string[] {
+    return this.db.prepare("SELECT root FROM dynamic_roots WHERE run_id=? ORDER BY root").all(runId).map(row => String(row.root));
+  }
+  dynamicCheckpoint(runId: string, root: string) {
+    return this.db.prepare(`SELECT r.seq,r.checkpoint,e.event FROM dynamic_roots r LEFT JOIN dynamic_events e USING(run_id,root,seq)
+      WHERE r.run_id=? AND r.root=?`).get(runId, root) as { seq: number; checkpoint: string; event: string | null } | undefined;
+  }
+  dynamicHistory(runId: string, root: string) {
+    return this.db.prepare("SELECT seq,operation,event FROM dynamic_events WHERE run_id=? AND root=? ORDER BY seq")
+      .all(runId, root) as Array<{ seq: number; operation: string; event: string }>;
+  }
+  // A duplicate never calls reduce. Reducers are synchronous and must not dispatch external work.
+  commitDynamic(runId: string, generation: number, root: string, expected: number, operation: string, event: string,
+    reduce: () => string): boolean {
+    this.writable(); text(root, "dynamic root"); text(operation, "dynamic operation");
+    const commit = () => {
+      this.controller(runId, generation);
+      const prior = this.db.prepare("SELECT event FROM dynamic_events WHERE run_id=? AND root=? AND operation=?").get(runId, root, operation);
+      if (prior) {
+        if (prior.event !== event) throw new Error("conflicting dynamic operation");
+        return false;
+      }
+      const current = this.dynamicCheckpoint(runId, root);
+      if ((current?.seq ?? 0) !== expected || !Number.isSafeInteger(expected + 1)) throw new Error("stale dynamic cursor");
+      const next = reduce(); text(next, "checkpoint");
+      if (!current) this.db.prepare("INSERT INTO dynamic_roots VALUES(?,?,1,?)").run(runId, root, next);
+      else this.db.prepare("UPDATE dynamic_roots SET seq=seq+1, checkpoint=? WHERE run_id=? AND root=?").run(next, runId, root);
+      this.db.prepare("INSERT INTO dynamic_events VALUES(?,?,?,?,?)").run(runId, root, expected + 1, operation, event);
+      return true;
+    };
+    if (this.joiningDynamic?.runId === runId && this.joiningDynamic.root === root &&
+        (this.joiningDynamic.create ? expected === 0 && operation === "create" : expected > 0)) return commit();
+    if (this.reservingLaunch && expected === 0 && operation === "create") return commit();
+    const changed = this.workflowTx(commit);
+    if (changed && runId === this.fileOwner?.run) {
+      try {
+        const checkpoint = this.dynamicCheckpoint(runId, root);
+        const item = checkpoint && checkpointFile(JSON.parse(checkpoint.checkpoint).snapshot);
+        if (item) this.saveWorkflowFiles(this.runInfo(runId)!.project, [item]);
+      } catch { /* committed checkpoint remains authoritative */ }
+    }
+    return changed;
+  }
   private controller(runId: string, generation?: number): void {
     const control = this.controls.get(runId);
     const run: any = this.db.prepare("SELECT owner,generation FROM runs WHERE run_id=?").get(runId);
@@ -360,6 +1381,7 @@ export class ForgeLedger {
         this.settleConsumedWakes(runId);
       }
       const generation = Number(run.generation) + (run.owner ? 0 : 1);
+      if (!run.owner) this.quarantineProjectClaimsForRun(runId);
       this.controls.set(runId, { owner, generation });
       return generation;
     });
@@ -369,6 +1391,7 @@ export class ForgeLedger {
     this.tx(() => {
       this.controller(runId, generation);
       if (this.controls.get(runId)?.owner !== owner) throw new Error("owner mismatch");
+      this.quarantineProjectClaimsForRun(runId);
       this.db.prepare("UPDATE runs SET owner=NULL WHERE run_id=?").run(runId);
     });
     this.controls.delete(runId);
@@ -383,6 +1406,7 @@ export class ForgeLedger {
       if (result.changes !== 1) throw new Error("stale owner or generation");
       this.db.prepare("INSERT INTO control_recoveries VALUES(?,?,?,?,?,?)").run(runId, expectedOwner, expectedGeneration, newOwner, evidence, Date.now());
       this.db.prepare("UPDATE attempts SET state='unknown',unknown_since=COALESCE(unknown_since,?) WHERE run_id=? AND state IN ('reserved','running')").run(Date.now(), runId);
+      this.quarantineProjectClaimsForRun(runId);
       this.settleConsumedWakes(runId);
       return expectedGeneration + 1;
     });
@@ -453,6 +1477,38 @@ export class ForgeLedger {
   getCheckpoint(runId: string, taskId: string, checkpointId: string): string | undefined {
     return (this.db.prepare("SELECT value FROM checkpoints WHERE run_id=? AND task_id=? AND checkpoint_id=?").get(runId,taskId,checkpointId) as {value:string} | undefined)?.value;
   }
+  private readonly workflowListeners = new Set<() => void>();
+
+  onWorkflowCommit(refresh: () => void): () => void {
+    this.workflowListeners.add(refresh);
+    return () => { this.workflowListeners.delete(refresh); };
+  }
+
+  // Nested launch admissions share the outer transaction. Never notify on rollback.
+  private workflowTx<T>(fn: () => T): T {
+    const result = this.tx(fn);
+    for (const refresh of this.workflowListeners) {
+      try { refresh(); } catch { /* display cannot invalidate a committed write */ }
+    }
+    return result;
+  }
+
+  workflowFileIndex(project: string): ProjectFileIndexStore {
+    const canonical = canonicalClaimPath(project);
+    const ledger = this;
+    return {
+      get(kind, id) {
+        const row = ledger.db.prepare("SELECT relative,content,summary,digest FROM project_file_index WHERE project=? AND kind=? AND object_id=?").get(canonical, kind, id) as { relative: string; content: string; summary?: string; digest: string } | undefined;
+        if (!row || workflowDigestText(row.content) !== row.digest) return undefined;
+        return { relative: row.relative, content: row.content, ...(row.summary === undefined ? {} : { summary: row.summary }) };
+      },
+      put(kind, id, index) {
+        ledger.db.prepare("INSERT INTO project_file_index(project,kind,object_id,relative,digest,content,summary) VALUES(?,?,?,?,?,?,?) ON CONFLICT(project,kind,object_id) DO UPDATE SET relative=excluded.relative,digest=excluded.digest,content=excluded.content,summary=excluded.summary")
+          .run(canonical, kind, id, index.relative, workflowDigestText(index.content), index.content, index.summary ?? null);
+      },
+    };
+  }
+
   private tx<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try { const value = fn(); this.db.exec("COMMIT"); return value; }
@@ -466,6 +1522,22 @@ export class ForgeLedger {
   private current(row: any, generation: number): void {
     this.controller(row.run_id, generation);
     if (row.generation !== generation || row.current_generation !== generation) throw new Error("stale generation");
+  }
+  /** A controller boundary makes an active cross-session project claim uncertain, never free. */
+  private quarantineProjectClaimsForRun(runId: string): void {
+    const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project?: string; parent_session?: string } | undefined;
+    if (!run?.project || !run.parent_session) return;
+    const project = canonicalClaimPath(run.project);
+    const rows = this.db.prepare("SELECT definition_id,revision,value FROM project_definitions WHERE project=? AND definition_id LIKE 'claim:%'").all(project) as Array<{ definition_id: string; revision: number; value: string }>;
+    for (const row of rows) {
+      const current = readProjectDefinitionClaim(row.value);
+      if (!current || current.state !== "active" || (current.ownerRunId !== undefined && current.ownerRunId !== runId)) continue;
+      if (current.ownerRunId === undefined && current.session !== run.parent_session) continue;
+      const next = settleProjectDefinitionRecord(current, current.session, current.executionId, runId, "unknown", this.now());
+      if (!next) continue;
+      const updated = this.db.prepare("UPDATE project_definitions SET revision=?,value=?,updated_at=? WHERE project=? AND definition_id=? AND revision=?").run(row.revision + 1, JSON.stringify(next), this.now(), project, row.definition_id, row.revision);
+      if (updated.changes !== 1) throw new Error("project definition claim changed during controller recovery");
+    }
   }
   createRun(scope: RunScope): void {
     this.writable(); text(scope.runId, "run"); text(scope.project, "project"); text(scope.parentSession, "parent session");
@@ -499,6 +1571,7 @@ export class ForgeLedger {
         this.db.prepare("UPDATE attempts SET claims_released=1,observation_reason=COALESCE(observation_reason,'tracked background task lost on host restart'),observation_state='unknown' WHERE dispatch_id=?").run(row.dispatch_id);
         this.db.prepare("DELETE FROM claims WHERE dispatch_id=?").run(row.dispatch_id);
       }
+      this.quarantineProjectClaimsForRun(runId);
       this.settleConsumedWakes(runId);
       this.controls.set(runId, { owner: this.controls.get(runId)!.owner, generation: expected + 1 });
       return expected + 1;
@@ -653,10 +1726,8 @@ export class ForgeLedger {
       if (consumed) {
         const now = this.now();
         this.db.prepare("UPDATE wakes SET state='settled',updated_at=? WHERE run_id=? AND wake_id=? AND state='pending'").run(now, runId, receiptId);
-        // Goal continuation events tied to a receipt are settled once that
-        // receipt is consumed, even if their wake was never submitted while
-        // another turn handled the result.
-        this.db.prepare("UPDATE wakes SET state='settled',reason=NULL,updated_at=? WHERE run_id=? AND state='pending' AND wake_id LIKE 'goal:%' AND substr(wake_id, length(wake_id)-length(?)+1)=?").run(now, runId, receiptId, receiptId);
+        // A receipt does not prove delivery or settlement of a Goal wake.
+        // Keep that distinct responsibility pending for reconciliation.
       }
       return consumed;
     });
@@ -819,7 +1890,7 @@ export class ForgeLedger {
     this.writable();
     if (mode !== "normal" && mode !== "plan") throw new Error("invalid session mode");
     if (selectedObject !== undefined && (typeof selectedObject !== "string" || !selectedObject.trim())) throw new Error("invalid selected object");
-    return this.tx(() => {
+    return this.workflowTx(() => {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
       if (!run) throw new Error("unknown run");
@@ -976,7 +2047,7 @@ export class ForgeLedger {
     this.writable();
     this.tx(() => {
       this.controller(runId, generation);
-      this.db.prepare("DELETE FROM continuation_claims WHERE run_id=? AND predecessor_id=? AND successor_id=?").run(runId, predecessorId, successorId);
+      this.db.prepare("DELETE FROM continuation_claims WHERE run_id=? AND predecessor_id=? AND successor_id=? AND kind NOT LIKE 'workflow:%'").run(runId, predecessorId, successorId);
     });
   }
   getContinuationClaim(runId: string, predecessorId: string): Readonly<Record<string, unknown>> | undefined {
@@ -1029,6 +2100,8 @@ export class ForgeLedger {
       for (const row of workflows) {
         try {
           const state = JSON.parse(row.state) as any;
+          // A legacy interval has no proven end, even after detach or completion.
+          if (state?.goal?.activeSince !== undefined || state?.goalHistory?.some((g: { activeSince?: number }) => g.activeSince !== undefined)) { openWorkflow = true; break; }
           if (state?.goal && !state.goal.completed && !state.stopped) { openWorkflow = true; break; }
           if (state?.swarm && state.swarm.state !== "closed" && state.mode !== "solo") { openWorkflow = true; break; }
         } catch { openWorkflow = true; break; }

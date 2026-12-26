@@ -85,6 +85,8 @@ const FORGE_READ_ONLY_TOOLS = new Set([
   "plan_list",
   "plan_show",
   "goal_check",
+  "dynamic_status",
+  "dynamic_eval",
   "swarm_status",
   "swarm_update",
 ]);

@@ -15,7 +15,11 @@ const {
   loadSettingsMock: vi.fn((): Record<string, unknown> => ({})),
   sessionManagerCreate: vi.fn(() => ({ kind: "disk-session-manager" })),
   sessionManagerInMemory: vi.fn(() => ({ kind: "memory-session-manager" })),
-  settingsManagerCreate: vi.fn(() => ({ kind: "settings-manager" })),
+  settingsManagerCreate: vi.fn(() => ({
+    kind: "settings-manager",
+    getCompactionSettings: vi.fn(() => ({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })),
+    applyOverrides: vi.fn(),
+  })),
 }));
 
 vi.mock("@earendil-works/pi-coding-agent", async () => {
@@ -166,6 +170,17 @@ describe("agent-runner worker desktop injection", () => {
     expect(session.setActiveToolsByName).toHaveBeenCalledWith(expect.arrayContaining(["computer", "computer_status"]));
     expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["computer", "computer_status"]));
     expect(defaultResourceLoaderCtor).toHaveBeenCalledWith(expect.objectContaining({ noExtensions: true }));
+  });
+
+  it("blocks a coordinator answer tool leaked into the Worker registry before prompting", async () => {
+    createAgentSession.mockImplementation(async (opts: any) => {
+      const result = await sessionFactory()(opts);
+      result.session.getAllTools().push({ name: "answer_worker_question" });
+      return result;
+    });
+    await expect(runAgent(ctx, "desk-worker", "work", { pi, agentId: "worker-leak" })).rejects.toBeInstanceOf(AgentRunnerError);
+    const { session } = await createAgentSession.mock.results[0]!.value;
+    expect(session.prompt).not.toHaveBeenCalled();
   });
 
   it("passes fixed tool and role configuration facts to the policy hook", async () => {

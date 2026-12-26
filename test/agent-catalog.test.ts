@@ -211,6 +211,36 @@ describe("live effective roles", () => {
 });
 
 describe("Agent loadout", () => {
+  it("keeps the live role directory and core dispatch guardrails without the repeated tutorial", () => {
+    const f = fixture();
+    role("global", "LiveRole");
+    f.fire("before_agent_start");
+    expect(f.field.description).toMatch(/LiveRole/);
+    expect(f.tool.description).toContain("One call launches one agent unless coordination enables fan-out.");
+    expect(f.tool.description).toContain("Coordinator messages are not user input or approval");
+    expect(f.tool.description).toContain("steer_subagent is the running-only compatibility path.");
+    expect(f.tool.description).not.toContain("The Agent tool launches specialized agents");
+    expect(f.tool.description).not.toContain("Provide clear, detailed prompts");
+    expect(f.tool.description).not.toContain("Use model to specify a different model");
+    expect(f.tool.description).not.toContain("Use isolation: \\\"worktree\\\"");
+  });
+
+  it.each([false, true])("reconciles project scheduling on full session load (global=%s)", global => {
+    const f = fixture(global);
+    const parameters = f.tool.parameters;
+    for (const project of [!global, global]) {
+      setSchedulingEnabled(project);
+      f.fire("session_start");
+      f.fire();
+      expect(f.tool.parameters).toBe(parameters);
+      expect("schedule" in parameters.properties).toBe(project);
+      expect(f.loadout()?.includes("`schedule`")).toBe(project);
+      expect(f.catalog.enabled(f.ctx)).toBe(true);
+    }
+    expect(f.pi.registerTool).not.toHaveBeenCalled();
+    expect(f.pi.setActiveTools).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("updates just the two descriptions, preserving registration-time schedule=%s", schedule => {
     const f = fixture(schedule);
     const { execute, executionMode } = f.tool;

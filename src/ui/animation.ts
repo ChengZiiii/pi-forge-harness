@@ -1,4 +1,5 @@
 import type { AnimationStyle } from "../agent-registry.js";
+import { SETTINGS_DEFAULTS } from "../settings-defaults.js";
 import { logger } from "../logger.js";
 
 /** Default cadence for terminal animation frames. */
@@ -204,7 +205,7 @@ export function getSpinnerStyleForAgentType(agentType: string): SpinnerStyle | u
 /** Mutable global frames retained for backwards compatibility. */
 export const SPINNER: string[] = [...SPINNER_FRAMES.braille];
 
-let activeAnimationProfile: AnimationStyle = "orchestrator";
+let activeAnimationProfile: AnimationStyle = SETTINGS_DEFAULTS.animationStyle;
 
 function positiveModulo(value: number, divisor: number): number {
   if (divisor <= 0) return 0;

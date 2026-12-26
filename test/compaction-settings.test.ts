@@ -35,6 +35,7 @@ import {
   credentialFreeOrigin,
   computeSummaryEndpointHash,
   readCompactionSettings,
+  readRuntimeCompaction,
   resetCompactionSettings,
   resolveCompactionPolicy,
   resolveSummaryEndpoint,
@@ -165,6 +166,12 @@ describe("compaction policy thresholds", () => {
     ];
     for (const [windowTokens, reserve, critical] of windows) {
       expect(computePercentReserve(windowTokens, 88)).toBe(reserve);
+      for (const settings of [{}, { reuseCache: false }, { keepRecentTokens: 1 }, { strategy: "percent" as const }]) {
+        const effective = resolveCompactionPolicy({ windowTokens, settings });
+        expect(effective).toMatchObject({ source: "forge", percent: 88, criticalTokens: critical });
+        expect(shouldTriggerCompaction(critical, effective)).toBe(false);
+        expect(shouldTriggerCompaction(critical + 1, effective)).toBe(true);
+      }
       const policy = resolveCompactionPolicy({
         windowTokens,
         host: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
@@ -220,8 +227,8 @@ describe("compaction policy thresholds", () => {
       host: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
       settings: { keepRecentTokens: 60_000 },
     });
-    expect(base.criticalTokens).toBe(114_688);
-    expect(changed.criticalTokens).toBe(114_688);
+    expect(base.criticalTokens).toBe(115_343);
+    expect(changed.criticalTokens).toBe(115_343);
     expect(base.keepRecentTokens).toBe(20_000);
     expect(changed.keepRecentTokens).toBe(60_000);
     expect(changed.hasCompactablePrefix).toBe(true);
@@ -229,7 +236,7 @@ describe("compaction policy thresholds", () => {
 
   it("inherits host fields individually and overrides only explicit settings", () => {
     const host: HostCompactionSettings = { enabled: true, reserveTokens: 12_000, keepRecentTokens: 9_000 };
-    const inherited = resolveCompactionPolicy({ windowTokens: 131_072, host, settings: {} });
+    const inherited = resolveCompactionPolicy({ windowTokens: 131_072, host, settings: { strategy: "reserve" } });
     expect(inherited.reserveTokens).toBe(12_000);
     expect(inherited.keepRecentTokens).toBe(9_000);
     expect(inherited.criticalTokens).toBe(119_072);
@@ -249,13 +256,13 @@ describe("compaction policy thresholds", () => {
       host,
       settings: { keepRecentTokens: 5_000 },
     });
-    expect(keepOnly.reserveTokens).toBe(12_000);
+    expect(keepOnly.reserveTokens).toBe(15_729);
     expect(keepOnly.keepRecentTokens).toBe(5_000);
-    expect(keepOnly.criticalTokens).toBe(119_072);
-    expect(keepOnly.source).toBe("host");
+    expect(keepOnly.criticalTokens).toBe(115_343);
+    expect(keepOnly.source).toBe("forge");
 
     const defaults = resolveCompactionPolicy({ windowTokens: 131_072, settings: {} });
-    expect(defaults.reserveTokens).toBe(16_384);
+    expect(defaults.reserveTokens).toBe(15_729);
     expect(defaults.keepRecentTokens).toBe(20_000);
   });
 
@@ -507,6 +514,21 @@ describe("compaction settings persistence and validation", () => {
     vi.clearAllMocks();
     rmSync(globalDirAgentDir, { recursive: true, force: true });
     rmSync(projectDir, { recursive: true, force: true });
+  });
+
+  it("reloads trigger precedence and diagnoses invalid overrides without writing", () => {
+    for (const [compaction, criticalTokens, status] of [
+      [{ percent: 75 }, 75000, "ready"], [{ reserveTokens: 0, percent: 75 }, 100000, "ready"],
+      [{ strategy: "percent", reserveTokens: 0, percent: 75 }, 75000, "ready"],
+      [{ strategy: "reserve" }, 90000, "ready"], [{ percent: 100 }, 90000, "fallback"],
+      [{ strategy: "invalid" }, 90000, "fallback"], [{}, 88000, "ready"], [undefined, 88000, "ready"],
+    ] as const) {
+      const data = JSON.stringify({ compaction });
+      writeFileSync(globalCanonical(), data);
+      expect(resolveCompactionPolicy({ windowTokens: 100000, host: { reserveTokens: 10000 }, settings: readRuntimeCompaction() }))
+        .toMatchObject({ criticalTokens, status });
+      expect(readFileSync(globalCanonical(), "utf8")).toBe(data);
+    }
   });
 
   it("reads defaults from missing/corrupt/invalid files without repairing them", () => {
@@ -878,13 +900,13 @@ describe("compaction settings persistence and validation", () => {
     expect(en.select).toHaveBeenCalledTimes(1);
     const [enTitle, enOptions] = en.select.mock.calls[0] as [string, string[]];
     expect(enTitle).toContain("Auto compaction: disabled");
-    expect(enTitle).toContain("Effective window 256 Ki · reserve 16,384 · critical 245,760 Tokens");
-    expect(enOptions.some((option) => option.startsWith("Trigger strategy (current: Reserve context)"))).toBe(true);
-    expect(enOptions.some((option) => option.startsWith("Reserve context (current: 16,384 Tokens · inherited from host)"))).toBe(true);
+    expect(enTitle).toContain("Effective window 256 Ki · at 88% reserve 31,458 · critical 230,686 Tokens");
+    expect(enOptions.some((option) => option.startsWith("Trigger strategy (current: Percent)"))).toBe(true);
+    expect(enOptions.some((option) => option.startsWith("Trigger percent (current: 88% · default)"))).toBe(true);
     expect(enOptions.some((option) => option.startsWith("Keep recent context (current: 20,000 Tokens · inherited from host)"))).toBe(true);
     expect(enOptions.some((option) => option.startsWith("Compaction model (current: Follow current model)"))).toBe(true);
-    expect(enOptions.some((option) => option.startsWith("Reuse context cache (current: Best effort)"))).toBe(true);
-    expect(enOptions.some((option) => option.startsWith("Trigger percent"))).toBe(false);
+    expect(enOptions.some((option) => option.startsWith("Reuse context cache (current: Pi default)"))).toBe(true);
+    expect(enOptions.some((option) => option.startsWith("Reserve context"))).toBe(false);
     expect(enOptions.some((option) => option.startsWith("Thinking level"))).toBe(false);
     expect(existsSync(globalCanonical())).toBe(false);
 
@@ -894,14 +916,30 @@ describe("compaction settings persistence and validation", () => {
     await showCompactionSettingsMenu(zh.ctx as never, env);
     const [zhTitle, zhOptions] = zh.select.mock.calls[0] as [string, string[]];
     expect(zhTitle).toContain("自动压缩：关闭");
-    expect(zhTitle).toContain("有效窗口 256 Ki · 预留 16,384 · 临界 245,760 Tokens");
-    expect(zhOptions.some((option) => option.startsWith("触发策略（当前：预留上下文）"))).toBe(true);
-    expect(zhOptions.some((option) => option.startsWith("预留上下文（当前：16,384 Tokens · 继承宿主）"))).toBe(true);
+    expect(zhTitle).toContain("有效窗口 256 Ki · 88% 时预留 31,458 · 临界 230,686 Tokens");
+    expect(zhOptions.some((option) => option.startsWith("触发策略（当前：百分比）"))).toBe(true);
+    expect(zhOptions.some((option) => option.startsWith("触发比例（当前：88% · 初值）"))).toBe(true);
     expect(zhOptions.some((option) => option.startsWith("保留近期上下文（当前：20,000 Tokens · 继承宿主）"))).toBe(true);
     expect(zhOptions.some((option) => option.startsWith("压缩模型（当前：跟随当前模型）"))).toBe(true);
-    expect(zhOptions.some((option) => option.startsWith("复用上下文缓存（当前：尽量复用）"))).toBe(true);
-    expect(zhOptions.some((option) => option.startsWith("触发比例"))).toBe(false);
+    expect(zhOptions.some((option) => option.startsWith("复用上下文缓存（当前：Pi 默认）"))).toBe(true);
+    expect(zhOptions.some((option) => option.startsWith("预留上下文"))).toBe(false);
     expect(zhOptions.some((option) => option.startsWith("思考档位"))).toBe(false);
+    expect(existsSync(globalCanonical())).toBe(false);
+  });
+
+  it("reports a claimed summary provider and the actual host threshold", async () => {
+    setLanguage("en");
+    const h = fakeMenuCtx();
+    h.selectQueue.push(undefined);
+    await showCompactionSettingsMenu(h.ctx as never, {
+      hasSummaryOwner: () => true,
+      getHostSettings: () => ({ enabled: true, reserveTokens: 16_384 }),
+      getWindowTokens: () => 262_144,
+    });
+    const [title] = h.select.mock.calls[0] as [string, string[]];
+    expect(title).toContain("Another extension claimed summaries. Pi controls the trigger");
+    expect(title).toContain("critical 245,760 Tokens");
+    expect(title).not.toContain("critical 230,686 Tokens");
     expect(existsSync(globalCanonical())).toBe(false);
   });
 

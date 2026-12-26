@@ -1,13 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isValidType } from "../agent-types.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentRecord } from "../types.js";
 import type { ForgeLedger } from "./ledger.js";
-import { noteGoalProgress, type WorkflowState, type registerWorkflows } from "./workflows/index.js";
+import type { WorkflowAdmissionRequest, WorkflowStartBatch } from "../agent-manager.js";
+import { workflowTaskRole, noteGoalProgress, type WorkflowState, type registerWorkflows } from "./workflows/index.js";
 import { normalizeSwarmPath, selectSwarmReady, type ContainsCheck, type SwarmLedger, type SwarmTask } from "./workflows/swarm-scheduler.js";
 
 class ContainsCheckFailed extends Error {}
@@ -103,7 +103,9 @@ export class WorkflowReconciler {
   constructor(private readonly pi: ExtensionAPI, private readonly manager: AgentManager,
     private readonly workflows: ReturnType<typeof registerWorkflows>, private readonly ledger: ForgeLedger,
     private readonly runId: string, private readonly generation: number, private readonly session: string,
-    private readonly ctx: ExtensionContext) {}
+    private readonly ctx: ExtensionContext) {
+    workflows.configureRoleResolver(session, role => manager.workflowRoleDigest(role, pi, ctx));
+  }
 
   private update(object: string, mutate: (state: ReturnType<ReturnType<typeof registerWorkflows>["getState"]>) => boolean): boolean {
     const state = this.workflows.getState(this.session, object);
@@ -151,6 +153,29 @@ export class WorkflowReconciler {
   /** Passive history reconciliation; never spawns a worker. */
   reconcileReadOnly(): void { this.reconcile({ allowDispatch: false }); }
   /** Admit already-authorized candidates only after runtime readiness and dispatch are enabled. */
+  admitAuthorized(input: { session: string; objectId: string; rootId: string; ownerEpoch: number; decisionId: string; nextState: WorkflowState; allowedTaskIds: string[] }) {
+    const { session, objectId, rootId, ownerEpoch, decisionId, allowedTaskIds } = input;
+    if (session !== this.session) throw new Error("workflow admission session mismatch");
+    const state = this.workflows.getState(session, objectId);
+    const allowed = new Set(allowedTaskIds);
+    if (state.rootId !== rootId || state.ownerEpoch !== ownerEpoch || state.executionAuthorization?.decisionId !== decisionId
+      || !state.consumed.includes(decisionId) || JSON.stringify(state) !== JSON.stringify(input.nextState)
+      || !state.swarm || state.swarm.tasks.length !== allowed.size || state.swarm.tasks.some(t => !allowed.has(t.id))) {
+      throw new Error("workflow launch owner, decision or task scope changed");
+    }
+    const batch: WorkflowStartBatch = { ledger: this.ledger, reserved: 0, starts: [] };
+    const candidates = this.workflows.dispatch(session, objectId);
+    let admitted = 0;
+    const blocked: string[] = [];
+    for (const task of candidates) {
+      this.start(objectId, task.id, batch);
+      const current = this.workflows.getState(session, objectId).swarm?.tasks.find(t => t.id === task.id);
+      if (current?.state === "reserved" && current.attempts.length > task.attempts.length) admitted++;
+      else blocked.push(`${task.id}: ${current?.waitReason ?? "reservation pending reconciliation"}`);
+    }
+    return { admitted, eligible: candidates.length, blocked, publish: () => { for (const start of batch.starts) start(); } };
+  }
+
   admitReady(): void { this.reconcile({ allowDispatch: true }); }
   /** Reconcile committed receipts first. Delivery is separate from acceptance. */
   reconcile(options: { allowDispatch?: boolean } = {}): void {
@@ -190,6 +215,15 @@ export class WorkflowReconciler {
                 if (!stopConfirmed) {
                   t.state = "failed"; t.decision = "unknown";
                   t.waitReason = "Worker stop is not confirmed; automatic writable rework blocked";
+                } else if (s.stopped || result.status === "stopped" || result.status === "aborted" || result.outcome !== "executed") {
+                  // Spare retries cannot override cancellation or a budget gate.
+                  // Do not infer execution or permission from Worker prose.
+                  t.state = "failed"; t.decision = "needs-decision";
+                  t.waitReason = "Worker stopped or execution not established; review before rework";
+                } else if (t.attempts.at(-2)?.status === "failed" && t.attempts.at(-2)?.report === a.report) {
+                  // Changing only the call ID is not evidence of progress.
+                  t.state = "failed"; t.decision = "needs-decision";
+                  t.waitReason = "Repeated worker failure without progress; review evidence before rework";
                 } else if (t.rework && t.rework.used < t.rework.budget) {
                   t.state = "ready"; t.decision = "retryable"; delete t.waitReason;
                 } else {
@@ -214,7 +248,8 @@ export class WorkflowReconciler {
           }
         }
         const current = this.workflows.getState(this.session, state.object);
-        if (!current.paused && !current.stopped) {
+        // A dispatch freeze prevents refill, not receipt or independent acceptance.
+        if (!current.stopped) {
           // Rehydrate an acceptance committed to the durable ledger before a
           // crash/workflow-state update. Never re-accept or re-check committed evidence.
           for (const task of current.swarm?.tasks ?? []) {
@@ -244,7 +279,7 @@ export class WorkflowReconciler {
           if (["reported", "accepted"].includes(task.state)) this.progress(state.object, `receipt:${state.object}:${task.id}:${attempt.callId}`, true);
           if (task.state === "accepted") this.progress(state.object, `accept:${state.object}:${task.id}:${attempt.callId}`, true);
         }
-        if (options.allowDispatch !== false) {
+        if (options.allowDispatch !== false && synced.proposalKind !== "composite") {
           for (const proposed of this.workflows.dispatch(this.session, state.object)) this.start(state.object, proposed.id);
         }
       }
@@ -347,7 +382,17 @@ export class WorkflowReconciler {
     });
   }
 
-  private start(object: string, taskId: string): void {
+  private sourceBlocked(state: WorkflowState): string | undefined {
+    if (!state.basisKind || state.basisKind === "plan") return;
+    const service = this.workflows.getLaunchService();
+    if (service?.checkSourceForResume) {
+      try { service.checkSourceForResume(state); return; } catch { /* fail closed */ }
+    }
+    return "Source approval unavailable or changed; review again";
+  }
+
+  private start(object: string, taskId: string, batch?: WorkflowStartBatch): void {
+    if (this.workflows.getMode(this.session).mode !== "normal") return;
     // Re-evaluate admission after every reservation, not against a stale batch.
     const candidate = this.workflows.dispatch(this.session, object).find(t => t.id === taskId);
     if (!candidate) return;
@@ -388,54 +433,125 @@ export class WorkflowReconciler {
     }
     const id = randomUUID(), number = Math.max(0, ...candidate.attempts.map(a => a.number)) + 1;
     const candidateClaims = candidate.claims ?? [];
-    const role = candidate.agent ?? (candidateClaims.length > 0 && candidateClaims.every(c => c.mode === "read") ? "Explore" : "general-purpose");
-    let baseline: Record<string, string | null> | undefined;
-    try { baseline = captureBaseline(realpathSync(this.ctx.cwd), candidate.checks); } catch { baseline = undefined; }
-    const reserved = this.update(object, s => {
-      const t = s.swarm?.tasks.find(x => x.id === taskId);
-      if (!t || t.state !== "ready") return false;
-      if (requiresReworkBudget) {
-        if (!t.rework || t.rework.used >= t.rework.budget) return false;
-        t.rework.used += 1;
-      }
-      t.state = "reserved"; delete t.decision; delete t.waitReason;
-      t.attempts.push({ number, callId: id, agent: role, status: "reserved", ...(t.checks ? { checks: structuredClone(t.checks) } : {}), ...(baseline ? { baseline } : {}) }); return true;
-    });
-    if (!reserved) return;
-    let spawned = false;
-    try {
-      if (!isValidType(role)) throw new Error(`Worker role unavailable: ${role}`);
-      const claims = candidateClaims.map(c => {
-        normalizeSwarmPath(c.path); // Validate without lowercasing a case-sensitive filesystem path.
-        return { path: path.resolve(this.ctx.cwd, c.path.replace(/\\/g, "/")), mode: c.mode };
-      });
-      const taskKey = JSON.stringify([object, taskId]);
-      const swarm = this.workflows.getState(this.session, object).swarm!;
-      const workerPrompt = buildWorkerPrompt(swarm, candidate);
-      this.manager.spawn(this.pi, this.ctx, role, workerPrompt, {
-        description: candidate.description, isBackground: true, taskId: taskKey, dispatchId: id, attempt: number, claims,
-        origin: "workflow", authorizedWorkflow: true,
-        ...(candidate.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
-      });
-      const spawnedRecord = this.manager.getRecord(id);
-      if (spawnedRecord?.promise) {
-        void spawnedRecord.promise.catch(error => {
-          const reason = error instanceof Error ? error.message : String(error);
-          this.fail(object, taskId, id, reason);
-        });
-      }
-      spawned = true;
-      this.update(object, s => {
-        const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
-        if (!t || !a || a.callId !== id || t.state !== "reserved") return false;
-        t.state = "running"; a.status = "running";
-        noteGoalProgress(s, `start:${object}:${taskId}:${id}`, false);
+    const role = workflowTaskRole(candidate);
+    const currentState = this.workflows.getState(this.session, object);
+    const blocked = this.sourceBlocked(currentState);
+    if (blocked) {
+      this.update(object, state => {
+        const task = state.swarm?.tasks.find(t => t.id === taskId);
+        if (!task || task.waitReason === blocked) return false;
+        task.waitReason = blocked;
         return true;
       });
+      return;
+    }
+    const expectedRoleDigest = currentState.roleDigests?.[taskId];
+    let liveDigest: string | undefined;
+    try { liveDigest = this.manager.workflowRoleDigest(role, this.pi, this.ctx); }
+    catch { /* An unavailable original binding cannot authorize a fallback. */ }
+    if (!expectedRoleDigest || liveDigest !== expectedRoleDigest || !isValidType(role)) {
+      this.update(object, state => {
+        const task = state.swarm?.tasks.find(t => t.id === taskId);
+        const reason = "Workflow role binding missing or changed; verify the original role and model before dispatch";
+        if (!task || task.state !== "ready" || task.waitReason === reason) return false;
+        task.waitReason = reason;
+        return true;
+      });
+      return;
+    }
+    let baseline: Record<string, string | null> | undefined;
+    try { baseline = captureBaseline(realpathSync(this.ctx.cwd), candidate.checks); } catch { baseline = undefined; }
+    const nextState = structuredClone(currentState);
+    const nextTask = nextState.swarm?.tasks.find(task => task.id === taskId);
+    if (!nextTask || nextTask.state !== "ready") return;
+    if (requiresReworkBudget) {
+      if (!nextTask.rework || nextTask.rework.used >= nextTask.rework.budget) return;
+      nextTask.rework.used += 1;
+    }
+    nextTask.state = "reserved"; delete nextTask.decision; delete nextTask.waitReason;
+    nextTask.attempts.push({ number, callId: id, agent: role, status: "reserved", ...(nextTask.checks ? { checks: structuredClone(nextTask.checks) } : {}), ...(baseline ? { baseline } : {}) });
+    nextState.generation = currentState.generation + 1;
+    const ownerEpoch = currentState.ownerEpoch ?? 1;
+    nextState.ownerEpoch = ownerEpoch;
+    const expectedState = JSON.stringify(currentState);
+    const committedState = JSON.stringify(nextState);
+    const claims = candidateClaims.map(c => {
+      normalizeSwarmPath(c.path);
+      return { path: path.resolve(this.ctx.cwd, c.path.replace(/\\/g, "/")), mode: c.mode };
+    });
+    const workflowAdmission: WorkflowAdmissionRequest = {
+      rootId: currentState.rootId ?? currentState.swarm?.runId ?? currentState.object,
+      objectId: currentState.object,
+      workflowTaskId: taskId,
+      ownerEpoch,
+      expectedWorkflowState: expectedState,
+      nextWorkflowState: committedState,
+      definitionDigest: createHash("sha256").update(JSON.stringify({ root: currentState.rootId, target: currentState.targetId, object: currentState.object, task: candidate, role, checks: candidate.checks ?? [] })).digest("hex"),
+      expectedRoleDigest,
+      ...(currentState.executionAuthorization?.decisionId && currentState.consumed.includes(currentState.executionAuthorization.decisionId)
+        ? { decisionId: currentState.executionAuthorization.decisionId } : {}),
+      validateBeforeAdmission: () => {
+        const latest = this.workflows.getState(this.session, object);
+        if (this.workflows.getMode(this.session).mode !== "normal" || !this.workflows.dispatch(this.session, object).some(t => t.id === taskId)) return "workflow dispatch no longer authorized";
+        if (latest.generation !== currentState.generation || JSON.stringify(latest) !== expectedState) return "workflow changed before transactional admission";
+        if (latest.stopped || latest.paused || latest.swarm?.state !== "active") return "workflow dispatch is paused or stopped";
+        return this.sourceBlocked(latest);
+      },
+      validateBeforePrompt: () => {
+        const latest = this.workflows.getState(this.session, object);
+        const task = latest.swarm?.tasks.find(task => task.id === taskId);
+        if (!task || latest.roleDigests?.[taskId] !== expectedRoleDigest || workflowTaskRole(task) !== role || this.workflows.getMode(this.session).mode !== "normal" || latest.ownerEpoch !== ownerEpoch || latest.rootId !== nextState.rootId
+          || latest.executionAuthorization?.decisionId !== nextState.executionAuthorization?.decisionId || task?.attempts.at(-1)?.callId !== id
+          || !["reserved", "running"].includes(task.state)) return "workflow changed after transactional admission";
+        if (latest.stopped || latest.paused || latest.swarm?.state !== "active") return "workflow dispatch is paused or stopped";
+        return this.sourceBlocked(latest);
+      },
+    };
+    const swarm = structuredClone(nextState.swarm!);
+    const workerPrompt = buildWorkerPrompt(swarm, nextTask);
+    const recordInvalidClaim = (reason: string) => {
+      // Invalid claims fail before the atomic reservation. Preserve a failed
+      // workflow receipt only; do not invent a durable dispatch or a write lock.
+      if (!/^(Directory claims are not supported|Read claim target (must be an existing regular file|does not exist))/.test(reason)) return false;
+      return this.update(object, s => {
+        const t = s.swarm?.tasks.find(x => x.id === taskId);
+        if (!t || t.state !== "ready" || s.generation !== currentState.generation) return false;
+        t.attempts.push({ number, callId: id, agent: role, status: "failed", report: reason });
+        t.state = "failed"; t.decision = "needs-decision"; t.waitReason = "Correct the invalid claim before authorizing a new attempt";
+        return true;
+      });
+    };
+    let spawned = false;
+    try {
+      this.manager.spawn(this.pi, this.ctx, role, workerPrompt, {
+        description: candidate.description, isBackground: true, taskId: JSON.stringify([object, taskId]), dispatchId: id, attempt: number, claims,
+        origin: "workflow", authorizedWorkflow: true, workflowAdmission,
+        ...(candidate.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+      }, batch);
+      const publish = () => {
+        const spawnedRecord = this.manager.getRecord(id);
+        if (spawnedRecord?.promise) {
+          void spawnedRecord.promise.catch(error => {
+            const reason = error instanceof Error ? error.message : String(error);
+            if (!recordInvalidClaim(reason)) this.fail(object, taskId, id, reason);
+          });
+        }
+        spawned = true;
+        this.update(object, s => {
+          const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
+          if (!t || !a || a.callId !== id || t.state !== "reserved") return false;
+          t.state = "running"; a.status = "running";
+          noteGoalProgress(s, `start:${object}:${taskId}:${id}`, false);
+          return true;
+        });
+      };
+      if (batch) batch.starts.push(publish);
+      else publish();
     } catch (error) {
       // Once spawn returns, a CAS failure cannot prove the child did not run.
-      if (spawned) throw error;
+      if (batch || spawned) throw error;
       const reason = error instanceof Error ? error.message : String(error);
+      if (recordInvalidClaim(reason)) return;
       if (/dispatch disabled|capacity|resource conflict|role unavailable/i.test(reason)) {
         this.update(object, s => {
           const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);

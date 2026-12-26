@@ -529,6 +529,7 @@ describe("main gate policy and composition", () => {
       ["computer", { action: "focus_app" }],
       ["computer", { action: "capture_evil" }],
       ["plan_write", { object: "o1" }],
+      ["forge_prepare", { groups: ["plan"] }],
       ["plan_tick", { object: "o1", task: 1 }],
       ["plan_close", { object: "o1" }],
       ["goal_write", { object: "o1" }],
@@ -866,6 +867,7 @@ describe("Worker gate ownership and policy", () => {
       otherTool("grep"),
       otherTool("session_search"),
       otherTool("plan_approve"),
+      otherTool("forge_prepare"),
       otherTool("bash"),
     ];
     const { pi, emit } = createPi(tools);
@@ -879,6 +881,7 @@ describe("Worker gate ownership and policy", () => {
       ["grep", { pattern: "x" }],
       ["session_search", { query: "x" }],
       ["plan_approve", { object: "o1" }],
+      ["forge_prepare", { groups: ["plan"] }],
       ["bash", { command: "npm run build", run_in_background: true }],
     ] as const) {
       await expect(emit(toolCall(name, input), workerCtx.ctx), name).resolves.toMatchObject({ block: true });

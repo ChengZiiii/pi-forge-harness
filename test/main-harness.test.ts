@@ -16,7 +16,7 @@
  *    throws on use.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -180,9 +180,19 @@ describe("main harness: master switch and singleton controller (2.1)", () => {
     delete process.env.PI_FORGE_ENABLED;
   });
 
+  // Load the full extension graph under the disabled switch before timing registrations.
+  let indexMod: typeof import("../src/index.js");
+  beforeAll(async () => {
+    process.env.PI_FORGE_ENABLED = "0";
+    try {
+      indexMod = await import("../src/index.js");
+    } finally {
+      delete process.env.PI_FORGE_ENABLED;
+    }
+  });
+
   it("PI_FORGE_ENABLED=0 performs zero registrations and creates no main harness", async () => {
     process.env.PI_FORGE_ENABLED = "0";
-    const indexMod = await import("../src/index.js");
     const mainMod = await freshMainHarness();
     const pi = buildPiMock();
     await indexMod.default(pi);

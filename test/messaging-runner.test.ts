@@ -10,6 +10,8 @@ const { createAgentSession, loaderOptions, getConfigMock, getAgentConfigMock, ge
   // Defaults mirror SettingsManager defaults (no override), tests may retarget.
   settingsManagerMock: (() => {
     const mock = {
+      getCompactionSettings: vi.fn(() => ({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })),
+      applyOverrides: vi.fn(),
       getShellPath: vi.fn(() => undefined),
       getShellCommandPrefix: vi.fn(() => undefined),
       isProjectTrusted: vi.fn(() => false),

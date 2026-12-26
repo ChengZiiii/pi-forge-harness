@@ -48,7 +48,7 @@ export const REASONING_LEVELS: readonly string[] = ["off", "minimal", "low", "me
 const BUILTIN_TOOL_SET: ReadonlySet<string> = new Set(BUILTIN_TOOL_NAMES);
 const READ_ONLY_TOOL_SET: ReadonlySet<string> = new Set(READ_ONLY_TOOL_NAMES);
 /** Same orchestration tools excluded from worker sessions in agent-runner.ts. */
-const EXCLUDED_CHILD_TOOL_NAMES: readonly string[] = ["Agent", "get_subagent_result", "steer_subagent", "send_subagent_message", "respond_to_coordinator"];
+const EXCLUDED_CHILD_TOOL_NAMES: readonly string[] = ["Agent", "get_subagent_result", "steer_subagent", "answer_worker_question", "send_subagent_message", "respond_to_coordinator"];
 
 const UNSAFE_ROLE_NAME_RE = /[/\\]|\.\.|[\x00-\x1F]/;
 const MAX_ROLE_NAME_LENGTH = 100;
