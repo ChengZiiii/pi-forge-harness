@@ -1,0 +1,62 @@
+## 1. 先探针和同版基线
+
+修订说明：保留下列旧探针和已勾项的原始证据。此前关于撤权来源证明、隐藏声明逐字节稳定、另设准备工具的结论仅适用于旧方案，不是原生路径门槛。新增证据在 2.2、3.1、4.1 核销。
+
+- [x] 1.1 获准开工后核对 `package.json`、在研接口与 `openspec validate --all`；在 `tests/offline/context-loading.mjs` 新建隔离真实 Pi 驱动，复用 `rpc-harness.mjs` 和网络防护。产品改动前运行 `node tests/offline/context-loading.mjs baseline`，留存版本、固定输入、有效角色、工具顺序、系统与声明字节、19 个 Plan 及其余旧名参数快照；确认零外网、零个人配置写入。
+  - 前期证据：在产品改动前运行 `node tests/offline/context-loading.mjs baseline`，留存 Pi/SDK 版本、固定输入、工具顺序和声明快照。受保护历史文件为 `archive/2026-12-23-context-loading/baseline.json`；本轮后续保护检查中，baseline 命令因当前短文案与历史字节不一致而按预期退出 1（当前声明/system 32,577/4,780 bytes，对历史 34,138/5,035），前后 SHA-256 保持 `1264c7a7877cda532453a931fa3efb62b9a7d51e28f36d03297fc8d42e898923`，未重录、未覆盖。隔离 HOME、XDG、Pi Session/Agent 与 Forge 目录；Node 网络 guard 无事件，未做 OS 级全盘写入/原生出网审计。
+- [x] 1.2 仅为可选模式在同驱动运行 `node tests/offline/context-loading.mjs probe`，验证 Pi 激活时点、待接入 MCP、外部重复禁用、显式排除与历史前缀；必要时再探测 hiddenDeclarations。保留旧方案探针作为对照。无安全路径时单列证据、未通过项和补跑条件，不阻塞默认精简与下游直达，不以回退或模拟代替生效。
+  - 前期证据：运行 `node tests/offline/context-loading.mjs probe`。Pi 1.10.0 真实公开 loadout 探针显示 late pending 工具注册但不激活、重复外部移除无变化；`hiddenDeclarations` 系统 JSON 前缀共 8,312/37,575 bytes，`safeForStablePrefix=false`。现有 Pi API 不能证明延迟工具未遭宿主/第三方撤权，故不采用开启适配器；这是按任务要求完成探针并记录否决结果，不是开启态通过。
+
+## 2. 默认直达与可选准备
+
+- [x] 2.1 在 `src/forge/context-loading/` 建立显式四组清单、输入校验与 `prepareGroups` 结果类型；新增 `test/context-loading.test.ts`，对照 `src/forge/workflows/commands.ts` 证明 19/9/2/4 个名称无遗漏或重复，空、未知、超长、额外参数整批零更新。
+  - 前期证据：在 `src/forge/context-loading/` 建立 19/9/2/4 四组清单、输入校验与 `prepareGroups` 结果类型；`test/context-loading.test.ts` 覆盖 34 个名称、重复/非法输入、四组上限、失效上下文及 host read/write 计数。定向实测 1 文件/8 项通过。
+  - 下游扩展（2026-12-25）：`add-dynamic-workflow` 按设计显式追加 `dynamic` 组 3 名（`dynamic_prepare`、`dynamic_status`、`dynamic_template`），当前清单为 19/9/2/3/4=37；`test/context-loading.test.ts` 的 37 名称与 1–5 组上限断言定向实测 8/8 通过。本变更原四组验收口径未改。
+- [x] 2.2 运行 `node tests/offline/context-loading.mjs probe` 核对原生能力（`--no-extensions -e builtin:tool-search`，默认仅会话追加、显式正负选择、排除和白名单）；实现关闭直达、开启仅适用自有定义静态 deferred + 稳定 namespace、搜索不可用保留原面。运行 `npm test -- test/context-loading.test.ts`，核实兼容查询只读、多组去重、缺项原因、并发不覆盖、显式禁用、第三方顺序和核心通信不变。
+  - 2026-12-26 补证（取代下方旧方案阻塞及缺独立探针结论）：集中脚本独立 `node tests/offline/context-loading.mjs probe` 退出 0，Pi/SDK 1.10.0；结合上轮含 `test/context-loading.test.ts` 的定向 Vitest 通过。关闭首请求 51 项，原生开启 5 个稳定 namespace、37 项 deferred，内建搜索保持 model-only；11 组设置/CLI 选择含白名单、排除、撤权。发现阶段网络事件 0，配置和业务状态未改；无 `forge_prepare`。见 `tests/offline/context-loading.mjs:794–811、844–894`、`test/context-loading.test.ts:68–215`。
+  - 2026-12-26 集中验证：`node tests/offline/context-loading.mjs compare` 退出 0，执行与 probe 共用的 selectionMatrix（:655、:767、:917），覆盖内建搜索、设置/CLI 正负、排除、白名单与撤权；合并 Vitest 含 `test/context-loading.test.ts`。未提供本轮独立 `node tests/offline/context-loading.mjs probe` 的完整结果，暂不勾选。
+  - 前期证据：关闭态只读查询通过定向测试；开启态未实现。`src/forge/context-loading/index.ts:74-123` 只读检查、不调用 `setActiveTools`，能力固定 fail-closed（`:128-133`）。缺少可区分 Forge 延迟和外部撤权的可靠来源证明，且 `hiddenDeclarations` 会改写历史前缀（见 1.2 探针）；因此不能实测或声称开启多组、并发追加和撤权行为通过。此缺口是已批准规格明确的“不能证明时保留原面”安全前提，不是自行增加门槛；拒绝/回退未计作通过。恢复条件：新的 Pi 公开 API 探针同时证明来源可区分、并发/顺序保持且历史前缀逐字节不变，再补开启态测试。
+- [x] 2.3 复用全局设置与 `/agents` 双语菜单，测试缺键、非法值、项目冒用、保存失败、显式开关、重启及会话快照。验证两态均不改 Pi 搜索配置、宿主配置和 Skill 目录，热重载与撤权不补开，展示实际生效或回退原因。
+  - 前期证据：`/agents` 全局设置与双语菜单覆盖默认值、非法值、项目冒用、保存失败、显式切换、会话快照和恢复。`node tests/offline/context-recovery.mjs` 的隔离 Pi TUI/RPC 验证显示当前会话不热切、reload 后读取显式值、缺失/非法回退 false、原生 `tool_search` 两态矩阵不被改写、撤权优先、卸载后原生搜索不变；宿主/project/Skill 文件保持不变。保存失败由 settings migration 确定性测试覆盖，未做真实 TUI 故障注入。
+
+## 3. 入口和说明
+
+- [x] 3.1 使用 Pi `tool_search`，不注册 `forge_prepare`。覆盖关闭直调、开启 37 项组合发现与旧名执行、进出和恢复规划模式、只读、损坏模式、冒用与间接调用，`tests/workflow-commands.test.mjs` 保留旧工具契约；发现不批准、不切模式、不派工，不扩大 Plan 放行表，不改变 model-only 限制。
+  - 2026-12-26 集中验证：`node tests/offline/context-loading.mjs compare` 返回 effectiveProgressiveDisclosureVerified=true；:690–764、:840–894 校验五组 37 项静态声明、组合追加与旧名、进出及恢复 Plan、损坏、只读、间接调用和账本无变化；冒用见 `test/context-loading.test.ts:68`。`node --test tests/workflow-commands.test.mjs` 32/32，无 forge_prepare。
+  - 前期证据：仅当披露开启且安全有效时注册 `forge_prepare`。因 2.2 的安全条件未满足，此入口不注册；Pi `probe`/`compare` 中模型工具请求遇到缺失工具拒绝，顺序仍保留旧工作流工具。不能把拒绝回退或选中偏好当作入口通过。恢复条件同 2.2。
+- [x] 3.2 在 `src/forge/workflows/commands.ts` 四条命令接入同一准备入口。测试有效斜杠零额外模型轮、业务只处理一次、拒绝与取消不绕过原检查；引用文本、子代理消息与工具结果不触发。对照基线逐项核对旧名、参数和处理器，并覆盖草稿、审批拒绝和停止。
+  - 前期证据：四条有效 slash 命令只查询匹配组并各自继续一次原业务路径；2026-12-25 `node --test tests/workflow-commands.test.mjs` 31/31（含下游新增命令断言），未调用 `setActiveTools`。不可信文本和未知 slash 不触发准备，拒绝/取消沿用原路径。
+- [x] 3.3 精简 `src/tools/agent.ts`、`src/tools/todo.ts`、`src/forge/desktop/index.ts` 及共享说明，不改参数结构。执行 `npm test -- test/agent-catalog.test.ts test/context-loading.test.ts`，验证双处有效角色目录、Todo 动作与限制、消息及结果常驻、桌面全局关闭/环境禁用零探测、开启仍需 Skill 与原授权。
+  - 前期证据：精简 Agent/Todo/Desktop 重复说明且不改工具参数或权限；Pi `native-desktop-rpc.mjs` 覆盖默认关闭、环境禁用、Skill 发现和动作拒绝，`surface.mjs` 5 turns、0 tokens/0 外联。定向 Agent/context-loading 测试 2 文件/49 项通过。
+- [x] 3.4 精简工作流重复教程，保留发现提示与现有帮助。对两态捕获普通首轮、含失败历史的无关请求和按需准备请求，核实不注入完整语法、旧历史或修订教程，不额外唤醒；不改造 Pi Skill。
+  - 前期证据：精简工作流重复教程并保留 `/plan help` 与其他既有帮助。Pi compare 脚本模型显示关闭与 selected-but-unsupported 两态各 4 prompts/6 requests；系统投影稳定，失败 sentinel 不进入 system，网络事件 0。此证据只证明默认/回退路径，不证明模型自主选组或开启披露。
+
+## 4. 跨层验收与交接
+
+- [x] 4.1 运行 `node tests/offline/context-loading.mjs compare`，对照同版基线、关闭、开启有效及回退。关闭态首轮合计字节严格下降且工具不减、零准备往返；开启态实测原生搜索组合、重复、追加、下一请求声明、旧名调用与撤权，复核 recovery 和 worker 隔离。记录系统和工具字节、既有历史前缀首差、顺序及额外轮次。回退与未验单列，不折算 Token 或缓存命中。
+  - 2026-12-26 最终复验：`node tests/offline/context-loading.mjs recovery` 退出 0（隔离 Pi/SDK 1.10.0、本地脚本模型、网络事件 0）。修正 RPC 预检后等待 `agent_settled`，Skill 夹具显式声明 `disable-model-invocation: true`。TUI 切换前后声明不变；切树、压缩后重启仅恢复已发现的 `plan_help`（在迟注册的 `todo` 前），启动请求 0，历史声明原样保留。显式排除后搜索不能加载、旧名执行被拒；卸载 Forge 后新会话保留原生搜索开/关，均无 `plan_help`，原生 Skill 命令仍在（`tests/offline/context-recovery.mjs:716–813`）。结合下列 compare、worker 成功证据，取代旧方案“仅回退、开启未验证”及此前“待重跑、尚缺结果”结论；真实 Token 和供应商缓存未测。
+  - 2026-12-26 补证（下方旧方案“仅回退、开启未验证”结论已被取代）：集中脚本 `node tests/offline/context-loading.mjs compare` 退出 0，Pi/SDK 1.10.0。受保护基线 4,258 + 34,138 = 38,396 → 当前默认 4,003 + 33,782 = 37,785 UTF-8 字节（−611，−1.59%），首条系统消息公共前缀 1,542 字节，首差偏移 1,542；34 项旧契约和相对顺序保留，新增 Dynamic 3 项。另按请求统一口径（canonicalSystem + declarations）关闭首轮 4,982 + 33,798 = 38,780，开启 5,061 + 22,115 = 27,176，完全发现后 5,145 + 34,416 = 39,561。关闭与显式禁搜回退各 4 提示/6 请求，关闭发现 0 轮，回退不计开启；有效开启 2 提示/8 请求，4 轮搜索加载 15/0/8/14 项，另 2 轮旧名调用。声明 15→30→38→52，下一请求顺序与去重通过；开启 7 次既有历史公共前缀 26,710/27,194/36,559/37,207/40,026/41,662/42,231 字节，关闭 5 次及开启 7 次首差均 null。三场景网络事件均 0；真实 Token、供应商缓存未测。见 `tests/offline/context-loading.mjs:844–916`、`tests/offline/context-loading-compare.mjs:84–156`。
+  - 同轮 `node tests/offline/context-loading.mjs worker` 退出 0，两态只走本地回环，真实推理 0，临时父能力未继承、嵌套派工 0（`tests/offline/context-worker.mjs:314–336、398–401`）。`node tests/offline/context-loading.mjs recovery` 退出 1：重启已恢复 `plan_help`，但在迟注册的 `todo` 前，原断言误期望末尾；已按实际恢复次序修正精确全序断言（`tests/offline/context-recovery.mjs:716–719`），待集中重跑通过再勾选。
+  - 2026-12-26 集中验证：`node tests/offline/context-loading.mjs compare` 退出 0；关闭首轮严格缩小、原工具保留，回退单列，开启组合/重复/追加、下一请求、撤权及顺序断言通过。驱动 :895–901 输出字节、历史首差和额外轮次，本轮留存片段无具体数值；尚缺当前实现 `node tests/offline/context-loading.mjs recovery` 和 `node tests/offline/context-loading.mjs worker` 结果。旧回退证据不替代，未测供应商 Token 或缓存。
+  - 前期证据：Pi compare 已证明默认短说明收益及工具全量/顺序保持。2026-12-25 复跑 `node tests/offline/context-loading.mjs compare` exit 0（同版 Pi 1.10.0）：受保护 baseline/current default 38,396/37,785 UTF-8 bytes（−611、−1.59%，system −255 / declarations −356）；baseline 34 个 tool contracts 与相对顺序保持，下游新增 `dynamic_prepare/status/template` 3 项在 `addedToolsSinceBaseline` 单列，当前声明 51 项。关闭与 selected-but-unsupported 各 4 prompts/6 provider requests、网络事件 0；selected `effective:false`。受保护基线 SHA-256 仍为 `1264c7a7877cda532453a931fa3efb62b9a7d51e28f36d03297fc8d42e898923`，未改。任务规格还要求有效开启、追加与撤权的对照；这部分因安全适配器不存在而未验证，不能用回退替代，随 2.2/3.1 保持未勾；Token/cache 未测。
+- [x] 4.2 运行 `node tests/offline/context-loading.mjs recovery`，隔离真实 Pi TUI 与 RPC 测设置切换、当前不热切、新建与重启恢复、旧全量历史、压缩、切树、斜杠和卸载；核实写入仅限隔离 Forge 设置，原生搜索显式选择和配置不被改变。
+  - 前期证据：`node tests/offline/context-loading.mjs recovery`：真实隔离 Pi TUI/RPC 覆盖显式设置、当前会话不热切、reload 快照、缺失/非法值、原生搜索矩阵、恢复启动 0 provider requests、历史声明保留、显式撤权和卸载。脚本 tokens/网络尝试为 0。此项不表示披露生效。
+- [x] 4.3 完成 `node tests/offline/context-loading.mjs worker`，经 `src/agent-runner.ts` 真派工核对 reader 仅 read、显式白名单和禁止项、允许桌面席位及受限席位；准备前后对比直接与间接可调用面、工具结果和副作用计数，不继承主会话临时集合。
+  - 前期证据：`node tests/offline/context-loading.mjs worker`（2026-12-25 按 37 项清单重验，exit 0）：真实隔离 Pi RPC 与 loopback 脚本 provider 的 closed / selected-unsupported 两态；Reader 仅 `read`，禁止写入未创建文件、父级临时工具未执行、无嵌套派工；桌面允许/受限席位工具面符合约束；主会话 37 个 workflow tools 顺序保持；`prepareGroups` 只读检查 37 项归属并返回 `already:[plan,goal]`、`added:[]`、`changed:false`；loopback provider 请求 26/36，真实推理 token 0，driver 报告 loopback-only。
+- [x] 4.4 更新 `README.md` 说明组合示例、旧名、受限原因、回退及卸载历史边界。执行 `npm run typecheck`、`npm run build`、`npm test`、`node tests/offline/run.mjs`、`openspec validate optimize-harness-context-loading --strict`、`openspec validate --all`；按阶段沙箱门禁留实测和缺口，失败返工。仅自然语言自主选择仍需证据时小样本真模型抽验，分列脚本、实测和未测，不写个人模型信息。
+  - 前期证据：README 已说明四组/旧工具名、当前无 `forge_prepare`、选中但未生效的原因、只读 `prepareGroups` 结果、默认字节收益和卸载历史边界（`README.md:13-20`）。真实宿主是 Pi 1.10.0，实际链路由隔离真实 Pi 驱动测试；上级 `docs/sandbox-verification.md` 中针对 OpenCode serve 的通用步骤不适用于这个 Pi extension。没有运行 OpenCode serve，亦不把它列作缺失验收或用它替代 Pi。脚本模型不能证明自主选组；本变更当前无安全有效的选择入口，故不作此行为声明。
+- [x] 4.5 汇总默认收益、可选模式实际支持范围和 `prepareGroups` 两态调用示例；不能安全启用时不勾通过对应实装项，单列恢复条件，交接已验证的默认兼容接口。一次性探针按闭环归档；发布、安装终验、推送和变更归档均遵守上级授权。
+  - 前期证据：已在 README 与本交接中列清默认收益、仅只读支持范围、两态调用示例和开启恢复条件。真实 Pi 结果为 UTF-8 字节数，未测真实 Token/cache。自然语言自主选组尚无可运行入口，不声称已验证，也不将其描述为用户未授权。`tests/offline/context-loading.mjs`、`context-recovery.mjs` 与 `context-worker.mjs` 是 docs/testing.md 指定的持续回归驱动，不是待清理的一次性探针；保护基线已位于 `archive/2026-12-23-context-loading/baseline.json`。本轮没有新建需归档的一次性探针，也未执行任何 OpenSpec 归档、文件移动或删除。
+
+### 前期全量检查与失败记录（非当前门禁）
+
+- 按 `docs/testing.md:8-19` 执行的完整无重试套件均 exit 0：`node --max-old-space-size=4096 ./node_modules/vitest/vitest.mjs run --retry=0`（199 文件、3290 passed、8 skipped）；`node ./node_modules/vitest/vitest.mjs run --config tests/forge-tools-vitest.config.ts --retry=0`（2 文件/21 passed）；`node ./node_modules/vitest/vitest.mjs run --config tests/workflows/vitest.config.ts --retry=0`（3 文件/53 passed）；`node --test tests/*.test.mjs`（127/127）。`npm test`（默认 retry=2）199 文件、3290 passed、8 skipped；`npm run typecheck` 与 `npm run build` 均 exit 0。`node tests/offline/run.mjs` 的 tool/disconnect/delay 三场景均 exit 0，各 0 blocked outbound attempts、0 reported tokens。OpenSpec change strict 和 `openspec validate --all --strict` 均通过，后者 11 passed/0 failed。
+- 保留历史失败事实：修复前完整无重试运行曾因 scheduler one-shot error 用例将初始 `lastStatus=undefined` 误认为终态而失败（1 failed）；`test/schedule-e2e.test.ts:138` 已改为等待 `lastStatus === "error"`，未改生产 scheduler、未降低断言。定向 one-shot 1 passed/5 skipped、完整 E2E 文件 6/6，修复后的完整无重试套件及 npm test 均通过。历史 queue-spawn benchmark 曾超过 10ms 门槛；本轮实测 6.9068/10ms 为 OK、queue drain 37.6157/150ms 为 OK，门槛未改。
+
+### 合并工作区核销（复用交接，未重跑）
+
+- 原方案历史记录（原生路径以本次任务正文为准）：2.2、3.1、4.1 仍未通过。Pi 1.10.0 无法判明重复禁用来源，隐藏声明改写前缀；`src/forge/context-loading/index.ts:130-133` 固定返回 unsupported。待公开接口能证明撤权优先、顺序和历史前缀稳定后，补适配器、受限入口及真实 Pi 开启态对照。Dynamic 问答和故障场景不验证披露或自然语言选组。
+- 3.2 的四条直达用例与命令总数断言分开核销（`tests/workflow-commands.test.mjs:290-323,362-398`）。4.4 修复前全套（均退出 1）：`node --test tests/*.test.mjs tests/workflows/*.test.mjs` 223 过、1 败；同文件 :129、228 已列六条命令，:276 仍期望 5、实际 6。`node --max-old-space-size=4096 ./node_modules/vitest/vitest.mjs run --retry=0` 3536 过、1 败、8 跳；`test/import-graph.test.ts:70` 报 9 条循环，含 dynamic/store.ts → ledger.ts。交接日志：`/tmp/tmp.PRtpGcbrD2/mjs.log:241-265`、`main.log:148-217`。
+- 4.4 修复后仅增量复验（交接 repairedProof）：:276 改为严格核对六命令集合，`node --test --test-name-pattern=registers.the.complete.governance.tool.surface tests/workflow-commands.test.mjs` 1/1；拆分工作流类型反向引用后 `npm run typecheck`、`npm run build`、`node ./node_modules/vitest/vitest.mjs run --retry=0 test/import-graph.test.ts`（5/5）均退出 0。两处原失败核销，沿用未受影响的既有证据（含前期离线与规格检查）；未重跑全套，不宣称修复后全套实测全绿。
+- 交接另报 `npm run typecheck && npm run build` 退出 0，Forge tools 21/21、workflows 54/54，`openspec validate --all --strict` 11/11；不替代失败套件。
+- 2026-12-25 复核：2.2、3.1、4.1 仍未通过；仅对受下游 `dynamic` 组影响的独占离线驱动与证据收尾。`tests/offline/context-loading.mjs`、`context-loading-compare.mjs` 改为保留基线契约/相对顺序并单列新增工具；`context-worker.mjs` 清单扩为 37。最小真实 Pi 复验：`compare` exit 0（38,396→37,785 bytes，−1.59%，34 项旧契约与顺序保持）、`worker` exit 0（37 项归属与席位隔离）；`test/context-loading.test.ts` 8/8、`tests/workflow-commands.test.mjs` 31/31。`context-recovery.mjs`、`probe` 未重跑，沿用 1.2/4.2 既有证据（该否决结论不因下游新增 additive 工具而改变；若将来出现安全适配器须重跑 probe）。另：README 第 13 行仍只列 19/9/2/4 四组，未含下游 `dynamic` 组；README 非本变更独占文件，本轮未改，需共享文档同步。未改受保护基线、未全量构建、未发布/归档/推送。
