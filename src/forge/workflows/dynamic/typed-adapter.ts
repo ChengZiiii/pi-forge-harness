@@ -10,6 +10,7 @@ const digest = (source: string) => createHash("sha256").update(source).digest("h
  * JSON envelopes pass through byte-for-byte and never load the compiler. */
 export async function prepareAuthoringEnvelope(raw: string): Promise<SourcePreparation> {
   const input = decode<Record<string, unknown>>(raw, "draft");
+  need(input && typeof input === "object" && !Array.isArray(input), "draft", "expected JSON object encoded once; serialize program and bindings separately");
   if (!Object.hasOwn(input, "format") || input.format === "json") {
     if (input.format === "json") {
       const { format: _, ...rest } = input;

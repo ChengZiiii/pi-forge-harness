@@ -93,7 +93,7 @@ export function evaluateModel(
       verified: true,
       canDispatch: true,
       blocking: false,
-      reason: "Inherits the parent session model at dispatch.",
+      reason: "Uses the task model, then the subagent default, then the parent session model.",
     };
   }
 

@@ -30,7 +30,9 @@ export type WorkflowProposal = {
   adapterId?: string;
 };
 
+export type DefinitionSource = { project: string; definitionId: string; fileId: string; revision: number; digest: string; bindingDigest: string };
 export type PreparedWorkflow = {
+  definitionSource?: DefinitionSource;
   ref: string;
   sessionId: string;
   rootId: string;

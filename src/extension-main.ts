@@ -1006,11 +1006,11 @@ export default async function (pi: ExtensionAPI) {
   // Only a matching live delivery can own subsequent Pi turns. Never infer
   // ownership from the current queue head, including after a restart.
   let goalDelivery: { session: string; object: string; goalId: string; wakeId: string; observed: boolean } | undefined;
-  function goalCandidate(session: string) {
+  function goalCandidate(session: string, submitting = false) {
     if (!autoWakeEnabled() || !runtime.isReady() || !runtime.canDispatch().ok || !currentCtx || !currentTrust(currentCtx) ||
         currentCtx.sessionManager.getSessionId() !== session || runtime.status().sessionId !== session ||
         workflows.getMode(session).mode !== "normal" || goalDelivery || gapTurn) return;
-    const decision = workflows.goalDecision(session);
+    const decision = workflows.goalDecision(session, submitting ? id => wake?.ownsClaim(id) === true : undefined);
     if (decision.action !== "continue" || !decision.object) return;
     const state = workflows.getState(session, decision.object), goal = state.goal;
     if (!goal?.id || goal.activity || state.swarm?.tasks.some(t => t.state === "reserved" || t.state === "running" || t.state === "unknown")) return;
@@ -1041,6 +1041,7 @@ export default async function (pi: ExtensionAPI) {
     wake.request();
   }
   const workflowWidget = new WorkflowWidget();
+  let refreshGoalDelivery: (() => void) | undefined;
   let requests: ReturnType<typeof watchOwnerRequests> | undefined;
   let delivery: ReturnType<typeof attachDeliveryTrigger> | undefined;
   function disposeWorkflowViews() {
@@ -1073,13 +1074,17 @@ export default async function (pi: ExtensionAPI) {
         try { states.push(JSON.parse(raw)); } catch { /* isolate malformed rows */ }
       }
       const roots = dynamicRoots(states, sessionId);
-      return goalViewStates(states, workflows.getMode(sessionId).mode).flatMap(state => {
+      return goalViewStates(states, workflows.getMode(sessionId).mode, workflows.goalDecision(sessionId).queue).flatMap(state => {
         if (!state.rootId || !roots.has(state.rootId)) return [state];
         if (roots.get(state.rootId)?.object !== state.object) return [];
         const dynamic = workflows.getDynamicHost()?.progress?.(sessionId, state.rootId) ?? null;
         return [{ ...state, dynamic }];
       });
-    }, refresh => ledger.onWorkflowCommit(refresh));
+    }, refresh => {
+      refreshGoalDelivery = refresh;
+      const unsubscribe = ledger.onWorkflowCommit(refresh);
+      return () => { if (refreshGoalDelivery === refresh) refreshGoalDelivery = undefined; unsubscribe(); };
+    });
   }
   // Capture ctx from session_start for RPC spawn handler + start the scheduler.
   let lastNotifyReason: string | undefined;
@@ -1206,12 +1211,13 @@ export default async function (pi: ExtensionAPI) {
       const eligibleGoalWake = (id: string) => {
         if (!runtime.isCurrent(epoch) || control?.runId !== runId || control.generation !== generation ||
             !currentCtx?.isIdle() || currentCtx.hasPendingMessages()) return;
-        const candidate = goalCandidate(sessionId);
+        const candidate = goalCandidate(sessionId, true);
         return candidate?.ids.includes(id) ? candidate : undefined;
       };
       wake = new WakeCoordinator(ledger, runId, generation, wakeId => {
         const match = eligibleGoalWake(wakeId);
         if (!match) return false;
+        refreshGoalDelivery?.();
         goalDelivery = { session: sessionId, object: match.object, goalId: match.goalId, wakeId, observed: false };
         try {
           pi.sendMessage({ customType: "forge-wake", details: { wakeId }, display: false,
@@ -1227,6 +1233,9 @@ export default async function (pi: ExtensionAPI) {
       workflowReconciler.reconcileReadOnly();
       manager.enableDispatch();
       workflowReconciler.admitReady();
+      await workflows.settlePendingGoals(sessionId, () => runtime.isCurrent(epoch) && runtime.isReady() && currentTrust(ctx),
+        error => logger.warn("Goal recovery failed", { error: String(error) }));
+      if (!runtime.isCurrent(epoch) || !runtime.isReady()) return;
       if (autoWakeEnabled()) {
         queueGoalWake(sessionId);
         wake.request();
@@ -1440,14 +1449,10 @@ export default async function (pi: ExtensionAPI) {
       try { workflowReconciler?.reconcile(); } catch (error) { logger.warn("Workflow reconciliation failed", { error: String(error) }); }
       if (wake?.isPaused) return;
       const session = ctx.sessionManager.getSessionId();
-      for (const state of workflows.snapshot(session)) {
-        if (!state.goal?.completionRequested || workflows.goalChecksRunning(session, state.object) || state.paused || state.stopped || state.userIntervened || state.goal.supervisionPaused) continue;
-        try { await workflows.completeGoal(session, state.object); }
-        catch (error) {
-          logger.warn("Goal settlement failed", { error: String(error) });
-          try { if (workflows.getState(session, state.object).generation === state.generation) workflows.failGoalCompletion(session, state.object, String(error)); } catch (failure) { logger.warn("Goal settlement could not be fenced", { error: String(failure) }); }
-        }
-      }
+      const owner = control;
+      await workflows.settlePendingGoals(session, () => control === owner && runtime.isReady() && !wake?.isPaused,
+        error => logger.warn("Goal settlement failed", { error: String(error) }));
+      if (control !== owner || !runtime.isReady()) return;
       if (autoWakeEnabled()) { queueGoalWake(session); wake?.request(); }
     }
   });
@@ -1722,7 +1727,7 @@ export default async function (pi: ExtensionAPI) {
           if (status.sessionId !== sessionId) return { ok: false, reason: "current session mismatch" };
           if (status.state !== "ready" || !status.ledgerOpen) return { ok: false, reason: `runtime not ready (${status.state}${status.reason ? `: ${status.reason}` : ""})` };
           if (!control || !forgeLedger || status.runId !== control.runId || status.generation !== control.generation) return { ok: false, reason: "workflow control fence unavailable" };
-          const states = goalViewStates(workflows.snapshot(sessionId), workflows.getMode(sessionId).mode);
+          const states = goalViewStates(workflows.snapshot(sessionId), workflows.getMode(sessionId).mode, workflows.goalDecision(sessionId).queue);
           if (!stillCurrent()) return { ok: false, reason: "session or runtime changed" };
           return { ok: true, value: states };
         } catch (error) {

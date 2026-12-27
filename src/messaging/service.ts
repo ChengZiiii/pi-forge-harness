@@ -153,6 +153,12 @@ export class CoordinatorMessaging {
   private eventSink?: (event: string, payload: Record<string, unknown>) => void;
   private continuationAuth = new Map<string, { sessionId: string; at: number; evidence: string }>();
   private readonly workerQuestions = new WorkerQuestionBroker();
+  private readonly questionListeners = new Set<(agentId: string) => void>();
+
+  onWorkerQuestion(listener: (agentId: string) => void): () => void {
+    this.questionListeners.add(listener);
+    return () => this.questionListeners.delete(listener);
+  }
 
   setEventSink(sink: (event: string, payload: Record<string, unknown>) => void): void {
     this.eventSink = sink;
@@ -436,6 +442,8 @@ export class CoordinatorMessaging {
     if (!this.workerQuestions.has(question.questionId)) return;
     if (isIdle && !pendingMessages) h.pi.sendMessage(custom as any, { triggerTurn: false });
     else if (!isIdle) h.pi.sendMessage(custom as any, { deliverAs: "steer" });
+    // A queued steer cannot run while the coordinator is inside a result tool.
+    for (const listener of this.questionListeners) listener(question.agentId);
     this.emit("subagents:question_pending", { questionId: question.questionId, agentId: question.agentId, attempt: question.attempt, sessionId: question.sessionId, runId: question.runId });
   }
 

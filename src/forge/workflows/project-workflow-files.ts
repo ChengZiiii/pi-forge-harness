@@ -24,7 +24,7 @@ export function publicProjectFile(file: ProjectFile): ProjectFile {
 }
 
 /** Project files contain definitions and verified summaries, not runtime authority. */
-export function portableWorkflowState(state: unknown, workflowId?: string): ProjectFile[] {
+export function portableWorkflowState(state: unknown, workflowId?: string, goalFileId?: string): ProjectFile[] {
   const s = rec(state), id = cleanText(s.object) + (workflowId ? `:${idPart(workflowId)}` : ""), out: ProjectFile[] = [];
   if (!id) return out;
   const revision = Number.isSafeInteger(s.revision) && s.revision >= 0 ? s.revision : 0;
@@ -39,19 +39,28 @@ export function portableWorkflowState(state: unknown, workflowId?: string): Proj
   if (["crew", "swarm", "dynamic"].includes(draft.kind)) {
     out.push({ v: 1, kind: draft.kind, id, revision, title: cleanText(draft.title), definition: draft.definition, pending: strings(draft.missing) });
   }
-  if (s.goal && typeof s.goal.description === "string") out.push({ v: 1, kind: "goal", id: `${id}:goal:${cleanText(s.goal.id) || "attached"}`, revision,
+  if (s.goal && typeof s.goal.description === "string") out.push({ v: 1, kind: "goal", id: `${id}:goal:${goalFileId || cleanText(s.goal.id) || "attached"}`, revision,
     title: s.goal.description, definition: { description: s.goal.description, object: id, acceptance: draft.kind === "goal" ? strings(draft.definition?.acceptance) : (s.goal.checks ?? []).map((c: any) => c.kind === "contains" ? `${c.file}: ${c.text}` : "shell check (rebind)") },
     progress: s.goal.completed === true ? ["目标已核实完成"] : [], pending: s.goal.completed === true ? [] : ["目标尚未核实完成"] });
   return out;
 }
 export function portableProjectDefinition(id: string, revision: number, value: unknown): ProjectFile | undefined {
   const proposal = rec(rec(value).proposal);
+  id = cleanText(rec(value).fileId) || id;
   if ((proposal.mode !== "crew" && proposal.mode !== "swarm") || !Array.isArray(proposal.tasks)) return;
   return { v: 1, kind: proposal.mode, id, revision, title: cleanText(proposal.objective) || id,
     definition: { objective: cleanText(proposal.objective), seats: proposal.seats, tasks: proposal.tasks.map((item: unknown) => {
       const t = rec(item); return { id: cleanText(t.id), description: cleanText(t.description), agent: cleanText(t.agent),
         dependencies: strings(t.dependencies), acceptance: strings(t.acceptance), ...(Number.isSafeInteger(t.wave) ? { wave: t.wave } : {}) };
     }) } };
+}
+/** Match the exact serialized fields used by `use`, without importing or binding a draft. */
+export function verifiedTemplateValue(raw: unknown, revision: unknown): string | undefined {
+  const { v, name, parent, program, parameters, sourceDraft } = rec(raw);
+  if (v !== 1 || typeof name !== "string" || !name.trim() || !program || !parameters ||
+      typeof program !== "object" || Array.isArray(program) || typeof parameters !== "object" || Array.isArray(parameters)) return;
+  const value = JSON.stringify({ v, name, parent, program, parameters, sourceDraft });
+  return createHash("sha256").update(value).digest("hex") === revision ? value : undefined;
 }
 export function portableTemplate(revision: string, raw: unknown): ProjectFile {
   const t = rec(raw);
@@ -167,7 +176,7 @@ export function listProjectWorkflowFiles(root: string): Array<{ path: string; it
   });
 }
 const locks = new Set<string>();
-export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: ProjectFileIndexStore, progressOnly = false) {
+export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: ProjectFileIndexStore, progressOnly = false, onSummary?: (path: string, error?: string) => void) {
   item = publicProjectFile(item);
   const key = `${root}\0${item.kind}\0${item.id}`;
   if (locks.has(key)) throw new Error("project file save already in progress");
@@ -177,14 +186,17 @@ export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: 
     if (!old) {
       const matches = candidates(root, item.kind).filter(p => path.posix.basename(p).startsWith(idPart(item.id)) || (item.kind === "dynamic" && path.posix.basename(path.posix.dirname(p)) === idPart(item.id)));
       if (matches.length > 1) throw new Error("duplicate project file identity; preserve both and resolve");
-      if (matches[0]) {
-        const existing = readWorkflowFile(root, matches[0]);
+      const existing = matches[0] ? readWorkflowFile(root, matches[0]) : undefined;
+      if (matches[0] && (item.kind !== "dynamic" || existing !== undefined)) {
         if (!existing) throw new Error(`${matches[0]}: file missing`);
         const parsed = decode(existing, item.kind);
         if (parsed.id !== item.id) throw new Error(`${matches[0]}: file identity conflict`);
         if (existing !== render(item) && render(parsed) !== existing) throw new Error(`${matches[0]}: externally edited; inspect and merge`);
         if (existing !== render(item) && (JSON.stringify(parsed.definition) !== JSON.stringify(item.definition) || parsed.revision !== item.revision)) throw new Error(`${matches[0]}: unindexed definition differs; inspect and merge`);
-        
+
+        // Equal public definitions do not establish ownership of an unindexed run's progress.
+        if ((item.kind === "crew" || item.kind === "swarm") && existing !== render(item))
+          throw new Error(`${matches[0]}: unindexed progress differs; preserve and inspect`);
         old = { relative: matches[0], content: existing, ...(item.kind === "dynamic" ? { summary: summary(parsed) } : {}) };
       }
     }
@@ -192,7 +204,15 @@ export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: 
     const current = readWorkflowFile(root, relative);
     if (current !== old?.content && current !== render(item)) throw new Error(`${relative}: externally edited or deleted; inspect and merge`);
     let content = render(item);
+    if (old && !progressOnly && (item.kind === "crew" || item.kind === "swarm") && typeof item.revision === "number") {
+      const previous = decode(old.content, item.kind);
+      if (previous.id !== item.id || Number(previous.revision) > item.revision) throw new Error(`${relative}: stale definition; reload before saving`);
+    }
+    if (progressOnly && !old) throw new Error(`${relative}: missing original definition; restore before syncing progress`);
     if (progressOnly && old && item.kind !== "dynamic" && item.kind !== "template") {
+      const previous = decode(old.content, item.kind);
+      if (previous.id !== item.id || previous.revision !== item.revision || JSON.stringify(previous.definition) !== JSON.stringify(item.definition))
+        throw new Error(`${relative}: definition changed; preserve both versions`);
       const range = /<!-- forge:progress:start -->[\s\S]*?<!-- forge:progress:end -->/;
       const next = range.exec(content)?.[0];
       if (!next || !range.test(old.content)) throw new Error(`${relative}: progress markers invalid`);
@@ -201,12 +221,22 @@ export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: 
     let nextSummary: string | undefined;
     if (item.kind === "dynamic") {
       const summaryPath = relative.replace(/workflow\.json$/, "workflow.md");
-      const observed = readWorkflowFile(root, summaryPath);
-      if (observed !== undefined && observed !== summary(item) && (!old || observed !== old.summary || old.content === content)) throw new Error(`${summaryPath}: externally edited or deleted; inspect and merge`);
-      if (!old && observed !== undefined && observed !== summary(item)) throw new Error(`${summaryPath}: already exists`);
-      nextSummary = summary(item);
       atomicWorkflowFile(root, relative, content, current);
-      atomicWorkflowFile(root, summaryPath, nextSummary, observed);
+      try {
+        const observed = readWorkflowFile(root, summaryPath);
+        nextSummary = summary(item);
+        // JSON may already be current after a failed summary rename. Compare the two files independently.
+        if (observed !== undefined && observed !== nextSummary && observed !== old?.summary)
+          throw new Error(`${summaryPath}: externally edited; inspect and merge`);
+        atomicWorkflowFile(root, summaryPath, nextSummary, observed);
+        onSummary?.(summaryPath);
+      } catch (error) {
+        // The JSON commit is durable even when its independent summary cannot be written.
+        index.put(item.kind, item.id, { relative, content, summary: old?.summary });
+        if (!onSummary) throw error;
+        onSummary(summaryPath, `Summary not saved. Preserve edits, repair the path and retry the same revision: ${String(error)}`);
+        return { path: relative, revision: item.revision };
+      }
     } else atomicWorkflowFile(root, relative, content, current);
     index.put(item.kind, item.id, { relative, content, ...(nextSummary === undefined ? {} : { summary: nextSummary }) });
     return { path: relative, revision: progressOnly && old ? decode(old.content, item.kind).revision : item.revision };

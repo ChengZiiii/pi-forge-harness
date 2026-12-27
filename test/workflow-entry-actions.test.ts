@@ -38,7 +38,7 @@ function setup() {
       body: [{ id: "scan", op: "stage", group: "inspect", mode: "solo", args: {} }], final: ["verify"] }),
     bindings: JSON.stringify({ roles: ["fixture-reader"], modules: {}, inputs: {}, questions: {}, artifacts: {},
       groups: { inspect: { mode: "solo", inputs: {}, result: "job", tasks: { job: { role: "fixture-reader", description: objective,
-        acceptance: ["report"], attempts: 1, dependencies: [], resources: [], output: "bool" } } } },
+        acceptance: ["receipt"], attempts: 1, dependencies: [], resources: [], output: "bool" } } } },
       checks: { verify: { entry: "scripts/check.mjs", args: [], cwd: ".", timeout: 10, artifacts: [] } } }) });
   const latest = () => service.preparedFor(f.session, "review")!;
   return { ...f, command, tool, ctx, latest, commands, draft, handle, service, events };

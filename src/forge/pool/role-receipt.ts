@@ -3,6 +3,7 @@
  * target state and model status. Reload failure never rolls back a saved
  * file; retrying reload never rewrites the file and re-verifies disk version.
  */
+import { roleModelDefault } from "./role-model-default.js";
 import { t } from "../../i18n.js";
 import { reloadCustomAgents } from "../../agent-registry.js";
 import { getAgentConfig } from "../../agent-types.js";
@@ -282,7 +283,11 @@ export async function buildRoleSaveReceipt(input: BuildReceiptInput): Promise<Ro
 
   if (modelStatus === "unavailable") limitations.push(t("Effective role model is unavailable or invalid; it is not dispatchable.", "生效角色模型不可用或无效；无法派发。"));
   if (modelStatus === "unverified") limitations.push(t("Effective role model could not be verified; saving does not prove dispatchability.", "无法验证生效角色模型；保存不能证明可派发。"));
-  if (view?.modelCapability.status === "inherit") limitations.push(t("Role inherits the parent model at dispatch.", "角色在派发时继承父会话模型。"));
+  if (effective && modelStatus === "inherit") {
+    const { inherited, source } = roleModelDefault(env);
+    const fallback = inherited ? `${source}: ${inherited}` : source;
+    limitations.push(t(`Without a task model: ${fallback}.`, `未指定任务模型时：${fallback}。`));
+  }
 
   const nextActions: string[] = [];
   if (reload.status === "failed") nextActions.push(t("Retry reload only (does not rewrite the file)", "仅重试重新加载（不重写文件）"));

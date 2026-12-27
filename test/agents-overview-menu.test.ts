@@ -236,14 +236,16 @@ describe("/agents lightweight overview navigation", () => {
     expect(isAgentsMenuBusy()).toBe(false);
   });
 
-  it("routes Crew, Swarm, and Dynamic status rows through the shared workflow status callback", async () => {
+  it("routes all five status rows through the shared workflow status callback", async () => {
     const showWorkflowStatus = vi.fn(async (_ctx, _kind, alive) => { expect(alive?.()).toBe(true); });
     const h = makeHarness({
       answers: [
         LABELS[2],
+        "Plan status",
+        "Goal status",
         "Crew status",
         "Swarm status",
-        "Dynamic runs · /dynamic",
+        "Dynamic status",
         "Back",
         undefined,
       ],
@@ -252,7 +254,7 @@ describe("/agents lightweight overview navigation", () => {
 
     await showAgentsMenu(h.ctx, h.deps);
 
-    expect(showWorkflowStatus.mock.calls.map(call => call[1])).toEqual(["crew", "swarm", "dynamic"]);
+    expect(showWorkflowStatus.mock.calls.map(call => call[1])).toEqual(["plan", "goal", "crew", "swarm", "dynamic"]);
     expect(showWorkflowStatus.mock.calls.every(call => call[0] === h.ctx)).toBe(true);
     expect(h.readWorkflowStates).not.toHaveBeenCalled();
     expect(h.editors).toHaveLength(0);
@@ -262,7 +264,7 @@ describe("/agents lightweight overview navigation", () => {
     const dynamicSnapshot = snapshot({ readDynamicRoots: () => [{ runId: "d1", status: "ready" }] as any });
     const h = makeHarness({
       snapshot: dynamicSnapshot,
-      answers: [LABELS[2], "Dynamic runs · /dynamic", "Back", "Back", undefined],
+      answers: [LABELS[2], "Dynamic status", "Back", "Back", undefined],
     });
 
     await showAgentsMenu(h.ctx, h.deps);
@@ -277,6 +279,8 @@ describe("/agents lightweight overview navigation", () => {
     await showAgentsMenu(h.ctx, h.deps);
 
     const guide = h.editors.find(entry => entry.title === "Workflow command usage")?.text;
+    expect(guide).toContain("/plan draft <request>");
+    expect(guide).toContain("/goal new <request>");
     expect(guide).toContain("/crew                         status; /crew <request> prepare");
     expect(guide).toContain("/swarm                        status; /swarm <request> prepare");
     expect(guide).toContain("/dynamic                      status; /dynamic <request> prepare");

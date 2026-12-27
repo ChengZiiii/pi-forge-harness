@@ -68,6 +68,11 @@ async function session(cwd, env, cols, run, name) {
     await key('\r');
     if (title) {
       await visible(title);
+      if (/^\/dynamic (approve-source|attach-goal|start|pause-supervision|resume-supervision) /.test(text)) {
+        await visible(/\[Cancel\]/);
+        await key("\t");
+        await visible(/\[Confirm this exact scope\]/);
+      }
       await key('\r');
       await wait('confirmation dismissed', lines => !lines.some(l => title.test(l)));
     }

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -5,15 +7,15 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { canonicalClaimPath } from "../forge/ledger.js";
 import { t } from "../i18n.js";
 import { readWorkflowDelivery } from "../forge/workflows/markdown-delivery.js";
-import { listProjectWorkflowFiles, publicProjectFile, type ProjectFile, type ProjectFileKind } from "../forge/workflows/project-workflow-files.js";
+import { missingBindings, verifiedTemplateValue, portableProjectDefinition, listProjectWorkflowFiles, publicProjectFile, type ProjectFile, type ProjectFileKind } from "../forge/workflows/project-workflow-files.js";
 import { workflowPath } from "../forge/workflows/workflow-files.js";
 import type { registerWorkflows } from "../forge/workflows/index.js";
 import { matchesKey, visibleWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
 import { supportsCustomUi } from "./host-capability.js";
 
-export type WorkflowProjectKind = "crew" | "swarm" | "dynamic";
+export type WorkflowProjectKind = "plan" | "goal" | "crew" | "swarm" | "dynamic";
 type Workflows = ReturnType<typeof registerWorkflows>;
-type ProjectEntry = { id: string; title: string; summary: string; detail: string[] };
+type ProjectEntry = { identity?: string; content?: unknown; id: string; title: string; summary: string; detail: string[] };
 
 export const WORKFLOW_PROJECT_WIDGET = "pi-forge-workflow-project";
 const widgetOptions = { placement: "aboveEditor" as const };
@@ -46,7 +48,7 @@ function jsonLines(value: unknown): string[] {
 }
 function key(kind: string, id: string, revision: unknown): string { return `${kind}\0${id}\0${String(revision ?? "")}`; }
 function selectedKind(kind: ProjectFileKind, requested: WorkflowProjectKind): boolean {
-  return kind === requested;
+  return kind === requested || kind === "template" && requested === "dynamic";
 }
 function baseDetail(source: string, location?: string): string[] {
   return [
@@ -55,40 +57,50 @@ function baseDetail(source: string, location?: string): string[] {
   ];
 }
 
-function projectFileEntries(project: string, kind: WorkflowProjectKind): ProjectEntry[] {
-  project = canonicalClaimPath(project);
-  const result: ProjectEntry[] = [];
-  try {
-    const probe = workflowPath(project, ".pi/forge/probe");
-    if (!existsSync(path.dirname(probe))) return [];
-  } catch {
-    return [{ id: "project-files-unavailable", title: t("Project files unavailable", "项目文件不可用"),
-      summary: t("The workflow directory cannot be read safely", "无法安全读取工作流目录"),
-      detail: [t("No project files were changed.", "项目文件未被更改。") ] }];
+const unknown = () => t("unknown", "未知");
+const historical = () => t("Last record only · current status unverified", "仅最后记录 · 当前状态待核实");
+function comparable(item?: ProjectFile) {
+  if (!item) return;
+  return JSON.parse(JSON.stringify([item.title, item.definition, item.progress ?? [], item.pending ?? []]));
+}
+function fileEntry(raw: ProjectFile, location?: string, note?: string): ProjectEntry {
+  if (raw.kind === "template" && !verifiedTemplateValue(raw.definition, raw.revision)) {
+    return unavailable(`${t("Project template", "项目模板")} · ${clean(raw.title)} · ${clean(raw.revision)} · ${location ?? t("ledger", "账本")}`);
   }
+  const identity = key(raw.kind, raw.id, raw.revision);
+  const source = location ? t("Project file", "项目文件") : t("Project ledger", "项目账本");
+  const scope = raw.kind === "template" ? t("Project template", "项目模板") : raw.kind;
+  const title = clean(raw.title || raw.id);
+  const summary = clean(`${scope} · ${source} · ${t("revision", "版本")} ${raw.revision} · ${raw.id} · ${location ?? note}`);
+  return { identity, content: comparable(raw), id: `${identity}:${location ?? "ledger"}`, title, summary,
+    get detail() {
+      const item = displayProjectFile(raw);
+      return [...baseDetail(source, location), `${scope} · ${clean(item.id)} · ${t("Revision", "版本")}: ${clean(item.revision)}`,
+        note ?? `${t("Session / record time / relation", "会话／记录时间／关联")}: ${unknown()}`, historical(),
+        `${t("Missing items / pending", "缺失项／未决")}: ${strings(item.pending).map(clean).join("; ") || unknown()}`,
+        `${t("Rebind", "重绑")}: ${missingBindings(item).map(clean).join("; ")}`,
+        t("Reuse: explicit workflow command or allowed ordinary chat only. Rebind the source; no prior execution decision is inherited.", "复用须通过明确工作流命令或允许的普通对话，重新绑定来源，不继承执行决定。"),
+        `${t("Recorded progress (not proof of completion)", "记录进度（不证明完成）")}: ${strings(item.progress).map(clean).join("; ") || unknown()}`,
+        `${t("Definition", "定义")}:`, ...jsonLines(item.definition)];
+    } };
+}
+function unavailable(id: string): ProjectEntry {
+  return { id, title: t("Unavailable source", "来源不可用"), summary: clean(id), detail: [clean(id), historical()] };
+}
+function projectFileEntries(project: string, kind: WorkflowProjectKind): ProjectEntry[] {
+  const result: ProjectEntry[] = [];
+  const folders = kind === "dynamic" ? ["dynamic", "templates"] : [`${kind}s`];
   for (const row of listProjectWorkflowFiles(project)) {
-      if (!row.item || !selectedKind(row.item.kind, kind)) {
-        const folder = kind === "crew" ? "crews" : kind === "swarm" ? "swarms" : "dynamic";
-        const relative = row.path.replaceAll("\\", "/");
-        if (row.error && (relative === `.pi/forge/${folder}` || relative.startsWith(`.pi/forge/${folder}/`))) {
-          result.push({ id: `unreadable:${row.path}`, title: t("Unreadable project file", "项目文件不可读"),
-            summary: t("The source could not be decoded", "来源无法解析"), detail: [...baseDetail(t("Project file", "项目文件"), row.path),
-              t("Missing or invalid definition; inspect the source file directly.", "定义缺失或无效；请直接检查源文件。") ] });
-        }
-      continue;
-    }
-    const item = displayProjectFile(row.item);
-    result.push({ id: key(item.kind, item.id, item.revision), title: clean(item.title || item.id),
-      summary: clean(`${item.kind} · ${t("revision", "版本")} ${String(item.revision)} · ${item.id}`),
-      detail: [...baseDetail(item.kind === "template" ? t("Project template", "项目模板") : t("Project file", "项目文件"), row.path),
-        `${t("Missing items", "缺失项")}: ${item.pending?.length ? item.pending.map(clean).join("; ") : t("none recorded", "未记录")}`,
-        `${t("Reuse", "复用")}: ${t("Creates a separate draft only after an explicit command or allowed ordinary chat; rebind source and review current permissions. No prior decision or run is carried over.", "只有通过明确命令或允许的普通对话才会另建草稿；需重新绑定来源并核对当前权限，不继承旧决定或运行。")}`,
-        `${t("Definition", "定义")}:`, ...jsonLines(item.definition),
-        ...(item.progress?.length ? [`${t("Verified progress", "已核实进度")}: ${item.progress.map(clean).join("; ")}`] : []),
-        ...(item.pending?.length ? [`${t("Pending", "未决")}: ${item.pending.map(clean).join("; ")}`] : []),
-      ] });
+    if (row.item && selectedKind(row.item.kind, kind)) result.push(fileEntry(row.item, row.path));
+    else if (row.error && folders.includes(row.path.replaceAll("\\", "/").split("/")[2])) result.push(unavailable(row.path));
   }
   return result;
+}
+function lastRecord(last?: Record<string, any>) {
+  if (!last) return unknown();
+  const tag = typeof last.session === "string" ? createHash("sha256").update(last.session).digest("hex").slice(0, 10) : unknown();
+  return clean([`${t("Session tag", "会话短标识")}: ${tag}`, last.updatedAt ?? unknown(), last.state, last.lastStatus,
+    Number.isInteger(last.accepted) ? `${last.accepted}/${last.total ?? "?"}` : ""].filter(Boolean).join(" · "));
 }
 
 function projectDefinitionEntries(workflows: Workflows, project: string, kind: WorkflowProjectKind): ProjectEntry[] {
@@ -98,7 +110,9 @@ function projectDefinitionEntries(workflows: Workflows, project: string, kind: W
     summary: t("Read service is not attached", "只读服务未连接"), detail: [t("No project definition data was read.", "未读取项目定义数据。") ] }];
   const result: ProjectEntry[] = [], seen = new Set<string>();
   let cursor: string | undefined;
-  for (let pageNo = 0; pageNo < 50; pageNo++) {
+  const visited = new Set<string | undefined>();
+  while (!visited.has(cursor)) {
+    visited.add(cursor);
     const page = service.listProject(project, cursor, 100);
     for (const raw of page.items) {
       const row = record(raw);
@@ -116,7 +130,8 @@ function projectDefinitionEntries(workflows: Workflows, project: string, kind: W
         : proposal.mode === "crew" || proposal.mode === "swarm" ? proposal.mode : undefined;
       if (type !== kind) continue;
       const revision = row.revision;
-      const identity = key(type, id, revision);
+      const portable = dynamic ? undefined : portableProjectDefinition(id, revision, envelope);
+      const identity = key(type, portable?.id ?? id, revision);
       if (seen.has(identity)) continue;
       seen.add(identity);
       if (envelope.protocolVersion !== 1 || !proposal || Object.keys(proposal).length === 0) {
@@ -131,20 +146,29 @@ function projectDefinitionEntries(workflows: Workflows, project: string, kind: W
           objective = typeof metadata.objective === "string" && metadata.objective.trim() ? metadata.objective : id;
         } catch { objective = id; }
       }
-      const definition = publicProjectFile({ v: 1, kind: type, id, revision: Number.isSafeInteger(revision) ? revision : 0,
+      const definition = () => displayProjectFile({ v: 1, kind: type, id, revision: Number.isSafeInteger(revision) ? revision : 0,
         title: objective,
         definition: { basis: envelope.basis, proposal: { ...proposal, objective } }, pending: ["new execution decision", "recheck source, roles, claims and checks"] } satisfies ProjectFile);
       const execution = record(row.lastExecution);
       const last = Object.keys(execution).length ? execution : undefined;
-      result.push({ id: identity, title: clean(definition.title),
-        summary: clean(`${type} · ${t("revision", "版本")} ${String(revision)} · ${id}${last?.state ? ` · ${last.state}` : ""}`),
-        detail: [...baseDetail(t("Project definition store", "项目定义库")),
-          `${t("Revision", "版本")}: ${String(revision)}`,
-          `${t("Last record", "最后记录")}: ${last ? clean(JSON.stringify(last)) : t("none recorded", "未记录")}`,
-          `${t("Rebind on reuse", "复用时重绑")}: ${strings(definition.pending).map(clean).join("; ")}`,
+      if (portable && last && Array.isArray(last.progress) && Array.isArray(last.pending)) {
+        portable.progress = strings(last.progress);
+        portable.pending = strings(last.pending);
+      }
+      result.push({ id: `store:${identity}`, identity, content: last && !portable?.progress ? undefined : comparable(portable), title: clean(objective),
+        summary: clean(`${type} · ${t("Project definition store", "项目定义库")} · ${t("revision", "版本")} ${String(revision)} · ${id}${last?.state ? ` · ${last.state}` : ""}`),
+        get detail() {
+          const item = definition();
+          return [...baseDetail(t("Project definition store", "项目定义库")),
+          `${t("Revision", "版本")}: ${String(revision)} · ${clean(id)}`,
+          `${t("Last record", "最后记录")}: ${lastRecord(last)}`,
+          ...(portable?.progress ? [`${t("Recorded progress", "记录进度")}: ${portable.progress.map(clean).join("; ") || "—"}`,
+            `${t("Pending", "未决")}: ${portable.pending?.map(clean).join("; ") || "—"}`] : []),
+          historical(),
+          `${t("Rebind on reuse", "复用时重绑")}: ${strings(item.pending).map(clean).join("; ")}`,
           `${t("Reuse", "复用")}: ${t("Explicit command or allowed ordinary chat only; creates an independent draft. This view never derives, starts, resumes, or takes over a run.", "只能通过明确命令或允许的普通对话复用，并创建独立草稿。此页不会派生、启动、恢复或接管运行。")}`,
-          `${t("Definition", "定义")}:`, ...jsonLines(definition.definition),
-        ] });
+          `${t("Definition", "定义")}:`, ...jsonLines(item.definition),
+        ]; } });
     }
     if (!page.nextCursor) break;
     if (page.nextCursor === cursor) break;
@@ -153,35 +177,16 @@ function projectDefinitionEntries(workflows: Workflows, project: string, kind: W
   return result;
 }
 
-function templateEntries(workflows: Workflows, project: string, session: string, kind: WorkflowProjectKind): ProjectEntry[] {
-  if (kind !== "dynamic") return [];
-  let rows: unknown;
-  try { rows = workflows.projectFileAction(session, "templates"); }
-  catch { return [{ id: "templates-unavailable", title: t("Templates unavailable", "模板不可用"),
-    summary: t("Current project read interface is unavailable", "当前项目只读接口不可用"), detail: [t("Template sources were not changed.", "模板来源未被修改。") ] }]; }
+function personalEntries(workflows: Workflows, session: string): ProjectEntry[] {
+  const rows = workflows.personalTemplateIndex?.(session) ?? workflows.projectFileAction(session, "templates");
   if (!Array.isArray(rows)) return [];
-    return rows.flatMap((raw): ProjectEntry[] => {
-      const item = record(raw);
-      const revision = typeof item.revision === "string" ? item.revision : "";
-      if (!revision) return [];
-      const isPersonal = item.scope === "personal";
-      const scope = isPersonal ? t("Personal template", "个人模板") : t("Project template", "项目模板");
-      const name = typeof item.name === "string" ? clean(item.name) : revision;
-      let definition: ProjectFile | undefined;
-      if (!isPersonal) {
-        const row = listProjectWorkflowFiles(canonicalClaimPath(project)).find(entry => entry.item?.kind === "template" && entry.item.revision === revision);
-        if (row?.item) definition = displayProjectFile(row.item);
-      }
-      return [{ id: key("template", revision, scope), title: clean(definition?.title || name),
-        summary: clean(`${scope} · ${revision}`),
-        detail: [...baseDetail(scope, definition ? ".pi/forge/templates" : undefined), `${t("Revision", "版本")}: ${revision}`,
-          `${t("Missing items", "缺失项")}: ${definition?.pending?.length ? definition.pending.map(clean).join("; ") : t("new source and execution decision; parameters and bindings may need to be supplied", "需提供新来源和执行决定；可能需要重新提供参数与绑定")}`,
-          `${t("Reuse", "复用")}: ${t("Use the explicit workflow command or allowed ordinary chat. Browsing this item does not load it into a draft.", "通过明确工作流命令或允许的普通对话复用；浏览不会把模板载入草稿。")}`,
-          ...(definition ? [`${t("Definition", "定义")}:`, ...jsonLines(definition.definition)] : [...baseDetail(t("Project template", "项目模板"), ".pi/forge/templates")]),
-          ...(definition?.pending?.length ? [`${t("Pending", "未决")}: ${definition.pending.map(clean).join("; ")}`] : []),
-          ...(isPersonal ? [t("Personal template body is not exposed by the current read-only interface.", "当前只读接口不提供个人模板正文。") ] : []),
-        ] }];
-    });
+  return rows.filter(row => row.scope === "personal").map(row => {
+    const relative = `templates/${clean(row.revision)}.json`;
+    if (row.error) return unavailable(`${t("Personal template", "个人模板")} · ${relative}`);
+    const scope = t("Personal template", "个人模板");
+    return { id: `personal:${row.revision}`, title: clean(row.name), summary: `${scope} · ${clean(row.revision)}`,
+      detail: [...baseDetail(scope, relative), t("Body not exposed; source and bindings must be supplied on reuse.", "正文不可见，复用需提供来源和绑定。") ] };
+  });
 }
 
 function reportEntries(project: string): ProjectEntry[] {
@@ -198,66 +203,105 @@ function reportEntries(project: string): ProjectEntry[] {
     detail: [t("No report contents were exposed.", "未暴露报告内容。") ] }]; }
   for (const name of names) {
     const chain = name.slice(0, -3), relative = `${folder}/${name}`;
-    const report = readWorkflowDelivery(project, chain, relative);
-    if (report.status === "available") {
-      result.push({ id: `report:${chain}`, title: clean(`${t("Report", "报告")} · ${chain}`),
-        summary: clean(`${t("Managed delivery report", "受管交付报告")} · ${relative}`),
-        detail: [...baseDetail(t("Project report", "项目报告"), relative),
-          t("Read-only report; it does not resume or control the associated run.", "只读报告；不会恢复或控制关联运行。"),
-          `${t("Content", "内容")}:`, ...clean(report.text).split("\n"),
-        ] });
-    } else {
-      result.push({ id: `report:${chain}`, title: clean(`${t("Unavailable report", "报告不可用")} · ${chain}`),
-        summary: t("Identity or managed section could not be verified", "无法验证身份或受管区块"),
-        detail: [...baseDetail(t("Project report", "项目报告"), relative), t("Missing item: valid managed delivery section.", "缺失项：有效的受管交付区块。") ] });
-    }
+    result.push({ id: `report:${chain}`, title: clean(`${t("Report", "报告")} · ${chain}`),
+      summary: clean(`${t("Managed delivery report", "受管交付报告")} · ${relative}`),
+      get detail() {
+        const report = readWorkflowDelivery(project, chain, relative);
+        return [...baseDetail(t("Project report", "项目报告"), relative), historical(),
+          ...(report.status === "available" ? clean(report.text).split(String.fromCharCode(10))
+            : [t("Missing item: valid managed delivery section.", "缺失项：有效的受管交付区块。")])];
+      } });
   }
   return result;
 }
 
 function readEntries(ctx: ExtensionContext, kind: WorkflowProjectKind, workflows: Workflows, session: string): ProjectEntry[] {
   const project = canonicalClaimPath(ctx.cwd);
-  const files = projectFileEntries(project, kind);
-  const definitions = projectDefinitionEntries(workflows, project, kind);
-  // Project file mirrors are useful locations, but do not duplicate a matching database definition.
-  const definitionKeys = new Set(definitions.map(item => item.id));
-  const uniqueFiles = files.filter(item => !definitionKeys.has(item.id));
-  return [...definitions, ...uniqueFiles, ...templateEntries(workflows, project, session, kind), ...reportEntries(project)];
+  const result: ProjectEntry[] = [];
+  const read = (name: string, source: () => ProjectEntry[]) => {
+    try { result.push(...source()); } catch { result.push(unavailable(name)); }
+  };
+  if (kind !== "goal" && kind !== "plan") read("definitions", () => projectDefinitionEntries(workflows, project, kind));
+  if (kind === "goal" || kind === "plan" || kind === "dynamic") read("ledger", () =>
+    (workflows.projectViewRecords?.(session, kind) ?? []).map(row => row.item ? fileEntry(row.item, undefined,
+      [row.sessionTag ?? unknown(), row.relation, row.updatedAt ?? unknown(), row.turns].filter(Boolean).join(" · ")) : unavailable(`ledger:${row.error}`)));
+  read("files", () => projectFileEntries(project, kind));
+  if (kind === "dynamic") read("templates", () => personalEntries(workflows, session));
+  read("reports", () => reportEntries(project));
+  const first = new Map<string, ProjectEntry>();
+  for (const entry of result) {
+    if (!entry.identity) continue;
+    const prior = first.get(entry.identity);
+    if (!prior) { first.set(entry.identity, entry); continue; }
+    // Keep both addresses even for equal content: each has different provenance.
+    const label = !prior.content || !entry.content ? t("progress unverified", "进度待核实")
+      : isDeepStrictEqual(prior.content, entry.content)
+      ? t("same content", "内容相同") : t("different definition or progress", "定义或进度有差异");
+    for (const row of [prior, entry]) row.summary = `${label} · ${row.summary}`;
+  }
+  return result;
+}
+
+const PAGE = 20;
+class ProjectList {
+  entries: ProjectEntry[] = [];
+  selected = 0;
+  query = "";
+  private all: ProjectEntry[] = [];
+  constructor(private readonly load: () => ProjectEntry[]) { this.refresh(); }
+  refresh() { this.all = this.load(); this.filter(this.query); }
+  filter(query: string) {
+    const focus = this.entries[this.selected]?.id;
+    this.query = query;
+    const needle = query.trim().toLowerCase();
+    this.entries = this.all.filter(item => `${item.title} ${item.summary}`.toLowerCase().includes(needle));
+    this.selected = Math.max(0, this.entries.findIndex(item => item.id === focus));
+  }
+  move(delta: number) { this.selected = Math.max(0, Math.min(this.entries.length - 1, this.selected + delta)); }
+  get start() { return Math.floor(this.selected / PAGE) * PAGE; }
+  get page() { return this.entries.slice(this.start, this.start + PAGE); }
+  get position() { return `${this.entries.length ? this.selected + 1 : 0}/${this.entries.length} ${clean(this.query)}`; }
 }
 
 class WorkflowProjectComponent {
-  private selected = 0;
+  private search?: string;
   private detail = false;
   private offset = 0;
   private maxOffset = 0;
-  constructor(private readonly tui: TUI, private readonly entries: readonly ProjectEntry[], private readonly alive: () => boolean,
+  constructor(private readonly tui: TUI, private readonly list: ProjectList, private readonly alive: () => boolean,
     private readonly accent: (text: string) => string, private readonly done: () => void) {}
   invalidate() {}
   handleInput(data: string) {
     if (!this.alive()) return this.done();
-    const delta = matchesKey(data, "up") || matchesKey(data, "k") ? -1 : matchesKey(data, "down") || matchesKey(data, "j") ? 1 : 0;
-    if (matchesKey(data, "escape") || matchesKey(data, "q")) {
+    const delta = matchesKey(data, "up") || matchesKey(data, "k") ? -1 : matchesKey(data, "down") || matchesKey(data, "j") ? 1
+      : matchesKey(data, "pageup") ? -PAGE : matchesKey(data, "pagedown") ? PAGE : 0;
+    if (this.search !== undefined) {
+      if (matchesKey(data, "escape")) this.search = undefined;
+      else if (matchesKey(data, "enter")) { this.list.filter(this.search); this.search = undefined; }
+      else if (matchesKey(data, "backspace")) this.search = Array.from(this.search).slice(0, -1).join("");
+      else if (!/[\p{Cc}\p{Cf}]/u.test(data)) this.search += data;
+    } else if (matchesKey(data, "escape") || matchesKey(data, "q")) {
       if (!this.detail) return this.done();
       this.detail = false;
-    } else if (matchesKey(data, "enter")) { this.detail = !this.detail; this.offset = 0; }
+    } else if (matchesKey(data, "enter") && this.list.entries.length) { this.detail = !this.detail; this.offset = 0; }
+    else if (matchesKey(data, "r")) { this.list.refresh(); this.detail = false; }
     else if (this.detail) this.offset = Math.max(0, Math.min(this.maxOffset, this.offset + delta));
-    else this.selected = Math.max(0, Math.min(this.entries.length - 1, this.selected + delta));
+    else if (matchesKey(data, "/")) this.search = "";
+    else this.list.move(matchesKey(data, "end") ? Infinity : matchesKey(data, "home") ? -Infinity : delta);
     this.tui.requestRender();
   }
   render(width: number): string[] {
     if (!this.alive() || width < 1) return [];
-    const header = wrapTextWithAnsi(t("Project workflow library · read only", "项目工作流库 · 只读"), width).map(this.accent);
-    const help = wrapTextWithAnsi(t("↑↓ select/scroll · Enter details · Esc back", "↑↓ 选择/滚动 · Enter 详情 · Esc 返回"), width);
+    const header = wrapTextWithAnsi(`${t("Project workflow library · read only", "项目工作流库 · 只读")} · ${this.list.position}`, width).map(this.accent);
+    const help = wrapTextWithAnsi(this.search !== undefined ? `/ ${this.search} · Enter` : t("↑↓ PgUp/PgDn · / filter · r refresh · Enter details · Esc back", "↑↓ 翻页 PgUp/PgDn · / 筛选 · r 刷新 · Enter 详情 · Esc 返回"), width);
     const height = Math.max(1, this.tui.terminal.rows - header.length - help.length - 1);
     const narrow = width < 88;
-    const lines = this.entries.map((entry, index) => wrapTextWithAnsi(`${index === this.selected ? "> " : "  "}${entry.title} · ${entry.summary}`, width));
-    const list = lines.flat();
-    if (!this.detail) {
-      const start = Math.max(0, Math.min(Math.max(0, list.length - height), lines.slice(0, this.selected).flat().length));
-      return [...header, ...list.slice(start, start + height), ...help.map(this.accent)];
-    }
-    const entry = this.entries[this.selected]!;
     const detailWidth = narrow ? width : Math.max(1, Math.floor(width / 2) - 2);
+    const lines = this.list.page.map((entry, index) => wrapTextWithAnsi(`${index + this.list.start === this.list.selected ? "> " : "  "}${entry.title} · ${entry.summary}`, this.detail ? detailWidth : width));
+    const start = lines.slice(0, this.list.selected - this.list.start).flat().length;
+    const list = lines.flat().slice(start, start + height);
+    if (!this.detail) return [...header, ...list, ...help.map(this.accent)];
+    const entry = this.list.entries[this.list.selected]!;
     const detail = entry.detail.flatMap(line => wrapTextWithAnsi(line, detailWidth));
     this.maxOffset = Math.max(0, detail.length - height);
     const shown = detail.slice(Math.min(this.offset, this.maxOffset), Math.min(this.offset, this.maxOffset) + height);
@@ -293,12 +337,23 @@ export async function showWorkflowProject(ctx: ExtensionContext, kind: WorkflowP
   const release = () => {
     if (current !== release) return;
     current = undefined;
+    clearInterval(watch);
     controller.abort();
     try { close?.(); } catch { /* host closed */ }
     if (mounted) try { ctx.ui.setWidget(WORKFLOW_PROJECT_WIDGET, undefined, widgetOptions); } catch { /* detached */ }
   };
   current = release;
-  const valid = () => current === release && alive();
+  let project: string;
+  try { project = canonicalClaimPath(ctx.cwd); } catch { current = undefined; return; }
+  const valid = () => {
+    try {
+      return current === release && alive() && ctx.sessionManager.getSessionId() === session && ctx.isProjectTrusted()
+        && canonicalClaimPath(ctx.cwd) === project && !workflows.getDynamicHost()?.isWorker()
+        && (!workflows.trustedCheckRoot || canonicalClaimPath(workflows.trustedCheckRoot()) === project);
+    } catch { return false; }
+  };
+  const watch = setInterval(() => { if (!valid()) release(); }, 500);
+  watch.unref?.();
   const publish = (lines: string[]) => {
     if (!valid()) return;
     if (typeof ctx.ui.setWidget === "function") {
@@ -310,34 +365,43 @@ export async function showWorkflowProject(ctx: ExtensionContext, kind: WorkflowP
     try { ctx.ui.notify?.(lines.join("\n"), "info"); } catch { /* display is optional */ }
   };
   try {
-    let entries: ProjectEntry[];
-    try { entries = readEntries(ctx, kind, workflows, session); }
-    catch { entries = [{ id: "project-read-unavailable", title: t("Project library unavailable", "项目库不可用"),
-      summary: t("A read source could not be accessed", "某个只读来源不可访问"),
-      detail: [t("The view did not change project files or workflow state.", "此视图未更改项目文件或工作流状态。") ] }]; }
     if (!valid()) return;
-    if (!entries.length) {
-      ctx.ui.notify(t("No project definitions, templates, or managed reports were found.", "未找到项目定义、模板或受管报告。"), "info");
+    const list = new ProjectList(() => valid() ? readEntries(ctx, kind, workflows, session) : []);
+    if (!valid()) return;
+    if (!list.entries.length) {
+      ctx.ui.notify(t("No accessible definitions, templates or managed reports here; not a complete run history.", "此目录未找到可读定义、模板或受管报告；这里不是完整运行历史。"), "info");
       return;
     }
     if (supportsCustomUi(ctx)) {
       await ctx.ui.custom<undefined>((tui, theme, _keys, done) => {
         close = () => done(undefined);
-        return new WorkflowProjectComponent(tui, entries, valid, text => theme.fg("accent", text), close);
+        return new WorkflowProjectComponent(tui, list, valid, text => theme.fg("accent", text), close);
       }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
       close = undefined;
       return;
     }
-      const labels = entries.map((entry, index) => clean(`${index + 1}. ${entry.title} · ${entry.summary}`));
-      while (valid()) {
-        publish([t("Project workflow library · read only", "项目工作流库 · 只读"),
-          t("Use an explicit command or allowed ordinary chat to reuse an item; this view never creates or starts work.", "请通过明确命令或允许的普通对话复用；此视图不会创建或启动工作。"),
-          ...labels]);
-      const choice = await ctx.ui.select(t("Project workflow items", "项目工作流项目"), labels, { signal: controller.signal });
+    const next = t("Next page", "下一页"), previous = t("Previous page", "上一页");
+    const filter = t("Filter title / ID", "筛选标题／标识"), refresh = t("Refresh", "刷新");
+    while (valid()) {
+      const labels = list.page.map((entry, i) => clean(`${i + list.start + 1}. ${entry.title} · ${entry.summary}`));
+      const options = [...labels, ...(list.start ? [previous] : []), ...(list.start + PAGE < list.entries.length ? [next] : []),
+        ...(typeof ctx.ui.input === "function" ? [filter] : []), refresh];
+      publish([t("Project workflow library · read only", "项目工作流库 · 只读"),
+        t("Use an explicit command or allowed ordinary chat to reuse an item; this view never creates or starts work.", "请通过明确命令或允许的普通对话复用；此视图不会创建或启动工作。"),
+        ...labels]);
+      const choice = await ctx.ui.select(`${t("Project workflow items", "项目工作流项目")} · ${list.position}`, options, { signal: controller.signal });
       if (!valid() || !choice) break;
+      if (choice === refresh) { list.refresh(); continue; }
+      if (choice === filter) {
+        const value = await ctx.ui.input(filter, list.query, { signal: controller.signal });
+        if (valid() && value !== undefined) list.filter(value);
+        continue;
+      }
+      if (choice === next || choice === previous) { list.selected = list.start + (choice === next ? PAGE : -PAGE); continue; }
       const index = labels.indexOf(choice);
       if (index < 0) break;
-      const entry = entries[index]!;
+      list.selected = list.start + index;
+      const entry = list.entries[list.selected]!;
       publish([entry.title, ...entry.detail,
         t("Report index note: only reports in .pi/forge/reports are enumerated; configured custom paths cannot be listed by the current read API.", "报告索引说明：这里只枚举 .pi/forge/reports 下的报告；当前只读 API 无法列出自定义配置路径。")]);
       const back = await ctx.ui.select(entry.title, [t("Back", "返回")], { signal: controller.signal });

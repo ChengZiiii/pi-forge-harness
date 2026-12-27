@@ -72,6 +72,7 @@ function fixture(options = {}) {
   const approvalDigest = state => createHash('sha256').update(JSON.stringify({ version: 1, plan: state.plan ? state.plan.replace(/^(status|created|updated):.*$/gm, '').replace(/<!-- ticked:[^>]*-->/g, '').trim() : null, execution: { mode: state.mode, ...(state.swarm ? { swarm: state.swarm } : {}), ...(state.wave ? { wave: state.wave } : {}) } })).digest('hex');
   const workflows = {
     getDynamicHost: () => undefined,
+    goalDecision: () => ({ action: 'stop', reason: 'no-goal', queue: [] }),
     reportIndex: () => ({ get: () => undefined }),
     fileReceipts: () => [],
     bind: s => states.set(s.object, structuredClone(s)),
@@ -127,10 +128,10 @@ function fixture(options = {}) {
   };
 }
 
-test('registers commands and empty command lists bindings', async () => {
+test('registers commands and explicit entry lists bindings', async () => {
   const f = fixture();
   assert.deepEqual([...f.commands.keys()], ['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']);
-  await f.commands.get('plan').handler('', f.ctx);
+  await f.commands.get('plan').handler('entry', f.ctx);
   const entry = JSON.parse(f.notices[0][0]);
   assert.deepEqual(entry.objects, []);
   assert.equal(entry.mode.mode, 'normal');
@@ -281,7 +282,7 @@ test('registers the complete governance tool surface without an unsupported prep
 
 test('the /plan entry stays short and directs users to the on-demand help command', async () => {
   const f = fixture();
-  await f.commands.get('plan').handler('', f.ctx);
+  await f.commands.get('plan').handler('entry', f.ctx);
   const entry = JSON.parse(f.notices[0][0]);
   assert.match(entry.help, /\/plan help/);
   assert.doesNotMatch(entry.help, /approve-run|Plan Mode allows|Shell, writes/);

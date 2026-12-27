@@ -159,7 +159,7 @@ function tuiHost(argv) {
     ready,
     async command(message, title) {
       await ready;
-      for (const c of message) { child.stdin.write(c); await delay(3); }
+      child.stdin.write(`\x1b[200~${message}\x1b[201~`); await delay(200);
       child.stdin.write('\r');
       if (title) {
         await visibleUntil(() => screen().some(line => title.test(line)), `confirmation ${title}`);
@@ -173,6 +173,7 @@ function tuiHost(argv) {
       await visibleUntil(() => screen().some(line => pattern.test(line)), phase);
       proof.push({ phase });
     },
+    async absent(pattern, phase) { await visibleUntil(() => !screen().some(line => pattern.test(line)), phase); },
     async visible(pattern, phase) {
       await visibleUntil(() => screen().some(line => pattern.test(line)), phase);
       proof.push({ phase });
@@ -194,7 +195,7 @@ function tuiHost(argv) {
     },
     async close(failed) {
       try {
-        // Ctrl+D only exits an empty editor. Dismiss a pending selector and
+        // Dismiss a pending selector and
         // clear partial input on failure before asking Pi to shut down.
         if (failed && child.exitCode === null && child.stdin.writable) {
           child.stdin.write('');
@@ -202,7 +203,7 @@ function tuiHost(argv) {
           child.stdin.write('');
           await delay(200);
         }
-        if (child.exitCode === null && child.stdin.writable) child.stdin.write('');
+        if (child.exitCode === null && child.stdin.writable) { child.stdin.write('\x1b[200~/quit\x1b[201~'); await delay(200); child.stdin.write('\r'); }
         // Wait for the pipe handles as well as the cmd.exe exit status.
         await until(() => closed, 'Pi shutdown');
         assert.equal(child.exitCode, 0);
@@ -292,7 +293,14 @@ try {
       await h.visible(/Turns: 2 \/ 17/, 'goal dashboard turns');
       await h.visible(/No progress: 2/, 'goal dashboard no-progress count');
       await h.command('/goal discard limit', /Workflow goal discard: limit/i);
-      await h.expect([], 'exhausted goal withdrawn, catalogue still excluded');
+      await h.visible(/Goal has usage, evidence or unsettled responsibility/, 'discard refused for used Goal');
+      await h.expect(['Goal'], 'used Goal retained', /blocked: no progress/i, /2\s*\/\s*17/);
+      await h.command('/goal write unused ' + JSON.stringify({ description: 'Unused', checks, maxTurns: 11 }));
+      await h.visible(/Goal unused.*unapproved/i, 'unused draft');
+      await h.command('/goal discard unused', /Workflow goal discard: unused/i);
+      await h.absent(/Goal unused.*unapproved/i, "unused Goal removed");
+      await h.expect(['Goal'], 'unused draft withdrawn, catalogue still excluded', /blocked: no progress/i, /2\s*\/\s*17/);
+      assert.equal(providerRequests, 2);
     });
   } else await session('widget-alpha', async h => {
     await h.expect([], 'empty');

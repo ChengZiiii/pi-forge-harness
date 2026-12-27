@@ -45,15 +45,15 @@ export class DynamicStore<T> {
     const clean = parseProgram(JSON.stringify(preview.program), JSON.stringify(preview.bindings));
     const candidate: Template = { v: 1, name, parent, program: clean.program, parameters: parameters(clean), ...(sourceDraft && { sourceDraft }) };
     const revision = digest(candidate);
-    this.ledger.saveDynamicTemplate(this.runId, this.generation, revision, JSON.stringify(candidate));
-    this.ledger.saveWorkflowFiles?.(this.project, [portableDynamic(name, revision, clean.program, clean.bindings, name)]);
-    return this.view(revision);
+    const files = this.ledger.saveDynamicTemplate(this.runId, this.generation, revision, JSON.stringify(candidate),
+      portableDynamic(`template:${revision}`, revision, clean.program, clean.bindings, name));
+    return freeze({ ...this.view(revision), ledger: "saved" as const, files });
   }
   derive(revision: string, preview: Preview, sourceDraft?: import("./typed-adapter.js").SourceDraft) {
     const before = this.view(revision);
-    const candidate = this.save(before.name, preview, revision, sourceDraft);
+    const { ledger, files, ...candidate } = this.save(before.name, preview, revision, sourceDraft);
     const changed = (["limits", "body", "final", "channels"] as const).filter(key => digest(before.program[key] ?? null) !== digest(candidate.program[key] ?? null));
-    return { before, candidate, changed, parametersChanged: digest(before.parameters) !== digest(candidate.parameters) };
+    return { before, candidate, changed, ledger, files, parametersChanged: digest(before.parameters) !== digest(candidate.parameters) };
   }
   rebind(revision: string, bindings: string) {
     const saved = this.view(revision);

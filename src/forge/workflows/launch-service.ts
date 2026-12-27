@@ -1,7 +1,7 @@
 import { directSourcePrompt } from "./basis-adapter.js";
 import { compatibleGoal, reserveComposite, type CompositeAdapter, type StageAdmission } from "./composite-admission.js";
 import { createHash, randomUUID } from "node:crypto";
-import type { ForgeLedger, WorkflowStartCommit } from "../ledger.js";
+import { canonicalClaimPath, type ForgeLedger, type WorkflowStartCommit } from "../ledger.js";
 import type { Decision, WorkflowState } from "./workflow-types.js";
 import { parsePlan } from "./plan-file.js";
 import { approvalDigest, planVersion } from "../plan-policy.js";
@@ -236,7 +236,7 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     };
   }
 
-  prepare(input: { session: string; rootId?: string; objectId: string; targetId: string; basis: unknown; proposal: unknown }): PreparationResult {
+  prepare(input: { session: string; rootId?: string; objectId: string; targetId: string; basis: unknown; proposal: unknown; definitionRevision?: number }): PreparationResult {
     const session = validId(input.session, "session id"), objectId = validId(input.objectId, "object id"), targetId = validId(input.targetId, "target id");
     const project = this.deps.projectForSession(session);
     if (!project) return { status: "blocked", missing: ["current trusted project binding"], warnings: [] };
@@ -270,7 +270,19 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     const rootId = input.rootId ? validId(input.rootId, "root id") : existingRoot ?? this.roots.get(`${session}:${objectId}`) ?? randomUUID();
     if ([...this.roots.entries()].some(([key, id]) => key.startsWith(`${session}:`) && id === rootId && key !== `${session}:${objectId}`)) return { status: "blocked", missing: ["root id is already bound to another object in this session"], warnings };
     this.roots.set(`${session}:${objectId}`, rootId);
-    const prepared = createPreparedWorkflow({ sessionId: session, rootId, objectId, targetId, basis, proposal });
+    let definitionSource: PreparedWorkflow["definitionSource"];
+    if (input.definitionRevision !== undefined) {
+      const saved = this.projectStore(project)?.get(targetId) as { project?: string; definitionId?: string; revision?: number; fileId?: string; digest?: string; basis?: WorkflowBasis; proposal?: WorkflowProposal } | undefined;
+      if (!saved?.project || canonicalClaimPath(saved.project) !== canonicalClaimPath(project) || saved.definitionId !== targetId ||
+          !Number.isSafeInteger(input.definitionRevision) || saved.revision !== input.definitionRevision ||
+          saved.digest !== workflowDigest({ basis: saved.basis, proposal: saved.proposal }) || proposal.kind !== "direct" ||
+          !["crew", "swarm"].includes(proposal.mode) || workflowDigest(saved.proposal) !== workflowDigest(proposal)) {
+        return { status: "blocked", missing: ["saved project definition revision and matching proposal"], warnings };
+      }
+      definitionSource = { project: canonicalClaimPath(project), definitionId: targetId, fileId: saved.fileId ?? targetId,
+        revision: saved.revision, digest: saved.digest, bindingDigest: workflowDigest({ basis, proposal }) };
+    }
+    const prepared = createPreparedWorkflow({ sessionId: session, rootId, objectId, targetId, basis, proposal, ...(definitionSource && { definitionSource }) });
     if (this.deps.roleDigest) {
       const roles = Object.create(null) as Record<string, string>;
       for (const task of proposal.tasks) {
@@ -514,6 +526,8 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     if (!state.goal) delete state.userIntervened;
     state.rootId = record.rootId;
     state.targetId = record.targetId;
+    // null is an independent launch; absence denotes unverifiable legacy history.
+    state.definitionSource = record.definitionSource ? { ...record.definitionSource, launchId: decision.id } : null;
     state.basisKind = record.basis.kind;
     if (receipt) (state as BoundState).sourceReceipt = structuredClone(receipt);
     else delete (state as BoundState).sourceReceipt;
@@ -614,6 +628,10 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     const next = structuredClone(state);
     if ((action === "resume_dispatch" || action === "resume_supervision") && (next.stopped || next.swarm?.state === "stopped")) {
       return { status: "blocked", objectId, reasons: ["terminal workflow cannot resume"] };
+    }
+    if ((action === "pause_dispatch" || action === "resume_dispatch" || action === "cancel") &&
+        (next.stopped || next.swarm?.state === "stopped" || next.swarm?.state === "closed")) {
+      return { status: "blocked", objectId, reasons: ["execution already ended"] };
     }
     if (!next.goal && ["pause_supervision", "resume_supervision"].includes(action)) return { status: "blocked", objectId: record.objectId, reasons: ["no Goal supervision is attached"] };
     if ((action === "pause_supervision" || action === "resume_supervision") && (next.stopped || next.swarm?.state === "stopped" || next.goal?.completed)) {
@@ -800,7 +818,9 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     if (!store) throw new Error("project definition store unavailable");
     const saved = store.put(id, revision, { protocolVersion: 1, project, definitionId: id, basis: normalizedBasis, proposal: normalizedProposal, digest: workflowDigest({ basis: normalizedBasis, proposal: normalizedProposal }), savedAt: this.now() });
     const ledger = this.deps.getLedger?.() ?? this.deps.ledger;
-    const file = portableProjectDefinition(id, saved.revision, { proposal: normalizedProposal });
+    const committed = store.get(id) as { revision?: number; fileId?: string } | undefined;
+    if (committed?.revision !== saved.revision) throw new Error("project definition changed after save; reload the current revision");
+    const file = portableProjectDefinition(id, saved.revision, { proposal: normalizedProposal, fileId: committed.fileId });
     const files = file && ledger?.saveWorkflowFiles?.(project, [file]);
     return { id, revision: saved.revision, dispatched: false, ...(files ? { files } : {}) };
   }
@@ -910,7 +930,7 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
 
   private verifyEvent(record: PreparedWorkflow, event: TrustedWorkflowEvent, action: TrustedWorkflowEvent["action"]): string[] {
     const missing = this.verifyEnvelope(record, event, action);
-    if (record.digest !== workflowDigest({ sessionId: record.sessionId, rootId: record.rootId, objectId: record.objectId, targetId: record.targetId, basis: record.basis, proposal: record.proposal })) missing.push("prepared workflow digest changed");
+    if (record.digest !== workflowDigest({ sessionId: record.sessionId, rootId: record.rootId, objectId: record.objectId, targetId: record.targetId, basis: record.basis, proposal: record.proposal, ...(record.definitionSource && { definitionSource: record.definitionSource }) })) missing.push("prepared workflow digest changed");
     if (record.basis.kind === "session" && record.basis.sessionId !== record.sessionId) missing.push("session basis is not bound to this session");
     if (record.basis.kind === "plan" && record.basis.objectId !== record.objectId) missing.push("Plan basis refers to another object");
     return missing;

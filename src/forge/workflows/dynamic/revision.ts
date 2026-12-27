@@ -29,8 +29,12 @@ export function previewRevision(ctx: RevisionContext, raw: string, bindings: str
     .filter(k => !isDeepStrictEqual(original.bindings[k], candidate.bindings[k]));
   const differences = [...changed, ...(["limits", "body", "final"] as const).filter(k => !isDeepStrictEqual(original.program[k], candidate.program[k]))];
   const review = { before, after, differences, predecessor: ctx.predecessor };
+  const unsupported = [...original.program.body, ...candidate.program.body].find(node => node.op !== "stage");
   if (differences.includes("limits") || differences.includes("final") || changed.some(k => k !== "groups") || !ctx.withinBasis(candidate)) {
-    return freeze({ ...review, status: "review" as const });
+    const reason = unsupported ? `unsupported ${unsupported.op} at ${unsupported.id}: handoff requires a linear stage sequence` :
+      `changed ${differences.join(", ")}: only the failed stage result output type may change, with valid authority and receipts`;
+    const mapping = changed.includes("modules") ? { modules: { before: original.bindings.modules, after: candidate.bindings.modules } } : {};
+    return freeze({ ...review, ...mapping, status: "review" as const, reason });
   }
   need(!ctx.results.some(r => ["active", "unknown", "cancelled"].includes(r.status)), "revision", "reconcile predecessor first");
   const old = new Map(ctx.results.map(r => [r.instance, r]));
@@ -98,7 +102,10 @@ export function planSuccession(f: RevisionFacts, raw: string, bindings: string, 
   const instances = Object.values(engine.instances);
   const failed = instances.find(i => i.path === f.failedPath && i.state === "blocked");
   const step = failed?.intent?.step;
-  need(step?.op === "stage" && instances.every(i => i === failed || i.state === "accepted"), "revision.unsettled");
+  const linear = original.program.body.every(n => n.op === "stage");
+  // A blocked loop can retain open parent frames. It is review-only, never a handoff.
+  need(step?.op === "stage" && (!linear || instances.every(i => i === failed || i.state === "accepted")),
+    "revision.unsettled", "verify the failed stage output and reconcile outstanding effects before handoff");
   const group = original.bindings.groups[step.group];
   const project = (p: Preview) => p.program.body.map((node, index): EvidenceKey => {
     need(node.op === "stage", "revision.graph");
@@ -107,7 +114,6 @@ export function planSuccession(f: RevisionFacts, raw: string, bindings: string, 
       artifacts: f.artifacts, checks: f.checks,
       dependencies: index ? [`body/${p.program.body[index - 1].id}`] : [] };
   });
-  const linear = original.program.body.every(n => n.op === "stage");
   const results = linear ? project(original).flatMap((key): PastResult[] => {
     const i = instances.find(i => i.path === key.instance);
     return i ? [{ ...key, status: i === failed ? "failed" : "accepted", receipt: i.evidence ?? "" }] : [];
@@ -115,16 +121,25 @@ export function planSuccession(f: RevisionFacts, raw: string, bindings: string, 
   need(Number.isSafeInteger(f.priorSteps) && f.priorSteps >= 0 && Number.isSafeInteger(f.seq) && f.seq > 0, "revision.cursor");
   const spent = { steps: f.priorSteps + instances.filter(i => !i.reused).length,
     attempts: budget.charged.length, fills: f.fills, milliseconds: budget.elapsedMs };
+  const authorized = () => {
+    try { return f.authorized(); }
+    catch (error) {
+      if (review === undefined || (error instanceof Error && error.message.startsWith("revision.stale: artifact "))) throw error;
+      const detail = error instanceof Error && /^(?:\$bindings\.checks\.|artifact )/.test(error.message)
+        ? error.message : "could not revalidate predecessor evidence";
+      throw new Error(`revision.stale: ${detail}; review again before continuing`);
+    }
+  };
   const ctx: RevisionContext = { predecessor, original, project, results, spent,
     withinBasis(candidate) {
-      if (!linear || !f.authorized() || results.some(r => r.status === "accepted" && (!r.receipt || !f.verify(r.instance, r.receipt))) || !isDeepStrictEqual(original.program, candidate.program)) return false;
+      if (!linear || !authorized() || results.some(r => r.status === "accepted" && (!r.receipt || !f.verify(r.instance, r.receipt))) || !isDeepStrictEqual(original.program, candidate.program)) return false;
       const groups = structuredClone(original.bindings.groups);
       const output = candidate.bindings.groups[step.group]?.tasks[group.result]?.output;
       if (!output) return false;
       groups[step.group].tasks[group.result].output = output;
       return isDeepStrictEqual(groups, candidate.bindings.groups);
     },
-    revalidate: past => f.authorized() && f.verify(past.instance, past.receipt),
+    revalidate: past => authorized() && f.verify(past.instance, past.receipt),
     residual(candidate, reused) {
       const cost = { ...candidate.bounds };
       for (const node of candidate.program.body) if (reused.has(`body/${node.id}`)) {
@@ -137,8 +152,11 @@ export function planSuccession(f: RevisionFacts, raw: string, bindings: string, 
   const diff = previewRevision(ctx, raw, bindings);
   if (diff.status === "handoff") need(results.every(r => r.status !== "accepted" || Object.hasOwn(diff.reuse, r.instance)), "revision.verify prior effects");
   const token = workflowDigest([f.seq, f.permission, f.artifacts, f.checks, diff]);
-  if (review === undefined) return { status: diff.status, review: token, diff } as const;
-  need(diff.status === "handoff" && token === review, "revision.stale");
+  if (review === undefined) return { status: diff.status, review: token, diff,
+    nextAction: diff.status === "handoff" ? "Not continued yet. Use dynamic_respond continue with this review and identical draft." :
+      `Review only; no continuation or reuse. ${diff.reason}` } as const;
+  need(token === review, "revision.stale", "draft, predecessor generation or evidence changed; review again before continuing");
+  if (diff.status !== "handoff") throw new Error(`revision.review: review only, not handoff; ${diff.reason}`);
   const lookup = successorReuse(ctx, diff, raw, bindings, past => {
     const i = instances.find(item => item.path === past.instance)!;
     return JSON.stringify(i.value);

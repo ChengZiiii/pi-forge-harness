@@ -508,21 +508,21 @@ async function runRolesCategory(
 function workflowGuidanceText(): string {
   return t(
     [
-      "The workflow overview only shows existing objects for the current session; it does not change mode, approvals, dispatch, budget, or acceptance.",
-      "Use a bare command or its /agents status page for a read-only status view. A request after the command explicitly prepares a workflow; status viewing never creates one.",
-      "Use the original commands for control:",
-      "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
+      "Opening a status page shows the current session without changing mode, approvals, dispatch, budget or acceptance.",
+      "Bare commands and /agents open the same status pages. To draft a request starting with an action name, use draft.",
+      "Select an existing item for available actions. Drafting a Plan or Goal does not switch mode, approve or start supervision.",
+      "  /plan <request> | /plan draft <request> | /plan new [object] → Plan Mode | /plan entry | /plan list | /plan help",
       "  /crew                         status; /crew <request> prepare; /crew begin|pause|resume|stop|accept|rework|close control",
-      "  /goal dashboard | /goal show <object> | /goal attach|detach ...",
+      "  /goal <request> | /goal draft <request> | /goal new <request> | /goal list | /goal dashboard | /goal help | /goal attach|detach ...",
       "  /swarm                        status; /swarm <request> prepare; /swarm begin|pause|resume|stop|accept|rework|close control",
       "  /dynamic                      status; /dynamic <request> prepare; /dynamic preview|start|defer|... control",
     ].join("\n"),
     [
       "工作流总览和裸命令只查看当前会话状态，不改变模式、审批、派发、预算或验收；命令后附需求才准备草稿。",
-      "完整控制请使用原命令：",
-      "  /plan list | /plan show [object] | /plan new|edit|exit|approve|approve-run|run|pause|resume|stop|discard|reopen|handoff",
+      "选择已有对象查看可用操作，或使用命令。Plan 和 Goal 需求仅起草，不切换模式、不批准、不启动监督。",
+      "  /plan <需求> | /plan draft <需求> | /plan new [对象] → 规划模式 | /plan entry | /plan list | /plan help",
       "  /crew                         查看状态；/crew <需求> 起草；/crew begin|pause|resume|stop|accept|rework|close 控制",
-      "  /goal dashboard | /goal show <object> | /goal attach|detach 等",
+      "  /goal <需求> | /goal draft <需求> | /goal new <需求> | /goal list | /goal dashboard | /goal help | /goal attach|detach 等",
       "  /swarm                        查看状态；/swarm <需求> 起草；/swarm begin|pause|resume|stop|accept|rework|close 控制",
       "  /dynamic                      查看状态；/dynamic <需求> 起草；/dynamic preview|start|defer 等控制",
     ].join("\n"),
@@ -537,7 +537,7 @@ async function showWorkflowObjects(
   alive: () => boolean,
 ): Promise<void> {
   if (!alive()) return;
-  if ((kind === "crew" || kind === "swarm") && baseline.showWorkflowStatus) {
+  if (baseline.showWorkflowStatus) {
     await baseline.showWorkflowStatus(ctx, kind, alive);
     return;
   }
@@ -557,14 +557,14 @@ async function showWorkflowObjects(
   });
   if (states.length === 0) {
     const nextEn = kind === "plan"
-      ? "Use /plan list or /plan new [object] to create a plan."
+      ? "Use /plan <request> to draft or /plan new [object] for Plan Mode."
       : kind === "goal"
-        ? "Use /goal dashboard to view; attach a Goal through workflow commands."
+        ? "Use /goal <request> to draft or /goal dashboard to inspect."
         : `Use /${kind} list or /${kind} begin <object> ... to create one.`;
     const nextZh = kind === "plan"
-      ? "可用 /plan list 或 /plan new [object] 创建计划。"
+      ? "用 /plan <需求> 起草，或用 /plan new [对象] 进入规划模式。"
       : kind === "goal"
-        ? "可用 /goal dashboard 查看；通过工作流命令挂载 Goal。"
+        ? "用 /goal <需求> 起草，或用 /goal dashboard 查看。"
         : `可用 /${kind} list 或 /${kind} begin <object> ... 创建。`;
     ctx.ui.notify(t(`No ${kind} objects in this session. ${nextEn}`, `当前会话没有 ${kind} 对象。${nextZh}`), "info");
     return;
@@ -623,13 +623,13 @@ async function runWorkflowsCategory(
       { id: "crew", label: t("Crew status", "Crew 状态") },
       { id: "goal", label: t("Goal status", "Goal 状态") },
       { id: "swarm", label: t("Swarm status", "Swarm 状态") },
-      { id: "dynamic", label: t("Dynamic runs · /dynamic", "动态工作流 · /dynamic") },
+      { id: "dynamic", label: t("Dynamic status", "Dynamic 状态") },
       { id: "help", label: t("Original command usage", "原命令用法") },
       { id: "back", label: t("Back", "返回") },
     ];
     const action = await chooseCategory(
       ctx,
-      t("Workflows\nRead-only status for Plan / Crew / Goal / Swarm / Dynamic; use original commands for control", "工作流\n只读查看 Plan / Crew / Goal / Swarm / Dynamic；控制请用原命令"),
+      t("Workflows\nView session status; select an existing item for available actions", "工作流\n查看本会话状态；选择已有对象查看可用操作"),
       entries,
     );
     if (!alive()) return "exit";

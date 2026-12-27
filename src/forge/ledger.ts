@@ -1,7 +1,7 @@
 import type { Decision, WorkflowState } from "./workflows/workflow-types.js";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { createRequire } from "node:module";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { workflowDigestText } from "./workflows/workflow-files.ts";
 import { checkpointFile, workflowRelativePath, listProjectWorkflowFiles, portableProjectDefinition, portableTemplate, portableWorkflowState, previewProjectWorkflowFile, saveProjectWorkflowFile, type ProjectFile, type ProjectFileIndex, type ProjectFileIndexStore } from "./workflows/project-workflow-files.ts";
@@ -14,6 +14,7 @@ function getDatabaseSync(): typeof DatabaseSyncType {
   return sqliteCtor;
 }
 
+export type FileReceipt = { id: string; path: string; revision: number | string; error?: string };
 export type Claim = { path: string; mode: "read" | "write" | "exclusive" };
 export type RunScope = { runId: string; project: string; parentSession: string };
 export type Reservation = { runId: string; taskId: string; attempt: number; dispatchId: string; generation: number; requestId?: string; requestDigest?: string };
@@ -245,26 +246,66 @@ export class ForgeLedger {
   close(): void { this.db.close(); }
   private now(): number { return this.nowFn(); }
   private fileOwner?: { run: string; trusted: () => string };
-  private fileResults: Array<{ id: string; path: string; revision: number | string; error?: string }> = [];
+  private fileResults: FileReceipt[] = [];
   attachFiles(run: string, trusted: () => string) { this.fileOwner = { run, trusted }; }
   templateRoot() { return path.dirname(path.resolve(this.filename)); }
   fileReceipts() { return this.fileResults; }
-  saveWorkflowFiles(project: string, items: readonly ProjectFile[], progressOnly = false) {
-    const root = canonicalClaimPath(project);
-    this.fileResults = items.map(item => {
+  saveWorkflowFiles(project: string, items: readonly ProjectFile[], progressOnly = false, splitSummary = false) {
+    const root = canonicalClaimPath(project), index = this.workflowFileIndex(root);
+    const results: FileReceipt[] = [];
+    for (const item of items) {
+      const { id, revision } = item;
+      let relative = workflowRelativePath(item), summary: FileReceipt | undefined;
       try {
         if (root !== this.fileOwner?.trusted()) throw new Error("project trust unavailable");
-        return { id: item.id, ...saveProjectWorkflowFile(root, item, this.workflowFileIndex(root), progressOnly) };
-      } catch (error) { return { id: item.id, path: workflowRelativePath(item), revision: item.revision, error: `Ledger saved; file not saved. Preserve and merge before retry: ${String(error)}` }; }
-    });
-    return this.fileResults;
+        relative = index.get(item.kind, id)?.relative ?? relative;
+        const saved = saveProjectWorkflowFile(root, item, index, progressOnly, splitSummary ? (path, error) => {
+          summary = { id, revision, path, ...(error && { error }) };
+        } : undefined);
+        results.push({ id, ...saved });
+      } catch (error) {
+        results.push({ id, revision, path: relative, error: `Ledger saved; preserve edits, repair the path and retry the same revision: ${String(error)}` });
+      }
+      if (splitSummary && item.kind === "dynamic") results.push(summary ?? { id, revision, path: relative.replace(/workflow\.json$/, "workflow.md"),
+        error: "Summary skipped; restore workflow.json and retry the same revision." });
+    }
+    this.fileResults = results;
+    return results;
+  }
+  // Persist a file slot separately from the Goal credential and runtime CAS bytes.
+  private goalFileId(workflowId?: string) {
+    if (!workflowId) return;
+    return this.db.prepare("SELECT value FROM meta WHERE key=?").get(`goal-file:${workflowId}`)?.value as string | undefined;
+  }
+  private trackGoal(workflowId: string, raw: string, before?: string, attach = false) {
+    if (!raw.includes('"goal"')) return;
+    const goal = JSON.parse(raw)?.goal;
+    if (!goal || typeof goal.description !== "string") return;
+    const previous = before && JSON.parse(before)?.goal;
+    const same = !attach && previous && (previous.id === goal.id || (!previous.id && !previous.completed));
+    const old = this.goalFileId(workflowId);
+    // Legacy placeholder and supervised files may coexist. Neither proves ownership.
+    const slot = same && old ? old : randomUUID();
+    if (slot !== old) this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)").run(`goal-file:${workflowId}`, slot);
+  }
+  private sourceDefinition(project: string, state: WorkflowState) {
+    const ref = state.definitionSource;
+    if (!ref || ref.project !== canonicalClaimPath(project) || ref.definitionId !== state.targetId || !state.rootId || !state.session) return;
+    const receipt = this.db.prepare("SELECT value FROM meta WHERE key=?").get(`definition-run:${ref.launchId}`);
+    if (receipt?.value !== JSON.stringify([state.session, state.rootId, state.object, ref])) return;
+    const row = this.getProjectDefinition(project, ref.definitionId);
+    if (!row || row.revision !== ref.revision) return;
+    const saved = JSON.parse(row.value);
+    if (saved.definitionId !== ref.definitionId || (saved.fileId ?? saved.definitionId) !== ref.fileId || saved.digest !== ref.digest) return;
+    return portableProjectDefinition(ref.definitionId, ref.revision, saved);
   }
   private mirrorState(run: string, raw: string) {
     if (run !== this.fileOwner?.run) return;
     try {
+      this.fileResults = [];
       const state = JSON.parse(raw), project = this.runInfo(run)!.project;
       const identity = this.workflowIdentity(run, state.session, state.object);
-      const items = portableWorkflowState(state, identity?.workflow_id);
+      const items = portableWorkflowState(state, identity?.workflow_id, this.goalFileId(identity?.workflow_id));
       if (state.rootId && state.proposalKind === "composite") {
         const row = this.dynamicCheckpoint(run, state.rootId);
         const root = row && JSON.parse(row.checkpoint).snapshot;
@@ -272,15 +313,19 @@ export class ForgeLedger {
         if (d?.preview) { const item = checkpointFile(root); if (item) items.push(item); }
       }
       if (state.proposalKind !== "composite" && state.swarm && ["crew", "swarm"].includes(state.mode)) {
-        const item = portableProjectDefinition(state.targetId ?? state.object, state.revision ?? 0, { proposal: { ...state.swarm, mode: state.mode,
-          tasks: state.swarm.tasks.map((task: any) => ({ ...task, wave: state.wave?.[task.id] })) } });
+        const source = this.sourceDefinition(project, state);
+        // Independent and unverifiable runs never borrow the target's file slot.
+        const item = source ?? portableProjectDefinition(`execution:${identity?.workflow_id ?? state.rootId}:${state.rootId ?? "local"}`, state.revision ?? 0,
+          { proposal: { ...state.swarm, mode: state.mode,
+            tasks: state.swarm.tasks.map((task: any) => ({ ...task, wave: state.wave?.[task.id] })) } });
         if (item) {
           item.progress = state.swarm.tasks.filter((t: any) => t.state === "accepted").map((t: any) => t.id);
           item.pending = state.swarm.tasks.filter((t: any) => t.state !== "accepted").map((t: any) => t.id);
-          this.saveWorkflowFiles(project, [item], true);
+          if (source) this.saveWorkflowFiles(project, [item], true);
+          else items.push(item);
         }
       }
-      if (items.length) this.saveWorkflowFiles(project, items);
+      if (items.length) this.fileResults = [...this.fileResults, ...this.saveWorkflowFiles(project, items)];
     } catch { /* never invalidate a committed run */ }
   }
   projectWorkflowPreview(project: string, items: readonly ProjectFile[]) {
@@ -288,6 +333,35 @@ export class ForgeLedger {
     return items.map(item => ({ kind: item.kind, id: item.id, ...previewProjectWorkflowFile(canonical, item, index) }));
   }
   listProjectWorkflowFiles(project: string) { return listProjectWorkflowFiles(project); }
+  /** Public definitions only. Never return workflow snapshots, bindings, or control handles. */
+  projectViewRecords(project: string, kind: ProjectFile["kind"]) {
+    const records: Array<{ item?: ProjectFile; sessionTag?: string; updatedAt?: number; relation?: string; turns?: string; error?: string }> = [];
+    const canonical = canonicalClaimPath(project);
+    if (kind === "plan" || kind === "goal") {
+      const rows = this.db.prepare(`SELECT workflow_id, session_id, workflows.updated_at AS stamp, state FROM workflows
+        JOIN runs USING(run_id) WHERE project=? AND json_valid(state) AND json_type(state, ?) IS NOT NULL`).all(canonical, `$.${kind}`);
+      for (const row of rows) try {
+        const s = JSON.parse(String(row.state)), id = String(row.workflow_id);
+        const item = portableWorkflowState(kind === "goal" ? { ...s, plan: undefined } : { ...s, goal: undefined }, id, this.goalFileId(id)).find(file => file.kind === kind);
+        if (!item) continue;
+        const goal = kind === "goal" ? s.goal : undefined;
+        records.push({ item, sessionTag: createHash("sha256").update(String(row.session_id)).digest("hex").slice(0, 10),
+          updatedAt: row.stamp == null ? undefined : Number(row.stamp),
+          relation: goal ? s.plan || s.swarm || s.rootId ? "attached" : "standalone" : s.mode,
+          turns: goal && Number.isSafeInteger(goal.turnsUsed) && Number.isSafeInteger(goal.maxTurns) ? `${goal.turnsUsed}/${goal.maxTurns}` : undefined });
+      } catch { records.push({ error: "workflow" }); }
+    }
+    if (kind === "dynamic") {
+      for (const row of this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=?").all(canonical)) try {
+        records.push({ item: portableTemplate(String(row.revision), JSON.parse(String(row.value))) });
+      } catch { records.push({ error: String(row.revision) }); }
+      for (const row of this.db.prepare("SELECT checkpoint FROM dynamic_roots JOIN runs USING(run_id) WHERE project=?").all(canonical)) try {
+        const item = checkpointFile(JSON.parse(String(row.checkpoint)).snapshot);
+        if (item) records.push({ item });
+      } catch { records.push({ error: "checkpoint" }); }
+    }
+    return records;
+  }
   exportProjectDefinitions(project: string, apply = false) {
     const canonical = canonicalClaimPath(project);
     const items: ProjectFile[] = [];
@@ -295,7 +369,7 @@ export class ForgeLedger {
       const item = portableProjectDefinition(String(row.definition_id), Number(row.revision), JSON.parse(String(row.value)));
       if (item) items.push(item);
     }
-    for (const row of this.db.prepare("SELECT state,workflow_id FROM workflows JOIN runs USING(run_id) WHERE project=?").all(canonical)) items.push(...portableWorkflowState(JSON.parse(String(row.state)), String(row.workflow_id)));
+    for (const row of this.db.prepare("SELECT state,workflow_id FROM workflows JOIN runs USING(run_id) WHERE project=?").all(canonical)) items.push(...portableWorkflowState(JSON.parse(String(row.state)), String(row.workflow_id), this.goalFileId(String(row.workflow_id))));
     for (const row of this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=?").all(canonical)) items.push(portableTemplate(String(row.revision), JSON.parse(String(row.value))));
     for (const row of this.db.prepare("SELECT checkpoint FROM dynamic_roots JOIN runs USING(run_id) WHERE project=?").all(canonical)) {
       const root = JSON.parse(String(row.checkpoint)).snapshot;
@@ -312,6 +386,7 @@ export class ForgeLedger {
       const now = this.now();
       const workflowId = createHash("sha256").update(JSON.stringify([runId, session, object, now, Math.random()])).digest("hex");
       this.db.prepare("INSERT INTO workflows(run_id,session_id,object_id,state,workflow_id,state_version,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)").run(runId, session, object, state, workflowId, now, now);
+      this.trackGoal(workflowId, state);
     });
     this.mirrorState(runId, state);
   }
@@ -326,7 +401,7 @@ export class ForgeLedger {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
       if (!run || run.parent_session !== input.session) throw new Error("workflow start session mismatch");
-      const existing = this.db.prepare("SELECT state,workflow_id,state_version FROM workflows WHERE run_id=? AND session_id=? AND object_id=?").get(runId, input.session, input.objectId) as { state: string; workflow_id: string; state_version: number } | undefined;
+      const existing = this.db.prepare("SELECT state,workflow_id,state_version,updated_at FROM workflows WHERE run_id=? AND session_id=? AND object_id=?").get(runId, input.session, input.objectId) as { updated_at: number; state: string; workflow_id: string; state_version: number } | undefined;
       if (input.expectedState === undefined ? Boolean(existing) : !existing || existing.state !== input.expectedState) throw new Error("workflow changed before start commit");
       if (input.decision.workflowId !== input.workflowId || input.decision.session !== input.session || input.decision.action !== "run" || input.decision.source !== "trusted-ui") {
         throw new Error("workflow start decision identity or source mismatch");
@@ -365,6 +440,16 @@ export class ForgeLedger {
       const workflowId = existing?.workflow_id ?? input.workflowId;
       const revision = existing ? existing.state_version + 1 : 1;
       if (existing) {
+        // Retain only the verified observation, not the displaced execution's state or authority.
+        const prior = JSON.parse(existing.state) as WorkflowState;
+        if (prior.session === input.session && prior.definitionSource && this.sourceDefinition(project, prior)) {
+          const ref = prior.definitionSource;
+          const key = `definition-last:${JSON.stringify([project, ref.definitionId, ref.revision])}`;
+          const summary = { session: input.session, state: "historical", updatedAt: existing.updated_at,
+            ...this.executionProgress(prior, existing.updated_at) };
+          this.db.prepare(`INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            WHERE json_extract(meta.value,'$.updatedAt') <= ?`).run(key, JSON.stringify(summary), existing.updated_at);
+        }
         const updated = this.db.prepare("UPDATE workflows SET state=?,state_version=?,updated_at=? WHERE run_id=? AND session_id=? AND object_id=? AND state=?").run(input.nextState, revision, this.now(), runId, input.session, input.objectId, existing.state);
         if (updated.changes !== 1) throw new Error("workflow start CAS failed");
       } else {
@@ -372,6 +457,16 @@ export class ForgeLedger {
       }
       this.db.prepare("INSERT INTO decisions(decision_id,workflow_id,action,scope,digest,shown_version,session_id,run_id,generation,source,consumed,created_at,consumed_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)").run(input.decision.decisionId, workflowId, input.decision.action, input.decision.scope, input.decision.digest, input.decision.shownVersion, input.session, runId, generation, input.decision.source, this.now(), this.now(), input.decision.expiresAt ?? null);
       const launched = JSON.parse(input.nextState) as WorkflowState;
+      if (launched.definitionSource) {
+        // One immutable receipt per committed launch, independent of later claim reuse
+        // or replacement of the mutable workflow snapshot. Rolled back with admission.
+        const ref = launched.definitionSource;
+        this.db.prepare("INSERT INTO meta(key,value) VALUES(?,?)").run(`definition-run:${input.decision.decisionId}`,
+          JSON.stringify([input.session, input.executionId, input.objectId, ref]));
+        if (ref.launchId !== input.decision.decisionId || !this.sourceDefinition(project, launched)) throw new Error("stale project definition source; prepare again");
+        this.db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)").run(`definition-history:${JSON.stringify([project, ref.fileId])}`, input.decision.decisionId);
+      }
+      this.trackGoal(workflowId, input.nextState, existing?.state, launched.goal?.id === input.decision.decisionId);
       if (launched.proposalKind === "composite") {
         if (!launched.composite || launched.rootId !== input.executionId || launched.targetId !== input.projectDefinitionId ||
             this.db.prepare(`SELECT 1 FROM workflows WHERE run_id=? AND session_id=? AND object_id<>?
@@ -412,6 +507,7 @@ export class ForgeLedger {
       }
       const result = this.db.prepare("UPDATE workflows SET state=?,state_version=state_version+1,updated_at=? WHERE run_id=? AND session_id=? AND object_id=? AND state=?").run(state, this.now(), runId, session, object, expectedState);
       if (result.changes !== 1) throw new Error("stale or missing workflow state");
+      if (state.includes('"goal"')) this.trackGoal(this.workflowIdentity(runId, session, object)!.workflow_id, state, expectedState, goalDecision?.action === "attach_goal");
     });
     this.mirrorState(runId, state);
   }
@@ -541,6 +637,13 @@ export class ForgeLedger {
       const removed = row && !definitionId.startsWith("claim:") && JSON.parse(row.value)?.removedAt != null;
       if ((removed ? undefined : row?.revision) !== expectedRevision) throw new Error("stale project definition revision");
       let durableValue = value;
+      if (!definitionId.startsWith("claim:")) {
+        const data = JSON.parse(value);
+        if (data?.definitionId === definitionId) {
+          const fileId = removed ? `${definitionId}:${randomUUID()}` : row && JSON.parse(row.value).fileId;
+          durableValue = JSON.stringify({ ...data, fileId: fileId || definitionId });
+        }
+      }
       if (definitionId.startsWith("claim:")) {
         const current = row ? readProjectDefinitionClaim(row.value) : undefined;
         const next = readProjectDefinitionClaim(value);
@@ -570,10 +673,14 @@ export class ForgeLedger {
       if (!row || row.revision !== revision || JSON.parse(row.value)?.definitionId !== id) throw new Error("stale project definition revision");
       const claim = this.getProjectDefinition(canonical, `claim:${id}`);
       if (claim && readProjectDefinitionClaim(claim.value)?.state !== "released") throw new Error("project definition active or uncertain");
-      // Executions bind by target ID, not by a separately versioned definition pointer.
-      const references = this.db.prepare(`SELECT DISTINCT r.project FROM workflows w JOIN runs r ON r.run_id=w.run_id
-        WHERE json_valid(w.state) AND json_extract(w.state,'$.targetId')=?`).all(id);
-      if (references.some(r => canonicalClaimPath(String(r.project)) === canonical)) throw new Error("project definition referenced by workflow history");
+      const fileId = JSON.parse(row.value).fileId ?? id;
+      if (this.db.prepare("SELECT 1 FROM meta WHERE key=?").get(`definition-history:${JSON.stringify([canonical, fileId])}`))
+        throw new Error("project definition referenced by workflow history");
+      for (const history of this.definitionHistory(canonical, id)) {
+        if (history.snapshot.definitionSource === null) continue;
+        if (history.snapshot.definitionSource?.fileId && history.snapshot.definitionSource.fileId !== fileId) continue;
+        throw new Error("possibly referenced: workflow source unknown; preserve history");
+      }
       this.db.prepare(`UPDATE project_definitions SET value=json_set(value,'$.removedAt',?),updated_at=?
         WHERE project=? AND definition_id=? AND revision=?`).run(this.now(), this.now(), canonical, id, revision);
     });
@@ -642,6 +749,23 @@ export class ForgeLedger {
     text(project, "project"); text(definitionId, "definition id");
     return this.db.prepare("SELECT revision,value,updated_at FROM project_definitions WHERE project=? AND definition_id=? AND CASE WHEN definition_id NOT LIKE 'claim:%' AND json_valid(value) THEN json_extract(value,'$.removedAt') END IS NULL").get(canonicalClaimPath(project), definitionId) as any;
   }
+  private executionProgress(snapshot: WorkflowState, observedAt: number) {
+    const tasks = snapshot.swarm?.tasks;
+    if (!Array.isArray(tasks)) return {};
+    const accepted = tasks.filter(task => task?.state === "accepted").length;
+    const lastStatus = snapshot.stopped ? "stopped" : snapshot.paused ? "paused" : accepted === tasks.length && tasks.length ? "accepted"
+      : tasks.some(t => t?.state === "reported") ? "awaiting-review" : tasks.some(t => t?.state === "failed") ? "failed" : "unfinished";
+    return { lastStatus, accepted, total: tasks.length, observedAt,
+      progress: tasks.filter(task => task?.state === "accepted").map(task => task.id),
+      pending: tasks.filter(task => task?.state !== "accepted").map(task => task.id) };
+  }
+  private definitionHistory(project: string, id: string) {
+    const canonical = canonicalClaimPath(project);
+    return this.db.prepare(`SELECT r.project,w.state,w.session_id,w.run_id,w.updated_at FROM workflows w JOIN runs r USING(run_id)
+      WHERE json_valid(w.state) AND json_extract(w.state,'$.targetId')=? ORDER BY w.updated_at DESC,w.rowid DESC`).all(id)
+      .filter(row => canonicalClaimPath(String(row.project)) === canonical)
+      .map(row => ({ snapshot: JSON.parse(String(row.state)) as WorkflowState, session: String(row.session_id), run: String(row.run_id), updatedAt: Number(row.updated_at) }));
+  }
   listProjectDefinitions(project: string, cursor?: string, limit = 20): { items: unknown[]; nextCursor?: string } {
     text(project, "project");
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && typeof cursor !== "string")) throw new Error("invalid project definition page");
@@ -650,23 +774,23 @@ export class ForgeLedger {
     const page = rows.slice(0, limit).map(row => {
       const claim = row.claim ? readProjectDefinitionClaim(row.claim) : undefined;
       const item = { definitionId: row.definition_id, revision: row.revision, value: row.value, updatedAt: row.updated_at };
-      if (row.claim == null) return item;
-      // No authorization, execution state blob or Worker messages cross sessions.
-      if (!claim) return { ...item, lastExecution: { state: "unknown" } };
-      const lastExecution = { session: claim.session, state: claim.state, updatedAt: claim.updatedAt };
-      if (!claim.ownerRunId) return { ...item, lastExecution };
-      const saved = this.db.prepare(`SELECT w.state,w.updated_at FROM workflows w JOIN runs r ON r.run_id=w.run_id
-        WHERE w.run_id=? AND w.session_id=? AND r.parent_session=w.session_id AND r.project=? AND json_valid(w.state)
-        AND json_extract(w.state,'$.rootId')=? AND json_extract(w.state,'$.targetId')=? LIMIT 1`)
-        .get(claim.ownerRunId, claim.session, canonicalClaimPath(project), claim.executionId, row.definition_id) as { state: string; updated_at: number } | undefined;
-      if (!saved) return { ...item, lastExecution };
-      const snapshot = JSON.parse(saved.state) as WorkflowState;
-      const tasks = snapshot.swarm?.tasks;
-      if (!Array.isArray(tasks)) return { ...item, lastExecution };
-      const accepted = tasks.filter(task => task?.state === "accepted").length;
-      const lastStatus = snapshot.stopped ? "stopped" : snapshot.paused ? "paused" : accepted === tasks.length && tasks.length ? "accepted"
-        : tasks.some(t => t?.state === "reported") ? "awaiting-review" : tasks.some(t => t?.state === "failed") ? "failed" : "unfinished";
-      return { ...item, lastExecution: { ...lastExecution, lastStatus, accepted, total: tasks.length, observedAt: saved.updated_at } };
+      const history = this.definitionHistory(project, row.definition_id);
+      const occupancy = claim && claim.state !== "released" ? { session: claim.session, state: claim.state, updatedAt: claim.updatedAt } : undefined;
+      const saved = history.find(entry => entry.snapshot.session === entry.session && this.sourceDefinition(project, entry.snapshot));
+      const key = `definition-last:${JSON.stringify([canonicalClaimPath(project), row.definition_id, row.revision])}`;
+      const prior = this.db.prepare("SELECT value FROM meta WHERE key=?").get(key);
+      if (prior) {
+        const lastExecution = JSON.parse(String(prior.value));
+        if (!saved || lastExecution.updatedAt > saved.updatedAt) return { ...item, ...(occupancy && { occupancy }), lastExecution };
+      }
+      if (!saved) {
+        const unknown = history.some(entry => entry.snapshot.definitionSource === undefined) || (row.claim != null && !claim) || (!history.length && occupancy);
+        return { ...item, ...(occupancy && { occupancy }), ...(unknown && { lastExecution: { ...occupancy, state: "unknown", source: "unknown" } }) };
+      }
+      const { snapshot } = saved;
+      const owns = claim && claim.ownerRunId === saved.run && claim.session === saved.session && claim.executionId === snapshot.rootId;
+      const lastExecution = { session: saved.session, state: owns ? claim.state : "historical", updatedAt: owns ? claim.updatedAt : saved.updatedAt };
+      return { ...item, ...(occupancy && { occupancy }), lastExecution: { ...lastExecution, ...this.executionProgress(snapshot, saved.updatedAt) } };
     });
     return { items: page, ...(rows.length > limit ? { nextCursor: String(rows[limit - 1].definition_id) } : {}) };
   }
@@ -708,10 +832,10 @@ export class ForgeLedger {
   }
   /** Commit authorization, stable task ownership and one attempt reservation atomically. */
   // Called under the same BEGIN IMMEDIATE as reservation or turn consumption.
-  private compositeOwner(runId: string, generation: number, state: WorkflowState, switching = false, revisionReview = false) {
+  private compositeOwner(runId: string, generation: number, state: WorkflowState, switching = false, revisionReview = false, settlingAttempt?: string) {
     const auth = state.executionAuthorization;
     const scope = state.composite;
-    if (!auth || !scope || state.proposalKind !== "composite" || state.stopped || (state.paused && !switching) || state.swarm?.state !== "active" ||
+    if (!auth || !scope || state.proposalKind !== "composite" || state.stopped || (state.paused && !switching && !settlingAttempt) || state.swarm?.state !== "active" ||
         !state.consumed.includes(auth.decisionId) || !state.rootId || !state.targetId || !state.ownerEpoch ||
         (state.goal && !scope.record.proposal.adapterId?.startsWith("dynamic.") &&
           (!state.goal.supervisionPaused || state.goal.completed || state.goal.activeSince !== undefined)))
@@ -818,10 +942,32 @@ export class ForgeLedger {
       throw new Error("missing Dynamic checkpoint");
   }
 
-  assertDynamicOwner(runId: string, generation: number, state: WorkflowState) {
-    const { scope } = this.compositeOwner(runId, generation, state);
-    if (!scope.record.proposal.adapterId?.startsWith("dynamic.") || !this.dynamicCheckpoint(runId, state.rootId!))
-      throw new Error("missing Dynamic checkpoint");
+  assertDynamicOwner(runId: string, generation: number, state: WorkflowState, settlingAttempt?: string) {
+    const { scope } = this.compositeOwner(runId, generation, state, false, false, settlingAttempt);
+    const checkpoint = this.dynamicCheckpoint(runId, state.rootId!);
+    if (!scope.record.proposal.adapterId?.startsWith("dynamic.") || !checkpoint) throw new Error("missing Dynamic checkpoint");
+    if (!settlingAttempt) return;
+    // Pause only exempts the stopped, already charged receipt being settled.
+    // Never turn this into authorization for a new dispatch or a replay.
+    type Journal = import("./workflows/dynamic/checkpoint-types.js").Journal & {
+      budget: import("./workflows/dynamic/checkpoint-types.js").Budget;
+      control: import("./workflows/dynamic/control.js").RootControl;
+    };
+    const journal = JSON.parse(checkpoint.checkpoint).snapshot.state as Journal;
+    const id = settlingAttempt, row = this.row(id);
+    const attempt = journal.attempts.find(a => a.id === id && a.dispatch === id);
+    this.current(row, generation);
+    if (row.run_id !== runId || row.state !== "reported" || row.stopped !== 1 || row.accepted !== 0 ||
+        row.observation_state === "unknown" || row.observation_state === "blocked" || !row.stop_evidence ||
+        !attempt?.sent || !attempt.stop || attempt.acceptance || attempt.rejectedForRetry || attempt.child !== row.child_id ||
+        attempt.receipt?.id !== id || !this.receiptForDispatch(runId, id) || !journal.budget.charged.includes(id) ||
+        journal.control.ownerEpoch !== state.ownerEpoch || journal.control.frozen || journal.control.runId !== state.rootId)
+      throw new Error("unverified Dynamic settlement");
+    if (row.task_id === JSON.stringify([state.object, `check.${id}`]) && row.child_id === id) return;
+    const owner = this.workflowAdmission(runId, state.rootId!, row.task_id);
+    if (row.task_id !== JSON.stringify([state.object, `leaf.${id}`]) || owner?.attempt_id !== id ||
+        owner.owner_epoch !== state.ownerEpoch || owner.session_id !== state.session || owner.object_id !== state.object)
+      throw new Error("Dynamic settlement owner mismatch");
   }
 
   publishedCompositeStage(runId: string, generation: number, state: WorkflowState, task: string, attempt: string): boolean {
@@ -1311,7 +1457,7 @@ export class ForgeLedger {
     return this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=? AND (? IS NULL OR revision=?) ORDER BY revision")
       .all(canonicalClaimPath(run.project), revision ?? null, revision ?? null) as Array<{ revision: string; value: string }>;
   }
-  saveDynamicTemplate(runId: string, generation: number, revision: string, value: string): void {
+  saveDynamicTemplate(runId: string, generation: number, revision: string, value: string, definition?: ProjectFile): FileReceipt[] {
     this.writable();
     const project = canonicalClaimPath(this.runInfo(runId)!.project);
     this.tx(() => {
@@ -1319,7 +1465,14 @@ export class ForgeLedger {
       this.db.prepare("INSERT INTO dynamic_templates VALUES(?,?,?) ON CONFLICT(project,revision) DO NOTHING").run(project, revision, value);
       if (this.dynamicTemplates(runId, revision)[0]?.value !== value) throw new Error("dynamic revision conflict");
     });
-    if (runId === this.fileOwner?.run) this.saveWorkflowFiles(project, [portableTemplate(revision, JSON.parse(value))]);
+    const items = [portableTemplate(revision, JSON.parse(value))];
+    if (definition) items.push(definition);
+    if (runId !== this.fileOwner?.run) return items.flatMap(item => {
+      const path = workflowRelativePath(item);
+      const missing = { id: item.id, revision, path, error: "No project file owner; retry this revision in the original session." };
+      return item.kind === "dynamic" ? [missing, { ...missing, path: path.replace("workflow.json", "workflow.md") }] : [missing];
+    });
+    return this.saveWorkflowFiles(project, items, false, true);
   }
   dynamicRoots(runId: string): string[] {
     return this.db.prepare("SELECT root FROM dynamic_roots WHERE run_id=? ORDER BY root").all(runId).map(row => String(row.root));

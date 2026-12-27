@@ -55,6 +55,8 @@ function group(g: Group, b: Bindings, p: string) {
 // Only the trusted source adapter supplies this table, never a program candidate.
 export function parseBindings(raw: string) {
   const b = decode<Bindings>(raw, "$bindings");
+  need(b && typeof b === "object" && !Array.isArray(b), "$bindings", "expected object encoded once in draft.bindings");
+  need(Object.hasOwn(b, "checks"), "$bindings.checks", "missing field; declare existing fixed project checks by key, or {} for read-only trial");
   shape(b, "$bindings", ["roles", "modules", "inputs", "groups", "questions", "artifacts", "checks"]);
   names(b.roles, "$bindings.roles", text);
   for (const [key, paths] of entries(b.modules, "$bindings.modules")) {
@@ -76,6 +78,7 @@ export function parseBindings(raw: string) {
   for (const [key, path] of entries(b.artifacts, "$bindings.artifacts")) relative(path, `$bindings.artifacts.${key}`);
   for (const [key, check] of entries(b.checks, "$bindings.checks")) {
     const p = `$bindings.checks.${key}`;
+    need(check && typeof check.entry === "string" && check.entry.trim(), `${p}.entry`, "missing fixed entry; specify an existing project-relative checker, not a shell command");
     shape(check, p, ["entry", "args", "cwd", "timeout", "artifacts"], ["scripts"]);
     if ("scripts" in check) {
       need(Array.isArray(check.scripts), `${p}.scripts`);

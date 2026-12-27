@@ -25,6 +25,16 @@ function identifier(value: string, fallback: string): string {
     ? value : fallback;
 }
 
+function verificationLabel(reason: string | undefined, t: Translate): string {
+  const label = t("verify original receipt", "核实原回执");
+  // Only known public diagnostics belong on the persistent widget.
+  const cause = reason === "seconds" ? t("time budget exhausted", "时间耗尽")
+    : reason === "clock" ? t("invalid budget clock", "预算时钟异常")
+    : reason === "controller inactive" ? t(reason, "控制器未运行")
+    : reason === "invalid or failed result" ? t(reason, "结果无效或失败") : undefined;
+  return cause ? `${label}: ${cause}` : label;
+}
+
 function repairText(repair: WidgetState["repair"], t: Translate): string {
   if (!repair) return "";
   const status = repair.status === "analyzing" ? t("analyzing", "分析中")
@@ -40,6 +50,7 @@ function goalRow(state: WidgetState, id: string, now: number, t: Translate, widt
   const goal = state.goal!;
   const view = goalPresentation(state, now);
   const labels: Record<string, string> = {
+    "blocked: delivery-pending": "阻塞：投递待确认", "blocked: supervision-in-flight": "阻塞：监督进行中",
     "blocked: supervision unverified": "监督待核实",
     planning: "规划中", "blocked: session mode": "阻塞：会话模式异常",
     active: "运行中", queued: "排队中", unapproved: "待批准", paused: "派发暂停", "supervision paused": "监督暂停",
@@ -52,6 +63,7 @@ function goalRow(state: WidgetState, id: string, now: number, t: Translate, widt
   const label = t(status, labels[status] ?? "未知");
   const narrow = width !== undefined && width < 48;
   const parts = [narrow ? `Goal ${turns} ${label} ${id}` : `Goal ${id} ${label} ${turns} ${t("turns", "轮")}`];
+  if (state.swarm?.state === "closed") parts.push(t("execution closed", "执行已关闭"));
   if (state.paused && goal.supervisionPaused) parts.push(t("supervision paused", "监督暂停"));
   if (failed && !status.includes("failed")) parts.push(t("check failed: review", "检查未通过：需复核"));
   parts.push(`${minutes(view.elapsed)}/${Number.isFinite(goal.maxMinutes) && goal.maxMinutes > 0 ? goal.maxMinutes : "?"} ${t("min", "分")}`);
@@ -83,10 +95,10 @@ function executionRows(state: WidgetState, id: string, t: Translate): Row[] {
     if (plan.status === "approved" || plan.status === "draft") {
       const pending = plan.tasks.filter(task => !task.done);
       const authorized = plan.status === "approved" && executionAuthorized(state);
-      const status = plan.status === "draft" ? t("pending approval", "待审批") : state.paused ? paused
+      const status = graph?.state === "closed" ? t("execution closed", "执行已关闭") : plan.status === "draft" ? t("pending approval", "待审批") : state.paused ? paused
         : !authorized ? t("awaiting run authorization", "待授权执行") : !pending.length ? t("pending checks", "待验收") : t("executing", "执行中");
       const parts = [`Plan ${id}`, status, `${plan.tasks.length - pending.length}/${plan.tasks.length}`];
-      if (authorized && !state.paused && pending.length) {
+      if (authorized && graph?.state !== "closed" && !state.paused && pending.length) {
         // No current-task cursor in a solo Plan: label the first unchecked task as next, not running.
         parts.push(running?.length ? `${t("current", "当前")} ${identifier(running[0]!.id, "?")}` : `${t("next", "下一项")} #${pending[0]!.n}`);
       }
@@ -138,7 +150,7 @@ export function projectWorkflowWidget(states: readonly WidgetState[], session: s
       if (!["solo", "crew", "swarm"].includes(state.mode)) continue;
       const predecessor = state.repair?.predecessor;
       if (state.repair?.status === "continued" && predecessor && predecessor !== object) replaced.add(predecessor);
-      if (state.stopped || (state.dynamic !== undefined && state.swarm?.state === "closed" && (!state.goal || state.goal.completed))) continue;
+      if (state.stopped || state.swarm?.state === "stopped" || (state.dynamic !== undefined && state.swarm?.state === "closed" && (!state.goal || state.goal.completed))) continue;
       let id = identifier(object, `#${ids.size + 1}`);
       if (ids.has(id)) id = `#${ids.size + 1}`;
       const d = state.dynamic;
@@ -147,7 +159,7 @@ export function projectWorkflowWidget(states: readonly WidgetState[], session: s
           d ? `${t("accepted/expanded", "已验收/已展开")} ${count(d.accepted)}/${count(d.expanded)}` : t("unknown", "待核实"),
           d?.reused ? `${t("reused", "复用")} ${count(d.reused)}` : "",
           d?.stage ? identifier(d.stage, "?") : "", d ? `${t("artifacts", "产物")} ${count(d.artifacts)}` : "",
-          state.paused ? t("paused", "已暂停") : !d || d.waiting === "verification" ? t("verify original receipt", "核实原回执")
+          state.swarm?.state === "closed" ? t("execution closed", "执行已关闭") : state.paused ? t("paused", "已暂停") : !d || d.waiting === "verification" ? verificationLabel(d?.reason, t)
             : d.waiting === "fill" ? t("fill required", "待补写") : d.waiting === "answer" ? t("answer required", "待答复")
             : d.waiting === "approval" ? t("review scope", "审查范围") : d.waiting === "capacity" ? t("waiting for seat", "等待席位")
             : d.waiting === "resource" ? t("waiting for writer", "等待停写") : "", "/dynamic list"].filter(Boolean).join(" · ") }];

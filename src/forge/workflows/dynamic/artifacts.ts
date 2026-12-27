@@ -5,6 +5,12 @@ import { need } from "./data.js";
 import { attempt, type Journal } from "./recovery.js";
 import { digest, type DynamicRoot } from "./store.js";
 
+export class ArtifactError extends Error {
+  constructor(key: string, path: string, reason: string) {
+    super(`artifact ${key} (${path}): ${reason}`);
+  }
+}
+
 function inspect(project: string, path: string) {
   const base = realpathSync(project);
   let file = base;
@@ -44,8 +50,13 @@ export function capture(current: DynamicRoot<Journal>, id: string, key: string):
   const { source, version, decisionId } = current.definition;
   const provenance = digest([current.project, current.session, current.runId, source, version, a.producerDecision ?? decisionId,
     a.dispatch, a.child, a.receipt, a.stop]);
-  return { provenance, key, instance: a.instance, attempt: id, root: current.root, revision,
-    ...inspect(current.project, preview.bindings.artifacts[key]) };
+  const path = preview.bindings.artifacts[key];
+  try {
+    return { provenance, key, instance: a.instance, attempt: id, root: current.root, revision, ...inspect(current.project, path) };
+  } catch (error) {
+    const reason = error instanceof Error && error.message.startsWith("artifact ") ? error.message : "missing or unreadable producer file";
+    throw new ArtifactError(key, path, reason);
+  }
 }
 export function checkInput(current: DynamicRoot<Delivery>, id: string, ref: string) {
   const { revision, preview } = current.definition;
@@ -54,7 +65,9 @@ export function checkInput(current: DynamicRoot<Delivery>, id: string, ref: stri
   const a = attempt(current.state, id);
   const artifacts = command.artifacts.map(key => {
     const item = current.state.artifacts.find(entry => entry.key === key);
-    need(item && digest(item) === digest(capture(current, item.attempt, key)), `artifact ${key}`, "missing or changed");
+    if (!item || digest(item) !== digest(capture(current, item.attempt, key))) {
+      throw new ArtifactError(key, preview.bindings.artifacts[key], item ? "changed since producer receipt" : "missing producer receipt");
+    }
     return item;
   });
   return { ref, attempt: id, root: current.root, revision, command: digest(command), manifest: digest([a.instance, a.dispatch, artifacts]) };
@@ -66,7 +79,9 @@ export function deliverySummary(current: DynamicRoot<Delivery>) {
   for (const instance of state.required) need(state.attempts.some(a => a.instance === instance && a.acceptance && a.receipt), "missing acceptance");
   const artifacts = state.artifacts.map(item => {
     const producer = attempt(state, item.attempt);
-    need(producer.acceptance && digest(item) === digest(capture(current, item.attempt, item.key)), `artifact ${item.key}`, "invalid provenance");
+    if (!producer.acceptance || digest(item) !== digest(capture(current, item.attempt, item.key))) {
+      throw new ArtifactError(item.key, item.path, "changed file or invalid provenance");
+    }
     const { key, path, sha256, size, instance, attempt: id } = item;
     return { key, path, sha256, size, instance, attempt: id, receipt: producer.receipt!.id, provenance: item.provenance };
   });

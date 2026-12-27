@@ -45,7 +45,7 @@ function draft(objectId) {
   const bindings = { roles: ['fixture-reader'], inputs: {}, modules: {}, questions: {},
     groups: { inspect: { mode: 'solo', inputs: {}, result: 'job', tasks: { job: {
       role: 'fixture-reader', description: 'Inspect the isolated fixture and return true', dependencies: [],
-      acceptance: ['The fixture was inspected'], resources: [], output: 'bool', attempts: 1,
+      acceptance: ['receipt'], resources: [], output: 'bool', attempts: 1,
     } } } }, artifacts: {}, checks: { suite: { entry: 'suite.mjs', args: [], cwd: '.', timeout: 10, artifacts: [] } } };
   return { objectId, targetId: 'fixture', objective: `Inspect ${objectId}`, source: { kind: 'session' },
     program: JSON.stringify(program), bindings: JSON.stringify(bindings) };

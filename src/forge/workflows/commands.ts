@@ -1,5 +1,7 @@
 import { dynamicRoots, inspectDynamic, prepareDynamic, readCandidate, reviseDynamic } from "./dynamic/entry.js";
 import { alreadyResponded, ownerInbox, ownerPermissionCurrent, type OwnerState } from "./dynamic/owner.js";
+import { evaluatePermissionGate, permissionOwnerFromContext, resolveOwnerPermission, toolProvenance } from "../permission-gate.js";
+import { evaluatePlanTool } from "../plan-policy.js";
 import { resolvePermission } from "../permission-mode.js";
 import { readWorkflowDelivery, writeWorkflowDelivery, resolveDeliveryFacts, setDeliveryDeclaration } from "./markdown-delivery.js";
 import { prepareAuthoringEnvelope } from "./dynamic/typed-adapter.js";
@@ -9,8 +11,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import { t } from "../../i18n.js";
 import { confirmWorkflowScope, workflowScopeText } from "../../ui/workflow-preview.js";
-import { topLevelKind, workflowEntryActions } from "./entry-actions.js";
-import { parseWorkflowEntry, workflowArgumentCompletions, workflowEntryHelp, type EntryKind } from "./entry-syntax.js";
+import { topLevelKind, workflowDiagnostic, workflowEntryActions } from "./entry-actions.js";
+import { parseWorkflowEntry, workflowArgumentCompletions, workflowEntryHelp, type CommandKind, type EntryKind } from "./entry-syntax.js";
 import { createEntryTurns } from "./entry-turn.js";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { workflowDisclosure } from "../context-loading/native.js";
@@ -44,7 +46,8 @@ type Workflows = ReturnType<typeof registerWorkflows> & {
 const DECISION_TTL_MS = 5 * 60_000;
 const PLAN_HELP = [
   "Plan control:",
-  "  /plan                      show entry and current mode",
+  workflowEntryHelp("plan"),
+  "  /plan entry                show entry and current mode",
   "  /plan list | show [object] inspect without switching mode",
   "  /plan new [object]         explicitly enter Plan Mode for a new object",
   "  /plan edit [object]        explicitly enter Plan Mode bound to one draft",
@@ -60,6 +63,7 @@ const PLAN_HELP = [
 const PLAN_ENTRY_HINT = "Use /plan help for controls; /plan list or /plan show <object> to inspect.";
   const launchUsage = [
     "/workflow prepare <object> <target-id> <session|plan> <proposal.json>",
+    "Include definitionRevision in Crew/Swarm proposal JSON to revise that version with save or rebind it with prepare. Without it a launch is independent.",
     "/workflow prepare <object> <target-id> file {\"source\":{\"path\":\"relative.md\"},\"proposal\":{...}}",
     "/workflow prepare <object> <target-id> openspec {\"source\":{\"changeId\":\"change-id\"},\"proposal\":{...}}",
     "/workflow start <preparation-ref> | defer <preparation-ref> | inspect <object>",
@@ -91,7 +95,7 @@ export function renderWorkflowPanel(state: WorkflowState, now = Date.now()): str
   const lines: string[] = [];
   const auth = state.executionAuthorization;
   const authorized = executionAuthorized(state) && (!state.goal || (auth?.decisionId && auth.session === state.session && state.consumed.includes(auth.decisionId)));
-  const status = state.stopped || state.swarm?.state === "stopped" ? "stopped" : state.paused ? "paused" : authorized ? "authorized" : state.plan ? parsePlan(state.plan).status : "no plan";
+  const status = state.stopped || state.swarm?.state === "stopped" ? "stopped" : state.swarm?.state === "closed" ? "closed" : state.paused ? "paused" : authorized ? "authorized" : state.plan ? parsePlan(state.plan).status : "no plan";
   lines.push(`Workflow ${state.object} — mode ${state.mode}, generation ${state.generation}, ${status}`);
   if (state.plan) {
     const plan = parsePlan(state.plan);
@@ -142,7 +146,7 @@ export function registerWorkflowCommands(
   isAgentsMenuBusy: () => boolean = () => false,
 ): WorkflowCommandPreparation & {
   ensureModeTools(session: string): void;
-  showStatus(ctx: ExtensionContext, kind: EntryKind, alive?: () => boolean): Promise<void>;
+  showStatus(ctx: ExtensionContext, kind: EntryKind | "plan" | "goal", alive?: () => boolean): Promise<void>;
   busy(): boolean;
 } {
   const session = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
@@ -451,7 +455,11 @@ export function registerWorkflowCommands(
       // session_start, then anchor ownership to a tool registered by the same
       // Forge extension rather than claiming a matching workflow name alone.
       const tools = pi.getAllTools();
-      const forgeSource = tools.find(tool => tool.name === "Agent")?.sourceInfo?.path;
+      // --exclude-tools Agent removes the dispatch tool from the registry.
+      // Use Forge's independent provenance anchors, never a write name alone.
+      const forgeSource = tools.find(tool => tool.name === "Agent")?.sourceInfo?.path ??
+        tools.find(tool => (tool.name === "plan_write" || tool.name === "goal_write") &&
+          toolProvenance(pi, tool.name) === "forge")?.sourceInfo?.path;
       if (!forgeSource) return;
       for (const name of WORKFLOW_TOOL_NAMES) {
         if (tools.find(tool => tool.name === name)?.sourceInfo?.path === forgeSource) {
@@ -486,25 +494,57 @@ export function registerWorkflowCommands(
       }
     },
   });
-  const turns = createEntryTurns(pi, { preview: panels.showPreview, busy: () => panels.busy() || isAgentsMenuBusy() });
+  const turns = createEntryTurns(pi, { preview: panels.showPreview, busy: () => panels.busy() || isAgentsMenuBusy(),
+    valid(ctx, ref) {
+      try { return panels.editable(ctx, ref).ref === ref; } catch { return false; }
+    },
+  });
   pi.on?.("session_start", captureOwnedToolSources);
   pi.on?.("session_shutdown", () => { panels.reset(); pendingPreconfirm.clear(); preconfirmed.clear(); });
-  const handleEntry = async (kind: EntryKind, args: string, ctx: ExtensionContext) => {
+  const goalDashboard = (sid: string) => renderGoalDashboard(
+    goalViewStates(workflows.snapshot(sid), getMode(sid).mode, workflows.goalDecision(sid).queue),
+  );
+  const handleEntry = async (kind: CommandKind, args: string, ctx: ExtensionContext) => {
     const entry = parseWorkflowEntry(kind, args);
     switch (entry.kind) {
       case "legacy": return false;
-      case "error": ctx.ui.notify(entry.message, "error"); break;
-      case "status": await panels.showStatus(ctx, kind); break;
-      case "draft": await turns.submit(ctx, kind, entry.text); break;
+      case "error": workflowDiagnostic(ctx, entry.message, "error"); break;
+      case "status":
+        if (kind === "goal" && !ctx.hasUI) {
+          workflowDiagnostic(ctx, `${goalDashboard(session(ctx))}\n/goal list · /goal help`, "info");
+        } else await panels.showStatus(ctx, kind);
+        break;
+      case "draft": {
+        if (kind === "plan" || kind === "goal") {
+          const name = `${kind}_write`;
+          const mode = getMode(session(ctx));
+          if (kind === "plan" && mode.mode === "plan" && mode.selectedObject &&
+              workflows.snapshot(session(ctx)).some(state => state.object === mode.selectedObject)) {
+            throw new Error(t(`Plan Mode is bound to existing object ${mode.selectedObject}. Use /plan exit before drafting a new plan.`,
+              `规划模式已绑定现有对象 ${mode.selectedObject}。请先用 /plan exit 退出再起草新计划。`));
+          }
+          const call = { toolName: name, input: { object: mode.selectedObject } };
+          const permission = evaluatePermissionGate({ resolved: resolveOwnerPermission(permissionOwnerFromContext(ctx)), provenance: "forge", call });
+          const blocked = evaluatePlanTool(mode, call) || (permission.block && permission.reason);
+          if (blocked) throw new Error(blocked);
+          const active = pi.getActiveTools();
+          const matches = pi.getAllTools().filter(tool => tool.name === name);
+          const available = matches.length === 1 && !!ownedToolSources.get(name) && matches[0].sourceInfo?.path === ownedToolSources.get(name) &&
+            (active.includes(name) || (disclosure.effective() && matches[0].exposure === "deferred" && active.includes("tool_search")));
+          if (!available) throw new Error(t(`${name} unavailable; no draft submitted.`, `${name} 不可用，未提交起草请求。`));
+        }
+        await turns.submit(ctx, kind, entry.text);
+        break;
+      }
     }
     return true;
   };
   for (const name of ["plan", "goal", "crew", "swarm"] as const) {
-    const completion = name === "crew" || name === "swarm" ? { getArgumentCompletions: (prefix: string) => workflowArgumentCompletions(name, prefix) } : {};
+    const completion = { getArgumentCompletions: (prefix: string) => workflowArgumentCompletions(name, prefix) };
     pi.registerCommand(name, { ...completion, description: `Inspect and control ${name} workflows`, handler: async (args, ctx) => {
       let notifyPreparationWarning = () => {};
       try {
-        if ((name === "crew" || name === "swarm") && await handleEntry(name, args, ctx)) return;
+        if (await handleEntry(name, args, ctx)) return;
         const tokens = args.trim() ? args.trim().split(/\s+/) : [];
         let [action = name === "plan" ? "entry" : "list", object, ...rest] = tokens;
         // The slash command is the trusted intent boundary. Inspect its matching
@@ -520,10 +560,11 @@ export function registerWorkflowCommands(
         notifyPreparationWarning = () => {
           if (preparationWarning) ctx.ui.notify(preparationWarning, "warning");
         };
-        if (name === "plan" && action === "help") { notifyPreparationWarning(); ctx.ui.notify(PLAN_HELP, "info"); return; }
+        if (name === "goal" && action === "help") { workflowDiagnostic(ctx, workflowEntryHelp(name), "info"); return; }
+        if (name === "plan" && action === "help") { notifyPreparationWarning(); workflowDiagnostic(ctx, PLAN_HELP, "info"); return; }
         if ((name === "crew" || name === "swarm") && action === "help") {
           notifyPreparationWarning();
-          ctx.ui.notify([
+          workflowDiagnostic(ctx, [
             workflowEntryHelp(name), `${name} control:`,
             `  /${name} list | show <object> inspect without switching or dispatching`,
             `  /${name} begin <object> {json-proposal} create the execution plan with trusted confirmation`,
@@ -536,11 +577,19 @@ export function registerWorkflowCommands(
         }
         if (name === "plan" && action === "entry") {
           const sid = session(ctx);
-          ctx.ui.notify(JSON.stringify({ mode: getMode(sid), objects: workflows.snapshot(sid).map(s => s.object), help: `${PLAN_ENTRY_HINT}\n${launchUsage}` }, null, 2), "info");
+          workflowDiagnostic(ctx, JSON.stringify({ mode: getMode(sid), objects: workflows.snapshot(sid).map(s => s.object), help: `${PLAN_ENTRY_HINT}\n${launchUsage}` }, null, 2), "info");
           notifyPreparationWarning();
           return;
         }
-        if (action === "list" || (name === "goal" && action === "dashboard")) { const states = workflows.snapshot(session(ctx)).filter(state => (name !== "crew" && name !== "swarm") || topLevelKind(state) !== "dynamic"); ctx.ui.notify(name === "goal" ? renderGoalDashboard(goalViewStates(states, getMode(session(ctx)).mode)) : JSON.stringify(states, null, 2), "info"); notifyPreparationWarning(); return; }
+        if (action === "list" || (name === "goal" && action === "dashboard")) {
+          const sid = session(ctx);
+          const text = name === "goal" ? goalDashboard(sid) : JSON.stringify(workflows.snapshot(sid).filter(
+            state => (name !== "crew" && name !== "swarm") || topLevelKind(state) !== "dynamic",
+          ), null, 2);
+          workflowDiagnostic(ctx, text, "info");
+          notifyPreparationWarning();
+          return;
+        }
         if (name === "plan" && action === "new") { ctx.ui.notify(JSON.stringify(await enterPlan("new", object, ctx), null, 2), "info"); notifyPreparationWarning(); return; }
         if (name === "plan" && action === "edit") { ctx.ui.notify(JSON.stringify(await enterPlan("edit", object, ctx), null, 2), "info"); notifyPreparationWarning(); return; }
         if (name === "plan" && action === "enter") { ctx.ui.notify(JSON.stringify(await enterPlan("enter", object, ctx), null, 2), "info"); notifyPreparationWarning(); return; }
@@ -618,7 +667,7 @@ export function registerWorkflowCommands(
         if (action === "show" || action === "status" || action === "check") {
           const state = find(session(ctx), object);
           if ((name === "crew" || name === "swarm") && topLevelKind(state) === "dynamic") throw new Error("Use /dynamic to inspect a Dynamic run");
-          ctx.ui.notify(name === "goal" ? renderGoalDashboard(goalViewStates([state], getMode(session(ctx)).mode)) : renderWorkflowPanel(state), "info");
+          workflowDiagnostic(ctx, name === "goal" ? renderGoalDashboard(goalViewStates([state], getMode(session(ctx)).mode, workflows.goalDecision(session(ctx)).queue)) : renderWorkflowPanel(state), "info");
           notifyPreparationWarning();
           return;
         }
@@ -630,7 +679,7 @@ export function registerWorkflowCommands(
           const pending = workflows.requestGoalCompletion(sid, object);
           try {
             const { state, failures } = await workflows.completeGoal(sid, object, ctx.signal);
-            ctx.ui.notify(renderGoalDashboard(goalViewStates([state], getMode(sid).mode)), failures.length ? "error" : "info");
+            ctx.ui.notify(renderGoalDashboard(goalViewStates([state], getMode(sid).mode, workflows.goalDecision(sid).queue)), failures.length ? "error" : "info");
           } catch (error) {
             if (find(sid, object).generation === pending.generation) workflows.failGoalCompletion(sid, object, String(error));
             throw error;
@@ -664,7 +713,7 @@ export function registerWorkflowCommands(
         ctx.ui.notify(JSON.stringify(result, null, 2), "info");
         notifyPreparationWarning();
       } catch (error) {
-        ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+        workflowDiagnostic(ctx, error instanceof Error ? error.message : String(error), "error");
         notifyPreparationWarning();
       }
     } });
@@ -728,7 +777,14 @@ export function registerWorkflowCommands(
           setDeliveryDeclaration(project, workflows.reportIndex(sid), chain, value);
           ctx.ui.notify(JSON.stringify({ status: "configured", chain, ...value }), "info"); return;
         }
+        const usingTemplate = action === "files" && rest[0] === "use";
         const result = action === "files" ? workflows.projectFileAction(sid, rest.join(" ")) : readWorkflowDelivery(project, rest[0] ?? "", workflows.reportIndex(sid).get("report", rest[0])?.relative);
+        if (usingTemplate) {
+          const { files } = result as { files?: import("../ledger.js").FileReceipt[] };
+          if (files?.length !== 1 || files[0]?.id !== rest[2] || files[0]?.revision !== rest[2])
+            throw new Error("Template saved to ledger; project receipt unavailable. Retry the same revision.");
+          ctx.ui.notify(JSON.stringify(result, null, 2), files[0].error ? "warning" : "info"); return;
+        }
         ctx.ui.notify(JSON.stringify(result, null, 2), "info"); return;
       }
       if (action === "questions" || action === "answer") {
@@ -770,6 +826,7 @@ export function registerWorkflowCommands(
         if (!objectId || !targetId || !kind || !["session", "plan", "file", "openspec"].includes(kind)) throw new Error(`Usage: /workflow ${launchUsage.split("\n")[0]}`);
         const envelope = kind === "file" || kind === "openspec" ? jsonAfter(4) as { source?: unknown; proposal?: unknown } : undefined;
         const proposal: unknown = envelope ? envelope.proposal : jsonAfter(4);
+        const definitionRevision = (proposal as { definitionRevision?: number })?.definitionRevision;
         if ((proposal as WorkflowProposal | undefined)?.adapterId?.startsWith("dynamic.")) throw new Error("Use /dynamic prepare for a bound program");
         // Bind source details from the current session or Plan below; external JSON carries source and proposal.
         let basis: WorkflowBasis;
@@ -790,13 +847,13 @@ export function registerWorkflowCommands(
             if (typeof source.changeId !== "string") throw new Error("OpenSpec source requires a changeId");
             basis = bindWorkflowSourceSnapshot({ kind: "openspec", project, trustedProject: project, changeId: source.changeId, ...(typeof source.approvalRef === "string" ? { approvalRef: source.approvalRef } : {}) });
           }
-          const result = service.prepare({ session: sid, objectId, targetId, basis, proposal: envelope.proposal });
+          const result = service.prepare({ session: sid, objectId, targetId, basis, proposal: envelope.proposal, definitionRevision });
           if (result.status === "prepared") {
             ctx.ui.notify(JSON.stringify({ ...result, prepared: { ...result.prepared, start: `/workflow start ${result.prepared.ref}`, defer: `/workflow defer ${result.prepared.ref}` } }, null, 2), "info");
           } else ctx.ui.notify(JSON.stringify(result, null, 2), "warning");
           return;
         }
-        const result = service.prepare({ session: sid, objectId, targetId, basis, proposal });
+        const result = service.prepare({ session: sid, objectId, targetId, basis, proposal, definitionRevision });
         if (result.status === "prepared") {
           ctx.ui.notify(JSON.stringify({ ...result, prepared: { ...result.prepared, start: `/workflow start ${result.prepared.ref}`, defer: `/workflow defer ${result.prepared.ref}` } }, null, 2), "info");
         } else ctx.ui.notify(JSON.stringify(result, null, 2), "warning");
@@ -953,7 +1010,8 @@ Only remove this /workflow save entry from the project library. Independent file
           const state = workflows.getState(sid, definitionId);
           basis = { kind: "plan", objectId: definitionId, revision: state.revision ?? 0, digest: workflows.decisionDigest(sid, definitionId) };
         }
-        const result = service.saveProjectDefinition(canonicalClaimPath(ctx.cwd), definitionId, undefined, basis, proposal);
+        const revision = (proposal as WorkflowProposal & { definitionRevision?: number }).definitionRevision;
+        const result = service.saveProjectDefinition(canonicalClaimPath(ctx.cwd), definitionId, revision, basis, proposal);
         ctx.ui.notify(JSON.stringify(result, null, 2), "info");
         return;
       }
@@ -961,12 +1019,13 @@ Only remove this /workflow save entry from the project library. Independent file
     } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "error"); }
   };
   pi.registerCommand("workflow", { description: "Prepare, start, control and inspect authorized workflows", handler: workflowCommand });
+  const draftContract = 'Chat source: {"kind":"session"}; alternatives: plan, file + path, openspec + changeId. Serialize program and bindings separately as JSON strings. Formal program.final: nonempty array of bindings.checks keys. Use existing fixed project checks only; if none apply, report the gap, do not invent one. Task acceptance: ["receipt"] for typed output only; preserve independent checks.';
   const dynamicHelp = [
     workflowEntryHelp("dynamic"),
-    "/dynamic prepare {objectId,targetId,objective,source:{kind:session|file|openspec|plan},program,bindings} (program and bindings are JSON strings; for declarative source set format:typescript)",
+    "/dynamic prepare {objectId,targetId,objective,source,program,bindings} (for declarative source set format:typescript)", draftContract,
     "/dynamic preview <ref> | approve-source <ref> | start <ref> | defer <ref> | attach-goal <ref> <Goal JSON> | resume-goal <ref>",
-    "/dynamic revise <runId> <{program,bindings}> | continue <runId> <review digest> <same JSON>",
-    "/dynamic eval {program,bindings} (read-only trial, JSON strings)",
+    "/dynamic revise <runId> <{program,bindings}> | continue <runId> <handoff review digest> <same JSON> (review alone cannot continue)",
+    "/dynamic eval {program,bindings} (read-only trial, JSON strings, final:[]; not preparation)",
     "/dynamic resize <runId> <pool> <parallel>",
     "/dynamic fill <runId> <requestId> <fragment JSON>",
     "/dynamic answer <runId> <requestId> <JSON>",
@@ -992,10 +1051,10 @@ Only remove this /workflow save entry from the project library. Independent file
   };
   const dynamicPrepare = async (draft: string, sid: string, ctx: ExtensionContext, fromModel = false) => {
     const alive = panels.scope(ctx);
+    if (fromModel) turns.requireCreation(ctx, "dynamic");
     const previousRef = fromModel ? turns.currentPreviousRef(ctx) : undefined;
     const prepared = await prepareAuthoringEnvelope(draft);
     if (!alive()) throw new Error("Session changed; prepare again");
-    if (fromModel) turns.requireCreation(ctx, "dynamic");
     const { service, host } = dynamicContext(sid, ctx);
     const { input, ...parsed } = readCandidate(prepared.raw, sid, host);
     const { source, objective, objectId, targetId } = input;
@@ -1082,15 +1141,19 @@ Only remove this /workflow save entry from the project library. Independent file
     const prepared = await prepareAuthoringEnvelope(draft);
     if (dynamicContext(sid, ctx).host !== host || getMode(sid).mode !== "normal") throw new Error("Dynamic owner changed");
     const { preview, programDigest } = readCandidate(prepared.raw, sid, host);
-    const result = action === "save" ? store.save(key, preview, undefined, prepared.draft) : store.derive(key, preview, prepared.draft);
-    return { dispatched: false, programDigest, result, files: workflows.fileReceipts(), ...(prepared.draft && { sourceDraft: prepared.draft, locations: prepared.locations }) };
+    const { ledger, files, ...result } = action === "save" ? store.save(key, preview, undefined, prepared.draft) : store.derive(key, preview, prepared.draft);
+    return { dispatched: false, programDigest, result, ledger, files, ...(prepared.draft && { sourceDraft: prepared.draft, locations: prepared.locations }) };
   };
   pi.registerCommand("dynamic", { getArgumentCompletions: prefix => workflowArgumentCompletions("dynamic", prefix), description: "Dynamic workflows / 动态工作流", handler: async (args, ctx) => {
+    const [action, key, ...extra] = args.trim().split(/\s+/);
     const notify = (value: unknown, level: "info" | "error" = "info") => {
-      try { ctx.ui?.notify(typeof value === "string" ? value : JSON.stringify(value, null, 2), level); } catch { /* display only */ }
+      try {
+        const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+        if (action === "help" || action === "list" || action === "status") workflowDiagnostic(ctx, text, level);
+        else ctx.ui?.notify(text, level);
+      } catch { /* display only */ }
     };
     try {
-      const [action, key, ...extra] = args.trim().split(/\s+/);
       if (await handleEntry("dynamic", args, ctx)) return;
       if (action === "help") return notify(dynamicHelp);
       if (action === "edit") {
@@ -1159,12 +1222,25 @@ Only remove this /workflow save entry from the project library. Independent file
   const optionalObjectSchema = Type.Object({ object: Type.Optional(Type.String({ minLength: 1 })) });
   const register = (name: string, description: string, parameters: any, execute: (args: any, sid: string, ctx: any, signal?: AbortSignal) => unknown | Promise<unknown>) => {
     commandTools.set(name, execute);
-    disclosure.register({ name, label: name, description, parameters, execute: async (_id, args, signal, _update, ctx) => output(await execute(args, session(ctx), ctx, signal)) });
+    disclosure.register({ name, label: name, description, parameters, execute: async (_id, args, signal, _update, ctx) => {
+      const sid = session(ctx);
+      if ((name === "plan_write" || name === "goal_write") && turns.draftKind(ctx)) {
+        const { object } = args as { object: string };
+        if (workflows.snapshot(sid).some(state => state.object === object)) {
+          throw new Error(`Object ${object} already exists; choose a new draft ID.`);
+        }
+      }
+      return output(await execute(args, sid, ctx, signal));
+    } });
   };
-  register("dynamic_prepare", "Preview only. With predecessor run ID, draft is {program or candidate,bindings} for technical revision review. For authoring, consult the dynamic-workflow Skill if available. draft JSON: objectId,targetId,objective,source:{kind},program and bindings (JSON strings). Replace program with revision (project template) or candidate:{agentId,version,digest} for an exact delegation.", Type.Object({ draft: Type.String(), predecessor: Type.Optional(Type.String()) }, { additionalProperties: false }), (args, sid, ctx) => args.predecessor === undefined ? dynamicPrepare(args.draft, sid, ctx, true) : dynamicRevision(sid, ctx, args.predecessor, args.draft));
+  register("dynamic_prepare", `Preview only. draft is a JSON string encoding {objectId,targetId,objective,source,program,bindings}. ${draftContract} Only dynamic_eval uses final:[]. See dynamic-workflow Skill for examples. Replace program with revision (project template) or candidate:{agentId,version,digest} for an exact delegation. With predecessor run ID use {program or candidate,bindings} for technical revision; only handoff permits continue.`, Type.Object({ draft: Type.String(), predecessor: Type.Optional(Type.String()) }, { additionalProperties: false }), (args, sid, ctx) => {
+    if (args.predecessor === undefined) return dynamicPrepare(args.draft, sid, ctx, true);
+    turns.revisionStarted(ctx);
+    return dynamicRevision(sid, ctx, args.predecessor, args.draft);
+  });
   register("dynamic_eval", evalDescription, evalParameters, (args, sid, ctx) => dynamicTrial(args.draft, sid, ctx));
   register("dynamic_status", "Inspect Dynamic roots and pending requests in this session without control", Type.Object({ runId: Type.Optional(Type.String()) }, { additionalProperties: false }), (args, sid, ctx) => dynamicStatus(sid, ctx, args.runId));
-  register("dynamic_respond", "Answer a technical ask, fill a bounded hole, or continue a reviewed revision. Do not substitute for a user decision; Worker questions use answer_worker_question.", Type.Object({
+  register("dynamic_respond", "Answer a technical ask, fill a bounded hole, or continue a handoff revision with identical draft and review digest (not review-only). Do not substitute for a user decision; Worker questions use answer_worker_question.", Type.Object({
     action: Type.Union([Type.Literal("answer"), Type.Literal("fill"), Type.Literal("continue")]),
     runId: Type.String({ minLength: 1 }), requestId: Type.Optional(Type.String({ minLength: 1 })),
     value: Type.Optional(Type.String()), draft: Type.Optional(Type.String()), review: Type.Optional(Type.String()),

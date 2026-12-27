@@ -1,7 +1,8 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
-import { isAbortError, waitForPromiseOrAbort } from "../abort-wait.js";
+import { createAbortError, isAbortError, waitForPromiseOrAbort } from "../abort-wait.js";
 import { getAgentConversation } from "../agent-runner.js";
+import type { PendingWorkerQuestion } from "../messaging/worker-questions.js";
 import { formatReceiptText } from "../messaging/protocol.js";
 import { formatLifetimeTokens, textResult } from "../tool-result-helpers.js";
 import type { AgentRecord } from "../types.js";
@@ -31,7 +32,11 @@ function canWaitForRecord(record: AgentRecord): boolean {
   return Boolean(record.promise) && (record.status === "running" || record.status === "queued");
 }
 
-async function waitForAgentResult(record: AgentRecord, signal: AbortSignal | undefined, ctx: ToolContext): Promise<void> {
+async function waitForAgentResult(record: AgentRecord, signal: AbortSignal | undefined, ctx: ToolContext, hostCtx: unknown): Promise<PendingWorkerQuestion | undefined> {
+  if (signal?.aborted) throw createAbortError(signal, "get_subagent_result wait aborted");
+  const pending = () => ctx.messaging?.listPendingWorkerQuestions(hostCtx).find(q => q.agentId === record.id);
+  const alreadyAsked = pending();
+  if (alreadyAsked) return alreadyAsked;
   let state = resultWaitStates.get(record);
   if (!state) {
     state = {
@@ -49,8 +54,24 @@ async function waitForAgentResult(record: AgentRecord, signal: AbortSignal | und
   record.resultConsumed = true;
   ctx.cancelNudge(record.id);
 
+  let unsubscribe: (() => void) | undefined;
   try {
-    await waitForPromiseOrAbort(record.promise!, signal, "get_subagent_result wait aborted");
+    const terminal = record.promise!.then(() => "terminal" as const);
+    // Re-read after subscribing, and again after waking: an answer or a stop
+    // may have removed the question in the same turn as the notification.
+    while (ctx.messaging) {
+      const question = new Promise<"question">(resolve => {
+        unsubscribe = ctx.messaging!.onWorkerQuestion(id => { if (id === record.id) resolve("question"); });
+        if (pending()) resolve("question");
+      });
+      const winner = await waitForPromiseOrAbort(Promise.race([terminal, question]), signal, "get_subagent_result wait aborted");
+      unsubscribe?.();
+      unsubscribe = undefined;
+      if (winner === "terminal") break;
+      const current = pending();
+      if (current) return current;
+    }
+    if (!ctx.messaging) await waitForPromiseOrAbort(terminal, signal, "get_subagent_result wait aborted");
     state.promiseSettled = true;
   } catch (error) {
     const cancelledWait = signal?.aborted === true && isAbortError(error);
@@ -61,6 +82,7 @@ async function waitForAgentResult(record: AgentRecord, signal: AbortSignal | und
     }
     throw error;
   } finally {
+    unsubscribe?.();
     state.activeWaiters--;
 
     if (state.activeWaiters === 0) {
@@ -70,7 +92,7 @@ async function waitForAgentResult(record: AgentRecord, signal: AbortSignal | und
         // One or more callers received the terminal promise outcome.
         record.resultConsumed = true;
       } else {
-        // Every waiter was cancelled. Restore the state that existed before the
+        // All waiters aborted or yielded to questions. Restore the state before the
         // first waiter arrived so the eventual background result remains visible.
         record.resultConsumed = state.initialResultConsumed;
 
@@ -103,7 +125,7 @@ export function createGetResultTool(ctx: ToolContext) {
       ),
       wait: Type.Optional(
         Type.Boolean({
-          description: "If true, wait for the agent to complete before returning. Press Esc to cancel only this wait. Default: false.",
+          description: "If true, wait for completion or a blocking question. Answer with answer_worker_question, then wait again. Press Esc to cancel only this wait. Default: false.",
         }),
       ),
       verbose: Type.Optional(
@@ -139,7 +161,14 @@ export function createGetResultTool(ctx: ToolContext) {
       }
 
       if (params.wait && canWaitForRecord(record)) {
-        await waitForAgentResult(record, signal, ctx);
+        const question = await waitForAgentResult(record, signal, ctx, hostCtx);
+        if (question) return textResult([
+          "Blocking Worker question (not user input, approval, or a final result).",
+          `Worker-ID: ${question.agentId}`, `Question-ID: ${question.questionId}`,
+          `Question: ${JSON.stringify(question.question)}`,
+          ...(question.context ? [`Context: ${JSON.stringify(question.context)}`] : []),
+          "Use answer_worker_question with this question_id, then wait again for the final result.",
+        ].join("\n"));
       }
 
       const displayName = getDisplayName(record.type);

@@ -11,6 +11,12 @@ import type { registerWorkflows, WorkflowState } from "./index.js";
 import type { PreparedWorkflow } from "./launch-control.js";
 import { WorkflowLaunchService } from "./launch-service.js";
 
+// Pi's print UI drops notifications. Keep JSON and RPC protocol streams untouched.
+export function workflowDiagnostic(ctx: ExtensionContext, text: string, level: "info" | "error") {
+  if (ctx.mode === "print") process.stderr.write(text + "\n");
+  else ctx.ui?.notify(text, level);
+}
+
 export function topLevelKind(state: WorkflowState) {
   return state.composite?.record.proposal.adapterId?.startsWith("dynamic.") ? "dynamic" : state.mode;
 }
@@ -85,7 +91,10 @@ export function workflowEntryActions(workflows: Workflows, actions: {
           throw new Error(t("Project is read-only; template not saved.", "项目只读，未保存模板。"));
         }
         const saved = workflows.dynamicStore(p.sessionId).save(name, draft.preview, undefined, draft.sourceDraft);
-        ctx.ui.notify(`${t("Template saved", "模板已保存")} · ${saved.revision}`, "info");
+        const lines = saved.files.map(file => `${file.path} · ${file.error ?? t("saved", "已保存")}`);
+        ctx.ui.notify([`${t("Template library saved", "模板库已保存")} · ${saved.revision}`, ...lines].join("\n"),
+          saved.files.some(file => file.error) ? "warning" : "info");
+        return "reported" as const;
       },
       async modify() {
         if (!alive()) return;
@@ -94,14 +103,15 @@ export function workflowEntryActions(workflows: Workflows, actions: {
       },
     });
   }
-  async function showStatus(ctx: ExtensionContext, kind: EntryKind, caller?: Alive) {
-    if (!ctx.hasUI) { ctx.ui?.notify(`/${kind} list · /${kind} help`, "info"); return; }
+  async function showStatus(ctx: ExtensionContext, kind: EntryKind | "plan" | "goal", caller?: Alive) {
+    if (!ctx.hasUI) { workflowDiagnostic(ctx, `/${kind} list · /${kind} help`, "info"); return; }
     await panel(ctx, async alive => {
       actions.main(ctx);
       await showWorkflowStatus(ctx, kind, workflows, {
         alive,
         async preview(ref) {
           if (!alive()) return;
+          if (kind === "plan" || kind === "goal") return;
           if (kind === "dynamic") return preview(ctx, ref, alive);
           const p = currentDraft(ctx, ref, kind);
           const clean = (value: string) => value.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ");

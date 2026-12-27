@@ -10,7 +10,7 @@ const program = JSON.stringify({ v: 1, limits: { parallel: 1, steps: 2, attempts
   body: [{ id: "scan", op: "stage", group: "inspect", mode: "solo", args: {} }], final: ["verify"] });
 const bindings = JSON.stringify({ roles: ["fixture-reader"], modules: {}, inputs: {}, questions: {}, artifacts: {},
   groups: { inspect: { mode: "solo", inputs: {}, result: "job", tasks: { job: { role: "fixture-reader", description: "inspect",
-    acceptance: ["report"], attempts: 1, dependencies: [], resources: [], output: "bool" } } } },
+    acceptance: ["receipt"], attempts: 1, dependencies: [], resources: [], output: "bool" } } } },
   checks: { verify: { entry: "scripts/check.mjs", args: [], cwd: ".", timeout: 10, artifacts: [] } } });
 const draft = { objectId: "review", targetId: "target", objective: "review", source: { kind: "session" }, program, bindings };
 function setup(approved = true, source: WorkflowBasis["kind"] = "session") {

@@ -13,10 +13,24 @@ export function configureWorkerCompaction(manager: SettingsManager, model: NonNu
   manager.applyOverrides({ compaction: { modelOverrides: { [`${model.provider}/${model.id}`]: { reserveTokens, keepRecentTokens } } } })
 }
 
+// A custom entry persists extension state but adds nothing to Pi's LLM
+// context. Follow the branch (not file order); custom_message is content.
+function contextLeaf(manager: ExtensionContext['sessionManager']) {
+  let id = manager.getLeafId()
+  while (id !== null) {
+    const entry = manager.getEntry(id)
+    if (entry?.type !== 'custom') break
+    id = entry.parentId
+  }
+  return id
+}
+
 export function createCompactionController(main: boolean) {
   let sent: SentTranscript | undefined
   let active: HarnessAttempt | undefined
-  let lastRequested: string | undefined
+  // One automatic opportunity per current session leaf, including attempts
+  // that Pi starts itself and delegates to its native summary generator.
+  const lastRequested = new Map<string, string | null>()
   let api: ExtensionAPI
   function attach(pi: ExtensionAPI) {
     api = pi
@@ -38,9 +52,10 @@ export function createCompactionController(main: boolean) {
       const defaults = pi.getSettings().compaction
       const host = { ...defaults, ...defaults?.modelOverrides?.[`${ctx.model.provider}/${ctx.model.id}`] }
       const policy = resolveCompactionPolicy({ settings, host, windowTokens: usage.contextWindow })
-      const key = `${ctx.sessionManager.getSessionId()}:${ctx.sessionManager.getLeafId()}`
-      if (policy.status !== 'ready' || policy.source !== 'forge' || key === lastRequested || !shouldTriggerCompaction(usage.tokens, policy)) return
-      lastRequested = key
+      const session = ctx.sessionManager.getSessionId()
+      const leaf = contextLeaf(ctx.sessionManager)
+      if (policy.status !== 'ready' || policy.source !== 'forge' || lastRequested.get(session) === leaf || !shouldTriggerCompaction(usage.tokens, policy)) return
+      lastRequested.set(session, leaf)
       // Pi's public compact() aborts any current turn. Only call after final settlement.
       await new Promise<void>(resolve => ctx.compact({ onComplete: () => resolve(), onError: () => {
         resolve()
@@ -67,6 +82,12 @@ export function createCompactionController(main: boolean) {
       }
       // Native Pi retains the original preparation when no hook result is returned.
       Object.assign(event.preparation, adjusted.preparation)
+    }
+    // Record after policy cancellations, before either summary path. A
+    // failure callback may already see a different leaf. Manual requests
+    // (including ctx.compact above) must never consume a new automatic slot.
+    if (main && (event.reason === 'threshold' || event.reason === 'overflow')) {
+      lastRequested.set(ctx.sessionManager.getSessionId(), contextLeaf(ctx.sessionManager))
     }
     if (!settings.summaryModel && settings.reuseCache === undefined) return
     active = attempt

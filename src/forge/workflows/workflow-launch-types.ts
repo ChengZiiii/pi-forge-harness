@@ -67,7 +67,7 @@ export type WorkflowInspectProjection = {
 
 export interface WorkflowLaunchServiceContract {
   checkSourceForResume?(state: WorkflowState): void;
-  prepare(input: { session: string; rootId?: string; objectId: string; targetId: string; basis: unknown; proposal: unknown }): PreparationResult;
+  prepare(input: { session: string; rootId?: string; objectId: string; targetId: string; basis: unknown; proposal: unknown; definitionRevision?: number }): PreparationResult;
   decide(ref: string, choice: DecisionChoice, event: TrustedWorkflowEvent, goal?: GoalDecisionDefinition): DecisionResult;
   controlRef(session: string, objectId: string): string | undefined;
   control(ref: string, action: "pause_supervision" | "resume_supervision" | "pause_dispatch" | "resume_dispatch" | "cancel", event: TrustedWorkflowEvent): { status: "applied" | "blocked" | "stale"; objectId?: string; reasons: string[] };

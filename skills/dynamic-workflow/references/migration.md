@@ -206,7 +206,9 @@ bindings.groups.migrate.tasks.job.output = 'bool'
 const correction = JSON.stringify({program:JSON.stringify(program), bindings:JSON.stringify(bindings)})
 const review = await dynamic_prepare({predecessor:runId,draft:correction})
 // Expect handoff and diff.reuse['body/survey']; check invalidations and remaining budget.
+if (review.status !== 'handoff') throw Error('Review only: inspect differences; do not continue')
 const successor = await dynamic_respond({action:'continue',runId,draft:correction,review:review.review})
+if (successor.status !== 'continued') throw Error('Recheck predecessor and evidence before retrying')
 await dynamic_status({runId:successor.root})
 ```
 

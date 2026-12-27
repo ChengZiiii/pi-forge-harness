@@ -75,8 +75,8 @@ function table(db, name) {
   const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
   return exists ? db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all() : [];
 }
-function ledgerSnapshot() {
-  const filename = path.join(root, 'forge', 'ledger.sqlite');
+function ledgerSnapshot(data = path.join(root, 'forge')) {
+  const filename = path.join(data, 'ledger.sqlite');
   if (!existsSync(filename)) return { runs: [], workflows: [], attempts: [], receipts: [], claims: [], decisions: [] };
   const db = new DatabaseSync(filename, { readOnly: true });
   try { return Object.fromEntries(['runs', 'workflows', 'attempts', 'receipts', 'claims', 'decisions'].map(name => [name, table(db, name)])); }
@@ -393,7 +393,22 @@ try {
       waitAccepted: () => until(() => ledgerSnapshot().attempts[0]?.accepted === 1, 'cross-session acceptance', { timeout: 45000 }),
       requests: () => providerRequests.length,
     });
-    checkpoint(scenario, 2, 2);
+    // A new Forge data directory has neither an index nor a session history.
+    const empty = path.join(root, 'empty-forge');
+    assert(!existsSync(empty));
+    proc = launch({ ...isolated.env, PI_FORGE_DATA_DIR: empty }, coverage, 'fixture-project-empty');
+    const files = JSON.parse((await runCommand(proc, '/workflow files list')).text);
+    const retained = files.filter(row => row.kind === 'swarm' && (row.id === 'retained' || row.id.startsWith('retained:')));
+    assert.deepEqual(retained.map(row => row.revision).sort(), [1, 2]);
+    const source = JSON.parse((await runCommand(proc, '/workflow files view swarm cross-swarm')).text);
+    assert.deepEqual(source.item.progress, ['cross']);
+    assert(source.missing.includes('execution decision'));
+    assert.deepEqual(JSON.parse((await runCommand(proc, '/workflow list')).text).items, []);
+    await proc.stop(12000);
+    assert(existsSync(path.join(empty, 'ledger.sqlite')));
+    const fresh = ledgerSnapshot(empty);
+    for (const table of ['workflows', 'attempts', 'decisions', 'receipts']) assert.deepEqual(fresh[table], []);
+    checkpoint(scenario, 3, 2);
   } else if (scenario === 'file-start' || scenario === 'openspec-start') {
     proc = launch(isolated.env, coverage);
     const kind = scenario.split('-')[0];
@@ -717,7 +732,7 @@ async function incrementalQuestions(agent, env, coverage) {
     if (scenario === 'sync') {
       assert.match(JSON.stringify(events[0].result.content), /single-seat-completed/);
       assert.deepEqual(await list(), []);
-      await proc.stop(12000);
+      assert.equal(await proc.stop(12000), 0, "sync host must exit cleanly and flush V8 coverage");
       // Reopen the original session: the synchronous join must survive as one
       // completed tool result, not a replayed dispatch or a restored waiter.
       proc = launch(env, coverage);
@@ -730,7 +745,7 @@ async function incrementalQuestions(agent, env, coverage) {
       assert.equal(joined[0].toolCallId, events[0].toolCallId);
       assert.match(JSON.stringify(joined[0].content), /single-seat-completed/);
       assert(!proc.records.some(e => e.type === 'tool_execution_start'));
-      await proc.stop(12000);
+      assert.equal(await proc.stop(12000), 0, "sync host must exit cleanly and flush V8 coverage");
       checkpoint(scenario, 0, 2, 2);
       return;
     }

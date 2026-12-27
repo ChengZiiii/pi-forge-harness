@@ -24,6 +24,8 @@ export function recordWorkflowInput(workflows: Pick<WorkflowOperations, "snapsho
 export class WakeCoordinator {
   private claim?: string;
   private batch: string[] = [];
+  /** Only the current submitter may revalidate its own just-claimed batch. */
+  ownsClaim(id: string): boolean { return this.batch.includes(id); }
   private stopped = false;
   private paused = false;
   pause(): void { this.paused = true; }

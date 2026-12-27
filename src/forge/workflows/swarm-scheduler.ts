@@ -28,7 +28,7 @@ export function swarmClaimsConflict(a: SwarmClaim, b: SwarmClaim): boolean {
 }
 const conflicts = (a: SwarmTask, b: SwarmTask) => a.claims.some(x => b.claims.some(y => swarmClaimsConflict(x, y)))
 export function swarmOccupiesSeat(task: SwarmTask): boolean { return task.state === "reserved" || task.state === "running" || task.state === "unknown" }
-export function selectSwarmReady(ledger: SwarmLedger): SwarmTask[] {
+export function selectSwarmReady(ledger: SwarmLedger, retained: readonly SwarmTask[] = []): SwarmTask[] {
   if (ledger.state !== "active") return []
   const active = ledger.tasks.filter(swarmOccupiesSeat)
   let available = ledger.seats - active.length
@@ -38,7 +38,7 @@ export function selectSwarmReady(ledger: SwarmLedger): SwarmTask[] {
   const chosen: SwarmTask[] = [], draining: SwarmTask[] = []
   for (const task of candidates) {
     if (available <= 0) break
-    if ([...active, ...chosen, ...draining].some(other => conflicts(task, other))) {
+    if ([...active, ...retained, ...chosen, ...draining].some(other => conflicts(task, other))) {
       if (task.claims.some(c => c.mode === "exclusive")) draining.push(task)
       continue
     }
@@ -60,5 +60,5 @@ export function selectModeReady(s: { swarm: SwarmLedger; mode: "solo" | "crew" |
   }
   // A report frees a seat, but does not prove the writer stopped. Without
   // an authoritative stop receipt, conservatively retain its claims.
-  return selectSwarmReady(ledger).filter(t => !quarantined.some(q => q.claims.some(a => t.claims.some(b => swarmClaimsConflict(a, b)))));
+  return selectSwarmReady(ledger, quarantined);
 }

@@ -39,7 +39,7 @@ export function ownerInbox(c: DynamicRoot<OwnerState>) {
   const holes = (overlay?.pending ?? []).filter(p => p.ownerEpoch === s.control.ownerEpoch && p.expires > Date.now())
     .map(({ requestId, staticSiteId, instancePath }) => ({ kind: "hole", requestId, staticSiteId, instancePath, nextAction: "dynamic_respond fill" }));
   const revisionRequest = s.formatFailure ? [{ kind: "revision", requestId: s.formatFailureAttempt ?? s.formatFailure,
-    path: s.formatFailure, predecessor: c.root, nextAction: "dynamic_prepare with predecessor, then dynamic_respond continue" }] : [];
+    path: s.formatFailure, predecessor: c.root, nextAction: "dynamic_prepare with predecessor; only for handoff use dynamic_respond continue" }] : [];
   const pending = s.control.frozen || s.complete ? [] : [...asks, ...holes, ...revisionRequest];
   return { programRevision: revision, predecessor: succession?.predecessor, remaining, pending };
 }

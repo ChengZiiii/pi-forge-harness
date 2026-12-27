@@ -24,7 +24,7 @@ import { fillClock, startBudget, settleBudget, reserveAttempt, armDeadline, type
 import { cancelBranch, engineControl, settleFlight, type RootControl } from "./control.js";
 import { freezeCheck, runFrozenCheck, checkValue } from "./check.js";
 import { accept, attempt, verifyClaimRecovery, markSending, claimCheckSend, preparedCheck, recordReceipt, recordStop, recoverFill, reserve } from "./recovery.js";
-import { capture, checkInput, deliverySummary, type Delivery } from "./artifacts.js";
+import { ArtifactError, capture, checkInput, deliverySummary, type Delivery } from "./artifacts.js";
 import { supervisionDeadline } from "./goal.js";
 
 type Plan = Extract<ReturnType<typeof planSuccession>, { status: "commit" }>;
@@ -175,14 +175,14 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       need(state.ownerEpoch === epoch && state.rootId === root && state.composite?.project === project, "stale Dynamic scope");
       return state;
     }
-    function guard(settling = false) {
+    function guard(settlingAttempt?: string) {
       const state = ownerState();
       const mode = workflows.getMode(session);
       goalDeadlineAt = supervisionDeadline(state.goal, Date.now());
-      need(!signal.aborted && !state.stopped && (!state.paused || settling) && state.swarm?.state === "active" &&
+      need(!signal.aborted && !state.stopped && (!state.paused || settlingAttempt) && state.swarm?.state === "active" &&
         state.executionAuthorization?.decisionId === decision && workflows.executionAuthorized(session, objectId) &&
         mode.mode === "normal" && state.composite!.modeEpoch === mode.epoch && workflows.trustedCheckRoot?.() === project, "authorization");
-      ledger.assertDynamicOwner(runId, generation, state);
+      ledger.assertDynamicOwner(runId, generation, state, settlingAttempt);
       service.checkSourceForResume(state);
       const b = store.read(root).state.budget;
       need(!b.blocked && Date.now() >= b.last && (b.activeSince === null || Date.now() - b.last + b.elapsedMs < b.limitMs), "deadline");
@@ -221,8 +221,10 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         need(receipt.id === id && receipt.type === task.role, "worker identity");
         if (i.lease) need(typeof receipt.workerSessionId === "string" && receipt.workerSessionId &&
           row.child_id === JSON.stringify([receipt.workerSessionId, id]), "worker lease identity");
-        if (receipt.result !== undefined) commit(`receipt:${id}`, { id, digest: digest(raw) }, s => {
-          recordReceipt(attempt(s, id), id, String(row.child_id), id, receipt.result);
+        // An error envelope is durable evidence of failure even without output.
+        // Its digest cannot stand in for a successful typed result.
+        if (receipt.result !== undefined || receipt.status === "error") commit(`receipt:${id}`, { id, digest: digest(raw) }, s => {
+          recordReceipt(attempt(s, id), id, String(row.child_id), id, receipt.result === undefined ? { errorDigest: digest(raw) } : receipt.result);
         });
         const refusal = /refus|denied|permission|policy|safety|unauthori|forbidden|拒绝|权限|策略|安全限制/i;
         retryable = (receipt.status === "error" || receipt.status === "completed") && receipt.outcome !== "blocked_budget" &&
@@ -234,11 +236,13 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         retryable = false;
         // Textual criteria require independent review. A typed receipt alone can only satisfy explicit receipt acceptance.
         need(task.acceptance.every(k => k === "receipt"), "independent acceptance required");
-        const state = guard(Boolean(i.lease));
+        // The verified flight, not the presence of a Channel lease, owns this receipt.
+        const state = guard(id);
         need(manager.workflowRoleDigest(grant.role, pi, current()!.ctx) === grant.digest &&
           state.roleDigests?.[`g.${i.step.group}.${grant.task}`] === grant.digest, "role changed");
         ledger.accept(id, generation, [digest(raw)], runId);
         commit(`accept:${id}`, { id }, (s, snapshot) => {
+          s.control.paused = state.paused;
           const child = s.children[i.key];
           need(settleChild(group, child, grant, epoch, { stopped: true, accepted: true, retryable: false }) === "accepted", "child");
           accept(s, snapshot, id, digest(raw));
@@ -254,13 +258,17 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           }
         });
         return true;
-      } catch {
+      } catch (error) {
         if (retryable) {
-          try { guard(); } catch { retryable = false; }
+          try {
+            const state = guard(id);
+            retryable = manager.workflowRoleDigest(grant.role, pi, current()!.ctx) === grant.digest &&
+              state.roleDigests?.[`g.${i.step.group}.${grant.task}`] === grant.digest;
+          } catch { retryable = false; }
         }
         commit(`reject:${id}`, { id, retryable }, s => {
           const result = rejectChild(group, s.children[i.key], grant, epoch, s.budget, program.final.length,
-            retryable && !s.error && !s.control.frozen && !s.control.paused);
+            retryable && !s.error && !s.control.frozen);
           if (result === "ready") attempt(s, id).rejectedForRetry = true;
           if (result !== "ready") {
             if (result === "failed" && retryable && invalidOutput && grant.task === group.result && !s.error && !s.control.frozen) {
@@ -268,7 +276,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
               s.formatFailureAttempt = id;
               advance(s, preview, { ...i, kind: "failed", reason: "invalid worker output" });
             }
-            s.error ??= "verify worker receipt or acceptance";
+            s.error ??= error instanceof ArtifactError ? error.message : "verify worker receipt or acceptance";
           }
         });
       }
@@ -389,14 +397,17 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         if (stopped) ledger.confirmStopped(id, "observed fixed entry exit", runId, generation);
         ledger.recordResult(id, generation, id, id, JSON.stringify(receipt));
         const proof = { ...input, exit: receipt.code! };
+        let eligible = false;
         commit(`check:${id}`, receipt, s => {
           const a = attempt(s, id);
           recordReceipt(a, id, id, id, proof);
-          if (stopped) { recordStop(a, id, "observed exit"); settleFlight(s.control, id, true); }
+          if (stopped) { recordStop(a, id, "observed exit"); eligible = settleFlight(s.control, id, true); }
         });
-        guard();
+        need(eligible, "inactive check");
+        const settled = guard(id);
         checkValue(fixed[ref], bindings, id, receipt, true);
         commit(`accept:${id}`, { id }, (s, c) => {
+          s.control.paused = settled.paused;
           advance(s, preview, { ...i, kind: "check", exitCode: proof.exit, stopped: true, evidence: digest(receipt) }, undefined, seats());
           need(s.engine.instances[i.key].state === "accepted", "unhandled check failure");
           accept(s, c, id, digest(receipt));
@@ -404,7 +415,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         });
         ledger.accept(id, generation, [digest(receipt)], runId);
         ledger.ack(id, runId);
-      } catch { block("verify fixed check or artifact"); }
+      } catch (error) { block(error instanceof ArtifactError ? error.message : `verify fixed check ${ref} or artifact`); }
       finally { if (!started || stopped) seat.release(); wake(); released(); }
     }
     function wake() {
@@ -417,9 +428,10 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         if (before.state.complete || before.state.control.frozen || (before.state.formatFailure && before.state.error &&
             !state.stopped && !signal.aborted && before.state.control.paused === state.paused && !before.state.control.flights.length)) return;
         commit(`clock:${before.seq}`, { paused: state.paused, stopped: state.stopped }, s => {
+          const resumed = s.control.paused && !state.paused;
           s.control.paused = state.paused;
           if (state.stopped || signal.aborted) { cancelBranch(s.control, []); s.control.frozen = true; }
-          if (program.channels && !s.error && !s.control.paused && !s.control.frozen && !s.budget.blocked)
+          if ((program.channels || resumed) && !s.error && !s.control.paused && !s.control.frozen && !s.budget.blocked)
             advance(s, preview, undefined, undefined, seats());
         });
         const snapshot = store.read(root), s = snapshot.state;
@@ -507,7 +519,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         }
         for (const i of intents(s)) if (i.step.op === "check" && !store.read(root).state.control.flights.length)
           void check(i, i.step.ref);
-      } catch { block("verify Dynamic admission or ownership"); }
+      } catch (error) { block(error instanceof ArtifactError ? error.message : "verify Dynamic admission or ownership"); }
       finally { ticking = false; notifyGoal(session, objectId, root); }
     }
     function bind(state: WorkflowState) {
@@ -599,7 +611,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         return { status: "continued", predecessor, root: existing.root };
       }
       const state = workflows.snapshot(session).find(x => x.rootId === predecessor);
-      need(state?.composite, "revision owner");
+      need(state?.composite, "revision owner", review ? "revision.stale: recheck predecessor and evidence" : "select an existing Dynamic predecessor in this session");
       const { record, project } = state.composite;
       const facts = (): RevisionFacts => {
         const c = store.history(predecessor).snapshot, s = c.state, original = c.definition.preview;
@@ -614,7 +626,8 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
             return a.stop && a.id === a.dispatch && admitted?.attempt_id === a.id && admitted.session_id === session &&
               admitted.object_id === state.object && admitted.owner_epoch === state.ownerEpoch &&
               workerStop(row, runId, c.generation, task) === a.stop;
-          }), "unsettled predecessor");
+          }), "unsettled predecessor", review ? "revision.stale: recheck predecessor ownership and evidence" :
+            "requires a settled output-format failure, matching authorization and verified stopped attempts");
         const authorized = () => {
           const live = workflows.getState(session, state.object), mode = workflows.getMode(session);
           if (live.rootId !== predecessor || live.generation !== state.generation || live.ownerEpoch !== state.ownerEpoch ||
@@ -623,9 +636,16 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
               !s.permission || s.permission !== permission(session, project, live)) return false;
           ledger.assertRevisionOwner(runId, generation, live);
           service.checkSourceForResume(live);
+          for (const item of s.artifacts) {
+            try {
+              if (digest(item) !== digest(capture(c, item.attempt, item.key))) throw new ArtifactError(item.key, item.path, "changed since producer receipt");
+            } catch (error) {
+              if (review && error instanceof ArtifactError) throw new Error(`revision.stale: ${error.message}; review evidence again`);
+              throw error;
+            }
+          }
           return record.proposal.tasks.every(t => !!live.roleDigests?.[t.id] && live.roleDigests[t.id] === manager.workflowRoleDigest(t.agent, pi, ctx)) &&
-            Object.keys(s.fixed).every(ref => digest(s.fixed[ref]) === digest(freezeCheck(project, original.bindings, ref))) &&
-            s.artifacts.every(item => digest(item) === digest(capture(c, item.attempt, item.key)));
+            Object.keys(s.fixed).every(ref => digest(s.fixed[ref]) === digest(freezeCheck(project, original.bindings, ref)));
         };
         return { predecessor, seq: c.seq, original, engine: s.engine, budget: s.budget, priorSteps: s.priorSteps ?? 0,
           fills: s.overlay?.charges.length ?? 0, failedPath: s.formatFailure, permission: s.permission ?? "unverified",
@@ -709,13 +729,15 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           need(digest(restored.interpreter!.manifest) === digest(s.fixed), "check changed");
           for (const task of record.proposal.tasks) need(state.roleDigests?.[task.id] &&
             owner.manager.workflowRoleDigest(task.agent, pi, owner.ctx) === state.roleDigests[task.id], "role drift");
-          for (const artifact of s.artifacts) need(digest(capture(c, artifact.attempt, artifact.key)) === digest(artifact), "artifact drift");
+          for (const artifact of s.artifacts) if (digest(capture(c, artifact.attempt, artifact.key)) !== digest(artifact)) {
+            throw new ArtifactError(artifact.key, artifact.path, "artifact drift on recovery");
+          }
           detach.set(root, service.restoreInterpreter(state, restored));
           renewLocal(owner.session, root);
           notifyGoal(owner.session, state.object, root);
         } catch (error) {
           const message = error instanceof Error ? error.message : "";
-          waitReasons.set(root, /^(role drift|check changed|recovery|artifact drift|invalid recovered interpreter|composite|unverified Dynamic|dynamic|missing Dynamic|Source|stale Dynamic)/.test(message)
+          waitReasons.set(root, error instanceof ArtifactError ? message : /^(role drift|check changed|recovery|artifact drift|invalid recovered interpreter|composite|unverified Dynamic|dynamic|missing Dynamic|Source|stale Dynamic)/.test(message)
             ? message.split(":")[0].slice(0, 60) : "verify original binding");
         }
       }
@@ -741,7 +763,8 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           `${key}: ${q.queue.length} queued, ${q.claims.length} in flight, ${q.waiting.length} backpressure, next lane ${q.cursor}`).join("; ");
         const verify = waitReasons.has(root) || s.error || s.budget.blocked ||
           (!s.complete && !s.control.frozen && !s.control.paused && !active.has(root));
-        return { expanded: rows.length, reused: rows.filter(x => x.reused).length, accepted: rows.filter(x => x.state === "accepted").length, artifacts: s.artifacts.length,
+        const reason = waitReasons.get(root) ?? s.error ?? s.budget.blocked ?? "controller inactive";
+        return { ...(verify && { reason }), expanded: rows.length, reused: rows.filter(x => x.reused).length, accepted: rows.filter(x => x.state === "accepted").length, artifacts: s.artifacts.length,
           stage: channelStatus || (pending[0]?.step.op === "stage" ? `${pending[0].step.mode}:${pending[0].step.id}` : pending[0]?.step.id),
           waiting: verify ? "verification" : pending.some(i => i.step.op === "ask") ? "answer" :
             pending.some(i => i.step.op === "hole") ? "fill" : waiting.get(root) };

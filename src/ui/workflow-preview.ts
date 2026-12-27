@@ -8,7 +8,7 @@ export type WorkflowPreviewAction = "approve-source" | "start" | "defer";
 export type WorkflowPreviewActions = {
   alive: () => boolean;
   decide: (action: WorkflowPreviewAction) => Promise<void>;
-  saveTemplate: (name: string) => Promise<void>;
+  saveTemplate: (name: string) => Promise<void | "reported">;
   modify: () => Promise<void>;
   previous?: PreparedWorkflow;
 };
@@ -134,7 +134,7 @@ function stageDependencies(step: unknown, envelope: DynamicEnvelope): string[] {
     const taskName = parts[0] === groupName ? parts[1] : parts[0];
     if (typeof tasks[taskName] === "undefined") continue;
     const description = groupTaskDescription(groupName, taskName, envelope);
-    if (description) result.push(`${description} (${t("input", "вход")}: ${clean(argument)})`);
+    if (description) result.push(`${description} (${t("input", "输入")}: ${clean(argument)})`);
   }
   return [...new Set(result)];
 }
@@ -220,9 +220,28 @@ function sourceLabel(prepared: PreparedWorkflow): string {
   }
 }
 
-function taskGraphLines(proposal: WorkflowProposal): string[] {
+/** Use frozen task bindings, never turn module candidates into scheduler claims. */
+function dispatchScope(envelope: DynamicEnvelope | undefined, id: string): string[] {
+  const bindings = envelope?.bindings;
+  const [prefix, group, name] = id.split(".");
+  if (prefix !== "g" || !isRow(bindings) || !isRow(bindings.groups)) return [];
+  const definition = bindings.groups[group];
+  if (!isRow(definition) || !isRow(definition.tasks)) return [];
+  const task = definition.tasks[name];
+  if (!isRow(task) || !Array.isArray(task.resources)) return [];
+  const paths = asLines(task.resources);
+  const lines = paths.length ? [`${t("Fixed write claims", "固定写入声明")}: ${paths.join("; ")}`] : [];
+  if (typeof task.moduleArg === "string") {
+    lines.push(`${t("Module candidates; add only the selected mapping at dispatch", "模块候选；派发时仅追加所选映射")} (${display(task.moduleArg)}):`);
+    for (const [key, files] of entries(bindings.modules)) lines.push(`  ${display(key)} → ${asLines(files).join("; ")}`);
+  } else if (!paths.length) lines.push(t("Fallback: exclusive project root (.)", "回退：独占项目根目录 (.)"));
+  return lines;
+}
+
+function taskGraphLines(proposal: WorkflowProposal, dynamic?: DynamicEnvelope): string[] {
   const tasks = new Map(proposal.tasks.map(task => [task.id, task]));
   const lines = [t("Prepared stages and dependencies", "已准备阶段与依赖")];
+  if (dynamic) lines.push(t("Resource claims coordinate dispatch; they do not grant file write permission.", "资源声明仅协调派发，不授予文件写入权限。"));
   for (const task of proposal.tasks) {
     const deps = task.dependencies;
     const graph = deps.length ? deps.map(id => taskLabel(id, tasks)).join(", ") : t("no prerequisite", "无前置依赖");
@@ -232,7 +251,9 @@ function taskGraphLines(proposal: WorkflowProposal): string[] {
     lines.push(`    ${t("Role", "角色")}: ${display(task.agent)} · ${t("Acceptance", "验收")}: ${task.acceptance.map(value => display(value)).join("; ")}`);
     if (task.wave !== undefined) lines.push(`    ${t("Wave", "波次")}: ${task.wave}`);
     const claims = task.claims ?? [];
-    lines.push(claims.length
+    const scope = dispatchScope(dynamic, task.id);
+    if (scope.length) lines.push(...scope.map(line => `    ${line}`));
+    else lines.push(claims.length
       ? `    ${t("Declared scope", "声明范围")}: ${claims.map(claim => `${claim.mode} ${display(claim.path)}`).join("; ")}`
       : `    ${t("Declared scope", "声明范围")}: ${t("no path claim is recorded for this task", "此任务没有记录路径范围声明")}`);
     if (task.checks?.length) lines.push(`    ${t("Frozen checks", "冻结检查")}: ${task.checks.map(check => `${display(check.file)} contains ${display(check.text)}`).join("; ")}`);
@@ -267,6 +288,11 @@ function changedTaskSummary(current: PreparedWorkflow, previous: PreparedWorkflo
     const old = oldTasks.get(id);
     if (!old) { lines.push(`  + ${id}: ${display(task.description)}`); continue; }
     const fields: string[] = [];
+    const before = dispatchScope(oldDynamic, id), after = dispatchScope(newDynamic, id);
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      lines.push(`  ~ ${id} · ${t("Dispatch scope", "派发范围")}`,
+        ...before.map(line => `    − ${line}`), ...after.map(line => `    + ${line}`));
+    }
     if (old.description !== task.description) fields.push(t("description", "说明"));
     if (old.agent !== task.agent) fields.push(t("role", "角色"));
     if (old.dependencies.join("\0") !== task.dependencies.join("\0")) fields.push(t("dependencies", "依赖"));
@@ -350,7 +376,7 @@ export function workflowScopeText(prepared: PreparedWorkflow): string {
   if (proposal.maxTurns !== undefined) lines.push(`${t("Attempt/turn cap", "尝试 / 轮次上限")}: ${proposal.maxTurns}`);
   if (proposal.maxMinutes !== undefined) lines.push(`${t("Time cap", "时间上限")}: ${proposal.maxMinutes} ${t("minutes", "分钟")}`);
   if (dynamic?.programDigest) lines.push(`${t("Program version", "程序版本")} ${String(dynamic.programDigest).slice(0, 16)} · ${t("bindings version", "绑定版本")} ${String(dynamic.bindingsDigest).slice(0, 16)}`);
-  lines.push(...taskGraphLines(proposal));
+  lines.push(...taskGraphLines(proposal, dynamic));
   if (dynamic) lines.push(...dynamicLines(dynamic));
   if (proposal.kind === "composite" && !dynamic) lines.push(t("Composite adapter stages are represented only by the prepared task list above; no additional stage details are available in this record.", "此记录只提供上方准备任务列表；没有更多复合阶段详情。"));
   if (proposal.supervision === "none") lines.push(t("Goal supervision: not attached by this preparation.", "Goal 监督：此准备记录未附加。"));
@@ -360,7 +386,7 @@ export function workflowScopeText(prepared: PreparedWorkflow): string {
   return lines.join("\n");
 }
 
-function fullScopeWithPrevious(prepared: PreparedWorkflow, previous?: PreparedWorkflow): string {
+export function fullScopeWithPrevious(prepared: PreparedWorkflow, previous?: PreparedWorkflow): string {
   const scope = workflowScopeText(prepared);
   return previous ? `${scope}\n\n${changedTaskSummary(prepared, previous).join("\n")}` : scope;
 }
@@ -574,8 +600,8 @@ async function performAction(ctx: ExtensionContext, prepared: PreparedWorkflow, 
       if (!safeAlive(callbacks.alive) || name === undefined) return "continue";
       const normalized = name.trim();
       if (!normalized) { notify(ctx, t("Template name cannot be empty.", "模板名称不能为空。"), "warning"); return "continue"; }
-      await callbacks.saveTemplate(normalized);
-      if (safeAlive(callbacks.alive)) notify(ctx, t("Template saved; this did not start execution.", "模板已保存；此操作没有开始执行。"));
+      const receipt = await callbacks.saveTemplate(normalized);
+      if (receipt !== "reported" && safeAlive(callbacks.alive)) notify(ctx, t("Template saved; this did not start execution.", "模板已保存；此操作没有开始执行。"));
       return "continue";
     }
     await callbacks.decide(action);

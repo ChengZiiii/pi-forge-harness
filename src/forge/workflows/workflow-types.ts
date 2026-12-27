@@ -19,7 +19,9 @@ export type CompositeScope = {
   project: string;
 };
 
-export type WorkflowState = { userIntervened?: boolean; composite?: CompositeScope; session: string; object: string; generation: number; revision?: number; rootId?: string; targetId?: string; basisKind?: "plan" | "openspec" | "file" | "session"; proposalKind?: "direct" | "composite"; ownerEpoch?: number; roleDigests?: Record<string, string>; plan?: string; approvedDigest?: string; executionAuthorization?: ExecutionAuthorization; planCompletion?: { digest: string; evidence: CloseCheck[]; checks: Array<{ pass: boolean; evidence: string }> }; mode: "solo" | "crew" | "swarm"; paused: boolean; stopped: boolean; goal?: GoalState; goalHistory?: GoalState[]; swarm?: SwarmLedger; wave?: Record<string, number>; consumed: string[] };
+export type WorkflowState = {
+  projectDraft?: { kind: import("./project-workflow-files.js").ProjectFileKind; title: string; definition: unknown; missing: string[] };
+  definitionSource?: (import("./launch-control.js").DefinitionSource & { launchId: string }) | null; userIntervened?: boolean; composite?: CompositeScope; session: string; object: string; generation: number; revision?: number; rootId?: string; targetId?: string; basisKind?: "plan" | "openspec" | "file" | "session"; proposalKind?: "direct" | "composite"; ownerEpoch?: number; roleDigests?: Record<string, string>; plan?: string; approvedDigest?: string; executionAuthorization?: ExecutionAuthorization; planCompletion?: { digest: string; evidence: CloseCheck[]; checks: Array<{ pass: boolean; evidence: string }> }; mode: "solo" | "crew" | "swarm"; paused: boolean; stopped: boolean; goal?: GoalState; goalHistory?: GoalState[]; swarm?: SwarmLedger; wave?: Record<string, number>; consumed: string[] };
 
 /** The narrow workflow facade consumed by launch control; it avoids coupling the service to the runtime module. */
 export interface WorkflowOperations {

@@ -131,7 +131,7 @@ export function compileTypedWorkflow(source: string, bindings: string) {
   try { return { program: raw, preview: parseProgram(raw, bindings), locations }; }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    let path = message.split(":", 1)[0];
+    let path = message.split(":", 1)[0].replace(/^program /, "");
     while (path && !locations[path]) {
       const parent = path.replace(/(?:\.[^.\[\]]+|\[\d+\])$/, "");
       if (parent === path) break;

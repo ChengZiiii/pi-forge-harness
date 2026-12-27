@@ -5,7 +5,10 @@
  */
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { READ_ONLY_TOOLS } from "../readonly-helpers.js";
-import type { ModelRegistry } from "../model-resolver.js";
+import { resolveEffectiveModelSelection } from "../invocation-config.js";
+import { roleModelDefault } from "../forge/pool/role-model-default.js";
+import { captureDispatchBudget } from "../dispatch-budget.js";
+import { modelRefOf, type ModelRegistry } from "../model-resolver.js";
 import { t } from "../i18n.js";
 import {
   displayRoleScope,
@@ -178,6 +181,27 @@ function fitPlainLine(line: string, maxWidth: number): string {
   return truncateToWidth(line, maxWidth, "…").replace(/\u001b\[0m$/, "");
 }
 
+// Describe this copy without guessing future task overrides or changing the draft.
+function roleRuntime(ctx: ExtensionCommandContext, env: RoleEnvironment, registry: ModelRegistry | undefined,
+  fields: { model?: string; maxTurns?: number }, scope: string) {
+  const { inherited, source } = roleModelDefault(env);
+  const pinned = fields.model && fields.model !== "inherit" ? fields.model : undefined;
+  const selection = resolveEffectiveModelSelection({ agentModel: pinned, hostModelOverride: inherited, parentModel: ctx.model, registry });
+  const ref = pinned ?? inherited ?? (ctx.model && modelRefOf(ctx.model));
+  const label = pinned ? t(`role pin (${scope})`, `角色固定（${scope}）`) : source;
+  const model = selection.ok ? `${label}: ${selection.modelRef}`
+    : `${label}${ref ? `: ${ref}` : ""} — ${selection.reason}`;
+  const { defaultMaxTurns, graceTurns } = captureDispatchBudget();
+  const max = fields.maxTurns ?? defaultMaxTurns;
+  const budgetSource = fields.maxTurns === undefined ? t("default", "默认") : t("role", "角色");
+  const turns = max === 0 ? t(`unlimited (${budgetSource})`, `不限轮数（${budgetSource}）`)
+    : t(`${max} + ${graceTurns} grace (${budgetSource})`, `${max} + ${graceTurns} 宽限（${budgetSource}）`);
+  return { model, modelSource: label, resolvedRef: selection.ok ? selection.modelRef : undefined, turns,
+    inheritChoice: inherited ? `${source}: ${inherited}` : t("inherit (parent model)", "继承（父会话模型）") };
+}
+
+type RoleRuntime = ReturnType<typeof roleRuntime>;
+
 export function configHeaderLines(
   draft: RoleDraft,
   evaluation: ReturnType<typeof evaluateDraft>,
@@ -185,6 +209,7 @@ export function configHeaderLines(
   activeView?: RoleEffectiveView,
   compact = false,
   dimensions?: TerminalDimensions,
+  runtime?: RoleRuntime,
 ): string[] {
   const name = draft.fields.name || t("(unnamed)", "（未命名）");
   const operationSuffix = draft.operation === "create" || draft.operation === "eject"
@@ -242,7 +267,7 @@ export function configHeaderLines(
         : t("Effective: none", "生效：无"),
     );
     if (modelEval) {
-      lines.push(t(`Model: ${draft.fields.model ?? "inherit (parent)"} — ${modelEval.model.status}`, `模型：${draft.fields.model ?? "继承（父会话）"} — ${modelEval.model.status}`));
+      lines.push(t(`Model: ${draft.fields.model ?? runtime?.model ?? "inherit (parent)"} — ${modelEval.model.status}`, `模型：${draft.fields.model ?? runtime?.model ?? "继承（父会话）"} — ${modelEval.model.status}`));
       lines.push(t(`Thinking: ${draft.fields.thinking ?? "inherit"} — ${modelEval.thinking.status}`, `推理：${draft.fields.thinking ?? "继承"} — ${modelEval.thinking.status}`));
     }
     if (p) {
@@ -299,7 +324,7 @@ export function configHeaderLines(
   }
   if (modelEval) {
     lines.push(
-      t(`Model: ${draft.fields.model ?? "inherit (parent)"} — ${modelEval.model.status}${modelEval.model.reason ? ` (${modelEval.model.reason})` : ""}`, `模型：${draft.fields.model ?? "继承（父会话）"} — ${modelEval.model.status}${modelEval.model.reason ? `（${modelEval.model.reason}）` : ""}`),
+      t(`Model: ${draft.fields.model ?? runtime?.model ?? "inherit (parent)"} — ${modelEval.model.status}${modelEval.model.reason && (draft.fields.model || !runtime) ? ` (${modelEval.model.reason})` : ""}`, `模型：${draft.fields.model ?? runtime?.model ?? "继承（父会话）"} — ${modelEval.model.status}${modelEval.model.reason && (draft.fields.model || !runtime) ? `（${modelEval.model.reason}）` : ""}`),
     );
     lines.push(
       t(`Thinking: ${draft.fields.thinking ?? "inherit"} — ${modelEval.thinking.status}${modelEval.thinking.supportedThinking.length ? ` [supported: ${modelEval.thinking.supportedThinking.join(", ")}]` : ""}${modelEval.thinking.reason ? ` (${modelEval.thinking.reason})` : ""}`, `推理：${draft.fields.thinking ?? "继承"} — ${modelEval.thinking.status}${modelEval.thinking.supportedThinking.length ? ` [支持：${modelEval.thinking.supportedThinking.join(", ")}]` : ""}${modelEval.thinking.reason ? `（${modelEval.thinking.reason}）` : ""}`),
@@ -376,6 +401,7 @@ export interface ConfigOptionEntry {
 }
 
 export interface ConfigOptionLayout {
+  runtime?: RoleRuntime;
   compact?: boolean;
   maxWidth?: number;
   currentExtensions?: RoleExternalExtensionView;
@@ -428,7 +454,7 @@ export function buildConfigOptionEntries(
       { key: CONFIG_OPTION.name, label: `${t("Identity: Name", "身份：名称")} — ${draft.fields.name || required}` },
       { key: CONFIG_OPTION.description, label: `${t("Identity: Description", "身份：描述")} — ${promptPreview(draft.fields.description, 28)}` },
       { key: CONFIG_OPTION.displayName, label: `${t("Identity: Display name", "身份：显示名称")} — ${draft.fields.displayName ?? t("(inherit)", "（继承）")}` },
-      { key: CONFIG_OPTION.model, label: `${t("Model: Model", "模型：模型")} — ${draft.fields.model ?? inheritParent}` },
+      { key: CONFIG_OPTION.model, label: `${t("Model: Model", "模型：模型")} — ${draft.fields.model ?? layout.runtime?.model ?? inheritParent}` },
       { key: CONFIG_OPTION.thinking, label: `${t("Model: Thinking", "模型：推理")} — ${draft.fields.thinking ?? inherit}` },
       { key: CONFIG_OPTION.tools, label: `${t("Permissions: Tools", "权限：工具")} — ${toolsLabel(draft.fields.tools)}` },
       { key: CONFIG_OPTION.extensions, label: `${t("Permissions: External Extensions", "权限：外部扩展")} — ${externalExtensionOptionLabel(evaluation, draft, layout.currentExtensions)}` },
@@ -436,7 +462,7 @@ export function buildConfigOptionEntries(
       { key: CONFIG_OPTION.readOnlyPreset, label: t("Permissions: Read-only preset (read, grep; ext off)", "权限：只读预设（read、grep；关闭扩展）") },
       { key: CONFIG_OPTION.promptMode, label: `${t("Instructions: Prompt mode", "指令：提示词模式")} — ${draft.fields.promptMode}` },
       { key: CONFIG_OPTION.prompt, label: `${t("Instructions: System prompt", "指令：系统提示词")} — ${draft.fields.prompt.trim() ? t(`${draft.fields.prompt.length} ${chars}`, `${draft.fields.prompt.length} 个字符`) : empty}` },
-      { key: CONFIG_OPTION.maxTurns, label: `${t("Instructions: Max turns", "指令：最大轮数")} — ${draft.fields.maxTurns === undefined ? inherit : String(draft.fields.maxTurns)}` },
+      { key: CONFIG_OPTION.maxTurns, label: `${t("Instructions: Max turns", "指令：最大轮数")} — ${layout.runtime?.turns ?? (draft.fields.maxTurns === undefined ? inherit : String(draft.fields.maxTurns))}` },
       { key: CONFIG_OPTION.advanced, label: `${t("Advanced: Raw Markdown", "高级：原始 Markdown")} — ${draft.rawEdit ? (draft.rawEdit.valid ? valid : invalid) : notUsed}` },
       { key: CONFIG_OPTION.preview, label: `${previewLabel}${evaluation.canSave ? "" : t(" (blocked)", "（已阻止）")}` },
     ];
@@ -451,7 +477,7 @@ export function buildConfigOptionEntries(
     { key: CONFIG_OPTION.name, label: `${label.name}: ${draft.fields.name || required}` },
     { key: CONFIG_OPTION.description, label: `${label.description}: ${promptPreview(draft.fields.description)}` },
     { key: CONFIG_OPTION.displayName, label: `${label.displayName}: ${draft.fields.displayName ?? t("(inherit)", "（继承）")}` },
-    { key: CONFIG_OPTION.model, label: `${label.model}: ${draft.fields.model ?? inheritParent}` },
+    { key: CONFIG_OPTION.model, label: `${label.model}: ${draft.fields.model ?? layout.runtime?.model ?? inheritParent}` },
     { key: CONFIG_OPTION.thinking, label: `${label.thinking}: ${draft.fields.thinking ?? inherit}` },
     { key: CONFIG_OPTION.tools, label: `${label.tools}: ${toolsLabel(draft.fields.tools)}` },
     { key: CONFIG_OPTION.extensions, label: `${label.extensions}: ${externalExtensionOptionLabel(evaluation, draft, layout.currentExtensions)}` },
@@ -459,7 +485,7 @@ export function buildConfigOptionEntries(
     { key: CONFIG_OPTION.readOnlyPreset, label: label.readOnlyPreset },
     { key: CONFIG_OPTION.promptMode, label: `${label.promptMode}: ${draft.fields.promptMode}` },
     { key: CONFIG_OPTION.prompt, label: `${label.prompt}: ${draft.fields.prompt.trim() ? t(`${draft.fields.prompt.length} ${chars} — ${promptPreview(draft.fields.prompt, 30)}`, `${draft.fields.prompt.length} 个字符 — ${promptPreview(draft.fields.prompt, 30)}`) : empty}` },
-    { key: CONFIG_OPTION.maxTurns, label: `${label.maxTurns}: ${draft.fields.maxTurns === undefined ? inherit : String(draft.fields.maxTurns)}` },
+    { key: CONFIG_OPTION.maxTurns, label: `${label.maxTurns}: ${layout.runtime?.turns ?? (draft.fields.maxTurns === undefined ? inherit : String(draft.fields.maxTurns))}` },
     { key: CONFIG_OPTION.advanced, label: `${label.advanced}: ${rawState}` },
     { key: CONFIG_OPTION.preview, label: previewLabel },
   ];
@@ -522,6 +548,7 @@ async function editStringField(
 async function editThinkingField(
   ctx: ExtensionCommandContext,
   draft: RoleDraft,
+  runtime: RoleRuntime,
   registry?: ModelRegistry,
 ): Promise<RoleDraft | undefined> {
   const modelEval = evaluateModel(draft.fields.model, registry);
@@ -557,10 +584,11 @@ async function editThinkingField(
     const supportedNote = modelEval.status === "available"
       ? t(`\nSupported by host: ${modelEval.supportedThinking.join(", ") || "none"}`, `\n宿主支持：${modelEval.supportedThinking.join(", ") || "无"}`)
       : "";
-    const modelText = draft.fields.model ?? t("inherit (parent)", "继承（父会话）");
+    const modelText = runtime.resolvedRef ?? runtime.model;
+    const sourceNote = runtime.resolvedRef ? t(`\nModel source: ${runtime.modelSource}`, `\n模型来源：${runtime.modelSource}`) : "";
     const title = t(
-      `Thinking level — model ${modelText} (${modelEval.status})${supportedNote}${conflictNote}`,
-      `推理级别 — 模型 ${modelText}（${modelEval.status}）${supportedNote}${conflictNote}`,
+      `Thinking level — model ${modelText} (${modelEval.status})${sourceNote}${supportedNote}${conflictNote}`,
+      `推理级别 — 模型 ${modelText}（${modelEval.status}）${sourceNote}${supportedNote}${conflictNote}`,
     );
     const choices = [...optionMap.keys()];
     const choice = await ctx.ui.select(title, choices);
@@ -588,6 +616,7 @@ async function editThinkingField(
 async function editModelField(
   ctx: ExtensionCommandContext,
   draft: RoleDraft,
+  runtime: RoleRuntime,
   registry?: ModelRegistry,
 ): Promise<RoleDraft | undefined> {
   const catalog = buildModelPickerCatalog(registry);
@@ -659,7 +688,7 @@ async function editModelField(
       optionActions.set(label, action);
       providerOptions.push(label);
     };
-    addOption(t("inherit (parent model)", "继承（父会话模型）"), { type: "inherit" });
+    addOption(runtime.inheritChoice, { type: "inherit" });
     if (needsRepair) {
       addOption(
         t(
@@ -689,7 +718,7 @@ async function editModelField(
     if (action.type === "inherit") {
       const result = setDraftField(draft, "model", "inherit", { registry });
       if (result.accepted) {
-        ctx.ui.notify(t("Model cleared to inherit the parent session model.", "已清除模型设置，改为继承父会话模型。"), "info");
+        ctx.ui.notify(t(`Role pin cleared: ${runtime.inheritChoice}`, `已清除角色固定模型：${runtime.inheritChoice}`), "info");
         return result.draft;
       }
       notifyDiagnostics(ctx, result.diagnostics, t("Could not clear model; draft unchanged.", "无法清除模型；草稿未更改。"));
@@ -1148,11 +1177,16 @@ export async function runRoleConfigurator(
     const dimensions = getTerminalDimensions();
     const compactLayout = isNarrowTerminal(dimensions) || isShortTerminal(dimensions);
     const compactHeader = compactLayout || isShortHeaderTerminal(dimensions);
-    const header = configHeaderLines(draft, evaluation, selectedView, activeView, compactHeader, dimensions);
+    const runtime = roleRuntime(ctx, evaluationEnv, registry, draft.fields, displayRoleScope(draft.scope));
+    const header = configHeaderLines(draft, evaluation, selectedView, activeView, compactHeader, dimensions, runtime);
+    if (draft.fields.model && !isShortHeaderTerminal(dimensions)) {
+      header.push(t(`Draft model source: role pin (${displayRoleScope(draft.scope)})`, `草稿模型来源：角色固定（${displayRoleScope(draft.scope)}）`));
+    }
     const staleContext = contextChanged(draft.env, evaluationEnv);
     if (staleContext) header.push(t(`Host context changed: ${staleContext} Saving requires re-validation in the current context.`, `宿主环境已改变：${staleContext} 保存需要在当前环境中重新验证。`));
     const isEnabled = selectedView?.enabled ?? true;
     const optionEntries = buildConfigOptionEntries(draft, evaluation, isEnabled, {
+      runtime,
       compact: compactLayout,
       ...(typeof dimensions.columns === "number" ? { maxWidth: Math.max(16, dimensions.columns - 6) } : {}),
       ...(selectedView ? { currentExtensions: selectedView.permissions.externalExtensions } : {}),
@@ -1243,7 +1277,7 @@ export async function runRoleConfigurator(
         ctx.ui.notify(t("Advanced Markdown has errors; open Advanced to repair or discard before structured editing.", "高级 Markdown 有错误；结构化编辑前请打开“高级”修复或放弃。"), "warning");
         continue;
       }
-      const next = await editModelField(ctx, draft, registry);
+      const next = await editModelField(ctx, draft, runtime, registry);
       if (next) draft = next;
       continue;
     }
@@ -1252,7 +1286,7 @@ export async function runRoleConfigurator(
         ctx.ui.notify(t("Advanced Markdown has errors; open Advanced to repair or discard before structured editing.", "高级 Markdown 有错误；结构化编辑前请打开“高级”修复或放弃。"), "warning");
         continue;
       }
-      const next = await editThinkingField(ctx, draft, registry);
+      const next = await editThinkingField(ctx, draft, runtime, registry);
       if (next) draft = next;
       continue;
     }
@@ -1369,7 +1403,7 @@ export async function runRoleConfigurator(
         ctx,
         draft,
         "maxTurns",
-        t("Max turns (empty/inherit = omitted; non-negative integer; 0 is allowed and preserved)", "最大轮数（留空/inherit = 省略；非负整数；0 允许并保留）"),
+        t(`Max turns: ${runtime.turns}. Empty/inherit uses configured defaults (normally 30 + 5 grace). 0 = unlimited in settings only; Agent max_turns must be positive. Token, time and session limits still apply.`, `最大轮数：${runtime.turns}。留空/inherit 使用配置默认值（通常 30 轮 + 5 轮宽限）。配置 0 表示不限轮数；Agent 的 max_turns 只接收正数。仍受令牌、时长和会话上限约束。`),
         registry,
         draft.fields.maxTurns === undefined ? "" : String(draft.fields.maxTurns),
       );
@@ -1549,11 +1583,13 @@ async function showBuiltinRoleMenu(
       ?? views.find((v) => v.target.scope === "builtin" && v.target.roleName.toLowerCase() === target.roleName.toLowerCase());
     const active = views.find((v) => v.active && v.target.roleName.toLowerCase() === target.roleName.toLowerCase());
     const builtinConfig = target.builtinConfig;
+    const runtime = roleRuntime(ctx, currentEnv, registry, active?.config ?? builtinConfig ?? {}, displayRoleScope(active?.target.scope ?? target.scope));
     const summary: string[] = [
       t(`Built-in role: ${target.roleName}`, `内置角色：${target.roleName}`),
       t(`Effective source: ${active ? `${effectiveSourceLabel(active)} — ${roleStatusLabel(active)}` : "none"}`, `生效来源：${active ? `${effectiveSourceLabel(active)} — ${roleStatusLabel(active)}` : "无"}`),
       ...(view ? [
-        t(`Model: ${builtinConfig?.model ?? "inherit"} — ${view.modelCapability.status}`, `模型：${builtinConfig?.model ?? "继承"} — ${view.modelCapability.status}`),
+        t(`Effective model: ${runtime.model}`, `生效模型：${runtime.model}`),
+        t(`Max turns: ${runtime.turns}`, `最大轮数：${runtime.turns}`),
         t(`Thinking: ${builtinConfig?.thinking ?? "inherit"} — ${view.thinkingCapability.status}`, `推理：${builtinConfig?.thinking ?? "继承"} — ${view.thinkingCapability.status}`),
         t(`Declared tools: ${view.permissions.declaredToolsLabel}; effective: ${view.permissions.effectiveTools.join(", ") || "none"}`, `声明工具：${view.permissions.declaredToolsLabel}；生效：${view.permissions.effectiveTools.join(", ") || "无"}`),
         t(

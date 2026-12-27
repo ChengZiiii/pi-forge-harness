@@ -58,7 +58,7 @@ export interface AgentsOverviewSnapshot {
   readDynamicRoots?: () => ReturnType<typeof import("./forge/workflows/dynamic/entry.js").inspectDynamic>;
   showWorkflowStatus?: (
     ctx: ExtensionCommandContext,
-    kind: "crew" | "swarm" | "dynamic",
+    kind: "plan" | "goal" | "crew" | "swarm" | "dynamic",
     alive?: () => boolean,
   ) => Promise<void>;
   readWorkflowStates?: () => SourceResult<readonly WorkflowState[]>;

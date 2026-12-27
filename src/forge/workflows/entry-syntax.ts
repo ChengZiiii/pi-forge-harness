@@ -8,7 +8,20 @@ export type WorkflowEntryParseResult =
   | { kind: "draft"; text: string }
   | { kind: "error"; message: string };
 
-type Action = { action: string; description: string };
+export type DraftKind = "plan" | "goal";
+export type CommandKind = EntryKind | DraftKind;
+type Action = { action: string; description: string; zh?: string };
+
+const draftActions: Action[] = [
+  { action: "draft", description: "Draft literally, even if the request starts with an action", zh: "按原文起草，允许以动作名开头" },
+  { action: "help", description: "Show command help" },
+  { action: "list", description: "List session objects" },
+  ...["show", "status", "check"].map(action => ({ action, description: "Inspect one object", zh: "查看对象详情" })),
+  { action: "write", description: "Save draft: <object> <JSON>", zh: "保存草稿：<对象> <JSON>" },
+  { action: "approve", description: "Approve the specified version", zh: "批准指定版本" },
+  { action: "pause", description: "Pause" }, { action: "resume", description: "Resume" },
+  { action: "discard", description: "Discard", zh: "丢弃指定对象或目标" },
+];
 
 const ACTION_ZH: Record<string, string> = {
   new: "按需求起草",
@@ -53,7 +66,30 @@ const ACTION_ZH: Record<string, string> = {
 
 // This is the single source for both action recognition and native completions.
 // Keep it aligned with the existing explicit command handlers.
-const ACTIONS: Record<EntryKind, readonly Action[]> = {
+const ACTIONS: Record<CommandKind, readonly Action[]> = {
+  plan: [
+    ...draftActions,
+    { action: "entry", description: "Show session mode and bindings", zh: "显示模式和绑定" },
+    { action: "new", description: "Enter Plan Mode for a new object [object]", zh: "确认进入新对象的规划模式 [对象]" },
+    { action: "enter", description: "Enter Plan Mode", zh: "进入规划模式" },
+    { action: "edit", description: "Enter Plan Mode to edit a draft", zh: "进入规划模式编辑草稿" },
+    { action: "exit", description: "Exit Plan Mode", zh: "退出规划模式" },
+    ...["approve-run", "approve_run"].map(action => ({ action, description: "Approve and authorize execution", zh: "批准并授权执行" })),
+    { action: "run", description: "Authorize approved plan execution", zh: "授权执行已批准计划" },
+    { action: "stop", description: "Stop execution" },
+    { action: "reopen", description: "Reopen as unauthorized", zh: "重开为未授权版本" },
+    { action: "handoff", description: "Report for another session", zh: "生成交接报告" },
+    { action: "tick", description: "Mark task complete", zh: "标记任务完成" },
+    { action: "close", description: "Check acceptance evidence", zh: "核验验收证据" },
+  ],
+  goal: [
+    ...draftActions,
+    { action: "new", description: "Draft a Goal" },
+    { action: "dashboard", description: "Show Goal dashboard", zh: "查看目标面板" },
+    { action: "attach", description: "Attach supervision: <object> <turns> [minutes]", zh: "挂载监督：<对象> <轮数> [分钟]" },
+    { action: "detach", description: "Detach supervision", zh: "解除监督" },
+    { action: "complete", description: "Run completion checks", zh: "执行完成检查" },
+  ],
   crew: [
     { action: "new", description: "Draft a Crew workflow" },
     { action: "help", description: "Show command help" },
@@ -117,21 +153,22 @@ const ACTIONS: Record<EntryKind, readonly Action[]> = {
   ],
 };
 
-function actionsFor(kind: EntryKind): readonly Action[] {
+function actionsFor(kind: CommandKind): readonly Action[] {
   return ACTIONS[kind];
 }
 
-function usage(kind: EntryKind): string {
+function usage(kind: CommandKind): string {
+  if (kind === "plan" || kind === "goal") return `/${kind} <request> | /${kind} draft <需求>${kind === "goal" ? " | /goal new <需求>" : ""} · /${kind} help`;
   return `Use /${kind} <request> or /${kind} new <request> to draft; /${kind} with no arguments shows status. /${kind} <需求> 或 /${kind} new <需求> 用于起草；/${kind} 无参数查看状态。`;
 }
 
-export function parseWorkflowEntry(kind: EntryKind, args: string): WorkflowEntryParseResult {
+export function parseWorkflowEntry(kind: CommandKind, args: string): WorkflowEntryParseResult {
   const input = args.replace(/^\s+/, "");
   if (!input.trim()) return { kind: "status" };
 
   const separator = input.search(/\s/);
   const first = separator < 0 ? input : input.slice(0, separator);
-  if (first === "new") {
+  if ((first === "new" && kind !== "plan") || (first === "draft" && (kind === "plan" || kind === "goal"))) {
     if (separator < 0) return { kind: "error", message: usage(kind) };
     // Remove only the first separator character; later whitespace and lines
     // belong to the user's original request text.
@@ -140,17 +177,18 @@ export function parseWorkflowEntry(kind: EntryKind, args: string): WorkflowEntry
     return { kind: "draft", text };
   }
 
-  if (actionsFor(kind).some(item => item.action === first && first !== "new")) return { kind: "legacy" };
+  if (actionsFor(kind).some(item => item.action === first)) return { kind: "legacy" };
   if (input.startsWith("{") || input.startsWith("[")) {
     return {
       kind: "error",
       message: `${usage(kind)}\nStructured JSON is only accepted by the explicit legacy action that requests it; it will not be sent as a draft. 结构化 JSON 只用于明确要求它的旧命令，不会作为起草需求提交。`,
     };
   }
-  return { kind: "draft", text: input };
+  // Pi already consumed the command separator. Trim only for action detection.
+  return { kind: "draft", text: kind === "plan" || kind === "goal" ? args : input };
 }
 
-export function workflowArgumentCompletions(kind: EntryKind, prefix: string): AutocompleteItem[] | null {
+export function workflowArgumentCompletions(kind: CommandKind, prefix: string): AutocompleteItem[] | null {
   const leading = prefix.match(/^\s*/)?.[0].length ?? 0;
   const query = prefix.slice(leading);
   // Once an argument separator follows a word, the editor is in the user's
@@ -161,12 +199,12 @@ export function workflowArgumentCompletions(kind: EntryKind, prefix: string): Au
     .map(item => ({
       value: `${item.action} `,
       label: item.action,
-      description: `${item.description} / ${ACTION_ZH[item.action] ?? item.description}`,
+      description: `${item.description} / ${item.zh ?? ACTION_ZH[item.action] ?? item.description}`,
     }));
   return items.length ? items : null;
 }
 
-export function workflowEntryHelp(kind: EntryKind): string {
+export function workflowEntryHelp(kind: CommandKind): string {
   const lines = [
     `${kind} workflow entry / ${kind} 工作流入口`,
     `  /${kind}                         show this type's current status / 查看此类型当前状态`,
@@ -175,6 +213,13 @@ export function workflowEntryHelp(kind: EntryKind): string {
     "Drafting does not approve or start execution; legacy commands and their argument errors stay on the explicit command path. / 起草不代表批准或启动；旧命令及其参数错误仍走显式命令路径。",
     "Slash commands receive text arguments only. Independent image attachments may not reach the command; provide a host-readable image file path in the request, or use ordinary image chat where supported. No attachment or image understanding is implied. / 斜杠命令只接收文本参数。独立图片附件可能不会传到命令；请在需求中提供宿主可读取的图片文件路径，或在宿主支持时使用普通图文对话。不保证附件透传或图片已被理解。",
   ];
+  if (kind === "plan" || kind === "goal") {
+    lines.splice(3, 1, usage(kind),
+      `/${kind} draft <request> — escape an action name / 需求以动作名开头时使用 draft`,
+      "Draft only: no mode change, authorization, dispatch or supervision. Only a successful write saves a draft. / 仅起草，不切模式、不授权、不派工、不启用监督；写入成功才保存。",
+      kind === "plan" ? "/plan new [object] — confirm Plan Mode / 确认进入规划模式" : "Specify a positive turn limit / 请提供正整数轮次上限",
+      ...workflowArgumentCompletions(kind, "")!.map(item => `/${kind} ${item.label} — ${item.description}`));
+  }
   if (kind === "dynamic") {
     lines.splice(4, 0,
       "  /dynamic edit <request>        describe a revision, then choose the target version / /dynamic edit <修改需求> 描述修改需求后选择目标版本",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +65,8 @@ describe("workflow project browser", () => {
       expect.stringContaining("Project workflow library"), expect.stringContaining("crew-demo"),
     ]), { placement: "aboveEditor" });
     const detailText = widget.mock.calls.flatMap(call => (call[1] ?? []) as string[]).join("\n");
-    expect(detailText).toContain("session-old");
+    expect(detailText).toContain(createHash("sha256").update(definition.lastExecution.session).digest("hex").slice(0, 10));
+    expect(detailText).not.toContain(definition.lastExecution.session);
     expect(detailText).toContain("new execution decision");
     expect(detailText).toContain("explicit command or allowed ordinary chat");
     expect(detailText).toContain("Managed delivery report");
@@ -77,8 +79,10 @@ describe("workflow project browser", () => {
 
   it("uses RPC select for templates and renders Dynamic project definitions by decoded title", async () => {
     const root = project();
-    const template: ProjectFile = { v: 1, kind: "template", id: "b".repeat(64), revision: "b".repeat(64), title: "Project Check",
-      definition: { v: 1, name: "Project Check", program: { body: [] }, parameters: {} }, pending: ["input: source"] };
+    const body = { v: 1, name: "Project Check", program: { body: [] }, parameters: {} };
+    const revision = createHash("sha256").update(JSON.stringify(body)).digest("hex");
+    const template: ProjectFile = { v: 1, kind: "template", id: revision, revision, title: "Project Check",
+      definition: body, pending: ["input: source"] };
     saveProjectWorkflowFile(root, template, { get: vi.fn(() => undefined), put: vi.fn() });
     const dynamic = { ...definition, definitionId: "dynamic-demo", value: JSON.stringify({ protocolVersion: 1, basis: { kind: "session", sessionId: "old" }, proposal: {
       kind: "composite", mode: "swarm", adapterId: "dynamic.fixture", objective: JSON.stringify({ objective: "Dynamic human title", programDigest: "hidden-digest", sourceDraft: { source: "private source" } }), tasks: [],
@@ -87,7 +91,7 @@ describe("workflow project browser", () => {
     const select = vi.fn(async (_title: string, options: string[]) => ++selectCount === 1 ? options.find(option => option.includes("Project template")) ?? options[0] : undefined);
     const widget = vi.fn();
     const { workflows, api } = registry({ definitions: [dynamic], templates: [
-      { scope: "project", name: "Project Check", revision: "b".repeat(64) },
+      { scope: "project", name: "Project Check", revision },
       { scope: "personal", name: "Check", revision: "a".repeat(64) },
     ] });
     await showWorkflowProject(context(root, { select, setWidget: widget }), "dynamic", workflows, () => true);
@@ -145,7 +149,8 @@ describe("workflow project browser", () => {
     await showWorkflowProject(context(root, { select, notify }), "crew", workflows, () => true);
     expect(select).toHaveBeenCalledTimes(2);
     expect(notify.mock.calls.map(([message]) => String(message)).join("\n")).toContain("Last record");
-    expect(notify.mock.calls.map(([message]) => String(message)).join("\n")).toContain("session-old");
+    expect(notify.mock.calls.map(([message]) => String(message)).join("\n")).toContain(createHash("sha256").update(definition.lastExecution.session).digest("hex").slice(0, 10));
+    expect(notify.mock.calls.map(([message]) => String(message)).join("\n")).not.toContain(definition.lastExecution.session);
     expect(notify.mock.calls.map(([message]) => String(message)).join("\n")).not.toContain("\u001b[");
   });
 

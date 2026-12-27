@@ -17,7 +17,8 @@ import { recordDispatchDecision } from "../dispatch-history.js";
 import { buildAgentEstimate } from "../estimate.js";
 import { resolveAgentInvocationConfig, resolveJoinMode } from "../invocation-config.js";
 import { logger } from "../logger.js";
-import { resolveModel } from "../model-resolver.js";
+import { loadSettings } from "../settings.js";
+import { modelRefOf, resolveModel } from "../model-resolver.js";
 import { formatMidFanoutFailureReport, type OrchestrationDecision, resolveOrchestrationMode } from "../orchestration-dispatch.js";
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "../output-file.js";
 import {
@@ -556,7 +557,7 @@ ${suggestions}`;
       model: Type.Optional(
         Type.String({
           description:
-            'Optional model override. Accepts "provider/modelId" or fuzzy name (e.g. "haiku", "sonnet"). Omit to use the agent type\'s default.',
+            'Optional model override. Accepts "provider/modelId" or fuzzy name (e.g. "haiku", "sonnet"). Role pins must match. Otherwise omit to use the subagent default, then the parent model.',
         }),
       ),
       thinking: Type.Optional(
@@ -578,7 +579,7 @@ ${suggestions}`;
       ),
       max_turns: Type.Optional(
         Type.Number({
-          description: "Maximum number of agentic turns before stopping. Omit for unlimited (default).",
+          description: "Positive soft turn limit. Omit to use role then configured default (30 turns, plus a separate 5 grace turns by default). Only configuration accepts 0 for unlimited turns. Token, time and session limits still apply.",
           minimum: 1,
         }),
       ),
@@ -680,9 +681,14 @@ ${suggestions}`;
       // Get agent config (if any)
       const customConfig = getAgentConfig(subagentType);
 
+      // Resolve a task alias before comparing it with a role pin. Keep params
+      // untouched for display, but never re-search the alias at dequeue.
+      const query = typeof params.model === "string" ? params.model.trim() : undefined;
+      const taskModel = query && query !== "inherit" ? resolveModel(query, piCtx.modelRegistry) : undefined;
+      if (typeof taskModel === "string") return textResult(taskModel);
       let resolvedConfig: ReturnType<typeof resolveAgentInvocationConfig>;
       try {
-        resolvedConfig = resolveAgentInvocationConfig(customConfig, params);
+        resolvedConfig = resolveAgentInvocationConfig(customConfig, taskModel ? { ...params, model: modelRefOf(taskModel) } : params);
       } catch (error) {
         return textResult(error instanceof Error ? error.message : String(error));
       }
@@ -692,7 +698,7 @@ ${suggestions}`;
       // the manager/runner resolves host settings and parent inheritance.
       let model: Model<any> | undefined;
       if (resolvedConfig.modelInput) {
-        const resolvedModel = resolveModel(resolvedConfig.modelInput, piCtx.modelRegistry);
+        const resolvedModel = taskModel ?? resolveModel(resolvedConfig.modelInput, piCtx.modelRegistry);
         if (typeof resolvedModel === "string") return textResult(resolvedModel);
         model = resolvedModel as Model<any>;
       }
@@ -827,6 +833,12 @@ ${suggestions}`;
           if (!sessionId || signal?.aborted) return textResult("Background Agent: no active session or request cancelled.");
           const epoch = permissionEpoch(sessionId, project, projectTrusted);
           const roleCheck = preStartCheck;
+          const backgroundModel = () => {
+            if (model) return modelRefOf(model);
+            const host = loadSettings(project, { projectTrusted }).subagentModel;
+            return host && host !== "inherit" ? host : piCtx.model && modelRefOf(piCtx.model);
+          };
+          let approvedModel: { ref: string | undefined } | undefined;
           const snapshot = JSON.stringify([params, customConfig, piCtx.model?.provider, piCtx.model?.id]);
           preStartCheck = () => {
             const current = resolvePermission(owner);
@@ -835,6 +847,9 @@ ${suggestions}`;
                 current.mode !== permission.mode || current.source !== permission.source || current.legacy !== permission.legacy ||
                 JSON.stringify([params, getAgentConfig(subagentType), piCtx.model?.provider, piCtx.model?.id]) !== snapshot) {
               return "Background Agent request or authorization changed; submit the task again.";
+            }
+            if (approvedModel && backgroundModel() !== approvedModel.ref) {
+              return "Background Agent model changed; submit the task again.";
             }
             const blocked = roleCheck();
             if (blocked || interactive) return blocked;
@@ -850,8 +865,9 @@ ${suggestions}`;
             if (!piCtx.hasUI || !piCtx.ui?.confirm) return textResult("Background Agent requires interactive approval.");
             const deadline = AbortSignal.timeout(60_000);
             const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
-            const selectedModel = model ?? piCtx.model;
-            const detail = JSON.stringify({ role: subagentType, project, model: selectedModel && `${selectedModel.provider}/${selectedModel.id}`,
+            const selectedModel = backgroundModel();
+            approvedModel = { ref: selectedModel };
+            const detail = JSON.stringify({ role: subagentType, project, model: selectedModel,
               isolated, inheritContext, maxTurns: effectiveMaxTurns, description: params.description, task: params.prompt }, null, 2);
             try {
               const approved = await waitForPromiseOrAbort(piCtx.ui.confirm(

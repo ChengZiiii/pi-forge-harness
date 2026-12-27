@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { decode, need, shape, text } from "./data.js";
+import { decode, need, shape, text, type Step } from "./data.js";
 import { parseProgram, type Preview } from "./program.js";
 import type { WorkflowBasis, WorkflowProposal } from "../launch-control.js";
 import type { CompositeAdapter } from "../composite-admission.js";
@@ -14,7 +14,7 @@ export type DynamicInput = { objectId: string; targetId: string; objective: stri
   program?: string; revision?: string; candidate?: CandidateRef; bindings: string };
 export type DynamicScope = { session: string; objectId: string; targetId: string; basis: WorkflowBasis;
   preview: Preview; programDigest: string; bindingsDigest: string; objective: string; sourceDraft?: SourceDraft };
-export type DynamicProgress = { expanded: number; accepted: number; reused?: number; artifacts: number; stage?: string;
+export type DynamicProgress = { reason?: string; expanded: number; accepted: number; reused?: number; artifacts: number; stage?: string;
   waiting?: "answer" | "fill" | "verification" | "approval" | "capacity" | "resource" };
 export type DynamicHost = {
   isWorker(): boolean;
@@ -48,13 +48,15 @@ export function readCandidate(raw: string, session: string, host?: DynamicHost) 
   need(!host?.isWorker(), "main session");
   const input = decode<DynamicInput>(raw, "draft");
   shape(input, "draft", ["objectId", "targetId", "objective", "source", "bindings"], ["program", "candidate", "revision"]);
-  for (const key of ["objectId", "targetId", "objective", "bindings"] as const) text(input[key], `draft.${key}`);
+  need(typeof input.bindings === "string" && input.bindings.trim(), "draft.bindings", "expected JSON string; serialize bindings separately before serializing draft");
+  for (const key of ["objectId", "targetId", "objective"] as const) text(input[key], `draft.${key}`);
   const source = input.source;
-  shape(source, "source", ["kind"], source?.kind === "file" ? ["path"] : source?.kind === "openspec" ? ["changeId"] : []);
-  need(["file", "openspec", "plan", "session"].includes(source.kind), "source.kind");
-  if (source.kind === "file") text(source.path, "source.path");
-  if (source.kind === "openspec") text(source.changeId, "source.changeId");
-  need(["program", "candidate", "revision"].filter(k => Object.hasOwn(input, k)).length === 1, "draft.program");
+  need(["file", "openspec", "plan", "session"].includes(source?.kind), "draft.source.kind",
+    'missing or unsupported source; use {"kind":"session"} for chat, plan, file + path or openspec + changeId');
+  shape(source, "draft.source", ["kind"], source.kind === "file" ? ["path"] : source.kind === "openspec" ? ["changeId"] : []);
+  if (source.kind === "file") text(source.path, "draft.source.path");
+  if (source.kind === "openspec") text(source.changeId, "draft.source.changeId");
+  need(["program", "candidate", "revision"].filter(k => Object.hasOwn(input, k)).length === 1, "draft.program", "provide exactly one of program (JSON string), revision or candidate");
   if (Object.hasOwn(input, "revision")) {
     text(input.revision, "draft.revision");
     need(host?.rebind, "draft.revision");
@@ -70,13 +72,80 @@ export function readCandidate(raw: string, session: string, host?: DynamicHost) 
     program = host.candidate(session, ref);
     need(digestText(program) === ref.digest, "candidate.digest");
   }
-  text(program, "draft.program");
+  need(typeof program === "string" && program.trim(), "draft.program", "expected JSON string; serialize program separately before serializing draft");
   return { input, preview: parseProgram(program, input.bindings), programDigest: digestText(program), bindingsDigest: digestText(input.bindings) };
+}
+
+// Keep historical program decoding separate from new execution eligibility.
+function preparationWarnings({ program, bindings }: Preview) {
+  const warnings = new Set<string>();
+  const modules = new Set(Object.values(bindings.modules).flat());
+  type Scope = { fixed: Set<string>; possible: Set<string> };
+  const copy = (s: Scope): Scope => ({ fixed: new Set(s.fixed), possible: new Set(s.possible) });
+  function group(scope: Scope, name: string, conditional = false) {
+    for (const [id, task] of Object.entries(bindings.groups[name].tasks)) {
+      need(task.acceptance.every(value => value === "receipt"), `$bindings.groups.${name}.tasks.${id}.acceptance`,
+        'free text cannot be evaluated; ["receipt"] verifies typed completion only. Preserve requirements in description and independent evidence in checks; do not weaken acceptance.');
+      for (const path of task.resources) (conditional ? scope.possible : scope.fixed).add(path);
+      if (task.moduleArg) for (const path of modules) scope.possible.add(path);
+    }
+  }
+  function check(scope: Scope, ref: string, site: string) {
+    for (const key of bindings.checks[ref].artifacts) {
+      const path = bindings.artifacts[key];
+      if (scope.fixed.has(path)) continue;
+      need(scope.possible.has(path), `$bindings.checks.${ref}.artifacts`,
+        `no exact producer for ${key} (${path}) before ${site}; produce the exact file first, not an existing input or parent directory`);
+      warnings.add(`Artifact ${key} (${path}): production unknown until runtime selection and producer receipt before ${site}`);
+    }
+  }
+  // A sequential check cannot borrow a later receipt. Within concurrent
+  // branches only rule out impossible producers, not scheduler-dependent ones.
+  function visit(steps: Step[], scope: Scope, collectOnly = false) {
+    for (const step of steps) switch (step.op) {
+      case "stage": group(scope, step.group, collectOnly); break;
+      case "consume":
+        if (step.group) group(scope, step.group, true);
+        if (step.routes) for (const name of [...Object.values(step.routes.cases), step.routes.default]) group(scope, name, true);
+        break;
+      case "hole":
+        for (const name of step.groups) group(scope, name, true);
+        if (!collectOnly) for (const ref of step.checks) check(scope, ref, step.id);
+        break;
+      case "check": if (!collectOnly) check(scope, step.ref, step.id); break;
+      case "repeat": visit(step.body, scope, collectOnly); break;
+      case "parallel": case "map": case "if": {
+        const branches = step.op === "parallel" ? Object.values(step.branches) : step.op === "map" ? [step.body] : [step.then, step.else];
+        const prior = copy(scope);
+        const outputs = branches.map(branch => {
+          const local: Scope = { fixed: new Set(), possible: new Set() };
+          visit(branch, local, true);
+          for (const path of local.possible) scope.possible.add(path);
+          return local.possible;
+        });
+        if (!collectOnly) for (const [index, branch] of branches.entries()) {
+          const local = copy(step.op === "map" && step.parallel > 1 && step.max > 1 ? scope : prior);
+          if (step.op === "parallel") {
+            for (const [other, paths] of outputs.entries()) {
+              if (other !== index) for (const path of paths) local.possible.add(path);
+            }
+          }
+          visit(branch, local);
+        }
+        break;
+      }
+    }
+  }
+  const scope: Scope = { fixed: new Set(), possible: new Set() };
+  visit(program.body, scope);
+  for (const ref of program.final) check(scope, ref, "program.final");
+  return [...warnings];
 }
 
 /** Only the trusted interpreter can provide ready stages. Never fall back to direct execution. */
 export function prepareDynamic(service: WorkflowLaunchServiceContract, scope: DynamicScope, host?: DynamicHost) {
   const { session, objectId, targetId, basis, preview, programDigest, bindingsDigest, objective } = scope;
+  const warnings = preparationWarnings(preview);
   const { limits } = preview.program;
   const tasks: WorkflowProposal["tasks"] = [];
   for (const [group, definition] of Object.entries(preview.bindings.groups)) {
@@ -100,6 +169,7 @@ export function prepareDynamic(service: WorkflowLaunchServiceContract, scope: Dy
   try {
     const result = service.prepare({ session, objectId, targetId, basis, proposal });
     if (result.status !== "prepared" || !adapter) remove();
+    result.warnings.push(...warnings);
     if (!adapter) result.warnings.push("Dynamic execution adapter unavailable; preview only");
     return { ...result, preview, programDigest, bindingsDigest };
   } catch (error) { remove(); throw error; }

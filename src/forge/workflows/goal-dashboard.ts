@@ -1,5 +1,6 @@
+import { isTerminal, parsePlanLoose } from "./plan-file.js";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { activeMinutes, goalBlockReason, type WorkflowState } from "./index.js";
+import { executionAuthorized, activeMinutes, goalBlockReason, type WorkflowState } from "./index.js";
 
 // Adapted from pi-goal-x 0.36.4 extensions/widgets/dashboard-format.ts.
 export function percentageOf(done: number, total: number): number {
@@ -27,7 +28,7 @@ export class Box {
   footer(): string { return `╰${"─".repeat(this.width - 2)}╯`; }
 }
 
-export type GoalViewState = WorkflowState & { sessionMode?: "normal" | "plan" | "corrupt" };
+export type GoalViewState = WorkflowState & { sessionMode?: "normal" | "plan" | "corrupt"; queueReason?: string };
 
 export function goalPresentation(state: GoalViewState, now = Date.now()): { status: string; elapsed: number } {
   const goal = state.goal!;
@@ -45,7 +46,10 @@ export function goalPresentation(state: GoalViewState, now = Date.now()): { stat
     case "budget-time": status = "blocked: time budget"; break;
     case "budget-turns": status = "blocked: turn budget"; break;
     case "no-progress": status = "blocked: no progress"; break;
-    case undefined: status = goal.activeSince === undefined ? "queued" : "active"; break;
+    case undefined:
+      status = goal.activeSince !== undefined ? "active"
+        : state.queueReason === "delivery-pending" || state.queueReason === "supervision-in-flight" ? `blocked: ${state.queueReason}` : "queued";
+      break;
     default: status = "blocked: invalid budget";
   }
   // A stale timestamp on a blocked snapshot is not a billable interval.
@@ -54,8 +58,25 @@ export function goalPresentation(state: GoalViewState, now = Date.now()): { stat
 }
 
 /** Read-only projection of Forge's authoritative workflow state; never schedules work. */
-export function goalViewStates(states: readonly WorkflowState[], mode: GoalViewState["sessionMode"]): GoalViewState[] {
-  return states.map(state => ({ ...state, sessionMode: mode }));
+export function goalViewStates(states: readonly WorkflowState[], mode: GoalViewState["sessionMode"],
+  queue: readonly { object: string; reason?: string }[] = []): GoalViewState[] {
+  const reasons = new Map(queue.map(item => [item.object, item.reason]));
+  return states.map(state => ({ ...state, sessionMode: mode, queueReason: reasons.get(state.object) }));
+}
+
+export function executionPhase(state: WorkflowState): string {
+  if (state.stopped || state.swarm?.state === "stopped") return "stopped";
+  if (state.swarm?.state === "closed") return "closed";
+  if (state.plan) {
+    const plan = parsePlanLoose(state.plan);
+    if (!plan) return "unknown";
+    if (isTerminal(plan.status)) return "closed";
+    if (plan.status === "draft") return "pending approval";
+    if (!executionAuthorized(state)) return "awaiting run authorization";
+    if (!state.paused && plan.tasks.length && plan.tasks.every(task => task.done)) return "pending checks";
+  }
+  if (state.paused) return "paused";
+  return state.swarm?.state ?? (state.plan ? "executing" : "—");
 }
 
 export function renderGoalDashboard(states: readonly GoalViewState[], now = Date.now(), width = 80): string {
@@ -64,6 +85,7 @@ export function renderGoalDashboard(states: readonly GoalViewState[], now = Date
   return goals.flatMap(state => {
     const goal = state.goal!, view = goalPresentation(state, now), box = new Box(width);
     return [box.header(`Goal ─ ${state.object}`), box.line(`Status: ${view.status}`),
+      ...(state.swarm || state.plan ? [box.line(`Execution: ${executionPhase(state)} · ${state.mode}`)] : []),
       ...(!goal.completed && state.paused && goal.supervisionPaused ? [box.line("Supervision paused")] : []),
       ...(goal.description ? [box.line(goal.description.replace(/\s+/g, " "))] : []),
       box.line(`Turns: ${goal.turnsUsed} / ${goal.maxTurns} · ${percentageOf(goal.turnsUsed, goal.maxTurns)}%`),

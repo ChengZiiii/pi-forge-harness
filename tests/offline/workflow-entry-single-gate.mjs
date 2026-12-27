@@ -60,7 +60,7 @@ function dynamicDraft(object) {
     body: [{ id: 'inspect', op: 'stage', mode: 'solo', group: 'inspect', args: {} }], final: ['suite'] };
   const bindings = { roles: ['fixture-reader'], inputs: {}, modules: {}, questions: {},
     groups: { inspect: { mode: 'solo', inputs: {}, result: 'job', tasks: { job: {
-      role: 'fixture-reader', description: `Prepare ${object}`, dependencies: [], acceptance: ['Prepared only'],
+      role: 'fixture-reader', description: `Prepare ${object}. Prepared only.`, dependencies: [], acceptance: ['receipt'],
       resources: [], output: 'bool', attempts: 1,
     } } } }, artifacts: {}, checks: { suite: { entry: 'suite.mjs', args: [], cwd: '.', timeout: 10, artifacts: [] } } };
   return { objectId: object, targetId: 'fixture', objective: `Prepare ${object}`, source: { kind: 'file', path: 'brief.md' },

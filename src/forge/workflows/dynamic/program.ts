@@ -40,7 +40,20 @@ export function parseLocalFragment(raw: string, trustedBindings: string) {
 }
 function parse(raw: string, trustedBindings: string, trial: boolean) {
   const bindings = parseBindings(trustedBindings);
-  const program = decode<Program>(raw, "$");
+  const program = decode<Program>(raw, "program $");
+  const final = "program $.final";
+  const gap = !trial && !Object.keys(bindings.checks).length ? "no fixed checks declared; report missing evidence if none apply; " : "";
+  const expected = trial ? "use [] for read-only dynamic_eval; no dispatch or preparation" :
+    gap + "use a nonempty array of check keys from bindings.checks; each needs an existing fixed project entry (not a report)";
+  need(program && typeof program === "object" && !Array.isArray(program), "program $", "expected object encoded once in draft.program");
+  need(Object.hasOwn(program, "final"), final, `missing field; ${expected}`);
+  need(Array.isArray(program.final), final, `not an array; ${expected}`);
+  need(trial ? !program.final.length : program.final.length, final, `${trial ? "nonempty trial final" : "empty final"}; ${expected}`);
+  program.final.forEach((key, i) => {
+    const path = `${final}[${i}]`;
+    need(typeof key === "string" && Object.hasOwn(bindings.checks, key), path,
+      `unknown reference; ${expected}`);
+  });
   shape(program, "$", ["v", "limits", "body", "final"], trial ? [] : ["channels"]);
   need(program.v === 1, "$.v");
   const { limits } = program;
@@ -50,9 +63,6 @@ function parse(raw: string, trustedBindings: string, trial: boolean) {
   count(limits.attempts, "$.limits.attempts");
   count(limits.seconds, "$.limits.seconds");
   if (limits.fills !== undefined) count(limits.fills, "$.limits.fills", 256);
-  names(program.final, "$.final");
-  need(trial ? !program.final.length : program.final.length, "$.final");
-  program.final.forEach((key, i) => get(bindings.checks, key, `$.final[${i}]`));
   const topology = channelTopology(program.channels, limits, bindings);
   const pools: Fields<{ step: import("./data.js").Consume; path: string }> = {};
   const nodes: Fields<NodePreview> = {};
@@ -191,7 +201,8 @@ function parse(raw: string, trustedBindings: string, trial: boolean) {
   const bounds = zero();
   add(bounds, result);
   add(bounds, { steps: 1, attempts: 1, fills: 0 }, program.final.length);
-  need(bounds.steps <= limits.steps && bounds.attempts <= limits.attempts, "$.final", "budget exceeded");
+  need(bounds.steps <= limits.steps && bounds.attempts <= limits.attempts, final,
+    `budget exceeded: body + final needs steps ${bounds.steps}/${limits.steps}, attempts ${bounds.attempts}/${limits.attempts}; reserve one step and attempt per key within budget; ${expected}`);
   const producers = topology.finish();
   // Reject control-flow cycles too: a join cannot wait for a producer
   // reachable only after that join (possibly via another channel).

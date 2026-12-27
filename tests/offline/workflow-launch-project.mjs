@@ -20,11 +20,24 @@ export async function projectScenario({ open, close, command, snapshot, readProo
   const save = async (id, proposal) => command(`/workflow save ${id} plan ${JSON.stringify(proposal)}`, /"dispatched"\s*:\s*false/);
   const proposal = { kind: 'direct', mode: 'swarm', seats: 1, supervision: 'none', objective: plan.goal,
     tasks: [{ id: 'cross', description: 'workflow-launch-tui-worker-proof cross', dependencies: [], claims: [{ path: file, mode: 'write' }], acceptance: plan.acceptance, checks, agent: 'fixture-reader' }] };
+  let retained, replacement, swarmFile;
+  const checkRetained = () => {
+    assert.equal(readProjectFile(retained.path), retained.bytes);
+    assert.equal(readProjectFile(replacement.path), replacement.bytes);
+  };
   await open('fixture-project-a');
   await draft('cross-crew');
   await save('cross-crew', { ...proposal, mode: 'crew', tasks: [{ ...proposal.tasks[0], wave: 1 }] });
   await draft('cross-swarm');
-  await save('cross-swarm', proposal);
+  const swarmSaved = await save('cross-swarm', proposal);
+  if (moveProject) {
+    swarmFile = JSON.parse(swarmSaved).files[0].path;
+    await draft('retained');
+    const { files: [file] } = JSON.parse(await save('retained', proposal));
+    retained = { path: file.path, bytes: readProjectFile(file.path) };
+    await command('/workflow delete retained 1', /Removed saved definition retained v1/, /Remove saved definition retained v1/);
+    assert.equal(readProjectFile(file.path), retained.bytes);
+  }
   await command('/workflow files', /\.pi[\\/]forge/);
   if (projectMarkdown) {
     for (const [dir, id] of [['crews', 'cross-crew'], ['swarms', 'cross-swarm']]) {
@@ -69,6 +82,16 @@ export async function projectScenario({ open, close, command, snapshot, readProo
   assert.equal(requests(), 0);
 
   await open('fixture-project-b');
+  if (moveProject) {
+    await draft('retained');
+    const { revision, files: [file] } = JSON.parse(await save('retained', { ...proposal, objective: 'Recreated in B' }));
+    assert.equal(revision, 2);
+    assert.notEqual(file.path, retained.path);
+    replacement = { path: file.path, bytes: readProjectFile(file.path) };
+    assert.match(replacement.bytes, /Recreated in B/);
+    await command('/workflow delete retained 1', /stale project definition revision/);
+    checkRetained();
+  }
   await draft('same-name', { ...plan, goal: 'Session B plan' });
   let listedFiles;
   if (projectMarkdown) {
@@ -124,7 +147,7 @@ export async function projectScenario({ open, close, command, snapshot, readProo
   }
   await draft('cross-run');
   await command('/plan approve cross-run', /"approvedDigest"/, /Approve displayed version only/i);
-  const prepared = await command(`/workflow prepare cross-run cross-swarm plan ${JSON.stringify(selected)}`, /"ref"\s*:\s*"[a-f0-9-]{36}"/i);
+  const prepared = await command(`/workflow prepare cross-run cross-swarm plan ${JSON.stringify({ ...selected, definitionRevision: 1 })}`, /"ref"\s*:\s*"[a-f0-9-]{36}"/i);
   const ref = [...prepared.matchAll(/"ref"\s*:\s*"([a-f0-9-]{36})"/ig)].at(-1)?.[1];
   assert(ref);
   await command(`/workflow start ${ref}`, /"status"\s*:\s*"started"/, /Start prepared workflow/i);
@@ -138,6 +161,13 @@ export async function projectScenario({ open, close, command, snapshot, readProo
   assert.equal(requests(), 2);
 
   await open('fixture-project-c');
+  if (moveProject) {
+    checkRetained();
+    const run = snapshot().workflows.map(row => JSON.parse(row.state)).find(state => state.object === 'cross-run');
+    assert.equal(run.definitionSource.definitionId, 'cross-swarm');
+    assert.equal(run.definitionSource.revision, 1);
+    assert.match(readProjectFile(swarmFile), /已核实进度\s+- cross/);
+  }
   const summary = await command('/workflow list cross-crew 1', /"definitionId"\s*:\s*"cross-swarm"/);
   const refresh = await command('/workflow list cross-crew 1', /"definitionId"\s*:\s*"cross-swarm"/);
   assert.deepEqual(snapshot().attempts, before.attempts);
@@ -157,6 +187,8 @@ export async function projectScenario({ open, close, command, snapshot, readProo
     await viewReport();
     const moved = JSON.parse(await command('/workflow files list', /same-name/));
     const edited = moved.find(entry => entry.kind === 'plan' && entry.id.startsWith('same-name:') && readProjectFile(entry.path).includes('Edited session A plan'));
+    checkRetained();
+    for (const file of [retained, replacement]) assert(moved.some(row => row.path === file.path));
     assert(edited, 'edited definition survives project-data migration');
     await command(`/workflow files derive plan ${edited.id} moved-derived`, /"dispatched"\s*:\s*false/);
     const state = snapshot().workflows.map(row => JSON.parse(row.state)).find(row => row.object === 'moved-derived');

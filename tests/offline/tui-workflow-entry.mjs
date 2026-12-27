@@ -17,10 +17,15 @@ const extension = path.join(repo, 'dist/index.js');
 const providerExtension = path.join(here, 'tui-workflow-entry-provider.mjs');
 const neighboursExtension = path.join(here, 'widget-neighbours.mjs');
 const pi = defaultPi;
-const evidenceDir = path.join(repo, 'archive', '2026-12-26-workflow-entry');
+const sessionViews = process.env.PI_FORGE_SESSION_VIEWS === '1';
+const planGoal = process.env.PI_FORGE_PLAN_GOAL_ENTRY === '1';
+const evidenceDir = planGoal ? path.join(repo, 'archive/2026-12-27-forge-review/unify-plan-goal-command-entry')
+  : sessionViews ? path.join(repo, 'archive/2026-12-27-forge-review/align-workflow-session-and-project-views')
+  : path.join(repo, 'archive', '2026-12-26-workflow-entry');
 const evidencePrefix = 'tui-';
 const requested = process.argv.slice(2);
 const allowed = new Set(['zh-wide', 'zh-narrow', 'en-wide', 'en-narrow', 'completion-cancel', 'completion-accept', 'plain-message', 'en-long-list']);
+if (planGoal) { allowed.add('plan-draft'); allowed.add('goal-draft'); }
 assert(requested.every(value => value.startsWith('--scenario=') && allowed.has(value.slice(11))), `choose ${[...allowed].map(name => `--scenario=${name}`).join('|')}`);
 const scenarios = requested.length ? requested.map(value => value.slice(11)) : [...allowed];
 
@@ -123,10 +128,10 @@ async function runScenario(name) {
     assert.deepEqual(readJsonl(networkLog), [], 'unexpected network request before keyboard test');
 
       const expected = name.startsWith('zh-') ? {
-      overview: '工作流', workflows: '工作流', entries: ['Plan 状态', 'Crew 状态', 'Goal 状态', 'Swarm 状态', '动态工作流 · /dynamic'],
+      overview: '工作流', workflows: '工作流', entries: ['Plan 状态', 'Crew 状态', 'Goal 状态', 'Swarm 状态', 'Dynamic 状态'],
       empty: { crew: '当前会话没有 crew 对象。', swarm: '当前会话没有 swarm 对象。', dynamic: '暂无运行' },
     } : {
-      overview: 'Workflows', workflows: 'Workflows', entries: ['Plan status', 'Crew status', 'Goal status', 'Swarm status', 'Dynamic runs · /dynamic'],
+      overview: 'Workflows', workflows: 'Workflows', entries: ['Plan status', 'Crew status', 'Goal status', 'Swarm status', 'Dynamic status'],
       empty: { crew: 'No crew objects in this session.', swarm: 'No swarm objects in this session.', dynamic: 'No runs.' },
     };
     if (['zh-wide', 'zh-narrow', 'en-wide', 'en-narrow'].includes(name)) {
@@ -142,9 +147,10 @@ async function runScenario(name) {
 
       // Choose each visible type by key, then verify its real rendered empty state.
       const selections = [
+        ...(sessionViews || planGoal ? [0, 2].map(i => ({ label: expected.entries[i], needle: i ? 'Goal' : 'Plan', name: i ? 'goal' : 'plan', labelProbe: expected.entries[i] })) : []),
         { label: expected.entries[1], needle: 'Crew', name: 'crew', labelProbe: name.startsWith('zh-') ? 'Crew 状态' : 'Crew status' },
         { label: expected.entries[3], needle: 'Swarm', name: 'swarm', labelProbe: name.startsWith('zh-') ? 'Swarm 状态' : 'Swarm status' },
-        { label: expected.entries[4], needle: name.startsWith('zh-') ? '动态工作流' : 'Dynamic runs', name: 'dynamic', labelProbe: name.startsWith('zh-') ? '动态工作流' : 'Dynamic runs' },
+        { label: expected.entries[4], needle: name.startsWith('zh-') ? 'Dynamic 状态' : 'Dynamic status', name: 'dynamic', labelProbe: name.startsWith('zh-') ? 'Dynamic 状态' : 'Dynamic status' },
       ];
       const firstCategoryItem = category.visibleRows.find(row => row.text.includes('→'));
       assert(firstCategoryItem, 'workflow category did not expose a focused item');
@@ -183,7 +189,7 @@ async function runScenario(name) {
       await key('\x1b');
       await wait('close agents overview to editor', value => !value.includes(expected.overview));
       await assertViewport('agents-close');
-      for (const [command, headline, label] of [['/crew', 'Crew ·', 'bare-crew-command'], ['/swarm', 'Swarm ·', 'bare-swarm-command'], ['/dynamic', 'Dynamic ·', 'bare-dynamic-command']]) {
+      for (const [command, headline, label] of [['/plan', 'Plan ·', 'bare-plan-command'], ['/goal', 'Goal ·', 'bare-goal-command'], ['/crew', 'Crew ·', 'bare-crew-command'], ['/swarm', 'Swarm ·', 'bare-swarm-command'], ['/dynamic', 'Dynamic ·', 'bare-dynamic-command']]) {
         await submit(command);
         page = await wait(`${label} opens its type status`, value => value.includes(headline) && value.includes(command));
         const state = await assertViewport(label);
@@ -210,7 +216,7 @@ async function runScenario(name) {
         body: [{ id: 'inspect', op: 'stage', group: 'inspect', mode: 'solo', args: {} }], final: ['verify'] });
       const bindingsFor = objectId => JSON.stringify({ roles: ['Explore'], modules: {}, inputs: {}, questions: {}, artifacts: {},
         groups: { inspect: { mode: 'solo', inputs: {}, result: 'job', tasks: { job: {
-          role: 'Explore', description: `Read-only prepared record ${objectId}`, acceptance: ['Return a local fixture receipt'],
+          role: 'Explore', description: `Read-only prepared record ${objectId}. Return a local fixture receipt.`, acceptance: ['receipt'],
           attempts: 1, dependencies: [], resources: [], output: 'bool',
         } } } }, checks: { verify: { entry: 'suite.mjs', args: [], cwd: '.', timeout: 10, artifacts: [] } } });
 
@@ -243,9 +249,9 @@ async function runScenario(name) {
       await submit('/agents');
       await wait('agents overview for long-list', value => value.includes('Workflows'));
       await pickSelect('Workflows', 'open workflows for long-list');
-      await wait('workflow category for long-list', value => value.includes('Dynamic runs · /dynamic'));
+      await wait('workflow category for long-list', value => value.includes('Dynamic status'));
       const category = await assertViewport('long-list-workflow-category');
-      await pickSelect('Dynamic runs', 'open populated Dynamic status');
+      await pickSelect('Dynamic status', 'open populated Dynamic status');
       await wait('populated Dynamic status browser', value => value.includes('Dynamic ·') && value.includes(preparedIds[0]));
       const initialList = await assertViewport('long-list-initial-visible-rows');
       assert(initialList.visibleRows.some(row => row.text.includes(preparedIds[0])), 'first prepared row is not visible in the real status viewport');
@@ -278,14 +284,14 @@ async function runScenario(name) {
       assert(preview.visibleRows.some(row => row.text.includes('Prepared only · not started')) || preview.viewport.join(' ').includes('Prepared only · not started · no work has executed'), 'selected preparation preview did not expose non-started status');
       assert.deepEqual(providerRows().map(row => row.userText), [seedMessage], 'opening a prepared row preview must not request any model turn beyond the seed message');
       await key('\x1b');
-      await wait('Esc returns from preview to populated status', value => value.includes('Dynamic ·') && value.includes('Long List Record 01'));
+      await wait('Esc returns from preview to populated status', value => value.includes('Dynamic ·') && value.includes(targetId));
       const listReturn = await assertViewport('long-list-preview-esc-return');
-      assert(listReturn.visibleRows.some(row => row.text.includes('Long List Record 01')), 'Esc did not return to the populated Dynamic preparation list');
+      assert(listReturn.visibleRows.some(row => /^\s*>\s/.test(row.text) && row.text.includes(targetId) && row.text.includes('Long List Record 12')), 'Esc lost focus on the selected final preparation');
       await key('\x1b');
-      await wait('Esc returns to workflow category', value => value.includes('Dynamic runs · /dynamic'));
+      await wait('Esc returns to workflow category', value => value.includes('Dynamic status'));
       const categoryReturn = await assertViewport('long-list-status-esc-return');
       await key('\x1b');
-      await wait('Esc returns to agents overview', value => value.includes('Workflows') && !value.includes('Dynamic runs · /dynamic'));
+      await wait('Esc returns to agents overview', value => value.includes('Workflows') && !value.includes('Dynamic status'));
       const overviewReturn = await assertViewport('long-list-category-esc-return');
       await key('\x1b');
       await wait('Esc closes agents overview', value => !value.includes('Workflows'));
@@ -295,6 +301,31 @@ async function runScenario(name) {
       eventLog.push({ scenario: name, preparationCount: preparedIds.length, prepared, overviewBefore, category,
         initialList, scrolledList, afterRefresh, targetId, preview, listReturn, categoryReturn, overviewReturn, editorReturn,
         providerTurns: providerRows(), workerLaunches: 0 });
+    } else if (name === 'plan-draft' || name === 'goal-draft') {
+      const type = name.split('-')[0];
+      const prefix = `/${type} dr`;
+      await key(prefix);
+      await wait('draft completion', value => value.includes('Draft literally'));
+      const completion = await assertViewport('draft-menu');
+      await key('\x1b');
+      await wait('dismissed draft menu', value => value.includes(prefix) && !value.includes('Draft literally'));
+      await key('\x15');
+      await key(prefix);
+      await wait('draft completion again', value => value.includes('Draft literally'));
+      await key('\t');
+      await wait('editable draft', value => value.includes(`/${type} draft`));
+      assert.equal(providerRows().length, 0);
+      const text = `${type === 'plan' ? 'new' : 'attach'} audit\n  two turns`;
+      await key(`\x1b[200~${text}\x1b[201~`);
+      const editing = await assertViewport('draft-before-submit');
+      assert.equal(providerRows().length, 0);
+      await key('\r');
+      await wait('draft response', value => value.includes(`offline reply: [${type}]`));
+      assert.deepEqual(providerRows().map(row => row.userText), [`[${type}]\n${text}`]);
+      await submit('ordinary after draft');
+      await wait('ordinary response', value => value.includes('offline reply: ordinary after draft'));
+      assert.deepEqual(providerRows().map(row => row.userText), [`[${type}]\n${text}`, 'ordinary after draft']);
+      eventLog.push({ scenario: name, completion, editing, providerTurns: providerRows() });
     } else if (name === 'completion-cancel' || name === 'completion-accept') {
       const type = 'dynamic';
       await key('/dynamic n');
