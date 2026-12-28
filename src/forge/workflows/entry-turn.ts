@@ -1,3 +1,4 @@
+import { guidance } from "./work-context.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { t } from "../../i18n.js";
@@ -27,7 +28,7 @@ function instruction({ kind, previousRef, target }: Submission) {
   }
   const prepare = kind === "dynamic"
     ? `Use dynamic_prepare without predecessor for ${previousRef ? "a replacement draft of the selected version" : "a new draft"}. Consult the dynamic-workflow Skill if available.`
-    : `Use ${kind}_begin with a ${kind === "crew" ? "wave-based" : "dependency-ready"} task graph and the existing proposal confirmation.`;
+    : `Use run_start (mode ${kind}) when declared, otherwise ${kind}_begin, with a ${kind === "crew" ? "wave-based" : "dependency-ready"} task graph and the existing proposal confirmation.`;
   const binding = target ? ` Keep the selected version's exact identifiers: ${JSON.stringify(target)}.` : "";
   return `${prepare}${binding} Discover deferred tools with tool_search if available. Do not enable missing capabilities. Prepare only; do not dispatch or start work. Report missing information or unavailable tools.`;
 }
@@ -84,7 +85,7 @@ export function createEntryTurns(pi: ExtensionAPI, ui: {
     if (ticket) {
       if (ticket.phase !== "input" || !same(ctx, ticket)) return;
       ticket.phase = "claimed";
-      event.systemPromptOptions.sections.forge_workflow_entry = instruction(ticket);
+      event.systemPromptOptions.sections.forge_workflow_entry = instruction(ticket) + (ticket.kind === "goal" ? "" : " " + guidance(pi, ctx, ticket.kind));
     } else if (!ordinary || !same(ctx, ordinary)) return;
     turn = { ...origin(ctx), submission: ticket, started: false, user: false, answering: false, ended: false, refs: new Set(), attempts: 0 };
   });

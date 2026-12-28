@@ -655,6 +655,13 @@ export class AgentManager {
     }
   }
 
+  private seatListener?: () => void;
+  setBackgroundSeatListener(listener: () => void) { this.seatListener = listener; }
+  private backgroundSeatReleased() {
+    this.drainQueue();
+    if (this.backgroundOccupancy() < this.maxConcurrent) this.seatListener?.();
+  }
+
   private backgroundOccupancy(): number {
     return this.runningBackground + this.startingBackground + this.backgroundCommandSeats.size;
   }
@@ -1051,7 +1058,7 @@ export class AgentManager {
       if (released) return false;
       released = true;
       const removed = this.backgroundCommandSeats.delete(seatId);
-      if (removed) this.drainQueue();
+      if (removed) this.backgroundSeatReleased();
       return removed;
     };
     return { ok: true, seatId, requester, release };
@@ -1096,7 +1103,7 @@ export class AgentManager {
       if (released) return false;
       released = true;
       const removed = this.backgroundCommandSeats.delete(seatId);
-      if (removed) this.drainQueue();
+      if (removed) this.backgroundSeatReleased();
       return removed;
     };
     return { ok: true, seatId, requester, release };

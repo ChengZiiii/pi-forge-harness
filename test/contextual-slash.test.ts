@@ -98,7 +98,7 @@ describe("contextual slash: Pi editor", () => {
   it.each(["你让", "please ", "  ", "第一行\n"]) ("opens body only after %j", async prefix => {
     const h = setup(); h.editor.setText(prefix); await h.type("/");
     expect(h.screen()).toContain("@Explore");
-    expect(h.screen()).toContain("@skill:lint");
+    expect(h.screen()).toContain("Browse skills");
     expect(h.screen()).not.toMatch(/model|manual|agent/);
     await h.key("\x1b"); expect(h.editor.getText()).toBe(prefix + "/");
     expect(h.screen()).not.toContain("@Explore"); expect(h.submit).not.toHaveBeenCalled();
@@ -120,15 +120,45 @@ describe("contextual slash: Pi editor", () => {
     h.editor.onExtensionShortcut = data => data === "\x19";
     await h.key("\x19"); expect(h.editor.getText()).toBe("你让/Ex");
     h.editor.onExtensionShortcut = undefined;
-    await h.key("\x19"); await h.type("用/li"); await h.key("\x0e");
+    await h.key("\x19"); await h.type("用/skill:li"); await h.key("\x0e");
     await h.type("再问/E"); await h.key("\x1b\r");
     expect(h.editor.getText()).toBe("你让@Explore用@skill:lint再问@Explore");
     expect(h.submit).not.toHaveBeenCalled(); expect(h.follow).not.toHaveBeenCalled();
   });
 
+  it.each(["", "你让", "  "])("browses continuously without submitting at %j", async prefix => {
+    const h = setup(); await h.type(prefix + "/li"); expect(h.screen()).not.toContain("skill:lint");
+    h.editor.setText(""); await h.type(prefix + "/ski"); await h.key("\t");
+    expect(h.editor.getText()).toBe(prefix + "/skill:");
+    expect(h.screen()).toContain(prefix ? "@skill:lint" : "skill:manual");
+    await h.type("li"); await h.key("\r");
+    if (prefix) { expect(h.editor.getText()).toBe(prefix + "@skill:lint"); expect(h.submit).not.toHaveBeenCalled(); }
+    else expect(h.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a native bare-name match and hides only skill commands", async () => {
+    const h = setup();
+    h.editor.setAutocompleteProvider(new CombinedAutocompleteProvider([
+      { name: "skill:lint" }, { name: "lint", description: "skill:lint compatible" }, { name: "winter-lint" },
+    ], "/work"));
+    await h.type("/lint"); expect(h.screen()).toContain("→ lint");
+    expect(h.screen()).toContain("winter-lint"); expect(h.screen()).not.toContain("@skill:");
+    await h.key("\r"); expect(h.submit).toHaveBeenCalledWith("/lint");
+  });
+
+  it("keeps the surrounding text and single-choice undo while browsing in Chinese", async () => {
+    const h = setup(); setLanguage("zh"); h.editor.setText("请用处理");
+    await h.key("\x1b[D"); await h.key("\x1b[D"); await h.type("/ski");
+    expect(h.screen()).toContain("浏览技能"); await h.key("\t");
+    expect(h.editor.getText()).toBe("请用/skill:处理"); expect(h.screen()).toContain("@skill:lint");
+    await h.key("\x1b"); await h.key("\x1f"); expect(h.editor.getText()).toBe("请用/ski处理");
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
   it("keeps native default, arguments and actions, and does not submit a leading mention", async () => {
     const h = setup(); await h.type("/");
-    expect(h.screen()).toMatch(/→ model[\s\S]*agent[\s\S]*skill:lint[\s\S]*skill:manual/);
+    expect(h.screen()).toMatch(/→ model[\s\S]*agent[\s\S]*Browse skills/);
+    expect(h.screen()).not.toContain("skill:lint");
     await h.key("\r"); expect(h.submit).toHaveBeenCalledTimes(1);
     await h.type("/agent "); expect(h.screen()).toContain("exact"); expect(h.screen()).not.toContain("@Explore");
     h.editor.setText(""); await h.type("/Ex"); await h.key("\r");
@@ -180,7 +210,7 @@ describe("contextual slash: Pi editor", () => {
     const h = setup(); const long = "长".repeat(36);
     h.state.roles = ["甲", "乙"].map(end => ({ name: long + end, source: "global" }));
     await h.type(prefix);
-    if (prefix === "/") for (let i = 0; i < 4; i++) await h.key("\x1b[B");
+    if (prefix === "/") for (let i = 0; i < 2; i++) await h.key("\x1b[B");
     expect(h.screen().replaceAll("\n", "")).toContain(long + "甲");
     expect(h.screen()).toContain("Role · global"); await h.key("\x1b[B"); setLanguage("zh");
     expect(h.screen().replaceAll("\n", "")).toContain(long + "乙"); expect(h.screen()).toContain("角色 · 全局");
@@ -213,7 +243,7 @@ describe("contextual slash review regressions", () => {
     h.state.prompt = `<project_context>${prompt(fake)}</project_context>`;
     await h.type("你让/"); expect(h.screen()).not.toContain("@skill:");
     h.publish(); h.state.prompt = `<addendum>${prompt(fake)}</addendum>\n<project_context><skills></project_context>\n` + h.state.prompt;
-    h.editor.setText(""); await h.type("你让/");
+    h.editor.setText(""); await h.type("你让/skill:");
     expect(h.screen()).toContain("@skill:lint"); expect(h.screen()).not.toContain("@skill:manual");
     const forced = metadata(h.state.commands); forced.forceSystemPrompt = h.state.prompt; h.publish(forced);
     h.editor.setText(""); await h.type("你让/"); expect(h.screen()).not.toContain("@skill:");
@@ -224,9 +254,9 @@ describe("contextual slash review regressions", () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", dir);
     try {
       const h = setup(); h.state.trusted = true; h.state.commands = [skill("lint", "project")]; h.publish();
-      await h.type("你让/li"); expect(h.screen()).toContain("@skill:lint");
+      await h.type("你让/skill:li"); expect(h.screen()).toContain("@skill:lint");
       new ProjectTrustStore(dir).set(h.ctx.cwd, false);
-      await h.key("\r"); expect(h.editor.getText()).toBe("你让/li");
+      await h.key("\r"); expect(h.editor.getText()).toBe("你让/skill:li");
       h.editor.setText(""); await h.type("你让/"); expect(h.screen()).not.toContain("@skill:lint");
     } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
   });
@@ -280,7 +310,7 @@ describe("contextual slash review regressions", () => {
     const y = h.editor.render(60).findIndex(line => line.includes("@Explore"));
     const mouse = { x: 4, y, width: 60, height: 24, screenX: 4, screenY: y, shift: false, alt: false, ctrl: false, button: "left" as const };
     expect(h.editor.handleMouse({ ...mouse, type: "wheel", wheelDelta: 1 })?.handled).toBe(true);
-    expect(h.screen()).toContain("→ @skill:lint");
+    expect(h.screen()).toContain("→ /skill:");
     h.editor.handleMouse({ ...mouse, type: "press" }); h.editor.handleMouse({ ...mouse, type: "click" });
     await tick(); expect(h.editor.getText()).toBe("你让@Explore"); await h.key("\x1f");
     expect(h.editor.getText()).toBe("你让/"); expect(h.submit).not.toHaveBeenCalled();
@@ -298,7 +328,7 @@ describe("contextual slash review regressions", () => {
   it("captures viewport paging only while a body or native list is visible", async () => {
     const h = setup(); expect(h.editor.capturesViewportInput).toBe(false);
     await h.type("你让/"); expect(h.editor.capturesViewportInput).toBe(true);
-    await h.key("\x1b[6~"); expect(h.screen()).toContain("→ @skill:lint");
+    await h.key("\x1b[6~"); expect(h.screen()).toContain("→ /skill:");
     await h.key("\x1b[5~"); expect(h.screen()).toContain("→ @Explore");
     await h.key("\x1b"); expect(h.editor.capturesViewportInput).toBe(false);
     h.editor.setText(""); await h.type("/"); expect(h.editor.capturesViewportInput).toBe(true);
@@ -343,7 +373,7 @@ describe("cold skill metadata and generation fences", () => {
     const h = cold();
     try {
       expect(h.get()).toEqual(["lint"]);
-      await h.type("请让/li"); expect(h.screen()).toContain("@skill:lint"); await h.key("\r");
+      await h.type("请让/skill:li"); expect(h.screen()).toContain("@skill:lint"); await h.key("\r");
       expect(h.editor.getText()).toBe("请让@skill:lint"); expect(h.submit).not.toHaveBeenCalled();
       const base = h.state.prompt; h.state.prompt = "<addendum>" + prompt(h.options) + "</addendum>" + h.tail;
       expect(h.get()).toEqual([]);
@@ -375,8 +405,8 @@ describe("cold skill metadata and generation fences", () => {
   it("does not accept a cold skill that became manual while selected", async () => {
     const h = cold();
     try {
-      await h.type("请让/li"); expect(h.screen()).toContain("@skill:lint"); writeFileSync(h.file, h.header("lint", true));
-      await h.key("\r"); expect(h.editor.getText()).toBe("请让/li"); expect(h.submit).not.toHaveBeenCalled();
+      await h.type("请让/skill:li"); expect(h.screen()).toContain("@skill:lint"); writeFileSync(h.file, h.header("lint", true));
+      await h.key("\r"); expect(h.editor.getText()).toBe("请让/skill:li"); expect(h.submit).not.toHaveBeenCalled();
     } finally { h.cleanup(); }
   });
 
@@ -392,12 +422,12 @@ describe("cold skill metadata and generation fences", () => {
     const h = setup(); let finish!: () => void;
     const pending = new Promise<null>(resolve => { finish = () => resolve(null); });
     h.editor.setAutocompleteProvider({ getSuggestions: async (...args) => { await pending; return h.native.getSuggestions(...args); }, applyCompletion: vi.fn() });
-    await h.type("请让/li"); await h.key("\r");
+    await h.type("请让/skill:li"); await h.key("\r");
     if (mode === "reader") h.state.tools = [];
     if (mode === "prompt") h.state.prompt = "none";
     if (mode === "generation") h.publish();
     if (mode === "replace") h.editor.setAutocompleteProvider(h.native);
-    finish(); await tick(); expect(h.submit).not.toHaveBeenCalled(); expect(h.editor.getText()).toBe("请让/li");
+    finish(); await tick(); expect(h.submit).not.toHaveBeenCalled(); expect(h.editor.getText()).toBe("请让/skill:li");
   });
 
   it("does not mistake a leading-space slash with a stray @ for a command or a file", async () => {

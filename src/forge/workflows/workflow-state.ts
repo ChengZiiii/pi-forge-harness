@@ -5,7 +5,7 @@ import type { GoalDefinition, GoalState, WorkflowState } from "./workflow-types.
 export const supervisionUnverified = "Goal supervision pending verification: check original model binding or unfinished activity";
 
 export function goalDigest(goal: GoalState): string {
-  return createHash("sha256").update(JSON.stringify({ description: goal.description, checks: goal.checks, maxMinutes: goal.maxMinutes, maxTurns: goal.maxTurns })).digest("hex");
+  return createHash("sha256").update(JSON.stringify({ description: goal.description, checks: goal.checks, maxMinutes: goal.maxMinutes, maxTurns: goal.maxTurns, scope: goal.scope })).digest("hex");
 }
 
 export function goalResumeMismatch(goal: GoalState, definition: GoalDefinition): string | undefined {
@@ -18,7 +18,7 @@ export function goalResumeMismatch(goal: GoalState, definition: GoalDefinition):
 }
 
 export function goalAuthorized(goal: GoalState): boolean {
-  return Boolean(goal.description?.trim() && goal.checks?.length && goal.authorization === goalDigest(goal) && Number.isFinite(goal.startedAt));
+  return Boolean(goal.description?.trim() && (goal.checks?.length || goal.scope?.plans.length) && goal.authorization === goalDigest(goal) && Number.isFinite(goal.startedAt));
 }
 
 /** Record an attributed goal progress event once; repeated IDs are ignored. */

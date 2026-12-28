@@ -9,10 +9,10 @@ import type { WorkflowState } from "../workflow-types.js";
 
 export const digestText = (raw: string) => createHash("sha256").update(raw).digest("hex");
 export type CandidateRef = { agentId: string; version: number; digest: string };
-export type DynamicInput = { objectId: string; targetId: string; objective: string;
+export type DynamicInput = { plans?: WorkflowProposal["plans"]; objectId: string; targetId: string; objective: string;
   source: { kind: "session" | "file" | "openspec" | "plan"; path?: string; changeId?: string };
   program?: string; revision?: string; candidate?: CandidateRef; bindings: string };
-export type DynamicScope = { session: string; objectId: string; targetId: string; basis: WorkflowBasis;
+export type DynamicScope = { plans?: WorkflowProposal["plans"]; session: string; objectId: string; targetId: string; basis: WorkflowBasis;
   preview: Preview; programDigest: string; bindingsDigest: string; objective: string; sourceDraft?: SourceDraft };
 export type DynamicProgress = { reason?: string; expanded: number; accepted: number; reused?: number; artifacts: number; stage?: string;
   waiting?: "answer" | "fill" | "verification" | "approval" | "capacity" | "resource" };
@@ -47,7 +47,7 @@ export function reviseDynamic(host: DynamicHost | undefined, session: string, pr
 export function readCandidate(raw: string, session: string, host?: DynamicHost) {
   need(!host?.isWorker(), "main session");
   const input = decode<DynamicInput>(raw, "draft");
-  shape(input, "draft", ["objectId", "targetId", "objective", "source", "bindings"], ["program", "candidate", "revision"]);
+  shape(input, "draft", ["objectId", "targetId", "objective", "source", "bindings"], ["program", "candidate", "revision", "plans"]);
   need(typeof input.bindings === "string" && input.bindings.trim(), "draft.bindings", "expected JSON string; serialize bindings separately before serializing draft");
   for (const key of ["objectId", "targetId", "objective"] as const) text(input[key], `draft.${key}`);
   const source = input.source;
@@ -157,7 +157,7 @@ export function prepareDynamic(service: WorkflowLaunchServiceContract, scope: Dy
     });
   }
   const adapterId = `dynamic.${digestText(JSON.stringify([session, objectId, targetId, basis, programDigest, bindingsDigest, objective]))}.${randomUUID()}`;
-  const proposal: WorkflowProposal = { kind: "composite", adapterId, mode: "swarm", supervision: "none", tasks,
+  const proposal: WorkflowProposal = { kind: "composite", adapterId, ...(scope.plans !== undefined && { plans: scope.plans }), mode: "swarm", supervision: "none", tasks,
     objective: JSON.stringify({ objective, programDigest, bindingsDigest, bounds: preview.bounds, limits,
       channels: preview.program.channels, body: preview.program.body, final: preview.program.final, checks: preview.bindings.checks, artifacts: preview.bindings.artifacts }),
     seats: limits.parallel, maxTurns: limits.attempts, maxMinutes: limits.seconds / 60 };
@@ -197,7 +197,18 @@ export function inspectDynamic(service: WorkflowLaunchServiceContract, session: 
         dynamic?.waiting === "answer" ? `/dynamic answer ${runId} <requestId> <JSON>` :
         dynamic?.waiting === "fill" ? `/dynamic fill ${runId} <requestId> <JSON>` :
         dynamic?.waiting === "verification" ? `/dynamic history ${runId}` : view.nextAction;
-      return { ...view, runId, dynamic, ...details, nextAction };
+      const plans = state.composite?.record.proposal.plans;
+      const sourceChanges: Array<{ reason: string; nodes: string[]; inputs: string[]; checks: string[] }> = [];
+      if (state.composite && service.checkSourceForResume && (plans || "sourceReceipt" in state)) {
+        try { service.checkSourceForResume(state); }
+        catch (error) {
+          const objective = JSON.parse(state.composite.record.proposal.objective);
+          sourceChanges.push({ reason: error instanceof Error ? error.message : "Source unavailable",
+            nodes: objective.body.map((node: Step) => node.id), inputs: Object.keys(objective.bindings?.inputs ?? {}),
+            checks: Object.keys(objective.checks ?? {}) });
+        }
+      }
+      return { ...view, runId, dynamic, ...details, ...(plans && { plans }), ...(sourceChanges.length && { sourceChanges }), nextAction };
     } catch {
       return { ...view, runId, dynamic: null, status: "blocked", reason: "verify original checkpoint",
         questions: [], nextAction: `/dynamic history ${runId}` };

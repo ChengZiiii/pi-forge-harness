@@ -301,6 +301,9 @@ function toVisibleEntry(
     toolName = typeof message.toolName === "string" ? message.toolName : undefined
     // Unapproved or revoked tool output is not ordinary visible history.
     if (!toolName || !allowedTools.has(toolName)) return null
+    // A cached search result can quote other tools, including a now-revoked
+    // action. Reconstruct evidence from original entries, not prior searches.
+    if (toolName === SESSION_SEARCH_TOOL_NAME) return null
   }
 
   const text = extractVisibleContent(content, role)

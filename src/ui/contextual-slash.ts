@@ -21,6 +21,7 @@ type Commands = Pick<ExtensionAPI, "getCommands" | "getActiveTools">;
 type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
 interface Choice {
   item: Mention;
+  browse?: boolean;
   scope: string;
   text: string;
   line: number;
@@ -96,13 +97,26 @@ function editorFactory(pi: Commands, ctx: ExtensionContext, deps: SlashMenuDepen
         const cursor = this.getCursor();
         if (signal.aborted || scope !== this.scope() || text !== this.getText() || cursor.line !== line || cursor.col !== col) return [];
         const identity = this.skillIdentity();
-        return this.candidates(skills).filter(item => matchesQuery(item, query.term)).map((item, i) => {
+        const expanded = query.term.startsWith("skill:");
+        const candidates = this.candidates(skills);
+        const result: AutocompleteItem[] = candidates.filter(item =>
+          (expanded ? !query.initial && item.kind === "skill" : item.kind === "role") && matchesQuery(item, query.term)).map((item, i) => {
           const value = mentionText(item);
           const row = { value, label: numbered ? `[${i + 1}] ${value}` : value,
             get description() { return mentionDescription(item); } };
           this.choices.set(row, { item, scope, text, line, col, start: query.start, skills, generation: metadata(), identity });
           return row;
         });
+        if (!expanded && "skill:".startsWith(query.term)) {
+          const first = query.initial ? skills.find(row => row.value.startsWith("skill:")) : candidates.find(item => item.kind === "skill");
+          if (first) {
+            const row = { value: "browse-skills", label: "/skill:", description: t("Browse skills", "浏览技能") };
+            this.choices.set(row, { browse: true, item: { name: "", kind: "skill", source: "global" }, scope, text, line, col,
+              start: query.start, skills, generation: metadata(), identity });
+            result.push(row);
+          }
+        }
+        return result;
       }
 
       override setAutocompleteProvider(provider: AutocompleteProvider): void {
@@ -138,8 +152,9 @@ function editorFactory(pi: Commands, ctx: ExtensionContext, deps: SlashMenuDepen
             this.nativeRows = rows;
             this.nativeText = lines.join("\n");
             this.nativePending = false;
-            if (!rows.length) return native;
-            return { prefix: native?.prefix ?? `/${query.term}`, items: [...(native?.items ?? []), ...rows] };
+            const items = (native?.items ?? []).filter(row => !row.value.startsWith("skill:") || query.term.startsWith("skill:"));
+            if (!items.length && !rows.length) return null;
+            return { prefix: native?.prefix ?? `/${query.term}`, items: [...items, ...rows] };
           },
           applyCompletion: (lines, line, col, row, prefix) => {
             const choice = this.choices.get(row);
@@ -152,12 +167,20 @@ function editorFactory(pi: Commands, ctx: ExtensionContext, deps: SlashMenuDepen
             const { item, start } = choice;
             try {
               if (item.kind === "skill" && (choice.generation !== metadata() || choice.identity !== this.skillIdentity())) return unchanged;
-              if (!this.candidates(choice.skills).some(c => c.name === item.name && c.kind === item.kind &&
+              if (choice.browse && start !== 0 && !this.candidates(choice.skills).some(c => c.kind === "skill")) return unchanged;
+              if (!choice.browse && !this.candidates(choice.skills).some(c => c.name === item.name && c.kind === item.kind &&
                 c.source === item.source && c.path === item.path)) return unchanged;
             } catch { return unchanged; }
             const out = lines.slice();
-            const value = mentionText(item);
+            const value = choice.browse ? "/skill:" : mentionText(item);
             out[line] = lines[line].slice(0, start) + value + lines[line].slice(col);
+            if (choice.browse) queueMicrotask(() => {
+              if (choice.scope !== this.scope() || this.getText() !== out.join("\n") || this.getCursor().col !== start + value.length || this.getCursor().line !== line) return;
+              if (!line && /^\s*\//.test(out[0])) {
+                const tab = Array.from({ length: 26 }, (_, i) => String.fromCharCode(i + 1)).find(key => kb.matches(key, "tui.input.tab"));
+                if (tab) Editor.prototype.handleInput.call(this, tab);
+              } else this.openBody(out, line, start + value.length);
+            });
             return { lines: out, cursorLine: line, cursorCol: start + value.length };
           },
         });
@@ -306,6 +329,12 @@ function editorFactory(pi: Commands, ctx: ExtensionContext, deps: SlashMenuDepen
         const printable = decodePrintableKey(data) ?? data;
         if ([...printable].length !== 1 && !kb.matches(data, "tui.editor.deleteCharBackward")) return;
         if (col > before.col && lines[line].slice(before.col, col) !== printable) return;
+        this.openBody(lines, line, col);
+      }
+
+      private openBody(lines: string[], line: number, col: number): void {
+        const query = slashQuery(lines, line, col);
+        if (!query) return;
         const request = this.request = new AbortController();
         const scope = this.scope();
         // Distinguish a genuinely empty query from an invalidated selection.
@@ -360,7 +389,7 @@ function editorFactory(pi: Commands, ctx: ExtensionContext, deps: SlashMenuDepen
         const index = Number(/^→ \[(\d+)\] @/.exec(highlighted)?.[1]) - 1;
         const row = body?.getSelectedItem() ?? this.nativeRows[index];
         const selected = row && this.choices.get(row);
-        if (!selected || width < 2) return lines;
+        if (!selected || selected.browse || width < 2) return lines;
         const confirm = kb.getKeys("tui.select.confirm")[0] ?? kb.getKeys("tui.input.tab")[0];
         const cancel = kb.getKeys("tui.select.cancel")[0];
         const actions = t(`${confirm}: insert · ${cancel}: cancel`, `${confirm} 插入 · ${cancel} 取消`);

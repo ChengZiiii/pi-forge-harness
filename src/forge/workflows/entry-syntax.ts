@@ -85,6 +85,7 @@ const ACTIONS: Record<CommandKind, readonly Action[]> = {
   goal: [
     ...draftActions,
     { action: "new", description: "Draft a Goal" },
+    { action: "revise", description: "Revise Goal: <object> {plans,reason,version}" },
     { action: "dashboard", description: "Show Goal dashboard", zh: "查看目标面板" },
     { action: "attach", description: "Attach supervision: <object> <turns> [minutes]", zh: "挂载监督：<对象> <轮数> [分钟]" },
     { action: "detach", description: "Detach supervision", zh: "解除监督" },
@@ -153,6 +154,10 @@ const ACTIONS: Record<CommandKind, readonly Action[]> = {
   ],
 };
 
+// Recognition and non-empty prefixes always use the complete action table.
+const shortcuts = new Set(["new", "draft", "help", "list", "show", "edit", "exit", "approve", "approve-run", "run",
+  "pause", "resume", "stop", "close", "complete", "start", "cancel", "pause-dispatch", "resume-dispatch", "pause-supervision", "resume-supervision"]);
+
 function actionsFor(kind: CommandKind): readonly Action[] {
   return ACTIONS[kind];
 }
@@ -195,11 +200,13 @@ export function workflowArgumentCompletions(kind: CommandKind, prefix: string): 
   // body (including `new <body>`), so never suggest over that text.
   if (/\s/.test(query)) return null;
   const items = actionsFor(kind)
-    .filter(item => item.action.startsWith(query))
+    .filter(item => query ? item.action.startsWith(query) : shortcuts.has(item.action))
     .map(item => ({
       value: `${item.action} `,
       label: item.action,
-      description: `${item.description} / ${item.zh ?? ACTION_ZH[item.action] ?? item.description}`,
+      description: kind === "goal" && ["pause", "resume"].includes(item.action)
+        ? `${item.description} supervision [object] / ${item.action === "pause" ? "暂停" : "恢复"}监督 [对象]`
+        : `${item.description} / ${item.zh ?? ACTION_ZH[item.action] ?? item.description}`,
     }));
   return items.length ? items : null;
 }
@@ -218,7 +225,7 @@ export function workflowEntryHelp(kind: CommandKind): string {
       `/${kind} draft <request> — escape an action name / 需求以动作名开头时使用 draft`,
       "Draft only: no mode change, authorization, dispatch or supervision. Only a successful write saves a draft. / 仅起草，不切模式、不授权、不派工、不启用监督；写入成功才保存。",
       kind === "plan" ? "/plan new [object] — confirm Plan Mode / 确认进入规划模式" : "Specify a positive turn limit / 请提供正整数轮次上限",
-      ...workflowArgumentCompletions(kind, "")!.map(item => `/${kind} ${item.label} — ${item.description}`));
+      ...actionsFor(kind).map(item => `/${kind} ${item.action} — ${item.description} / ${item.zh ?? ACTION_ZH[item.action] ?? item.description}`));
   }
   if (kind === "dynamic") {
     lines.splice(4, 0,
@@ -226,5 +233,14 @@ export function workflowEntryHelp(kind: CommandKind): string {
       "Edit uses its normal version-selection flow; do not hand-copy a preparation reference. / 修改已有方案时按原流程选择版本，无需手抄准备引用。",
     );
   }
+  lines.push(
+    '/workflow files query {"kind":"plan","status":"all"} — find originals by path and digest; no session transfer / 按路径和摘要找回原件，不接管会话',
+    "Pause supervision stops Goal follow-ups; pause dispatch holds new work. Cancellation is not proof of termination. Archive only selected closed Plans. / 暂停监督只停 Goal 续跑；停派只拦新工。取消请求不证明已停机；仅归档选定的已结算 Plan。",
+  );
+  if (kind === "plan") lines.push("plan_write: suggest undecided changes; for an agreed withdrawal stop affected work first, then patch by task ID with a reason. / 待定改约先记建议；确定撤项先停相关工作，再按任务 ID 和理由修订。");
+  if (kind === "goal") lines.push("goal_write plans[].stop: checked = tasks ticked, accepted = verified closure. Extra checks still apply. / checked 按勾选停止监督，accepted 要求验收结算；额外检查仍须通过。");
+  if (kind === "crew") lines.push("Adaptive Crew: use run_update after the wave settles. Withdrawal is not acceptance. / 可调整的 Crew：本波结清后按反馈安排下一波，撤项不算验收。");
+  if (kind === "swarm") lines.push("Adaptive Swarm: use run_update to revise unissued tasks; retain active attempts. / 可调整的 Swarm：按反馈调整未派任务，保留在途尝试。");
+  if (kind === "dynamic") lines.push("/dynamic template list <keyword> → prepare with template:{name,scope,revision}, values and current bindings. / 按关键词找模板，选定名称、范围和版本，重新绑定后预览。");
   return lines.join("\n");
 }

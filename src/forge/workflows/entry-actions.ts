@@ -12,7 +12,7 @@ import type { PreparedWorkflow } from "./launch-control.js";
 import { WorkflowLaunchService } from "./launch-service.js";
 
 // Pi's print UI drops notifications. Keep JSON and RPC protocol streams untouched.
-export function workflowDiagnostic(ctx: ExtensionContext, text: string, level: "info" | "error") {
+export function workflowDiagnostic(ctx: ExtensionContext, text: string, level: "info" | "warning" | "error") {
   if (ctx.mode === "print") process.stderr.write(text + "\n");
   else ctx.ui?.notify(text, level);
 }

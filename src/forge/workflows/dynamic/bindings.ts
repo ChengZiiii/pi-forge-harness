@@ -67,7 +67,8 @@ export function parseBindings(raw: string) {
     const p = `$bindings.inputs.${key}`;
     shape(input, p, ["type", "value"]);
     validateType(input.type, `${p}.type`);
-    validateValue(input.value, input.type, b, `${p}.value`);
+    try { validateValue(input.value, input.type, b, `${p}.value`); }
+    catch (error) { throw Error(`${error}; ${p}.value expected ${JSON.stringify(input.type)}`); }
   }
   for (const [key, question] of entries(b.questions, "$bindings.questions")) {
     const p = `$bindings.questions.${key}`;

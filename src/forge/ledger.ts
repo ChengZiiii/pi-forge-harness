@@ -1,10 +1,11 @@
+import { taskSettled } from "./workflows/swarm-scheduler.ts";
 import type { Decision, WorkflowState } from "./workflows/workflow-types.js";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { workflowDigestText } from "./workflows/workflow-files.ts";
-import { checkpointFile, workflowRelativePath, listProjectWorkflowFiles, portableProjectDefinition, portableTemplate, portableWorkflowState, previewProjectWorkflowFile, saveProjectWorkflowFile, type ProjectFile, type ProjectFileIndex, type ProjectFileIndexStore } from "./workflows/project-workflow-files.ts";
+import { workNotesDigest, checkpointFile, workflowRelativePath, listProjectWorkflowFiles, portableProjectDefinition, portableTemplate, portableWorkflowState, previewProjectWorkflowFile, saveProjectWorkflowFile, type ProjectFile, type ProjectFileIndex, type ProjectFileIndexStore } from "./workflows/project-workflow-files.ts";
 import { claimProjectDefinitionRecord, readProjectDefinitionClaim, reconcileProjectDefinitionRecord, settleProjectDefinitionRecord } from "./workflows/project-definition-storage.ts";
 import path from "node:path";
 
@@ -196,6 +197,7 @@ export class ForgeLedger {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
       }
     };
+    for (const column of ["queued_at", "reserved_at", "started_at", "stopped_at"]) ensureColumn("attempts", column, "INTEGER");
     ensureColumn("attempts", "claims_released", "INTEGER NOT NULL DEFAULT 0");
     ensureColumn("attempts", "bash_evidence", "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn("attempts", "stop_evidence", "TEXT");
@@ -319,8 +321,9 @@ export class ForgeLedger {
           { proposal: { ...state.swarm, mode: state.mode,
             tasks: state.swarm.tasks.map((task: any) => ({ ...task, wave: state.wave?.[task.id] })) } });
         if (item) {
+          item.notes = this.executionNotes(run, state);
           item.progress = state.swarm.tasks.filter((t: any) => t.state === "accepted").map((t: any) => t.id);
-          item.pending = state.swarm.tasks.filter((t: any) => t.state !== "accepted").map((t: any) => t.id);
+          item.pending = state.swarm.tasks.filter((t: any) => !taskSettled(t)).map((t: any) => t.id);
           if (source) this.saveWorkflowFiles(project, [item], true);
           else items.push(item);
         }
@@ -446,7 +449,7 @@ export class ForgeLedger {
           const ref = prior.definitionSource;
           const key = `definition-last:${JSON.stringify([project, ref.definitionId, ref.revision])}`;
           const summary = { session: input.session, state: "historical", updatedAt: existing.updated_at,
-            ...this.executionProgress(prior, existing.updated_at) };
+            ...this.executionProgress(prior, existing.updated_at, runId) };
           this.db.prepare(`INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
             WHERE json_extract(meta.value,'$.updatedAt') <= ?`).run(key, JSON.stringify(summary), existing.updated_at);
         }
@@ -490,7 +493,11 @@ export class ForgeLedger {
       } finally { this.reservingLaunch = false; }
       return { created: true, revision };
     });
-    if (result.created) this.mirrorState(runId, input.nextState);
+    if (result.created) {
+      // The reservation callback advances the root inside the same transaction.
+      const committed = this.db.prepare("SELECT state FROM workflows WHERE run_id=? AND session_id=? AND object_id=?").get(runId, input.session, input.objectId) as { state: string };
+      this.mirrorState(runId, committed.state);
+    }
     return result;
   }
   workflowReplace(runId: string, generation: number, session: string, object: string, expectedState: string, state: string, goalDecision?: DecisionInput): void {
@@ -749,13 +756,28 @@ export class ForgeLedger {
     text(project, "project"); text(definitionId, "definition id");
     return this.db.prepare("SELECT revision,value,updated_at FROM project_definitions WHERE project=? AND definition_id=? AND CASE WHEN definition_id NOT LIKE 'claim:%' AND json_valid(value) THEN json_extract(value,'$.removedAt') END IS NULL").get(canonicalClaimPath(project), definitionId) as any;
   }
-  private executionProgress(snapshot: WorkflowState, observedAt: number) {
-    const tasks = snapshot.swarm?.tasks;
-    if (!Array.isArray(tasks)) return {};
+  private executionNotes(run: string, state: WorkflowState) {
+    if (!state.swarm) return;
+    const tasks = state.swarm.tasks;
+    const work = state.workRecord;
+    const receipts = new Map(this.attemptsForRun(run).map(row => [row.dispatch_id, row]));
+    return {
+      ...(state.swarm.state === "closed" && { closed: true }),
+      work, stopPoint: work?.stopPoint ?? (state.stopped ? "stopped" : state.paused ? "paused" : state.swarm.state),
+      results: tasks.flatMap(task => [
+        `${task.id}: ${task.state === "failed" && taskSettled(task) ? "withdrawn (not accepted)" : task.state}${task.waitReason ? ` · ${task.waitReason}` : ""}`,
+        ...task.attempts.map(a => `${task.id} #${a.number}: ${a.status} · ${receipts.get(a.callId)?.stopped ? "stopped" : "stop unconfirmed"} · ${a.report ?? ""} · ${a.checkFailure ?? a.evidence?.join(", ") ?? ""}`),
+      ]),
+    };
+  }
+  private executionProgress(snapshot: WorkflowState, observedAt: number, run: string) {
+    const all = snapshot.swarm?.tasks;
+    if (!Array.isArray(all)) return {};
+    const tasks = all.filter(task => task?.state !== "failed" || !taskSettled(task));
     const accepted = tasks.filter(task => task?.state === "accepted").length;
-    const lastStatus = snapshot.stopped ? "stopped" : snapshot.paused ? "paused" : accepted === tasks.length && tasks.length ? "accepted"
+    const lastStatus = snapshot.stopped ? "stopped" : snapshot.paused ? "paused" : accepted === tasks.length && tasks.length ? snapshot.arrangement && snapshot.swarm?.state === "active" ? "awaiting-arrangement" : "accepted"
       : tasks.some(t => t?.state === "reported") ? "awaiting-review" : tasks.some(t => t?.state === "failed") ? "failed" : "unfinished";
-    return { lastStatus, accepted, total: tasks.length, observedAt,
+    return { notesDigest: workNotesDigest(this.executionNotes(run, snapshot)), lastStatus, accepted, total: tasks.length, observedAt,
       progress: tasks.filter(task => task?.state === "accepted").map(task => task.id),
       pending: tasks.filter(task => task?.state !== "accepted").map(task => task.id) };
   }
@@ -790,7 +812,7 @@ export class ForgeLedger {
       const { snapshot } = saved;
       const owns = claim && claim.ownerRunId === saved.run && claim.session === saved.session && claim.executionId === snapshot.rootId;
       const lastExecution = { session: saved.session, state: owns ? claim.state : "historical", updatedAt: owns ? claim.updatedAt : saved.updatedAt };
-      return { ...item, ...(occupancy && { occupancy }), lastExecution: { ...lastExecution, ...this.executionProgress(snapshot, saved.updatedAt) } };
+      return { ...item, ...(occupancy && { occupancy }), lastExecution: { ...lastExecution, ...this.executionProgress(snapshot, saved.updatedAt, saved.run) } };
     });
     return { items: page, ...(rows.length > limit ? { nextCursor: String(rows[limit - 1].definition_id) } : {}) };
   }
@@ -989,9 +1011,9 @@ export class ForgeLedger {
           !state.swarm!.tasks.some(item => item.id === task && item.state === "reserved" && item.attempts[0]?.callId === attempt))
         throw new Error("composite reservation changed");
       // Logical stage IDs are root-local, unlike the globally unique child column.
-      const result = this.db.prepare(`UPDATE attempts SET state='running',child_id=? WHERE run_id=? AND generation=?
+      const result = this.db.prepare(`UPDATE attempts SET state='running',started_at=?,child_id=? WHERE run_id=? AND generation=?
         AND task_id=? AND dispatch_id=? AND state='reserved' AND stopped=0 AND child_id IS NULL`)
-        .run("composite:" + attempt, runId, generation, key, attempt);
+        .run(this.now(), "composite:" + attempt, runId, generation, key, attempt);
       if (result.changes !== 1) throw new Error("stage already published or superseded");
     });
   }
@@ -1155,7 +1177,7 @@ export class ForgeLedger {
       } else {
         this.db.prepare("INSERT INTO workflow_admissions(run_id,session_id,object_id,root_id,task_id,attempt_id,owner_epoch,definition_digest,role,role_digest,model_provider,model_id,model_source,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(runId, input.session, input.objectId, input.rootId, input.taskId, input.attemptId, input.ownerEpoch, input.definitionDigest, input.role, input.roleDigest, input.modelBinding?.provider ?? null, input.modelBinding?.modelId ?? null, input.modelBinding?.source ?? null, this.now());
       }
-      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task) VALUES(?,?,?,?,?,'reserved',?,?,?,?)").run(input.attemptId, runId, input.taskId, input.attempt, generation, input.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0);
+      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task,reserved_at) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?)").run(input.attemptId, runId, input.taskId, input.attempt, generation, input.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0, this.now());
       const insert = this.db.prepare("INSERT INTO claims VALUES(?,?,?)");
       for (const claim of claims) insert.run(input.attemptId, claim.path, claim.mode);
       if (input.requestId) {
@@ -1164,7 +1186,10 @@ export class ForgeLedger {
       }
       return { admitted: true, attemptId: input.attemptId, ownerEpoch: input.ownerEpoch, state: input.nextWorkflowState };
     };
-    return this.reservingLaunch ? reserve() : this.workflowTx(reserve);
+    if (this.reservingLaunch) return reserve();
+    const admitted = this.workflowTx(reserve);
+    this.mirrorState(runId, admitted.state);
+    return admitted;
   }
   persistSupervisedBinding(runId: string, generation: number, session: string, requestId: string, binding: { provider: string; modelId: string; source: string }): void {
     this.writable();
@@ -1457,7 +1482,7 @@ export class ForgeLedger {
     return this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=? AND (? IS NULL OR revision=?) ORDER BY revision")
       .all(canonicalClaimPath(run.project), revision ?? null, revision ?? null) as Array<{ revision: string; value: string }>;
   }
-  saveDynamicTemplate(runId: string, generation: number, revision: string, value: string, definition?: ProjectFile): FileReceipt[] {
+  saveDynamicTemplate(runId: string, generation: number, revision: string, value: string, definition?: ProjectFile, notes?: ProjectFile["notes"]): FileReceipt[] {
     this.writable();
     const project = canonicalClaimPath(this.runInfo(runId)!.project);
     this.tx(() => {
@@ -1466,6 +1491,7 @@ export class ForgeLedger {
       if (this.dynamicTemplates(runId, revision)[0]?.value !== value) throw new Error("dynamic revision conflict");
     });
     const items = [portableTemplate(revision, JSON.parse(value))];
+    if (notes?.purpose || notes?.descriptions) items[0].notes = notes;
     if (definition) items.push(definition);
     if (runId !== this.fileOwner?.run) return items.flatMap(item => {
       const path = workflowRelativePath(item);
@@ -1820,7 +1846,7 @@ export class ForgeLedger {
           if (newWrites.some(c => overlaps(c.path, other.scopeRoot!))) throw new Error("resource conflict");
         }
       }
-      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task) VALUES(?,?,?,?,?,'reserved',?,?,?,?)").run(identity.dispatchId, identity.runId, identity.taskId, identity.attempt, identity.generation, identity.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0);
+      this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task,reserved_at,queued_at) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?)").run(identity.dispatchId, identity.runId, identity.taskId, identity.attempt, identity.generation, identity.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0, this.now(), intent?.created_at ?? null);
       const insert = this.db.prepare("INSERT INTO claims VALUES(?,?,?)");
       for (const c of normalized) insert.run(identity.dispatchId, c.path, c.mode);
       this.updateRequestState(identity.runId, identity.requestId, "reserved", identity.dispatchId);
@@ -1832,7 +1858,7 @@ export class ForgeLedger {
   }
   start(dispatchId: string, generation: number): void {
     this.writable();
-    this.tx(() => { const r = this.row(dispatchId); this.current(r, generation); if (r.state !== "reserved" || !r.child_id) throw new Error("not startable"); this.db.prepare("UPDATE attempts SET state='running' WHERE dispatch_id=?").run(dispatchId); });
+    this.tx(() => { const r = this.row(dispatchId); this.current(r, generation); if (r.state !== "reserved" || !r.child_id) throw new Error("not startable"); this.db.prepare("UPDATE attempts SET state='running',started_at=? WHERE dispatch_id=?").run(this.now(), dispatchId); });
   }
   /** Only call when execution is provably not dispatched. */
   notStarted(dispatchId: string, generation: number): void {
@@ -1972,7 +1998,10 @@ export class ForgeLedger {
         this.authorizeAttempt(r, generation, controllerRunId, false);
       } else this.controller(r.run_id);
       if (r.state === "reserved") throw new Error("use notStarted for reservations");
-      this.db.prepare("UPDATE attempts SET stopped=1,stop_evidence=? WHERE dispatch_id=?").run(evidence, dispatchId);
+      // A later controller or a manual clearance proves release, not when execution ended.
+      const end = !r.stopped && r.unknown_since == null && r.observation_state !== "unknown" &&
+        r.current_generation === r.generation && controllerRunId === undefined ? this.now() : null;
+      this.db.prepare("UPDATE attempts SET stopped=1,stop_evidence=?,stopped_at=COALESCE(stopped_at,?) WHERE dispatch_id=?").run(evidence, end, dispatchId);
     });
   }
   observeUnknown(dispatchId: string, now = Date.now()): "unknown" | "blocked" {

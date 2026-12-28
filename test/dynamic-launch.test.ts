@@ -95,3 +95,52 @@ it("does not infer a cancellation target; only cancels the selected root", async
   expect(f.workflows.getState(f.session, "review").stopped).toBe(false);
   expect(f.workflows.getState(f.session, "second").stopped).toBe(true);
 });
+
+import { ForgeLedger as FreshLedger, canonicalClaimPath } from "../src/forge/ledger.js";
+import { writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { bindTemplate, type Template } from "../src/forge/workflows/dynamic/store.js";
+it("discovers portable scoped revisions without the original ledger and never imports runtime answers", () => {
+  const f = setup(), { workflows, session, directory, ledger } = f;
+  ledger.createRun({ runId: "owned", project: canonicalClaimPath(directory), parentSession: session });
+  workflows.attach(ledger, "owned", ledger.acquireControl("owned", "a"), session);
+  f.handlers.get("session_start")!({}, { cwd: directory, sessionManager: { getSessionId: () => session } });
+  const b = JSON.parse(bindings);
+  b.inputs = { flag: { type: "bool", value: true }, name: { type: "string", value: "private-answer" } };
+  b.checks.verify.entry = "verify.mjs";
+  const check = join(directory, "verify.mjs");
+  writeFileSync(check, "// v1");
+  const { preview } = readCandidate(JSON.stringify({ ...draft, bindings: JSON.stringify(b) }), session);
+  const store = workflows.dynamicStore(session);
+  expect(store.templates()).toEqual([]);
+  const saved = store.save("scan", preview, undefined, undefined, { purpose: "inspect", defaults: { flag: false } });
+  const call = (args: string) => workflows.projectFileAction(session, args);
+  call(`personal ${saved.revision}`);
+  const path = join(directory, saved.files[0].path);
+  const text = readFileSync(path, "utf8");
+  expect(text).not.toContain("private-answer");
+  const file = JSON.parse(text);
+  file.notes.purpose = "new examples";
+  writeFileSync(path, JSON.stringify(file));
+  const other = fixture({ session: "new" });
+  const db = new FreshLedger(join(other.directory, "fresh.sqlite"));
+  try {
+    db.createRun({ runId: "fresh", project: canonicalClaimPath(directory), parentSession: "new" });
+    other.workflows.attach(db, "fresh", db.acquireControl("fresh", "b"), "new");
+    other.handlers.get("session_start")!({}, { cwd: directory, sessionManager: { getSessionId: () => "new" } });
+    expect(other.workflows.dynamicStore("new").templates()).toEqual([]);
+    const pick = 'template {"name":"scan"}';
+    expect(() => call(pick)).toThrow(/ambiguous/);
+    const selected = other.workflows.projectFileAction("new", pick) as Template;
+    expect(selected.program).toEqual(preview.program);
+    expect(other.workflows.projectFileAction("new", "templates")).toMatchObject([{ purpose: "new examples" }]);
+    delete b.inputs;
+    const bind = (name: unknown) => bindTemplate(directory, selected, JSON.stringify(b), { name });
+    expect(() => bind(42)).toThrow(/name.*string/);
+    expect(bind("fresh").bindings.inputs).toMatchObject({ flag: { value: false }, name: { value: "fresh" } });
+    expect(() => bindTemplate(directory, selected, "{}")).toThrow(/name.*modules.*checks/);
+    writeFileSync(check, "// v2");
+    expect(() => bind("other")).toThrow(/verify.*drift/);
+    expect(ledger.attemptsForRun(f.runId)).toEqual([]);
+  } finally { db.close(); }
+});

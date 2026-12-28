@@ -27,6 +27,7 @@ export type WorkflowLaunchDependencies = {
   getAdmissionContext?: () => { manager: import("../../agent-manager.js").AgentManager; reconciler: { admitAuthorized: (input: { session: string; objectId: string; rootId: string; ownerEpoch: number; decisionId: string; nextState: WorkflowState; allowedTaskIds: string[] }) => { admitted: number; eligible?: number; publish?: () => void; blocked: string[] } | undefined } } | undefined;
   verifyBasis: (basis: WorkflowBasis, session: string, project: string) => { valid: boolean; digest?: string; approved: boolean; reason?: string };
   releaseProjectClaim?: (project: string, definitionId: string, session: string, executionId: string, terminalState: "released" | "unknown") => void;
+  intervene?: (callId: string, action: string, reason: string, ctx: ExtensionContext) => Promise<string>;
   onStarted?: (session: string, objectId: string) => void;
   isTrustedContext: (ctx: ExtensionContext, project: string) => boolean;
   projectForSession: (session: string) => string | undefined;
@@ -66,7 +67,9 @@ export type WorkflowInspectProjection = {
 };
 
 export interface WorkflowLaunchServiceContract {
-  checkSourceForResume?(state: WorkflowState): void;
+  updateArrangement?(session: string, object: string, update: import("./arrangement.js").ArrangementUpdate): WorkflowState;
+  planPreview?(session: string, ref: string): string[];
+  checkSourceForResume?(state: WorkflowState, taskId?: string): void;
   prepare(input: { session: string; rootId?: string; objectId: string; targetId: string; basis: unknown; proposal: unknown; definitionRevision?: number }): PreparationResult;
   decide(ref: string, choice: DecisionChoice, event: TrustedWorkflowEvent, goal?: GoalDecisionDefinition): DecisionResult;
   controlRef(session: string, objectId: string): string | undefined;

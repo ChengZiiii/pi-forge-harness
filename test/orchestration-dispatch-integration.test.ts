@@ -154,6 +154,24 @@ describe("orchestration-dispatch integration — ordinary Agent is always a sing
     },
   );
 
+  it("joins two independent background calls without creating a managed group", async () => {
+    const { ctx, manager, groupJoin, swarmJoin, piCtx } = buildToolContext();
+    piCtx.hasUI = true;
+    piCtx.ui = { confirm: vi.fn(async () => true) };
+    const tool = createAgentTool(ctx);
+    const tally = installRunAgentMock("separate result");
+    const roles = ["Explore", "general-purpose"];
+    await Promise.all(roles.map(role => tool.execute!(role, {
+      subagent_type: role, description: role, prompt: "inspect", run_in_background: true,
+    } as any, undefined, undefined, piCtx)));
+    const records = manager.listAgents();
+    expect(records.map(r => r.type).sort()).toEqual(roles);
+    await Promise.all(records.map(r => r.promise));
+    expect(tally.countCalls()).toBe(2);
+    expect(groupJoin.registerGroup).not.toHaveBeenCalled();
+    expect(swarmJoin.createSwarm).not.toHaveBeenCalled();
+  });
+
   it.each(["async", "smart", "group", "swarm"] as const)(
     "background dispatch under join mode %s never creates extra agents or join side effects",
     async (join) => {

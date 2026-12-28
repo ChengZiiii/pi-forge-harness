@@ -32,7 +32,7 @@ export type GoalViewState = WorkflowState & { sessionMode?: "normal" | "plan" | 
 
 export function goalPresentation(state: GoalViewState, now = Date.now()): { status: string; elapsed: number } {
   const goal = state.goal!;
-  const reason = goal.completed ? "completed" : goalBlockReason(state, () => now, () => state.sessionMode !== undefined && state.sessionMode !== "normal");
+  const reason = goal.completed ? "completed" : state.plan && !parsePlanLoose(state.plan) ? "supervision-unverified" : goalBlockReason(state, () => now, () => state.sessionMode !== undefined && state.sessionMode !== "normal");
   let status: string;
   switch (reason) {
     case "supervision-unverified": status = "blocked: supervision unverified"; break;
@@ -59,8 +59,12 @@ export function goalPresentation(state: GoalViewState, now = Date.now()): { stat
 
 /** Read-only projection of Forge's authoritative workflow state; never schedules work. */
 export function goalViewStates(states: readonly WorkflowState[], mode: GoalViewState["sessionMode"],
-  queue: readonly { object: string; reason?: string }[] = []): GoalViewState[] {
-  const reasons = new Map(queue.map(item => [item.object, item.reason]));
+  queue: readonly { object: string; reason?: string }[] | (() => readonly { object: string; reason?: string }[]) = []): GoalViewState[] {
+  // A damaged Plan in the queue must not erase other ledger rows.
+  let rows: readonly { object: string; reason?: string }[];
+  try { rows = typeof queue === "function" ? queue() : queue; }
+  catch { rows = []; }
+  const reasons = new Map(rows.map(item => [item.object, item.reason]));
   return states.map(state => ({ ...state, sessionMode: mode, queueReason: reasons.get(state.object) }));
 }
 

@@ -5,14 +5,14 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { fixture, launchFixture, sessionBasis, trustedEvent } from './workflow-admission-fixture.js';
 import { canonicalClaimPath } from '../src/forge/ledger.js';
 import { dynamicRuntime } from '../src/forge/workflows/dynamic/runtime.js';
-import { prepareDynamic, readCandidate } from '../src/forge/workflows/dynamic/entry.js';
+import { prepareDynamic, readCandidate, inspectDynamic } from '../src/forge/workflows/dynamic/entry.js';
 import { DynamicStore } from '../src/forge/workflows/dynamic/store.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
 // Keep real launch, grant, SQLite admission, budget, control, stop and settlement.
 // Only Worker transport is scripted: its first reply is released after pause.
-function pipeline(channel: boolean, attempts = 1) {
+function pipeline(channel: boolean, attempts = 1, mapped = false) {
   const f = fixture(), { ledger, workflows } = f;
   const runId = 'dynamic-run', session = 'dynamic-session';
   vi.stubEnv('PI_CODING_AGENT_DIR', f.directory);
@@ -67,7 +67,14 @@ function pipeline(channel: boolean, attempts = 1) {
     questions: {}, artifacts: {}, groups: { job: { mode: 'solo', inputs: channel ? { item: 'int' } : {}, result: 'job',
       tasks: { job: { role: 'fixture-reader', description: 'inspect', dependencies: [], attempts, resources: ['out.txt'], acceptance: ['receipt'], output: 'bool' } } } },
     checks: { suite: { entry: 'check.mjs', args: [], cwd: '.', timeout: 5, artifacts: [] } } };
-  const { input, ...preview } = readCandidate(JSON.stringify({ objectId: 'progress', targetId: 'target', objective: 'progress', source: { kind: 'session' },
+  const plans = mapped ? ['A', 'B'].map((object, index) => {
+    const plan = renderPlan({ goal: 'review', context: 'local', approach: 'read', tasks: ['inspect'], risks: 'none', acceptance: ['report'] }, '2026-01-01');
+    workflows.bind({ session, object, generation: 0, revision: 0, plan, mode: 'solo', paused: false, stopped: false, consumed: [] });
+    const digest = workflows.decisionDigest(session, object);
+    workflows.decide({ id: `trusted-approve-${object}`, session, object, generation: 0, digest, action: 'approve', source: 'fixture-user-confirmation' });
+    return { kind: 'plan', objectId: object, digest, revision: 1, links: [{ task: index ? 'two' : 'one', entry: 1 }] };
+  }) : undefined;
+  const { input, ...preview } = readCandidate(JSON.stringify({ objectId: 'progress', targetId: 'target', objective: 'progress', plans, source: { kind: 'session' },
     program: JSON.stringify(program), bindings: JSON.stringify(bindings) }), session);
   const prep = prepareDynamic(service, { ...input, ...preview, session, basis: sessionBasis(session) }, host);
   if (prep.status !== 'prepared') throw new Error(prep.missing.join());
@@ -82,7 +89,7 @@ function pipeline(channel: boolean, attempts = 1) {
     expect(service.control(ref, action, trustedEvent(prep.prepared, Date.now(), { action, eventId: action, preparedRef: ref })).status).toBe('applied');
     runtime.wake(root);
   }
-  return { sent, read, current, control, errors, ledger, runId, generation, service, manager, dispose: runtime.dispose, wake: () => runtime.wake(root),
+  return { session, workflows, sent, read, current, control, errors, ledger, runId, generation, service, manager, restore: runtime.restore, dispose: runtime.dispose, wake: () => runtime.wake(root),
     async reply(raw = 'true', index = 0, error = false) { finish.get(sent[index])!(raw, error); await tick(); } };
 }
 
@@ -142,3 +149,65 @@ for (const paused of [false, true]) for (const lease of [false, true])
       expect(p.read().budget.charged).toHaveLength(4);
     } finally { p.dispose(); }
   });
+
+import { renderPlan } from '../src/forge/workflows/plan-file.js';
+it('settles two identical Plan entries by stage, never by group or task title, while keeping the final mandatory', async () => {
+  const p = pipeline(false, 1, true);
+  const proof = (object: string) => p.workflows.getState(p.session, object).taskEvidence ?? [];
+  try {
+    expect(p.current().mappedPlans).toHaveLength(2);
+    await p.reply(); p.wake();
+    expect(proof('A'), JSON.stringify(p.workflows.settleMapped(p.session, 'progress'))).toHaveLength(1);
+    expect(proof('B')).toHaveLength(0);
+    expect(p.read().complete).not.toBe(true);
+    expect(p.workflows.snapshot(p.session).map(s => s.object).sort()).toEqual(['A','B','progress']);
+    expect(() => p.workflows.dynamicStageProof(p.current(), 'one', true)).toThrow(/final/);
+    await p.reply('true', 1);
+    await vi.waitFor(() => expect(p.current().swarm?.state, p.read().error).toBe('closed'), { timeout: 5000 });
+    expect(p.workflows.settleMapped(p.session, 'progress')).toEqual([]);
+    expect(proof('A')).toHaveLength(1); expect(proof('B')).toHaveLength(1);
+    expect(p.workflows.dynamicStageProof(p.current(), 'two', true).task).toBe('two');
+  } finally { p.dispose(); }
+});
+
+it('reports affected nodes and checks and refuses new work after mapped source drift', async () => {
+  const p = pipeline(false, 1, true);
+  try {
+    const before = p.current().composite!.record;
+    const plan = p.workflows.getState(p.session, 'B');
+    p.workflows.replace({ ...plan, revision: plan.revision! + 1 }, plan.generation);
+    const views = inspectDynamic(p.service, p.session, p.workflows.snapshot(p.session), p.workflows.getDynamicHost());
+    expect(views[0]).toMatchObject({ sourceChanges: [{ reason: expect.stringContaining('Plan B'), nodes: ['one', 'two'], checks: ['suite'] }] });
+    await p.reply(); p.wake();
+    expect(p.sent).toHaveLength(1);
+    expect(p.current().composite!.record).toEqual(before);
+    expect(p.workflows.getState(p.session, 'B').taskEvidence ?? []).toEqual([]);
+  } finally { p.dispose(); }
+});
+
+import { renderWorkflowPanel } from '../src/forge/workflows/commands.js';
+it('surfaces a mapped Plan change between inner acceptance and settlement, replaying only the proof on restore', async () => {
+  const p = pipeline(false, 1, true);
+  const original = p.workflows.getState(p.session, 'A');
+  const settle = p.workflows.settleMapped.bind(p.workflows);
+  const hook = vi.spyOn(p.workflows, 'settleMapped').mockImplementationOnce((session, object) => {
+    p.workflows.replace({ ...original, revision: original.revision! + 1 }, original.generation);
+    return settle(session, object);
+  });
+  try {
+    await p.reply(); p.wake();
+    expect(p.workflows.dynamicStageProof(p.current(), 'one').task).toBe('one');
+    expect(renderWorkflowPanel(p.current())).toContain('A/1: source revision changed');
+    expect(p.sent).toHaveLength(1);
+    p.dispose();
+    // Simulate losing the projection after the durable inner commit.
+    const stale = p.current();
+    p.workflows.replace({ ...stale, settlementGaps: [] }, stale.generation);
+    hook.mockClear();
+    p.restore();
+    expect(hook).toHaveBeenCalledOnce();
+    expect(renderWorkflowPanel(p.current())).toContain('A/1: source revision changed');
+    expect(p.workflows.getState(p.session, 'A').taskEvidence ?? []).toEqual([]);
+    expect(p.sent).toHaveLength(1);
+  } finally { hook.mockRestore(); p.dispose(); }
+});

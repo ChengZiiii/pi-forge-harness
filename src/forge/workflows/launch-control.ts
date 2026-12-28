@@ -7,7 +7,13 @@ export type WorkflowBasis =
   | { kind: "file"; project: string; path: string; digest: string; approvalRef?: string }
   | { kind: "session"; sessionId: string; messageId: string; summaryDigest: string };
 
+export type PlanMapping = Extract<WorkflowBasis, { kind: "plan" }> & {
+  links: Array<{ task: string; entry: number }>;
+};
 export type WorkflowProposal = {
+  plans?: PlanMapping[];
+  adaptive?: boolean;
+  tentative?: string[];
   kind: "direct" | "composite";
   mode: "solo" | "crew" | "swarm";
   objective: string;
@@ -104,7 +110,7 @@ export function validateWorkflowTaskGraph(mode: "solo" | "crew" | "swarm", tasks
   const byId = new Map(tasks.map(task => [task.id, task]));
   if (byId.size !== tasks.length) throw new TypeError("duplicate workflow task id");
   for (const task of tasks) {
-    if (new Set(task.dependencies).size !== task.dependencies.length || task.dependencies.some(id => !byId.has(id) || id === task.id)) throw new TypeError(`Invalid dependency for task ${task.id}`);
+    if (new Set(task.dependencies).size !== task.dependencies.length || task.dependencies.some(id => !byId.has(id) || id === task.id)) throw new TypeError(`Invalid dependency for task ${task.id}: ${task.dependencies.join(", ")}`);
     if (mode === "crew" && task.dependencies.some(id => (byId.get(id)?.wave ?? 0) > (task.wave ?? 0))) throw new TypeError(`Invalid dependency for Crew wave order: ${task.id}`);
   }
   if (mode === "crew") {
@@ -113,7 +119,7 @@ export function validateWorkflowTaskGraph(mode: "solo" | "crew" | "swarm", tasks
   }
   const visiting = new Set<string>(), visited = new Set<string>();
   const visit = (id: string) => {
-    if (visiting.has(id)) throw new TypeError("Cyclic dependencies (cyclic task graph)");
+    if (visiting.has(id)) throw new TypeError(`Cyclic dependencies (cyclic task graph): ${[...visiting, id].join(" -> ")}`);
     if (visited.has(id)) return;
     visiting.add(id);
     for (const dependency of byId.get(id)!.dependencies) visit(dependency);
@@ -162,11 +168,33 @@ export function validateWorkflowProposal(input: unknown, options: { isRoleAvaila
     };
   });
   validateWorkflowTaskGraph(value.mode, tasks);
+  if (value.adaptive !== undefined && typeof value.adaptive !== "boolean") throw Error("Invalid adaptive scope");
+  if (value.tentative !== undefined && (!Array.isArray(value.tentative) || value.tentative.some(v => typeof v !== "string" || !v.trim()))) throw Error("Invalid tentative work");
+  const dynamic = value.kind === "composite" && typeof adapterId === "string" && adapterId.startsWith("dynamic.");
+  if ((value.adaptive || (value.plans !== undefined && !dynamic) || value.tentative !== undefined) && (value.kind !== "direct" || value.mode === "solo")) throw Error("Managed direct execution required");
+  const plans: PlanMapping[] = [];
+  if (value.plans !== undefined) {
+    if (!Array.isArray(value.plans) || !value.plans.length) throw Error("Plan mappings required");
+    const destinations = dynamic ? new Set<string>(JSON.parse(value.objective).body
+      .filter((step: { op: string }) => step.op === "stage").map((step: { id: string }) => step.id)) : ids;
+    for (const raw of value.plans) {
+      const basis = validateWorkflowBasis(raw);
+      if (basis.kind !== "plan" || plans.some(p => p.objectId === basis.objectId) || !Array.isArray(raw.links) || !raw.links.length) throw Error("Invalid or duplicate Plan mapping");
+      const links: PlanMapping["links"] = [];
+      for (const { task, entry } of raw.links) {
+        if (!destinations.has(task) || !Number.isSafeInteger(entry) || entry < 1 || links.some(l => l.task === task && l.entry === entry)) throw Error(`Invalid or duplicate task mapping: ${basis.objectId}`);
+        links.push({ task, entry });
+      }
+      plans.push({ ...basis, links });
+    }
+  }
   for (const task of tasks) if (task.checks && task.checks.length !== task.acceptance.length) {
     throw new TypeError(`frozen checks must cover every acceptance criterion for ${task.id}`);
   }
   return {
     kind: value.kind, mode: value.mode, objective: value.objective, tasks,
+    ...(plans.length && { plans }), ...(value.adaptive && { adaptive: true }),
+    ...(Array.isArray(value.tentative) && { tentative: [...value.tentative] }),
     seats: seats as number, supervision: value.supervision,
     ...(typeof value.maxTurns === "number" ? { maxTurns: value.maxTurns } : {}),
     ...(typeof value.maxMinutes === "number" ? { maxMinutes: value.maxMinutes } : {}),

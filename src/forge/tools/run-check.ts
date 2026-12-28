@@ -59,24 +59,19 @@ const runProcess = (start: () => import("node:child_process").ChildProcess, opts
     let aborted = false
     const onAbort = () => { aborted = true; killTree(child); settle({ code: null, output, timedOut: false, aborted: true }) }
     opts.signal?.addEventListener("abort", onAbort, { once: true })
+    let grace: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       timedOut = true
+      // A late close (or an inherited pipe) is not proof that the tree stopped.
+      // Allow taskkill to release the working directory, but bound the wait for inherited pipes.
       killTree(child)
+      grace = setTimeout(() => settle({ code: null, output, timedOut: true }), 2000)
     }, opts.timeoutMs)
-    // Safety net: never hold the gate longer than timeout + 30s even if the
-    // tree kill raced (orphaned grand-child still streaming). Unref'd and
-    // cleared on settle so a completed check leaves no timer delaying
-    // process exit.
-    const failsafe = setTimeout(
-      () => settle({ code: null, output, timedOut: true, spawnError: "timeout settle fallback" }),
-      opts.timeoutMs + 30_000,
-    )
-    failsafe.unref?.()
     const settle = (r: { code: number | null; output: string; timedOut: boolean; aborted?: boolean; spawnError?: string }) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      clearTimeout(failsafe)
+      clearTimeout(grace)
       opts.signal?.removeEventListener("abort", onAbort)
       resolveRun(r)
     }

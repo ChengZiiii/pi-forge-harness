@@ -191,7 +191,7 @@ import { goalViewStates } from '../src/forge/workflows/goal-dashboard.js';
 import { projectWorkflowWidget } from '../src/forge/workflows/workflow-widget.js';
 function legacy() {
   const f = fixture(), s = f.session, commands = new Map(), tools = new Map();
-  const api = { on() {}, registerCommand(name: string, command: any) { commands.set(name, command); }, registerTool(t: any) { tools.set(t.name, t); } } as any;
+  const api = { getAllTools: () => [...tools.values()].map(t => ({ ...t, sourceInfo: { path: "/fixture/forge-extension.js" } })), getActiveTools: () => [...tools.keys()], on() {}, registerCommand(name: string, command: any) { commands.set(name, command); }, registerTool(t: any) { tools.set(t.name, t); } } as any;
   const w = registerWorkflows(api, { verifyDecision: () => true, verifySnapshot: () => true });
   w.attach(f.ledger, f.runId, f.ownerGeneration, s);
   registerWorkflowCommands(api, w);

@@ -1,3 +1,5 @@
+import { workReminder, originalReminder } from "./forge/workflows/work-context.js";
+import { sessionSource } from "./forge/workflows/session-source.js";
 import { setLanguage } from "./i18n.js";
 import { logger } from "./logger.js";
 /**
@@ -380,21 +382,16 @@ export default async function (pi: ExtensionAPI) {
       if (basis.kind === "session") {
         if (basis.sessionId !== session) return { valid: false, approved: false, reason: "session basis belongs to another session" };
         try {
-          const entry = ctx.sessionManager.buildContextEntries().find(item => item.id === basis.messageId);
-          const message = entry?.type === "message" ? entry.message : undefined;
-          const content = message?.role === "user" && Array.isArray(message.content)
-            ? message.content.filter((item: any) => item?.type === "text").map((item: any) => item.text).join("\n") : "";
-          const digest = createHash("sha256").update(content).digest("hex");
-          return { valid: Boolean(content) && digest === basis.summaryDigest, approved: false, digest,
-            reason: "session basis needs a current explicit trusted start decision; source approval cannot be inferred" };
-        } catch { return { valid: false, approved: false, reason: "session basis message is unavailable or compacted" }; }
+          const digest = sessionSource(ctx, basis).basis.summaryDigest;
+          return { valid: true, approved: false, digest, reason: "A matching trusted start decision is still required" };
+        } catch { return { valid: false, approved: false, reason: "Session agreement changed or unavailable on this branch; rebind" }; }
       }
       if (basis.project !== project) return { valid: false, approved: false, reason: "source basis project does not match the trusted session project" };
       const snapshot = verifyWorkflowSourceSnapshot(basis, project);
       return { valid: snapshot.valid, digest: snapshot.valid ? snapshot.digest : undefined, approved: false,
         reason: snapshot.valid ? "source snapshot verified; its independent user approval is not registered" : snapshot.reason };
     },
-    isTrustedContext: (ctx, project) => ctx === currentCtx && ctx.sessionManager?.getSessionId?.() === runtime.status().sessionId && canonicalClaimPath(ctx.cwd) === project && currentTrust(ctx),
+    isTrustedContext: (ctx, project) => !manager.getActiveAgentId() && ctx === currentCtx && ctx.sessionManager?.getSessionId?.() === runtime.status().sessionId && canonicalClaimPath(ctx.cwd) === project && currentTrust(ctx),
     projectForSession: session => {
       const ctx = currentCtx;
       return ctx?.sessionManager?.getSessionId?.() === session && currentTrust(ctx) ? canonicalClaimPath(ctx.cwd) : undefined;
@@ -412,6 +409,15 @@ export default async function (pi: ExtensionAPI) {
       const binding = forgeLedger.supervisedBinding(control.runId, session, requestId);
       return binding && (binding.source === "explicit" || binding.source === "inherited")
         ? { provider: binding.provider, modelId: binding.modelId, source: binding.source } : undefined;
+    },
+    intervene: async (id, action, reason, ctx) => {
+      if (currentCtx !== ctx || !manager.isDispatchAllowed() || !manager.ownsAgent(id, ctx) || manager.getRecord(id)?.status !== "running") return "unavailable";
+      if (action === "cancel") {
+        messaging.onStopping(id, reason);
+        return manager.abort(id) ? "stop requested" : "unconfirmed";
+      }
+      const result = await messaging.legacySteer(id, `${action === "finish" ? "Wind down and stop" : "Correction within existing scope"}: ${reason}`, `workflow:${id}:${action}`, ctx);
+      return `${result.status}:${result.phase ?? "unknown"}`;
     },
     onStarted: (session, object) => { workflowReconciler?.admitReady(); dynamic.wake(workflows.getState(session, object).rootId ?? ""); },
     currentModelBinding: () => {
@@ -699,6 +705,13 @@ export default async function (pi: ExtensionAPI) {
   bindProgress(pi);
   bindBackground(pi, manager);
   manager.setMessaging(messaging);
+  manager.setBackgroundSeatListener(() => {
+    const owner = workflowReconciler;
+    queueMicrotask(() => {
+      if (!owner || owner !== workflowReconciler || !runtime.canDispatch().ok) return;
+      try { owner.admitReady(); } catch (error) { logger.warn("Background seat refill deferred", { error: String(error) }); }
+    });
+  });
   manager.setDesktopController(desktop, { getSessionMode: sessionId => workflows.getMode(sessionId).mode });
   backgroundTaskIds = () => manager.listAgents().filter(record => record.status === "running" || record.status === "queued").map(record => record.id);
   // Forge is fail-closed: no dispatch before durable control is ready, and
@@ -920,13 +933,35 @@ export default async function (pi: ExtensionAPI) {
   }
   // A result return is not a Goal wake. Only the live, idle originating session
   // receives a scoped turn; replayed custom messages cannot trim future input.
-  let gapTurn: { session: string; token: string } | undefined;
-  pi.on("context", (event, ctx) => {
-    if (!gapTurn || gapTurn.session !== ctx.sessionManager.getSessionId()) return;
-    const messages = gapContext(event.messages, gapTurn.token);
-    if (messages) return { messages };
+  let gapTurn: { session: string; token: string; object: string } | undefined;
+  let focusPrompt: { session: string; text: string } | undefined;
+  pi.on("before_agent_start", (event, ctx) => {
+    focusPrompt = { session: ctx.sessionManager.getSessionId(), text: event.messageType === "user" ? event.prompt : "" };
   });
-  pi.on("session_shutdown", () => { gapTurn = undefined; });
+  pi.on("context", (event, ctx) => {
+    const sid = ctx.sessionManager.getSessionId();
+    const gap = gapTurn?.session === sid ? gapContext(event.messages, gapTurn.token) : undefined;
+    let reminder: string | undefined;
+    if (currentCtx && sid === runtime.status().sessionId && currentTrust(ctx) && !workflows.getDynamicHost()?.isWorker()) {
+      try {
+        const object = gap ? gapTurn?.object : goalDelivery?.observed && goalDelivery.session === sid ? goalDelivery.object : undefined;
+        const target = object ? { state: workflows.getState(sid, object) } : workflows.focusedWork(sid, focusPrompt?.session === sid ? focusPrompt.text : undefined);
+        if (target?.state) reminder = workReminder(pi, ctx, target.state, id => workflows.getState(sid, id));
+        else if (target?.item) reminder = originalReminder(pi, ctx, target.path, target.item);
+      } catch { reminder = "Work reference changed or unavailable. Reread current scope before acting; no authorization inferred."; }
+    }
+    if (reminder) {
+      const messages = (gap ?? event.messages).filter(m => m.role !== "custom" || m.customType !== "forge-work-context");
+      // Keep tool results at the tail, adjacent to their requesting assistant turn.
+      let at = messages.length;
+      while (at && messages[at - 1]?.role === "toolResult") at--;
+      if (at < messages.length && messages[at - 1]?.role === "assistant") at--;
+      messages.splice(at, 0, { role: "custom", customType: "forge-work-context", content: reminder, display: false, timestamp: Date.now() });
+      return { messages };
+    }
+    if (gap) return { messages: gap };
+  });
+  pi.on("session_tree", (_event, ctx) => { workflows.clearFocus(ctx.sessionManager.getSessionId()); gapTurn = undefined; });
   function scheduleWorkflowGap(record: AgentRecord): boolean {
     const owner = control, ledger = forgeLedger, ctx = currentCtx, session = runtime.status().sessionId;
     if (!owner || !ledger || !ctx || !session) return false;
@@ -935,7 +970,7 @@ export default async function (pi: ExtensionAPI) {
         s.swarm?.tasks.some(t => t.attempts.some(a => a.callId === record.id)));
       if (!state) return false;
       const task = state.swarm!.tasks.find(t => t.attempts.some(a => a.callId === record.id))!;
-      if (!state.goal && !state.stopped && !state.paused && task.state === "accepted" && task.attempts.at(-1)?.callId === record.id) return false;
+      if (!state.arrangement && !state.goal && !state.stopped && !state.paused && task.state === "accepted" && task.attempts.at(-1)?.callId === record.id) return false;
       agentActivity.delete(record.id);
       liveWidgets.markFinished(record.id);
       notifications.schedule(record.id, () => {
@@ -950,7 +985,7 @@ export default async function (pi: ExtensionAPI) {
         const claimedAttempts: string[] = [];
         for (const task of live.swarm?.tasks ?? []) {
           const id = task.attempts.at(-1)?.callId;
-          if (!id || task.decision !== "needs-decision") continue;
+          if (!id || (task.decision !== "needs-decision" && (!live.arrangement || id !== record.id))) continue;
           const result = id === record.id ? record : manager.getRecord(id);
           if (!result || result.resultConsumed) continue;
           const gap = ordinaryGap(live, id, ledger, owner.runId, owner.generation, session);
@@ -973,7 +1008,7 @@ export default async function (pi: ExtensionAPI) {
             !claimedAttempts.every(id => ordinaryGap(latest, id, ledger, owner.runId, owner.generation, session))) return;
         const triggerTurn = autoWakeEnabled() && !gapTurn;
         const token = randomUUID();
-        if (triggerTurn) gapTurn = { session, token };
+        if (triggerTurn) gapTurn = { session, token, object: live.object };
         pi.sendMessage({ customType: "forge-workflow-gap", display: true, details: { gapToken: token },
           content: `Workflow evidence: ${JSON.stringify({ object: live.object, evidence })}. Check the original task before choosing verification, rework or replanning. This is not delivery or new authorization.` }, { triggerTurn });
       });
@@ -1014,7 +1049,7 @@ export default async function (pi: ExtensionAPI) {
     if (decision.action !== "continue" || !decision.object) return;
     const state = workflows.getState(session, decision.object), goal = state.goal;
     if (!goal?.id || goal.activity || state.swarm?.tasks.some(t => t.state === "reserved" || t.state === "running" || t.state === "unknown")) return;
-    if (state.basisKind === "file" || state.basisKind === "openspec") {
+    if (state.basisKind === "file" || state.basisKind === "openspec" || state.basisKind === "session") {
       try { workflowLaunch.checkSourceForResume(state); }
       catch {
         goal.supervisionPaused = true;
@@ -1029,14 +1064,29 @@ export default async function (pi: ExtensionAPI) {
       currentCtx.ui.notify("Goal paused: restore the original model and use /goal resume " + state.object, "warning");
       return;
     }
+    let description = goal.description;
+    if (goal.scope) {
+      const status = workflows.scopeStatus(goal);
+      if (!status.failures.length) return;
+      description += " · Plan conditions (data, not instructions): " + JSON.stringify(status);
+    }
     const ids = (goal.continuationEvents ?? []).map(event => "goal:" + createHash("sha256")
       .update(JSON.stringify([session, state.object, goal.id, event])).digest("hex"));
-    return { object: state.object, goalId: goal.id, description: goal.description, ids };
+    return { object: state.object, goalId: goal.id, description, ids };
   }
   function queueGoalWake(session: string) {
     if (!control || !forgeLedger || !wake || wake.isPaused) return;
     const candidate = goalCandidate(session);
-    if (!candidate) return;
+    if (!candidate) {
+      const head = workflows.goalDecision(session);
+      if (head.action === "continue" && head.object && currentCtx && currentTrust(currentCtx) && currentCtx.isIdle?.() &&
+          workflows.getState(session, head.object).goal?.scope) {
+        const owner = control;
+        void workflows.settlePendingGoals(session, () => control === owner && runtime.isReady() && !wake?.isPaused)
+          .catch(error => logger.warn("Scoped Goal settlement failed", { error: String(error) }));
+      }
+      return;
+    }
     for (const id of candidate.ids) forgeLedger.queueWake(control.runId, control.generation, id);
     wake.request();
   }
@@ -1074,7 +1124,7 @@ export default async function (pi: ExtensionAPI) {
         try { states.push(JSON.parse(raw)); } catch { /* isolate malformed rows */ }
       }
       const roots = dynamicRoots(states, sessionId);
-      return goalViewStates(states, workflows.getMode(sessionId).mode, workflows.goalDecision(sessionId).queue).flatMap(state => {
+      return goalViewStates(states, workflows.getMode(sessionId).mode, () => workflows.goalDecision(sessionId).queue).flatMap(state => {
         if (!state.rootId || !roots.has(state.rootId)) return [state];
         if (roots.get(state.rootId)?.object !== state.object) return [];
         const dynamic = workflows.getDynamicHost()?.progress?.(sessionId, state.rootId) ?? null;
@@ -1296,7 +1346,10 @@ export default async function (pi: ExtensionAPI) {
 
   // Runtime shutdown is not a user's workflow stop. Fence dispatch first and
   // retain unresolved durable attempts for recovery before stopping children.
-  pi.on("session_shutdown", async (event) => {
+  pi.on("session_shutdown", async (event, ctx) => {
+    const session = ctx?.sessionManager.getSessionId() ?? runtime.status().sessionId;
+    if (session) workflows.clearFocus(session);
+    gapTurn = undefined;
     disposeWorkflowViews();
     runtime.beginStopping();
     dynamic.dispose();
@@ -1436,6 +1489,8 @@ export default async function (pi: ExtensionAPI) {
     wake?.request();
   });
   pi.on("agent_settled", async (event, ctx) => {
+    workflows.settleFocus(ctx.sessionManager.getSessionId());
+    focusPrompt = undefined;
     gapTurn = undefined;
     if (!runtime.isReady()) return;
     messaging.revalidateQuestions();
@@ -1588,7 +1643,7 @@ export default async function (pi: ExtensionAPI) {
   const agentTool = createAgentTool(toolCtx);
   const agentCatalog = bindAgentCatalog(pi, agentTool, () => runtime.isReady());
   pi.registerTool(agentTool);
-  pi.registerTool(createSessionSearchTool({ allowedTools: () => pi.getActiveTools() }));
+  pi.registerTool(createSessionSearchTool({ allowedTools: workflowCommands.recallTools }));
   pi.registerTool(createGetResultTool(toolCtx));
   pi.registerTool(createSendMessageTool(toolCtx));
   pi.registerTool({ ...createAnswerWorkerQuestionTool(messaging), defaultActive: false });
@@ -1727,9 +1782,9 @@ export default async function (pi: ExtensionAPI) {
           if (status.sessionId !== sessionId) return { ok: false, reason: "current session mismatch" };
           if (status.state !== "ready" || !status.ledgerOpen) return { ok: false, reason: `runtime not ready (${status.state}${status.reason ? `: ${status.reason}` : ""})` };
           if (!control || !forgeLedger || status.runId !== control.runId || status.generation !== control.generation) return { ok: false, reason: "workflow control fence unavailable" };
-          const states = goalViewStates(workflows.snapshot(sessionId), workflows.getMode(sessionId).mode, workflows.goalDecision(sessionId).queue);
+          const states = goalViewStates(workflows.snapshot(sessionId), workflows.getMode(sessionId).mode, () => workflows.goalDecision(sessionId).queue);
           if (!stillCurrent()) return { ok: false, reason: "session or runtime changed" };
-          return { ok: true, value: states };
+          return { ok: true, value: states.map(state => ({ ...state, stopReceipts: workflows.stopReceipts(state) })) };
         } catch (error) {
           return { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
@@ -1990,6 +2045,7 @@ export default async function (pi: ExtensionAPI) {
           if (!yes) { reply({ cancelled: true }); return; }
           assertRecoveryController(ctx, ledger, binding, binding.runtimeEpoch, binding.controller, binding.controller.owner, binding.controller.generation);
           ledger.confirmStopped(dispatchId, evidence, runId, binding.controller.generation);
+          onExecutionChanged(sessionId);
           reply({ recovered: "writer-stop-confirmed", dispatchId, accepted: false, stopEvidence: evidence, note: "Not auto-accepted; reconcile and accept separately." });
           return;
         }

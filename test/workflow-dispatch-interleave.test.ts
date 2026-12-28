@@ -1,7 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { WorkflowLaunchService } from "../src/forge/workflows/launch-service.js";
+import { ordinaryGap } from "../src/forge/reconcile-wake.js";
+import { proposal, sessionBasis, trustedEvent } from "./workflow-admission-fixture.js";
 import { ForgeLedger } from "../src/forge/ledger.js";
 import { WorkflowReconciler } from "../src/forge/reconcile.js";
 import { registerWorkflows } from "../src/forge/workflows/index.js";
@@ -62,7 +65,7 @@ function setup(cwd: string, ledger: ForgeLedger, manager: AgentManager) {
     ledger.confirmStopped(id, "isolated runner stopped");
     return id;
   }
-  return { ledger, bridge, task, start, decide, receipt, state };
+  return { ledger, bridge, task, start, decide, receipt, state, api, manager, wf, cwd, gen };
 }
 
 it("3.1/4.12/4.13 one free Crew seat repairs only its own gap; a refused sibling stays blocked", () => {
@@ -101,5 +104,63 @@ it("4.3 stop between Manager preflight and SQLite admission wins without debitin
     expect(task("race").rework?.used).toBe(0);
     expect(ledger.getContinuationClaim("r", prior)).toBeUndefined();
     expect(ledger.attemptsForRun("r")).toHaveLength(1);
+  });
+});
+
+for (const seats of [2, undefined]) it(`adaptive Swarm seats=${seats} rolls within live capacity and settles a pre-edit receipt`, () => {
+  withBridge(({ ledger, bridge, task, state, api, manager, wf, cwd, gen }) => {
+    writeFileSync(join(cwd, "file.txt"), "fixture");
+    manager.setMaxConcurrent(3);
+    const ctx = { cwd } as any;
+    const service = new WorkflowLaunchService({ workflows: wf, ledger, runId: () => "r", ownerGeneration: () => gen,
+      currentSession: () => "s", projectForSession: () => cwd, isTrustedContext: () => true,
+      isRoleAvailable: () => true, roleDigest: role => manager.workflowRoleDigest(role, api, ctx), createContext: () => ctx,
+      verifyBasis: () => ({ valid: true, approved: true, digest: "a".repeat(64) }),
+      getAdmissionContext: () => ({ manager, reconciler: bridge }), onStarted: () => bridge.admitReady() });
+    wf.configureLaunch(service);
+    const job = (id: string, ...dependencies: string[]) => ({ ...proposal().tasks[0]!, agent: "crew-writer", id, dependencies,
+      claims: [{ path: "file.txt", mode: "read" as const }] });
+    const tasks = ["slow", "fast", "fill", "split", "duplicate", "verify"].map(id => job(id));
+    const prepared = service.prepare({ session: "s", objectId: "o", targetId: "target", basis: sessionBasis("s"),
+      proposal: proposal({ mode: "swarm", adaptive: true, seats, tasks }) });
+    if (prepared.status !== "prepared") throw Error(JSON.stringify(prepared));
+    const result = service.decide(prepared.prepared.ref, "start", trustedEvent(prepared.prepared));
+    expect(result, JSON.stringify(result)).toMatchObject({ status: "started" });
+    expect(state("o").swarm!.seats).toBe(seats ?? 4);
+    expect(ledger.attemptsForRun("r")).toHaveLength(seats ?? 3);
+    if (!seats) return;
+    const report = (index: number) => {
+      const id = task("o", index).attempts[0]!.callId;
+      ledger.bind(id, gen, id); ledger.start(id, gen);
+      ledger.recordResult(id, gen, id, id, JSON.stringify({ status: "completed", outcome: "executed", result: "finding" }));
+      ledger.confirmStopped(id); bridge.reconcile();
+      expect(ordinaryGap(state("o"), id, ledger, "r", gen, "s")?.reason).toBe("review worker report");
+      return id;
+    };
+    report(1);
+    expect(task("o", 2).attempts).toHaveLength(1);
+    const slow = task("o").attempts[0]!.callId;
+    service.updateArrangement("s", "o", { generation: state("o").generation, reason: "finding", remove: ["split", "duplicate"],
+      tasks: [job("extra", "fill"), job("verify", "extra"), job("check", "extra")] });
+    expect(report(0)).toBe(slow);
+    bridge.accept("o", "slow", ["independent"]);
+    bridge.reconcile();
+    expect(ledger.getAttempt(slow).accepted).toBe(1);
+    expect(ledger.attemptsForRun("r")).toHaveLength(3);
+    const id = task("o", 2).attempts[0]!.callId;
+    const intervene = (target: string, callId?: string) => service.updateArrangement("s", "o", {
+      generation: state("o").generation, reason: "withdraw", tasks: [], control: { task: target, action: "cancel", callId } });
+    expect(() => intervene("fill", slow)).toThrow(/current task/);
+    intervene("extra");
+    intervene("fill", id);
+    ledger.bind(id, gen, id); ledger.start(id, gen);
+    ledger.recordResult(id, gen, id, id, JSON.stringify({ status: "completed", outcome: "executed", result: "late" }));
+    bridge.reconcile();
+    expect(task("o", 2).attempts[0]?.report).toBe("late");
+    expect(task("o", 2).intervention?.stopped).toBe(false);
+    ledger.confirmStopped(id); bridge.reconcile(); bridge.reconcile();
+    expect(task("o", 2).intervention?.stopped).toBe(true);
+    expect(ledger.getAttempt(id).accepted).toBe(0);
+    expect(ledger.attemptsForRun("r")).toHaveLength(3);
   });
 });

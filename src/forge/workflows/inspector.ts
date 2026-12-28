@@ -116,6 +116,47 @@ function graph(scope: Scope, checkpoint?: DynamicRoot<Live>): Node[] {
   return result;
 }
 
+/** Half-open intervals from this execution only. A receipt is not a clock. */
+function executionNodes(state: WorkflowState, ledger: ForgeLedger) {
+  const swarm = state.swarm!;
+  const nodes = tasks(swarm.tasks, `×${swarm.seats}`);
+  const intervals = swarm.tasks.flatMap((task, i) => task.attempts.map(attempt => {
+    let row: Readonly<Record<string, unknown>> = {};
+    try {
+      const r = ledger.getAttempt(attempt.callId);
+      if (r.task_id === JSON.stringify([state.object, task.id]) && r.attempt === attempt.number) row = r;
+    } catch { /* unresolved historical attempt */ }
+    const time = (key: string) => typeof row[key] === "number" && Number.isSafeInteger(row[key]) ? row[key] as number : undefined;
+    const start = time("started_at"), stop = time("stopped_at"), reserved = time("reserved_at"), queued = time("queued_at");
+    return { node: nodes[i]!, number: attempt.number, start, stop, reserved, queued, status: row.state };
+  }));
+  for (const item of intervals) {
+    const { start, stop, reserved, queued } = item;
+    const queue = queued !== undefined && reserved !== undefined && reserved >= queued ? `${reserved - queued}ms` : unknown();
+    const wait = start !== undefined && reserved !== undefined && reserved <= start ? `${start - reserved}ms` : unknown();
+    const prefix = `#${item.number} ${t("queue", "排队")} ${queue} · ${t("reserved", "预留")} ${reserved ?? unknown()} · ${t("wait", "等待")} ${wait} · ${line(item.status)} ${start ?? unknown()} → ${stop ?? unknown()}`;
+    if (start === undefined || stop === undefined || stop < start) {
+      item.node.detail.push(`${prefix} · ${t("duration / concurrency unverified", "耗时与并发待核实")}`);
+      continue;
+    }
+    const changes = new Map<number, number>();
+    let uncertain = false;
+    for (const peer of intervals) {
+      if (peer.status === "not-started" || peer.status === "reserved") continue;
+      if (peer.start !== undefined && peer.start >= stop || peer.stop !== undefined && peer.stop <= start) continue;
+      if (peer.start === undefined || peer.stop === undefined || peer.stop < peer.start) { uncertain = true; continue; }
+      const from = Math.max(peer.start, start), to = Math.min(peer.stop, stop);
+      changes.set(from, (changes.get(from) ?? 0) + 1);
+      changes.set(to, (changes.get(to) ?? 0) - 1);
+    }
+    let count = 0;
+    const timeline = [...changes].sort(([a], [b]) => a - b).filter(([at, delta]) => delta && at < stop)
+      .map(([at, delta]) => `+${at - start}ms ×${count += delta}`);
+    item.node.detail.push(`${prefix} · ${stop - start}ms · ${t("verified concurrency", "已核实并发")} ${timeline.join(", ") || unknown()}${uncertain ? ` (${unknown()})` : ""}`);
+  }
+  return nodes;
+}
+
 /** Explicit menu read only. DynamicHost.details renews waits, so read the validated checkpoint instead. */
 export function readInspections(session: string, states: readonly WorkflowState[], prepared: readonly PreparedWorkflow[],
   ledger: ForgeLedger, runId: string, generation: number, cwd: string): Inspection[] {
@@ -143,7 +184,7 @@ export function readInspections(session: string, states: readonly WorkflowState[
     if (root && record?.proposal.adapterId?.startsWith("dynamic.")) {
       const c = store().read(root), { program, bindings } = c.definition.preview;
       push(title, graph({ ...program, bindings }, c));
-    } else if (state.swarm) push(title, tasks(state.swarm.tasks, `×${state.swarm.seats}`));
+    } else if (state.swarm) push(title, executionNodes(state, ledger));
     else if (state.plan) {
       const plan = parsePlanLoose(state.plan);
       if (plan) push(title, plan.tasks.map(task => node(String(task.n), task.text, undefined, {

@@ -7,7 +7,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { canonicalClaimPath } from "../forge/ledger.js";
 import { t } from "../i18n.js";
 import { readWorkflowDelivery } from "../forge/workflows/markdown-delivery.js";
-import { missingBindings, verifiedTemplateValue, portableProjectDefinition, listProjectWorkflowFiles, publicProjectFile, type ProjectFile, type ProjectFileKind } from "../forge/workflows/project-workflow-files.js";
+import { workNotesDigest, missingBindings, verifiedTemplateValue, portableProjectDefinition, listProjectWorkflowFiles, publicProjectFile, type ProjectFile, type ProjectFileKind } from "../forge/workflows/project-workflow-files.js";
+import { fileStatus } from "../forge/workflows/project-work.js";
 import { workflowPath } from "../forge/workflows/workflow-files.js";
 import type { registerWorkflows } from "../forge/workflows/index.js";
 import { matchesKey, visibleWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
@@ -59,9 +60,9 @@ function baseDetail(source: string, location?: string): string[] {
 
 const unknown = () => t("unknown", "未知");
 const historical = () => t("Last record only · current status unverified", "仅最后记录 · 当前状态待核实");
-function comparable(item?: ProjectFile) {
+function comparable(item?: ProjectFile, notesDigest?: string) {
   if (!item) return;
-  return JSON.parse(JSON.stringify([item.title, item.definition, item.progress ?? [], item.pending ?? []]));
+  return JSON.parse(JSON.stringify([item.title, item.definition, item.progress ?? [], item.pending ?? [], notesDigest ?? workNotesDigest(item.notes)]));
 }
 function fileEntry(raw: ProjectFile, location?: string, note?: string): ProjectEntry {
   if (raw.kind === "template" && !verifiedTemplateValue(raw.definition, raw.revision)) {
@@ -76,6 +77,14 @@ function fileEntry(raw: ProjectFile, location?: string, note?: string): ProjectE
     get detail() {
       const item = displayProjectFile(raw);
       return [...baseDetail(source, location), `${scope} · ${clean(item.id)} · ${t("Revision", "版本")}: ${clean(item.revision)}`,
+        ...(item.kind === "plan" ? [
+          ...((item.notes?.marks ?? []).map(m => `${m.done ? "[x]" : "[ ]"} ${clean(m.id)} · ${clean(m.text)}`)),
+          `${t("Recorded acceptance", "文档验收记录")}: ${fileStatus(item) === "open" ? t("not verified", "未核实") : strings(item.notes?.results).map(clean).join("; ")}`,
+          ...(location ? [t("Continue the original: ask to select this path and its current digest. For an independent draft use", "继续原件：请指定此路径并选用当前摘要。另作独立草稿用") + ` /workflow files derive plan ${clean(item.id)} <new-id>`] : []),
+        ] : []),
+        `${t("Stop point", "停点")}: ${clean(item.notes?.stopPoint || item.notes?.work?.stopPoint || unknown())}`,
+        `${t("Tentative · not dispatched", "暂定 · 未派发")}: ${strings(item.notes?.work?.tentative).map(clean).join("; ") || unknown()}`,
+        ...strings(item.notes?.revisions).map(value => `${t("Revision note", "修订说明")}: ${clean(value)}`),
         note ?? `${t("Session / record time / relation", "会话／记录时间／关联")}: ${unknown()}`, historical(),
         `${t("Missing items / pending", "缺失项／未决")}: ${strings(item.pending).map(clean).join("; ") || unknown()}`,
         `${t("Rebind", "重绑")}: ${missingBindings(item).map(clean).join("; ")}`,
@@ -87,9 +96,26 @@ function fileEntry(raw: ProjectFile, location?: string, note?: string): ProjectE
 function unavailable(id: string): ProjectEntry {
   return { id, title: t("Unavailable source", "来源不可用"), summary: clean(id), detail: [clean(id), historical()] };
 }
-function projectFileEntries(project: string, kind: WorkflowProjectKind): ProjectEntry[] {
+function projectFileEntries(project: string, kind: WorkflowProjectKind, workflows: Workflows, session: string): ProjectEntry[] {
   const result: ProjectEntry[] = [];
   const folders = kind === "dynamic" ? ["dynamic", "templates"] : [`${kind}s`];
+  if (workflows.projectOriginals) {
+    let offset: number | undefined = 0;
+    const unavailablePaths = new Set<string>();
+    do {
+      const page = workflows.projectOriginals(session, { offset, limit: 100, status: "all", detail: true }, true);
+      for (const row of page.items) {
+        if (!row.path || !row.item || !selectedKind(row.item.kind, kind)) continue;
+        const entry = fileEntry(row.item, row.path);
+        const warnings = page.issues.filter(issue => issue.path === row.path).map(issue => clean(issue.error));
+        entry.summary = [entry.summary, row.status, ...warnings].join(" · ");
+        result.push(entry);
+      }
+      for (const issue of page.issues) if (issue.path && folders.includes(issue.path.replaceAll("\\", "/").split("/")[2]) && issue.error.includes("unavailable for dependent work")) unavailablePaths.add(issue.path);
+      offset = page.nextOffset;
+    } while (offset !== undefined);
+    return [...result, ...Array.from(unavailablePaths, unavailable)];
+  }
   for (const row of listProjectWorkflowFiles(project)) {
     if (row.item && selectedKind(row.item.kind, kind)) result.push(fileEntry(row.item, row.path));
     else if (row.error && folders.includes(row.path.replaceAll("\\", "/").split("/")[2])) result.push(unavailable(row.path));
@@ -155,7 +181,7 @@ function projectDefinitionEntries(workflows: Workflows, project: string, kind: W
         portable.progress = strings(last.progress);
         portable.pending = strings(last.pending);
       }
-      result.push({ id: `store:${identity}`, identity, content: last && !portable?.progress ? undefined : comparable(portable), title: clean(objective),
+      result.push({ id: `store:${identity}`, identity, content: last && !portable?.progress ? undefined : comparable(portable, typeof last?.notesDigest === "string" ? last.notesDigest : undefined), title: clean(objective),
         summary: clean(`${type} · ${t("Project definition store", "项目定义库")} · ${t("revision", "版本")} ${String(revision)} · ${id}${last?.state ? ` · ${last.state}` : ""}`),
         get detail() {
           const item = definition();
@@ -225,7 +251,7 @@ function readEntries(ctx: ExtensionContext, kind: WorkflowProjectKind, workflows
   if (kind === "goal" || kind === "plan" || kind === "dynamic") read("ledger", () =>
     (workflows.projectViewRecords?.(session, kind) ?? []).map(row => row.item ? fileEntry(row.item, undefined,
       [row.sessionTag ?? unknown(), row.relation, row.updatedAt ?? unknown(), row.turns].filter(Boolean).join(" · ")) : unavailable(`ledger:${row.error}`)));
-  read("files", () => projectFileEntries(project, kind));
+  read("files", () => projectFileEntries(project, kind, workflows, session));
   if (kind === "dynamic") read("templates", () => personalEntries(workflows, session));
   read("reports", () => reportEntries(project));
   const first = new Map<string, ProjectEntry>();
@@ -358,8 +384,7 @@ export async function showWorkflowProject(ctx: ExtensionContext, kind: WorkflowP
     if (!valid()) return;
     if (typeof ctx.ui.setWidget === "function") {
       mounted = true;
-      ctx.ui.setWidget(WORKFLOW_PROJECT_WIDGET, lines, widgetOptions);
-      return;
+      try { ctx.ui.setWidget(WORKFLOW_PROJECT_WIDGET, lines, widgetOptions); return; } catch { /* Fall back to plain RPC text. */ }
     }
     // Standard RPC hosts may offer selection without widget frames; keep the same plain text readable.
     try { ctx.ui.notify?.(lines.join("\n"), "info"); } catch { /* display is optional */ }

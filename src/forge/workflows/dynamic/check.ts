@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { ArtifactError } from "./artifacts.js";
+import { ArtifactError } from "./artifact-error.js";
 import { runFixedEntry } from "../../tools/run-check.js";
 import { freeze, need, type Bindings } from "./data.js";
 

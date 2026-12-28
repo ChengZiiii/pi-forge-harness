@@ -1,3 +1,4 @@
+import { taskSettled } from "./workflows/swarm-scheduler.js";
 import type { WorkflowOperations } from "./workflows/workflow-types.js";
 import type { ForgeLedger } from "./ledger.js";
 
@@ -98,8 +99,12 @@ export function ordinaryGap(state: import("./workflows/workflow-types.js").Workf
       !state.consumed.includes(auth.decisionId)) return;
   const task = state.swarm.tasks.find(t => t.attempts.at(-1)?.callId === id);
   const last = task?.attempts.at(-1);
-  if (!task || !last || task.decision !== "needs-decision") return;
-  const reason = task.state === "failed" && last.status === "failed" ? "worker failed" :
+  if (!task || !last) return;
+  const settled = !!state.arrangement && !state.swarm.ownedChildren.length && state.swarm.tasks.every(taskSettled);
+  const review = !!state.arrangement && task.state === "reported" && last.status === "reported" && !last.checks?.length && !task.decision;
+  if (task.intervention?.action === "cancel" && !settled) return;
+  if (!settled && !review && task.decision !== "needs-decision") return;
+  const reason = settled ? "arrangement settled; decide next tasks or close" : review ? "review worker report" : task.state === "failed" && last.status === "failed" ? "worker failed" :
     task.state === "reported" && last.status === "reported" && last.checkFailure ? "acceptance check failed" : undefined;
   if (!reason) return;
   const decision = ledger.getDecision(auth.decisionId);
@@ -111,6 +116,6 @@ export function ordinaryGap(state: import("./workflows/workflow-types.js").Workf
       !admission || admission.attempt_id !== id || admission.session_id !== session || admission.owner_epoch !== state.ownerEpoch ||
       admission.object_id !== state.object || admission.role_digest !== state.roleDigests?.[task.id] ||
       row.run_id !== run || row.current_generation !== generation || row.generation !== generation || row.task_id !== key ||
-      row.attempt !== last.number || row.stopped !== 1 || row.state !== "reported" || row.accepted || row.observation_state === "unknown") return;
-  return { key: JSON.stringify([state.rootId, state.ownerEpoch, task.id, id]), object: state.object, task: task.id, reason };
+      row.attempt !== last.number || row.stopped !== 1 || row.state !== "reported" || Boolean(row.accepted) !== (settled && task.state === "accepted") || row.observation_state === "unknown") return;
+  return { key: JSON.stringify([state.rootId, state.ownerEpoch, ...(settled ? ["settled", state.swarm.tasks.map(t => t.attempts.at(-1)?.callId)] : [task.id, id])]), object: state.object, task: task.id, reason };
 }

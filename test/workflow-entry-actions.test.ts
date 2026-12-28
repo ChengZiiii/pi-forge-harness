@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { registerWorkflowCommands } from "../src/forge/workflows/commands.js";
+import { registerWorkflowCommands, renderWorkflowPanel } from "../src/forge/workflows/commands.js";
 import { WorkflowLaunchService } from "../src/forge/workflows/launch-service.js";
 import { fixture } from "./workflow-admission-fixture.js";
 
@@ -20,7 +20,7 @@ function setup() {
   const commands = new Map<string, any>(), tools = new Map<string, any>(), events = new Map<string, () => void>();
   const text = "Review files\nDo not execute";
   const ctx = { cwd: f.directory, hasUI: true, mode: "rpc", sessionManager: { getSessionId: () => f.session,
-    buildContextEntries: () => [{ id: "u", type: "message", message: { role: "user", content: [{ type: "text", text }] } }] },
+    getBranch: () => [{ id: "u", type: "message", message: { role: "user", content: [{ type: "text", text }] } }] },
     ui: { notify: vi.fn(), confirm: vi.fn(async () => true), select: vi.fn(async (_: string, choices: string[]) => choices[0]) } };
   const service = new WorkflowLaunchService({ workflows: f.workflows, ledger: f.ledger, runId: () => f.runId,
     ownerGeneration: () => f.ownerGeneration, currentSession: () => f.session, projectForSession: () => f.directory,
@@ -51,6 +51,13 @@ it.each(["crew", "swarm", "dynamic"])("routes %s without converting legacy error
   await h.handle.showStatus(h.ctx as never, kind as never);
   expect(ui.status).toHaveBeenCalledTimes(2);
   expect(ui.status.mock.calls[0][1]).toBe(kind);
+  const legacy = kind === "dynamic"
+    ? "help prepare eval template revise continue resize fill answer list status preview approve-source start defer attach-goal resume-goal history cancel preconfirm revoke pause-dispatch resume-dispatch pause-supervision resume-supervision switch edit"
+    : `help list show status check begin close pause resume stop accept rework${kind === "swarm" ? " update" : ""}`;
+  for (const action of legacy.split(" ")) {
+    await h.command(kind, action);
+    expect(turns.submit, action).not.toHaveBeenCalled();
+  }
   await h.command(kind, "new");
   await h.command(kind, "{broken");
   await h.command(kind, kind === "dynamic" ? "prepare broken" : "begin object broken");
@@ -135,4 +142,52 @@ it("ignores late actions when the session shuts down while a confirmation is ope
   expect(h.ctx.ui.confirm).toHaveBeenCalledOnce();
   expect(() => h.service.requireApprovedSource(p.ref)).toThrow();
   expect(h.workflows.dynamicStore(h.session).templates()).toEqual([]);
+});
+
+it("prints workflow help, inspection and expired decision errors without prompting", async () => {
+  const h = setup();
+  Object.assign(h.ctx, { mode: "print", hasUI: false });
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    await h.command("workflow", "help");
+    expect(stderr.mock.calls.at(-1)?.[0]).toContain("/workflow");
+    await h.command("workflow", "start expired");
+    expect(stderr.mock.calls.at(-1)?.[0]).toContain("Preparation is missing");
+    const inspect = vi.spyOn(h.service, "inspect").mockReturnValue({ objectId: "demo" } as never);
+    await h.command("workflow", "inspect demo");
+    expect(inspect).toHaveBeenCalledWith(h.session, "demo");
+    expect(stderr.mock.calls.at(-1)?.[0]).toContain('"objectId": "demo"');
+    expect(h.ctx.ui.confirm).not.toHaveBeenCalled();
+    expect(h.ctx.ui.notify).not.toHaveBeenCalled();
+  } finally { stderr.mockRestore(); }
+});
+
+it.each(["crew", "swarm"])("retains %s receipts and plan diagnostics when the document is broken", mode => {
+  const state = { object: "demo", mode, generation: 2, paused: true, plan: "broken plan",
+    swarm: { objective: "review", tasks: [{ id: "one", description: "check", claims: [], acceptance: [], state: "reported", dependencies: [], attempts: [{ callId: "call", status: "reported", evidence: ["proof"] }] }] },
+    stopReceipts: { call: true } };
+  const before = structuredClone(state);
+  const panel = renderWorkflowPanel(state as never);
+  expect(panel).toContain("missing frontmatter");
+  expect(panel).toContain("reported, stopped, not accepted");
+  expect(panel).toContain("proof");
+  expect(panel).toContain("Paused:");
+  expect(panel).not.toContain("authorized");
+  expect(state).toEqual(before);
+});
+
+it.each(["crew", "swarm"] as const)("%s closes withdrawn work without reporting delivery", async mode => {
+  const h = setup();
+  h.workflows.bind({ session: h.session, object: "demo", mode, generation: 1, paused: false, stopped: false, consumed: [],
+    swarm: { version: 1, owner: h.session, runId: h.runId, state: "active", objective: "review", seats: 1, revision: 1, ownedChildren: [],
+      tasks: [{ id: "old", description: "old", claims: [], dependencies: [], acceptance: [], attempts: [], state: "failed",
+        intervention: { task: "old", action: "cancel", generation: 0, reason: "removed", delivery: "withdrawn", stopped: true } }] } });
+  await h.command(mode, "show demo");
+  expect(h.ctx.ui.notify.mock.calls.flat().join(" ")).toContain("not dispatched, not accepted");
+  const view = h.service.inspect(h.session, "demo");
+  expect(view.progress).toMatchObject({ total: 0, accepted: 0 });
+  expect(view.tasks?.failed).toBe(0);
+  await h.command(mode, "close demo");
+  expect(h.workflows.getState(h.session, "demo").swarm?.state).toBe("closed");
+  expect(h.service.inspect(h.session, "demo").dispatch).toBe("stopped");
 });

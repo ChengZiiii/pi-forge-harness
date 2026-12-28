@@ -35,13 +35,13 @@ function harness() {
   const message = { id: "user-1", type: "message", message: { role: "user", content: [{ type: "text", text: "Read  only" }] } };
   const branch = [message];
   const ctx = { cwd: f.directory, hasUI: true, mode: "rpc", sessionManager: {
-    getSessionId: () => f.session, getBranch: () => [message], buildContextEntries: () => branch,
+    getSessionId: () => f.session, getBranch: () => branch, buildContextEntries: () => [],
   }, ui: { confirm: vi.fn(async () => true), notify: vi.fn((_text: string, _level: string) => {}) } };
   const service = new WorkflowLaunchService({
     workflows: f.workflows, ledger: f.ledger, runId: () => f.runId, ownerGeneration: () => f.ownerGeneration,
     currentSession: () => f.session, projectForSession: () => f.directory, isTrustedContext: () => true,
     isRoleAvailable: () => true, roleDigest: role => `fixture:${role}`, createContext: () => ctx as never,
-    // Simulate getEntry still finding the old message even after compaction.
+    // An optimistic adapter cannot replace the independent branch check.
     verifyBasis: () => ({ valid: true, approved: false, digest: createHash("sha256").update("Read  only").digest("hex") }),
     getAdmissionContext: () => ({ manager: {} as never, reconciler: { admitAuthorized: request => {
       const { nextState: state, allowedTaskIds, ...binding } = request;
@@ -74,13 +74,22 @@ function harness() {
   return { ...f, service, call, prepare, enable, branch, ctx };
 }
 
-it("never substitutes archived branch history for active evidence after compaction", async () => {
+it("binds outside the compacted window but rejects removal from the active branch", async () => {
   const h = harness(), ref = await h.prepare();
   await h.call(`approve-source ${ref}`);
   h.branch.length = 0;
   expect(await h.call(`start ${ref}`)).toContain('"stale"');
   expect(await h.call(`prepare other target session ${JSON.stringify(proposal())}`)).toMatch(/no readable/i);
   expect(h.ledger.attemptsForRun(h.runId)).toEqual([]);
+});
+
+it("edited text and withdrawn session receipts cannot authorize launch or resume", async () => {
+  const h = harness(), ref = await h.prepare();
+  await h.call(`approve-source ${ref}`);
+  h.branch[0]!.message.content[0]!.text = "edited";
+  expect(await h.call(`start ${ref}`)).toContain('"stale"');
+  expect(h.ledger.attemptsForRun(h.runId)).toEqual([]);
+  expect(() => h.service.checkSourceForResume({ session: h.session, basisKind: "session" } as any)).toThrow(/rebind/i);
 });
 
 it.each(["crew", "swarm"] as const)("warns on overlapping %s claims without calling admission", mode => {

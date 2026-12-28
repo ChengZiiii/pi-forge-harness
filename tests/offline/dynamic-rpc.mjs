@@ -309,7 +309,7 @@ async function run(scenario) {
     } } }));
     const versions = checkVersions(defaultPi, env, coverage);
     env.NODE_V8_COVERAGE = coverage;
-    launch(env);
+    launch(creator ? { ...env, PI_FORGE_DATA_DIR: path.join(root, 'creator-forge') } : env);
     if (pipeline || restart || creator || w5 || scenario === 'race-fill') {
       await rpc('prompt', { message: 'DYNAMIC_SESSION_SEED' });
       await proc.waitRecordFrom(0, e => e.type === 'agent_end', 'persist local session');
@@ -414,7 +414,10 @@ async function run(scenario) {
       input.candidate = candidate;
     }
     if (creator) {
-      const saved = JSON.parse(await command(`/dynamic template save markers ${JSON.stringify(input)}`));
+      const source = JSON.parse(input.bindings);
+      source.inputs = { label: { type: 'string', value: 'creator-only' }, flag: { type: 'bool', value: true } };
+      const info = { purpose: 'marker verification', defaults: { flag: false } };
+      const saved = JSON.parse(await command(`/dynamic template save markers ${JSON.stringify({ ...input, info, bindings: JSON.stringify(source) })}`));
       assert.equal(saved.dispatched, false);
       assert.equal(saved.programDigest, createHash('sha256').update(input.program).digest('hex'));
       assert.deepEqual(attempts(), []);
@@ -428,8 +431,19 @@ async function run(scenario) {
       assert.notEqual(current.sessionId, former.sessionId);
       assert.deepEqual(requests, ['seed', 'seed']);
       assert.deepEqual(JSON.parse(await command('/dynamic list')), []);
-      input.revision = saved.result.revision;
-      assert.deepEqual(JSON.parse(await command(`/dynamic template view ${input.revision}`)), saved.result);
+      const entries = JSON.parse(await command('/dynamic template list marker'));
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].purpose, info.purpose);
+      assert.equal(entries[0].revision, saved.result.revision);
+      assert(!JSON.stringify(entries).includes('creator-only'));
+      assert.match(await command(`/dynamic template view ${saved.result.revision}`), /unknown revision/);
+      input.template = { name: 'markers' };
+      input.values = { label: 'new-owner' };
+      const { modules, artifacts, checks, questions } = JSON.parse(input.bindings);
+      input.bindings = { modules, artifacts, checks, questions };
+      assert.deepEqual(entries[0].required, ['label']);
+      input.objective = 'Check new owner markers';
+      evidence.named = entries[0];
       delete input.program;
       evidence.owners = [former, current].map(s => [s.sessionId, s.model.id]);
       assert.deepEqual(evidence.owners.map(o => o[1]), ['designer', 'script']);
@@ -437,6 +451,14 @@ async function run(scenario) {
     const seedCount = requests.length;
     const prepared = JSON.parse(await command(api.prepare(scenario === 'restart' ? asTypedDraft(input) : input)));
     assert.equal(prepared.status, 'prepared', JSON.stringify(prepared.missing));
+    if (scenario === 'rebind') {
+      assert.equal(prepared.template.revision, evidence.named.revision);
+      const preview = JSON.parse(prepared.prepared.proposal.objective);
+      assert.equal(preview.bindings.inputs.label.value, 'new-owner');
+      assert.equal(preview.bindings.inputs.flag.value, false);
+      assert.equal(preview.objective, input.objective);
+      assert(!JSON.stringify(prepared).includes('creator-only'));
+    }
     if (scenario === 'questions') await inspectorRpc(proc, root, prepared.prepared);
     const ref = prepared.prepared.ref;
     assert.match(ref, /^[a-f0-9-]{36}$/i);
@@ -680,6 +702,19 @@ async function run(scenario) {
         const replacement = { program: input.program, bindings: JSON.stringify(bindings) };
         const draft = w5 ? replacement : asTypedDraft(replacement);
         const revise = `/dynamic revise ${runId} ${JSON.stringify(draft)}`;
+        if (!w5) {
+          const changed = structuredClone(bindings);
+          changed.checks.suite.timeout++;
+          changed.inputs.extra = { type: 'string', value: 'review' };
+          const candidate = { program: input.program, bindings: JSON.stringify(changed) };
+          const review = JSON.parse(await command(`/dynamic revise ${runId} ${JSON.stringify(candidate)}`));
+          assert.equal(review.status, 'review');
+          assert.deepEqual(review.diff.affected.inputs, ['extra']);
+          assert.deepEqual(review.diff.affected.checks, ['suite']);
+          assert.deepEqual(snapshot(runId).state.budget, failed.state.budget);
+          assert.deepEqual(snapshot(runId).definition, failed.definition);
+          evidence.reviewOnly = review.diff.affected;
+        }
         const preview = w5 ? await ownerTool('dynamic_prepare', { predecessor: runId, draft: JSON.stringify(draft) }) : JSON.parse(await command(revise));
         assert.equal(preview.status, 'handoff');
         assert.deepEqual(Object.keys(preview.diff.reuse), prior.map(id => `body/${id}`));
@@ -797,6 +832,12 @@ async function run(scenario) {
     }
     assert.equal(await proc.stop(), 0);
     if (errors.length) throw errors[0];
+    if (scenario === 'mixed') {
+      for (const dir of ['crews', 'swarms']) assert(!existsSync(path.join(work, '.pi/forge', dir)));
+      const workers = snapshot(runId).state.attempts.filter(a => a.child && a.child !== a.id).map(a => a.child);
+      assert.equal(new Set(workers).size, 3);
+      evidence.distinctWorkers = workers.length;
+    }
     const allRows = attempts();
     if (evidence.design) assert.deepEqual(allRows.filter(row => row.root === null), [evidence.design]);
     const rows = evidence.design ? allRows.filter(row => row.root !== null) : allRows;

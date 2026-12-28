@@ -11,6 +11,7 @@ import { approvalDigest, goalDigest, registerWorkflows, workflowVersion, type Go
 import { renderGoalDashboard } from "../src/forge/workflows/goal-dashboard.js";
 import { renderPlan } from "../src/forge/workflows/plan-file.js";
 import { projectWorkflowWidget as project } from "../src/forge/workflows/workflow-widget.js";
+import { projectWorkflowStatus } from "../src/ui/workflow-status.js";
 import { WorkflowWidget } from "../src/ui/workflow-widget.js";
 import { disposeWorkflowInspector, showWorkflowInspector } from "../src/ui/workflow-inspector.js";
 
@@ -39,6 +40,10 @@ describe("workflow projection", () => {
       const snapshot = f.ledger.workflowSnapshot(f.runId, f.ownerGeneration, "s");
       expect(service.inspect("s", s.object)).toMatchObject({ supervision: status, dispatch: "enabled", goal: { turnsUsed: 7, elapsedMinutes: 12 } });
       expect(renderGoalDashboard([state], now)).toContain(`Status: ${label}`);
+      const panel = projectWorkflowStatus("goal", "s", [state]).rows[0]!.summary;
+      expect(panel).toContain(`Goal ${label}`);
+      expect(panel).toContain("7/30");
+      expect(panel).toContain("12/60");
       if (status === "none") expect(text(state)).not.toContain("Goal");
       else expect(text(state)).toContain(label);
       expect(f.ledger.workflowSnapshot(f.runId, f.ownerGeneration, "s")).toEqual(snapshot);
@@ -426,4 +431,20 @@ it("notifies only on committed workflow changes and isolates readers from the wr
     ledger.close();
     rmSync(project, { recursive: true, force: true });
   }
+});
+
+it("keeps ledger facts across a broken document, wave settlement and dependency waits", () => {
+  const s = group("crew");
+  s.plan = "broken";
+  s.swarm!.tasks[0]!.state = "reported";
+  expect(text(s)).toMatch(/1 running.*1 failed.*1 reported · pending review/);
+  s.swarm!.tasks.pop();
+  for (const task of s.swarm!.tasks) task.state = "accepted";
+  expect(text(s)).toContain("wave 2/2 · next undecided");
+  s.swarm!.tasks[0]!.state = "ready";
+  s.swarm!.tasks[0]!.dependencies = ["t1"];
+  s.swarm!.tasks[1]!.state = "running";
+  expect(text(s)).toContain("waiting for dependencies");
+  s.swarm!.state = "closed";
+  expect(text(s)).not.toContain("Crew");
 });

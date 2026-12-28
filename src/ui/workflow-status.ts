@@ -1,7 +1,9 @@
+import { countedTask, executionFacts } from "../forge/workflows/execution-facts.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { canonicalClaimPath } from "../forge/ledger.js";
 import { stripVTControlCharacters } from "node:util";
 import { t } from "../i18n.js";
+import { workflowBackend } from "../forge/workflows/workflow-backend.js";
 import { WorkflowLaunchService } from "../forge/workflows/launch-service.js";
 import { dynamicRoots, inspectDynamic, type DynamicHost } from "../forge/workflows/dynamic/entry.js";
 import type { WorkflowInspectProjection } from "../forge/workflows/workflow-launch-types.js";
@@ -24,6 +26,7 @@ type Row = {
   rootId?: string;
   ref?: string;
   kind: Kind;
+  generation?: number;
   prepared: boolean;
   paused: boolean;
   stopped: boolean;
@@ -33,6 +36,7 @@ type Row = {
   waiting: boolean;
   active: boolean;
   title: string;
+  tuiTitle?: string;
   summary: string;
   details: string[];
 };
@@ -54,9 +58,10 @@ function objectiveOf(prepared: PreparedWorkflow): string {
   catch { return clean(prepared.objectId); } // Never use a serialized program as its title.
 }
 
-function rowTitle(object: string, objective: string): string {
+function rowTitle(object: string, objective: string) {
   const id = clean(object);
-  return objective === id ? id : `${truncateToWidth(objective, 28)} · ${id}`;
+  return { title: objective === id ? id : `${objective} · ${id}`,
+    tuiTitle: objective === id ? id : `${truncateToWidth(objective, 28)} · ${id}` };
 }
 
 function latestByObject(states: readonly WorkflowState[], session: string): WorkflowState[] {
@@ -89,7 +94,7 @@ function statusFor(state: WorkflowState, view?: WorkflowInspectProjection, dynam
   if ((view?.tasks?.pendingVerification ?? 0) > 0) return t("Pending verification", "待核验");
   if (state.plan && !state.executionAuthorization) return executionPhase(state);
   if (state.swarm?.tasks?.some(task => task.state === "reported")) return t("Pending verification", "待核验");
-  if (state.swarm?.tasks?.some(task => task.state === "failed" || task.state === "unknown")) return t("Blocked", "受阻");
+  if (state.swarm?.tasks?.filter(countedTask).some(task => task.state === "failed" || task.state === "unknown")) return t("Blocked", "受阻");
 
   if (state.executionAuthorization) return t("Ready", "已准备");
   if (state.plan || state.swarm || state.composite) return t("Prepared", "已准备");
@@ -118,7 +123,7 @@ function stateDetails(state: WorkflowState, view?: WorkflowInspectProjection, dy
     if (view.dispatch) lines.push(`${t("Dispatch", "派发")}: ${clean(view.dispatch)}`);
     for (const reason of view.reasons) lines.push(`${t("Record", "记录")}: ${clean(reason)}`);
   } else if (state.swarm) {
-    const tasks = state.swarm.tasks;
+    const tasks = state.swarm.tasks.filter(countedTask);
     const accepted = tasks.filter(row => row.state === "accepted").length;
     lines.push(`${t("Progress", "进度")}: ${accepted} ${t("accepted", "已验收")} / ${tasks.length}`);
     const current = tasks.find(row => row.state === "running" || row.state === "reserved" || row.state === "reported");
@@ -141,6 +146,7 @@ export function projectWorkflowStatus(
   service?: WorkflowLaunchService,
   host?: DynamicHost,
   stopPending?: (rootId: string) => boolean,
+  scopeStatus?: WorkflowRegistry["scopeStatus"],
 ): StatusData {
   const latest = latestByObject(states, session);
   const dynamicByRoot = dynamicRoots(latest, session);
@@ -191,22 +197,50 @@ export function projectWorkflowStatus(
     const plan = state.plan ? parsePlanLoose(state.plan) : undefined;
     const objective = kind === "goal" ? clean(state.goal?.description, state.object) : kind === "plan" ? clean(plan?.goal, state.object) : state.composite?.record ? objectiveOf(state.composite.record) : clean(state.swarm?.objective, clean(state.object));
     let view: WorkflowInspectProjection | undefined;
-    if ((kind === "crew" || kind === "swarm") && service) try { view = service.inspect(session, state.object); } catch { /* Damaged peers stay visible as fallback rows. */ }
+    if ((kind === "crew" || kind === "swarm") && service) try { view = workflowBackend(service, session).inspect(state.object); } catch { /* Damaged peers stay visible as fallback rows. */ }
     const status = statusFor(state, view, dynamic);
     const progress = dynamic?.dynamic
       ? `${dynamic.dynamic.accepted} ${t("accepted", "已验收")} / ${dynamic.dynamic.expanded} ${t("expanded", "已展开")}`
       : view?.progress.accepted !== null && view?.progress.accepted !== undefined
         ? `${view.progress.accepted} ${t("accepted", "已验收")}${view.progress.total === null ? ` · ${t("total unknown", "总量未知")}` : ` / ${view.progress.total}`}`
-        : state.swarm ? `${state.swarm.tasks.filter(row => row.state === "accepted").length} ${t("accepted", "已验收")} / ${state.swarm.tasks.length}`
+        : state.swarm ? `${state.swarm.tasks.filter(row => row.state === "accepted").length} ${t("accepted", "已验收")} / ${state.swarm.tasks.filter(countedTask).length}`
         : dynamic ? t("progress unavailable", "进度暂无") : t("progress unavailable", "进度暂无");
     const current = dynamic?.dynamic?.stage ?? view?.progress.currentTask;
     const phase = executionPhase(state);
     const stopped = phase === "stopped" || view?.stop === "stopped" || dynamic?.status === "cancelled";
     const executionEnded = stopped || phase === "closed" || dynamic?.status === "completed";
+    const agreement = [
+      `${t("Run revision / generation", "运行版本／代次")}: ${clean(state.revision)} / ${state.generation}`,
+      ...(state.mappedPlans ?? []).map(plan => {
+        const current = latest.find(row => row.object === plan.objectId);
+        let version = t("unverified", "待核实");
+        if (current?.plan) try {
+          const digest = approvalDigest(current);
+          version = `${clean(current.revision)} · ${digest.slice(0, 12)}`;
+          if (digest !== plan.digest || current.revision !== plan.revision) version += ` · ${t("changed", "已变化")}`;
+        } catch { /* A damaged document cannot erase the run's original scope. */ }
+        return `Plan ${clean(plan.objectId)} · ${t("Bound revision", "运行绑定版本")} ${plan.revision} · ${clean(plan.digest).slice(0, 12)} · ${t("Current session revision", "会话当前版本")} ${version} · ${plan.links.map(link => `${clean(link.task)} ↔ #${link.entry}`).join(", ")}`;
+      }),
+      ...(state.workRecord?.sources ?? []).map(source => `${t("Document", "文档")} ${clean(source.id)} · ${clean(source.revision)}`),
+      ...(state.workRecord?.stopPoint ? [`${t("Stop point", "停点")}: ${clean(state.workRecord.stopPoint)}`] : []),
+      ...(state.workRecord?.tentative ?? []).map(text => `${t("Tentative · not dispatched", "暂定 · 未派发")}: ${clean(text)}`),
+      ...(state.swarm?.tasks ?? []).flatMap(task => task.intervention ? [
+        `${t("In-flight change", "在途变更")} ${clean(task.id)} · ${clean(task.intervention.action)} · ${clean(task.intervention.delivery)} · ${clean(task.intervention.reason)} · ${task.intervention.stopped ? t("Stopped", "已停工") : t("Stop unverified", "停工待核实")}`,
+      ] : []),
+      ...(state.arrangement?.history ?? []).map(change => `${t("Adjustment", "调整")} #${change.generation}: ${clean(change.reason)} +[${change.added.map(id => clean(id))}] −[${change.removed.map(id => clean(id))}]`),
+    ];
+    if (state.goal?.scope) {
+      agreement.push(`Goal · ${t("Scope version", "监督范围版本")} ${state.goal.scope.version}`);
+      for (const source of state.goal.scope.plans) agreement.push(`${clean(source.path)} · ${clean(source.stop)} · ${clean(source.digest).slice(0, 12)}`);
+      if (!state.goal.completed && scopeStatus) try {
+        const report = scopeStatus(state.goal);
+        agreement.push(...report.progress.map(line => clean(line)), ...report.failures.map(reason => `${t("Goal gap", "目标缺口")}: ${clean(reason)}`));
+      } catch { agreement.push(t("Goal scope unverified", "监督范围待核实")); }
+    }
     const goal = state.goal, supervision = goal ? goalPresentation(state) : undefined;
     const goalStatus = supervision?.status;
     const goalWait = !!goalStatus && !["complete", "stopped", "active", "queued"].includes(goalStatus);
-    const tasks = state.swarm?.tasks ?? [];
+    const tasks = state.swarm?.tasks.filter(countedTask) ?? [];
     const waiting = stopped ? stopUnverified(state, view, dynamic) : goalWait || (!executionEnded && Boolean(
       state.paused || dynamic?.dynamic?.waiting || dynamic?.status === "blocked" || view?.dispatch === "blocked" ||
       view?.tasks?.pendingVerification || view?.tasks?.blocked || view?.tasks?.failed || state.swarm?.state === "reconciling" ||
@@ -216,6 +250,13 @@ export function projectWorkflowStatus(
       dynamic?.active || dynamic?.status === "running" || view?.tasks?.running || phase === "executing" || tasks.some(task => task.state === "running"))));
     const relation = state.plan || state.swarm || state.rootId ? t("attached", "挂载") : t("standalone", "独立");
     const facets = [
+      ...(state.plan && !plan ? [t("Plan document unverified", "Plan 文档待核实")] : []),
+      ...(state.swarm && !dynamic ? executionFacts(state.swarm.tasks, state.swarm.state, t) : []),
+      ...(!dynamic ? (["running", "reported", "failed", "unknown"] as const).flatMap(key => {
+        const n = tasks.filter(task => task.state === key || key === "running" && task.state === "reserved").length;
+        const label = { running: t("in flight", "在途"), reported: t("reported · pending review", "报告已返回 · 待验收"), failed: t("failed", "失败"), unknown: t("unverified", "待核实") }[key];
+        return n ? [`${n} ${label}`] : [];
+      }) : []),
       ...(plan ? [`Plan ${plan.status} · ${state.mode} · ${approvalDigest(state).slice(0, 10)} · ${plan.tasks.filter(task => task.done).length}/${plan.tasks.length}`] : []),
       ...(kind === "plan" || kind === "goal" ? [`${t("Execution", "执行")}: ${stopped ? status : phase}`] : []),
       ...(goal && supervision ? [`Goal ${goalStatus} · ${relation} · ${goal.turnsUsed}/${goal.maxTurns} ${t("turns", "轮")} · ${Number.isFinite(supervision.elapsed) ? Number(supervision.elapsed.toFixed(2)) : "?"}/${goal.maxMinutes} ${t("min", "分")}`,
@@ -224,13 +265,13 @@ export function projectWorkflowStatus(
     const summary = [...(kind === "plan" || kind === "goal" ? [] : [status, progress, current ? `${t("current", "当前")}: ${clean(current)}` : ""]), ...facets].filter(Boolean).join(" · ");
     return {
       key: `workflow:${state.object}`, objectId: state.object, rootId: state.rootId, kind, prepared: false,
-      paused: state.paused, stopped, executionEnded,
+      generation: state.generation, paused: state.paused, stopped, executionEnded,
       category: waiting ? "waiting" : active ? "running" : "other", waiting, active,
-      title: rowTitle(state.object, objective),
+      ...rowTitle(state.object, objective),
       summary,
       details: [...(kind === "goal" || kind === "plan" ? [`${t("Object", "工作流对象")}: ${clean(state.object)} · ${state.mode} · ${(state as GoalViewState).sessionMode ?? "—"}`] : stateDetails(state, view, dynamic)),
         ...facets, ...(plan ? plan.tasks.map(task => `${task.done ? "[x]" : "[ ]"} ${clean(task.text)}`) : []),
-        ...(goal?.completionFailures ?? []).map(reason => clean(reason)), `${t("Objective", "目标")}: ${objective}`],
+        ...agreement, ...(goal?.completionFailures ?? []).map(reason => clean(reason)), `${t("Objective", "目标")}: ${objective}`],
     } satisfies Row;
   });
 
@@ -240,7 +281,7 @@ export function projectWorkflowStatus(
     const summary = t("File draft · rebind required · not started", "文件草稿 · 待重绑 · 尚未启动");
     return [{ key: `draft:${state.object}`, objectId: state.object, kind, prepared: false, draft: true,
       paused: false, stopped: false, category: "waiting", waiting: true, active: false,
-      title: rowTitle(state.object, clean(draft.title)), summary,
+      ...rowTitle(state.object, clean(draft.title)), summary,
       details: [summary, `${t("Object", "工作流对象")}: ${clean(state.object)}`, ...draft.missing.map(item => clean(item))] }];
   });
   const started = new Set(stateRows.flatMap(row => row.rootId ? [`${row.objectId}\0${row.rootId}`] : []));
@@ -252,7 +293,7 @@ export function projectWorkflowStatus(
       .map(p => ({
         key: `prepared:${p.ref}`, objectId: p.objectId, rootId: p.rootId, ref: p.ref, kind, prepared: true,
         paused: false, stopped: false, category: "other", waiting: false, active: false,
-        title: rowTitle(p.objectId, objectiveOf(p)),
+        ...rowTitle(p.objectId, objectiveOf(p)),
         summary: `${t("pending preview", "待预览")} · ${p.proposal.adapterId?.startsWith("dynamic.") ? "Dynamic" : p.proposal.mode} · ${p.proposal.tasks.length} ${t("tasks", "项任务")} · ${t("not started", "尚未启动")}`,
         details: [
           `${t("Preparation", "准备记录")}: ${clean(p.ref)}`,
@@ -338,9 +379,9 @@ class WorkflowStatusBrowser {
     if (!this.valid() || width < 1) return [];
     const dataTitle = headline(this.data);
     const row = this.detailKey ? this.rows.find(item => item.key === this.detailKey) : undefined;
-    const headerText = row ? `${t("Workflow details", "工作流详情")} · ${row.title}` : dataTitle;
+    const headerText = row ? `${t("Workflow details", "工作流详情")} · ${row.tuiTitle ?? row.title}` : dataTitle;
     const header = wrapTextWithAnsi(headerText, Math.max(1, width - 1)).slice(0, Math.max(1, this.tui.terminal.rows - 2)).map(this.accent);
-    const rows = this.rows.map(item => `${item.key === this.focusKey ? "> " : "  "}${item.title} · ${item.summary}`);
+    const rows = this.rows.map(item => `${item.key === this.focusKey ? "> " : "  "}${item.tuiTitle ?? item.title} · ${item.summary}`);
     const help = row
       ? t("↑↓/j/k scroll · Enter actions · Esc back", "↑↓/j/k 滚动 · Enter 操作 · Esc 返回")
       : t("↑↓/j/k select · Enter details / preview · p project data · Esc close", "↑↓/j/k 选择 · Enter 详情／预览 · p 项目资料 · Esc 关闭");
@@ -425,11 +466,11 @@ export async function showWorkflowStatus(
     const preparations = service?.inspectorPreparations(session) ?? [];
     const states = workflows.snapshot(session);
     const projected = goalViewStates(states, workflows.getMode?.(session).mode,
-      states.some(s => s.goal) ? workflows.goalDecision?.(session).queue : []);
+      () => states.some(s => s.goal) ? workflows.goalDecision?.(session).queue ?? [] : []);
     return projectWorkflowStatus(kind, session, projected, preparations, service, workflows.getDynamicHost(), root => {
       const { control } = workflows.dynamicStore<{ control: RootControl }>(session).read(root).state;
       return control.flights.length > 0;
-    });
+    }, workflows.scopeStatus);
   };
   let latest = read();
   const paintRpc = () => {
@@ -474,7 +515,7 @@ export async function showWorkflowStatus(
     // The control callback owns any existing confirmation and is addressed by top-level object id.
     try {
       const current = read().rows.find(item => item.key === row.key && item.objectId === row.objectId && item.rootId === row.rootId);
-      if (!current || !controlOptions(current).some(option => option.action === action)) {
+      if (!current || current.generation !== row.generation || !controlOptions(current).some(option => option.action === action)) {
         ctx.ui.notify(t("Run changed. Select the current run again.", "运行已变化，请重新选择当前运行。"), "warning");
         return;
       }

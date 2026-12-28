@@ -195,7 +195,9 @@ async function serve(req, res) {
     const content = JSON.stringify(messages);
 
     const cross = scenario === 'project' && content.includes('workflow-launch-tui-worker-proof cross');
-    const serviceWorker = cross || content.includes('workflow-launch-service-gate: write');
+    const assignment = scenario === 'switch' && content.match(/Subtask (legacy-task|service-gate-task):/);
+    if (scenario === 'switch') assert(assignment, 'switch worker needs a scoped assignment');
+    const serviceWorker = assignment ? assignment[1] === 'service-gate-task' : cross || content.includes('workflow-launch-service-gate: write');
     const isWorker = questions.active ? !tools.includes('Agent') : (serviceWorker || content.includes('workflow-launch-rpc-worker-proof')) && tools.includes('write') && !tools.includes('Agent');
     Object.assign(record, { kind: isWorker ? 'worker' : 'host', tools });
     if (isWorker) workerRequests.push(record);
@@ -484,6 +486,7 @@ try {
   await runCommand(proc, '/plan approve launch-rpc-legacy run', { confirm: true, title: /Approve and run/i, expected: 'reauthorize changed execution scope' });
   stages.push('legacy-route-plan-begin-reauthorization');
   await until(() => ledgerSnapshot().attempts.length === 1 && ledgerSnapshot().receipts.length === 1 && existsSync(proofPath), 'actual Pi Worker attempt, receipt and write', { timeout: 45000 });
+  await until(() => ledgerSnapshot().attempts[0]?.accepted === 1, 'independent acceptance after receipt', { timeout: 45000 });
   const legacySnapshot = ledgerSnapshot();
   assert.equal(readFileSync(proofPath, 'utf8'), proofText, 'real Pi Worker did not use its configured write tool');
   assert.equal(legacySnapshot.claims.length, 1, 'actual worker write claim was not recorded');
@@ -934,7 +937,11 @@ async function switchScenario(env, coverage) {
   await until(() => workerRequests.length === 1, 'first dispatch');
   if (scenario === 'switch') {
     assert.equal(JSON.parse(await cmd('/goal attach ' + object + ' 10 60', /Workflow goal attach/i)).status, 'attached');
-    await cmd('/goal pause ' + object, /Workflow goal pause/i);
+    // The direct Goal shortcut needs no confirmation. Exercise the trusted
+    // supervision control, then verify the shortcut is idempotent.
+    assert.match(await cmd('/workflow pause-supervision ' + object, /Workflow pause-supervision/i), /"applied"/);
+    assert.equal(state().goal.supervisionPaused, true);
+    assert.equal(JSON.parse(await cmd('/goal pause ' + object)).unchanged, true);
   }
   const changeMode = '/workflow switch ' + object + ' crew';
   try {
@@ -988,6 +995,8 @@ async function switchScenario(env, coverage) {
   assert.equal(ledgerSnapshot().receipts.length, 2);
   assert.deepEqual(state().goal, before.goal);
   await proc.stop(12000);
+  assert.deepEqual(state().swarm.tasks.map(t => [t.id, t.attempts.length, t.state]),
+    input.tasks.map(t => [t.id, 1, 'accepted']));
   checkpoint(scenario, 7, 4);
 }
 

@@ -29,7 +29,7 @@ import { supervisionDeadline } from "./goal.js";
 
 type Plan = Extract<ReturnType<typeof planSuccession>, { status: "commit" }>;
 type Owner = { session: string; ledger: ForgeLedger; runId: string; generation: number; manager: AgentManager; ctx: ExtensionContext };
-type Live = Delivery & {
+export type Live = Delivery & {
   overlay?: Overlay; engine: EngineState; control: RootControl; budget: Budget; children: Record<string, SwarmLedger>;
   fixed: Record<string, ReturnType<typeof freezeCheck>>; pending: Record<string, ChildGrant>;
   error?: string; complete?: boolean; priorSteps?: number; permission?: string; formatFailure?: string; formatFailureAttempt?: string;
@@ -102,6 +102,15 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
     need(o?.session === sid, "session");
     return storeFor(o).read(root);
   };
+  // Dynamic acceptance lives in the inner ledger, not in the outer Swarm tasks.
+  function settlePlans(session: string, object: string) {
+    const gaps = workflows.settleMapped?.(session, object);
+    if (!gaps) return;
+    const run = workflows.getState(session, object);
+    if (JSON.stringify(gaps) !== JSON.stringify(run.settlementGaps ?? [])) {
+      workflows.replace({ ...run, settlementGaps: gaps }, run.generation);
+    }
+  }
   function permission(session: string, project: string, state: WorkflowState) {
     return digest([state.roleDigests, resolvePermission({ sessionId: session, project, projectTrusted: true }).mode]);
   }
@@ -257,6 +266,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
             advance(s, preview, { ...i, kind: "stage", stopped: true, accepted: true, raw: result, evidence: digest(child) }, undefined, seats());
           }
         });
+        if (state.mappedPlans) settlePlans(session, objectId);
         return true;
       } catch (error) {
         if (retryable) {
@@ -462,6 +472,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           commit("complete", proof, d => { d.complete = true; d.required = required; });
           state.swarm!.state = "closed";
           workflows.replace(state, state.generation);
+          if (state.mappedPlans) settlePlans(session, objectId);
           service.releaseProjectDefinition(project, scope.targetId, session, root, "released");
           active.delete(root); waiting.delete(root);
           return;
@@ -696,6 +707,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
             (state.swarm?.state !== "active" && state.swarm?.state !== "closed") || active.has(root)) continue;
         try {
           const { snapshot: c, events } = store.history(root), s = c.state, scope = JSON.parse(record.proposal.objective);
+          if (state.mappedPlans && !s.control.frozen) settlePlans(owner.session, state.object);
           if (s.error || s.complete || s.control.frozen) { notifyGoal(owner.session, state.object, root); continue; }
           const outstanding = s.attempts.filter(a => !a.stop || (!a.acceptance && (!a.rejectedForRetry ||
             !s.attempts.some(other => other.instance === a.instance && other.acceptance && other.stop))));

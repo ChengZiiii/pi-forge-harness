@@ -8,7 +8,7 @@ import { spawnPiRpc } from './rpc-harness.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url)), pi=process.env.PI_CMD || path.join(process.env.USERPROFILE,'.pi','agent','bin','pi.cmd');
 const root=mkdtempSync(path.join(here,'.goal-'));
 const read=p=>existsSync(p)?readFileSync(p,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[];
-const goalScenario=process.argv.find(arg=>arg==='--user-intervention'||arg==='--queue-head')?.slice(2);
+const goalScenario=process.argv.find(arg=>arg==='--scope-runs'||arg==='--scope-auto'||arg==='--scope'||arg==='--user-intervention'||arg==='--queue-head')?.slice(2);
 const agent=path.join(root,'agent'), work=path.join(root,'work');
 mkdirSync(agent); mkdirSync(work);
 if (goalScenario) {
@@ -95,6 +95,7 @@ assert.deepEqual(calls.map(e=>e.toolName),manual?['goal_write']:['goal_write','w
 async function runGoalScenario(mode, root, agent, work, here, pi, read) {
   const network=path.join(root,'network.jsonl'), provider=path.join(root,'provider.jsonl');
   const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,ComSpec:process.env.ComSpec,PATH:process.env.PATH,PATHEXT:process.env.PATHEXT,HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root,TEMP:root,TMP:root,XDG_CONFIG_HOME:root,XDG_DATA_HOME:root,XDG_STATE_HOME:root,XDG_CACHE_HOME:root,PI_CODING_AGENT_DIR:agent,PI_CODING_AGENT_SESSION_DIR:path.join(root,'sessions'),PI_OFFLINE:'1',OFFLINE_NETWORK_LOG:network,OFFLINE_PROVIDER_LOG:provider,OFFLINE_GOAL_SCENARIO:mode,NODE_OPTIONS:`--require="${path.join(here,'network-guard.cjs').replaceAll('\\','/')}"`};
+  if(mode==='scope') env.PI_FORGE_AUTO_WAKE_ENABLED='0';
   const versions=checkVersions(pi,env,path.join(root,'coverage'));
   const tools=mode==='queue-head'?'write,goal_write,goal_complete,goal_pause':'write,goal_write,goal_complete';
   const args=['--mode','rpc','--no-session','--offline','--approve','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-themes','--no-context-files','--tools',tools,'--provider','offline-plan','--model','script','--extension',path.join(here,'goal-provider.js'),'--extension',path.resolve(here,'../../src/index.ts')];
@@ -109,8 +110,22 @@ async function runGoalScenario(mode, root, agent, work, here, pi, read) {
     proc.send({id,type:'prompt',message});
     const response=await proc.waitRecordFrom(from,e=>e.type==='response'&&e.id===id,'response '+id,{timeout:30000});
     assert.equal(response.success,true,JSON.stringify(response));
-    const note=await proc.waitRecordFrom(from,e=>e.type==='extension_ui_request'&&e.method==='notify','notify '+id,{timeout:30000});
+    const note=await proc.waitRecordFrom(from,e=>e.type==='extension_ui_request'&&e.method==='notify'&&!textOf(e).includes('Todo entry conflict'),'notify '+id,{timeout:30000});
     return textOf(note);
+  }
+  async function browse(message, steps) {
+    const id='browse-'+(++seq), from=proc.records.length;
+    proc.send({id,type:'prompt',message});
+    let cursor=from;
+    for(const step of steps) {
+      const ev=await proc.waitRecordFrom(cursor,e=>e.type==='extension_ui_request'&&e.method==='select','browse '+message,{timeout:30000});
+      cursor=proc.records.indexOf(ev)+1;
+      const value=step?.(ev);
+      if(step) assert.ok(value,JSON.stringify(ev));
+      proc.respond(ev,value?{value}:{cancelled:true});
+    }
+    const response=await proc.waitRecordFrom(from,e=>e.type==='response'&&e.id===id,'browse response',{timeout:10000});
+    assert.equal(response.success,true);
   }
   async function prompt(message) {
     const id='prompt-'+(++seq), from=proc.records.length;
@@ -132,6 +147,76 @@ async function runGoalScenario(mode, root, agent, work, here, pi, read) {
   const wakeCount=()=>proc.records.filter(e=>e.type==='message_end'&&e.message?.customType==='forge-wake').length;
   const toolNames=()=>proc.records.filter(e=>e.type==='tool_execution_end').map(e=>e.toolName);
   try {
+    if (mode.startsWith('scope')) {
+      const { portableWorkflowState, saveProjectWorkflowFile, listProjectWorkflowFiles } = await import('../../src/forge/workflows/project-workflow-files.ts');
+      const { renderPlan, tickTask, transitionStatus } = await import('../../src/forge/workflows/plan-file.ts');
+      const { ForgeLedger } = await import('../../src/forge/ledger.ts');
+      const db = new ForgeLedger(path.join(root,'fixture.sqlite'));
+      try {
+        for(let i=0;i<6;i++) {
+          const plan = transitionStatus(renderPlan({goal:'same',context:'a',approach:'a',tasks:['a'],risks:'r',acceptance:['yes']},'now'),'approved','now');
+          const [item] = portableWorkflowState({object:'plan'+i,plan:i===5?plan:tickTask(plan,1,'now')});
+          saveProjectWorkflowFile(work,item,db.workflowFileIndex(work));
+        }
+      } finally { db.close(); }
+      const plans = listProjectWorkflowFiles(work).map(({item,path,digest})=>({path,digest,stop:item.id==='plan4'?'accepted':'checked',id:item.id})).sort((a,b)=>a.id.localeCompare(b.id));
+      assert.equal(plans.length,6);
+      if(mode==='scope-runs') {
+        await browse('/plan', [e=>e.options.find(o=>/Project information|项目资料/.test(o)), e=>{
+          assert.equal(e.options.filter(o=>/plan[0-5]/.test(o)).length,6);
+          return e.options.find(o=>o.includes('plan5'));
+        },e=>e.options[0],null,null]);
+        assert.equal(providerRows().length,0);
+        const selection=plans.map(({path,digest})=>({path,digest,stop:'checked'}));
+        await command('/goal write watch '+JSON.stringify({description:'Six plans',plans:selection,maxTurns:60}));
+        const start=proc.records.length;
+        await command('/goal approve watch');
+        await proc.waitRecordFrom(start,e=>e.type==='agent_settled','scoped wake settled',{timeout:30000});
+        assert.match(await show('watch'),/Turns: 1 \/ 60/);
+        assert.match(await command('/goal pause'), /goal pause/);
+        await browse('/goal',[e=>e.options.find(o=>o.includes('watch')),e=>{
+          assert.match(e.title,/unchecked/); assert.match(e.title,/1 \/ 60|1\/60/); return e.options.at(-1);
+        },null]);
+        const revised=await command('/goal revise watch '+JSON.stringify({plans:selection.slice(0,5),version:1,reason:'drop last plan'}));
+        assert.match(revised,/"turnsUsed": 1/); assert.match(revised,/"supervisionPaused": true/);
+        assert.match(revised,/"modelId": "script"/);
+        assert.match(await show('watch'),/Status: supervision paused/);
+        assert.match(await command('/goal resume'), /goal resume/);
+        const done=await show('watch'); assert.match(done,/Status: complete/); assert.match(done,/Turns: 1 \/ 60/);
+        assert.equal(providerRows().length,1); assert.equal(wakeCount(),1); assert.deepEqual(read(network),[]);
+        return {versions,scenario:mode,confirmations,completed:true,turns:1,wakes:1,network:0};
+      }
+      if(mode==='scope-auto') {
+        const selection=plans.slice(0,5).map(({path,digest})=>({path,digest,stop:'checked'}));
+        await command('/goal write auto '+JSON.stringify({description:'Stop on ticks',plans:selection,maxTurns:60}));
+        await command('/goal approve auto');
+        assert.match(await show('auto'),/Status: complete/);
+        assert.equal(providerRows().length,0); assert.equal(wakeCount(),0);
+        assert.deepEqual(read(network),[]);
+        return {versions,scenario:mode,confirmations,completed:true,wakes:0,network:0};
+      }
+      const args = {description:'Six Plans',maxTurns:60,plans,checks:[{kind:'contains',file:'proof.txt',text:'ok'}]};
+      assert.match(await command('/goal write watch '+JSON.stringify(args)),/draft saved only/);
+      assert.match(await command('/goal approve watch'),/authorization/);
+      const before=await show('watch'); assert.match(before,/unchecked/); assert.match(before,/acceptance/);
+      const allChecked = plans.slice(0,5).map(({path,digest})=>({path,digest,stop:'checked'}));
+      assert.match(await command('/goal write other '+JSON.stringify({...args,plans:allChecked})),/draft saved only/);
+      await command('/goal pause watch');
+      await command('/goal approve other');
+      assert.match(await command('/goal complete other'),/failed|missing|ENOENT|paused/i);
+      assert.doesNotMatch(await show('other'),/Status: complete/);
+      writeFileSync(path.join(work,'proof.txt'),'ok');
+      assert.match(await command('/goal write verified '+JSON.stringify({...args,plans:allChecked})),/draft saved only/);
+      await command('/goal approve verified');
+      assert.match(await command('/goal complete verified'),/Status: complete/);
+      assert.match(await show('verified'),/not acceptance/);
+      const revision={version:1,reason:'user changed stop',plans:plans.slice(0,5).map(p=>({...p,stop:'checked'}))};
+      const changed=await command('/goal revise watch '+JSON.stringify(revision));
+      assert.match(changed,/scopeHistory/); assert.match(changed,/"supervisionPaused": true/);
+      assert.match(await command('/goal revise watch '+JSON.stringify(revision)),/version and reason required/);
+      assert.deepEqual(read(network),[]); assert.equal(providerRows().length,0);
+      return {versions,scenario:mode,confirmations,plans:6,remaining:5,paused:true,network:0};
+    }
     if (mode==='user-intervention') {
       await prompt('Execute scripted plan fixture.');
       assert.deepEqual(toolNames(),['goal_write']);
@@ -167,7 +252,7 @@ async function runGoalScenario(mode, root, agent, work, here, pi, read) {
       assert.deepEqual(toolNames(),['goal_write','write','goal_complete']);
       assert.equal(wakeCount(),1);
       assert.equal(providerRows().length,7);
-      assert.deepEqual(confirmations,['Workflow goal approve: goal-test','Workflow goal resume: goal-test']);
+      assert.deepEqual(confirmations,['Workflow goal approve: goal-test']);
       assert.deepEqual([...new Set(providerModels())],['offline-plan/script']);
       assert.equal(proc.extensionErrors().length,0,JSON.stringify(proc.extensionErrors()));
       assert.deepEqual(read(network),[]);
@@ -206,7 +291,7 @@ async function runGoalScenario(mode, root, agent, work, here, pi, read) {
       assert.match(shownB,/Status: supervision paused/); assert.match(shownB,/Turns: 2 \/ 10/);
       assert.equal(providerRows().length,6,'read-only Goal queries sent supervision requests');
       assert.equal(toolNames().filter(name=>name==='goal_pause').length,3);
-      assert.deepEqual(confirmations,['Workflow goal approve: goal-a','Workflow goal pause: goal-a','Workflow goal approve: goal-b','Workflow goal pause: goal-b','Workflow goal resume: goal-a','Workflow goal pause: goal-a']);
+      assert.deepEqual(confirmations,['Workflow goal approve: goal-a','Workflow goal pause: goal-a','Workflow goal approve: goal-b','Workflow goal pause: goal-b','Workflow goal pause: goal-a']);
       assert.deepEqual([...new Set(providerModels())],['offline-plan/script']);
       assert.equal(proc.extensionErrors().length,0,JSON.stringify(proc.extensionErrors()));
       assert.deepEqual(read(network),[]);

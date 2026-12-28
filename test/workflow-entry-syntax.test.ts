@@ -42,6 +42,7 @@ describe("workflow entry syntax", () => {
 
   it.each(["crew", "swarm", "dynamic"] as const)("keeps every supported %s action on the legacy path", kind => {
     for (const action of legacyActions[kind]) {
+      expect(workflowArgumentCompletions(kind, action)?.some(item => item.label === action), action).toBe(true);
       expect(parseWorkflowEntry(kind, `${action} missing-or-invalid-arguments`), `${kind} ${action}`).toEqual({ kind: "legacy" });
     }
   });
@@ -78,13 +79,13 @@ describe("workflow entry syntax", () => {
     expect(dynamic?.[0].value).toBe("new ");
     expect(crew?.some(item => item.value === "update ")).toBe(false);
     expect(crew?.some(item => item.value === "edit ")).toBe(false);
-    expect(swarm?.some(item => item.value === "update ")).toBe(true);
+    expect(swarm?.some(item => item.value === "update ")).toBe(false);
     expect(swarm?.some(item => item.value === "edit ")).toBe(false);
     expect(dynamic?.some(item => item.value === "edit ")).toBe(true);
-    expect(dynamic?.some(item => item.value === "preconfirm ")).toBe(true);
-    expect(dynamic?.some(item => item.value === "revoke ")).toBe(true);
-    expect(crew?.some(item => item.value === "check ")).toBe(true);
-    expect(swarm?.some(item => item.value === "check ")).toBe(true);
+    expect(dynamic?.some(item => item.value === "preconfirm ")).toBe(false);
+    expect(dynamic?.some(item => item.value === "revoke ")).toBe(false);
+    expect(crew?.some(item => item.value === "check ")).toBe(false);
+    expect(swarm?.some(item => item.value === "check ")).toBe(false);
     expect(workflowArgumentCompletions("dynamic", "n")?.map(item => item.value)).toEqual(["new "]);
     expect(workflowArgumentCompletions("dynamic", "ed")?.[0].description).toBe("Describe a revision, then choose its version / 描述修改需求后选择方案版本");
     expect(workflowArgumentCompletions("dynamic", "new ")).toBeNull();

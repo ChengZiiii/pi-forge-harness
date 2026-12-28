@@ -1,6 +1,7 @@
+import { countedTask, executionFacts } from "./execution-facts.js";
 import { fit, goalPresentation, type GoalViewState } from "./goal-dashboard.js";
 import { executionAuthorized } from "./index.js";
-import { parsePlan } from "./plan-file.js";
+import { parsePlanLoose } from "./plan-file.js";
 import type { SwarmTask } from "./swarm-scheduler.js";
 
 /** Optional presentation facts only. Never infer recovery from a failure or display free-form diagnostics. */
@@ -87,12 +88,14 @@ function latestTasks(tasks: readonly SwarmTask[]): SwarmTask[] | undefined {
 function executionRows(state: WidgetState, id: string, t: Translate): Row[] {
   const rows: Row[] = [];
   const graph = state.swarm;
-  const tasks = Array.isArray(graph?.tasks) ? latestTasks(graph.tasks) : undefined;
-  const running = tasks?.filter(task => task.state === "running");
+  const allTasks = Array.isArray(graph?.tasks) ? latestTasks(graph.tasks) : undefined;
+  const tasks = allTasks?.filter(countedTask);
+  const running = tasks?.filter(task => task.state === "running" || task.state === "reserved");
   const paused = t("dispatch paused", "派发暂停");
   if (state.plan) {
-    const plan = parsePlan(state.plan);
-    if (plan.status === "approved" || plan.status === "draft") {
+    const plan = parsePlanLoose(state.plan);
+    if (!plan) rows.push({ text: `Plan ${id} ${t("document unverified", "文档待核实")}`, priority: 2 });
+    else if (plan.status === "approved" || plan.status === "draft") {
       const pending = plan.tasks.filter(task => !task.done);
       const authorized = plan.status === "approved" && executionAuthorized(state);
       const status = graph?.state === "closed" ? t("execution closed", "执行已关闭") : plan.status === "draft" ? t("pending approval", "待审批") : state.paused ? paused
@@ -110,21 +113,24 @@ function executionRows(state: WidgetState, id: string, t: Translate): Row[] {
   const parts = [`${crew ? "Crew" : "Swarm"} ${id}`];
   if (state.paused) parts.push(paused);
   if (graph?.state === "reconciling") parts.push(t("reconciling", "核对中"));
-  if (!tasks?.length || !running) {
+  if (allTasks?.length && !tasks?.length) parts.push(...executionFacts(allTasks, graph!.state, t));
+  else if (!tasks?.length || !running) {
     const groups = crew && state.wave && !state.plan ? new Set(Object.values(state.wave)).size : 0;
     if (groups) parts.push(`${groups} ${t("waves", "执行组")}`);
     parts.push(t("progress unknown", "进度未知"));
   } else {
     const accepted = tasks.filter(task => task.state === "accepted").length;
-    if (accepted === tasks.length && graph?.state !== "reconciling") return rows;
+    const facts = executionFacts(allTasks!, graph!.state, t);
+    if (accepted === tasks.length && facts.length) return [...rows, { text: [...parts, ...facts].join(" "), priority: 2 }];
+    parts.push(...facts);
     const failed = tasks.filter(task => task.state === "failed").length;
     const blocked = tasks.filter(task => task.state === "failed" || task.state === "unknown" || (task.state === "ready" && task.waitReason)).length;
     const review = tasks.filter(task => task.state === "reported").length;
     const unknown = tasks.filter(task => !["ready", "reserved", "running", "reported", "accepted", "failed"].includes(task.state)).length;
     parts.push(`${accepted}/${tasks.length} ${crew ? t("done", "已完成") : t("success", "成功")}`, `${running.length} ${t("running", "运行中")}`);
-    if (!crew) parts.push(`${failed} ${t("failed", "失败")}`);
+    if (!crew || failed) parts.push(`${failed} ${t("failed", "失败")}`);
     if (crew || blocked > failed) parts.push(`${blocked} ${t("blocked", "阻塞")}`);
-    if (review) parts.push(`${review} ${t("pending review", "待验收")}`);
+    if (review) parts.push(`${review} ${t("reported · pending review", "报告已返回 · 待验收")}`);
     if (unknown) parts.push(`${unknown} ${t("unknown", "未知")}`);
   }
   rows.push({ text: parts.join(" "), priority: 2 });
@@ -150,6 +156,11 @@ export function projectWorkflowWidget(states: readonly WidgetState[], session: s
       if (!["solo", "crew", "swarm"].includes(state.mode)) continue;
       const predecessor = state.repair?.predecessor;
       if (state.repair?.status === "continued" && predecessor && predecessor !== object) replaced.add(predecessor);
+      if ((state.stopped || state.swarm?.state === "stopped" || state.swarm?.state === "closed") &&
+        (state.swarm?.ownedChildren?.length || state.swarm?.tasks?.some(task => task.state === "unknown" || task.intervention && !task.intervention.stopped))) {
+        objects.set(object, [{ text: `${identifier(object, "#")} ${t("stop unverified", "停工待核实")}`, priority: 1 }]);
+        continue;
+      }
       if (state.stopped || state.swarm?.state === "stopped" || (state.dynamic !== undefined && state.swarm?.state === "closed" && (!state.goal || state.goal.completed))) continue;
       let id = identifier(object, `#${ids.size + 1}`);
       if (ids.has(id)) id = `#${ids.size + 1}`;

@@ -28,7 +28,14 @@ export function previewRevision(ctx: RevisionContext, raw: string, bindings: str
   const changed = (Object.keys(original.bindings) as (keyof Preview["bindings"])[])
     .filter(k => !isDeepStrictEqual(original.bindings[k], candidate.bindings[k]));
   const differences = [...changed, ...(["limits", "body", "final"] as const).filter(k => !isDeepStrictEqual(original.program[k], candidate.program[k]))];
-  const review = { before, after, differences, predecessor: ctx.predecessor };
+  const changedKeys = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !isDeepStrictEqual(a[k], b[k]));
+  const nodes = (p: Preview) => Object.fromEntries(p.program.body.map((step, index) => [step.id, [index, step]]));
+  const affected = { inputs: changedKeys(original.bindings.inputs, candidate.bindings.inputs),
+    nodes: changedKeys(nodes(original), nodes(candidate)), groups: changedKeys(original.bindings.groups, candidate.bindings.groups),
+    checks: changedKeys(original.bindings.checks, candidate.bindings.checks),
+    ...(differences.includes("final") && { final: { before: original.program.final, after: candidate.program.final } }) };
+  const review = { before, after, differences, affected, predecessor: ctx.predecessor };
   const unsupported = [...original.program.body, ...candidate.program.body].find(node => node.op !== "stage");
   if (differences.includes("limits") || differences.includes("final") || changed.some(k => k !== "groups") || !ctx.withinBasis(candidate)) {
     const reason = unsupported ? `unsupported ${unsupported.op} at ${unsupported.id}: handoff requires a linear stage sequence` :

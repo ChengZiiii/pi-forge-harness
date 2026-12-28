@@ -13,7 +13,9 @@ const opened: Array<{ ledger: ForgeLedger; directory: string }> = [];
 afterEach(() => {
   for (const item of opened.splice(0)) {
     item.ledger.close();
-    rmSync(item.directory, { recursive: true, force: true });
+    // Windows may release child-process handles just after SQLite closes.
+    // Retry only directory removal; a persistent lock still fails the test.
+    rmSync(item.directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 

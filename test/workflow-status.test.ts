@@ -80,6 +80,21 @@ describe("workflow status projection", () => {
 });
 
 describe("workflow status UI", () => {
+  it("preserves full same-prefix Chinese RPC titles and IDs without terminal controls", async () => {
+    const prefix = "非常长的工作流目标".repeat(10);
+    const rows = ["alpha", "beta"].map(id => state(id, { rootId:id, swarm: { objective:prefix+id, state:"active", seats:1, tasks:[], ownedChildren:[] } as any }));
+    const calls:string[] = [];
+    const ctx = context("rpc", {setWidget: (_key:string,lines?:string[]) => calls.push(...(lines??[])),
+      select: async (title:string, options:string[]) => {
+        calls.push(title, ...options);
+        return title.includes("Workflow details") ? undefined : calls.some(line=>line.includes("Workflow details")) ? undefined : options[0];
+      }});
+    await showWorkflowStatus(ctx,"crew",{snapshot:()=>rows,getLaunchService:()=>undefined,getDynamicHost:()=>undefined} as never,
+      {alive:()=>true,preview:vi.fn(),control:vi.fn(),project:vi.fn()});
+    expect(calls.join(" ")).not.toContain("\x1b");
+    for(const id of ["alpha","beta"]) expect(calls.join(" ")).toContain(prefix+id+" · "+id);
+    expect(calls.some(line => line.includes("Workflow details"))).toBe(true);
+  });
   it("uses RPC selection, confirms through the supplied action, and controls the selected object id", async () => {
     const calls: string[] = [];
     let selectedControl = false;
@@ -161,4 +176,43 @@ describe("workflow status UI", () => {
     await pending;
     expect(setWidget).toHaveBeenCalledWith("pi-forge-workflow-status", undefined, { placement: "aboveEditor" });
   });
+});
+
+it("keeps the run alive across rendering failure and refuses stale same-root controls", async () => {
+  const current = state("same", { rootId: "root", revision: 4, workRecord: { stopPoint: "stop here", tentative: ["later"] },
+    mappedPlans: [{ kind: "plan", objectId: "source", revision: 2, digest: "0123456789abcdef", links: [] }] });
+  const workflows = { snapshot: () => [structuredClone(current)], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never;
+  const actions = { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn() };
+  const broken = () => { throw Error("renderer failed"); };
+  const initial = structuredClone(current);
+  await showWorkflowStatus(context("tui", { custom: broken, setWidget: broken, select: broken }), "crew", workflows, actions);
+  expect(current).toEqual(initial);
+  let opened = false;
+  const titles: string[] = [];
+  const select = async (title: string, options: string[]) => {
+    titles.push(title);
+    if (title.startsWith("Workflow details")) return options.find(x => x.includes("Run control"));
+    if (title === "Run control") { current.generation++; return options.find(x => x.includes("Cancel")); }
+    if (opened) return undefined;
+    opened = true;
+    return options[0];
+  };
+  const ctx = context("rpc", { setWidget: broken, select, notify: vi.fn() });
+  await showWorkflowStatus(ctx, "crew", workflows, actions);
+  for (const text of ["stop here", "later", "Plan source", "4 / 1"]) expect(titles[1]).toContain(text);
+  expect(actions.control).not.toHaveBeenCalled();
+  opened = false; titles.length = 0;
+  await showWorkflowStatus(ctx, "crew", workflows, actions);
+  expect(titles[1]).toContain("4 / 2");
+  expect(actions.control).not.toHaveBeenCalled();
+});
+
+it("shows execution receipts without relying on a valid Plan or a live parent", () => {
+  const run = state("ledger", { mode: "crew", plan: "broken", swarm: { state: "active", version: 1, revision: 1,
+    seats: 3, runId: "r", owner: "s", objective: "audit", ownedChildren: [],
+    tasks: (["running", "failed", "reported"] as const).map(status => ({ id: status, description: status,
+      dependencies: [], claims: [], acceptance: [], attempts: [], state: status })) } });
+  const row = projectWorkflowStatus("crew", "s", [run]).rows[0]!;
+  expect(row.summary).toMatch(/document unverified.*1 in flight.*1 reported · pending review.*1 failed/);
+  expect(row.details.join(" ")).not.toMatch(/already read|execution closed/i);
 });

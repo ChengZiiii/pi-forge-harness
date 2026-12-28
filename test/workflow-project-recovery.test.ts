@@ -18,10 +18,12 @@ it("isolates project reads and fences late settlements across controller recover
     const a = projectWorkflowStore(ledger, "a", () => ga, root);
     const b = projectWorkflowStore(ledger, "b", () => gb, root);
     a.put("alpha", undefined, { title: "alpha" });
-    a.put("beta", undefined, { title: "beta" });
+    a.put("beta", undefined, { title: "same method", template: "shared" });
     const wrong = projectWorkflowStore(ledger, "a", () => ga, path.dirname(root));
     expect(() => wrong.get("alpha")).toThrow(/scope mismatch/);
     expect(a.claim("alpha", "A", "first").claimed).toBe(true);
+    expect(a.put("alpha", 1, { title: "same method", template: "shared" }).revision).toBe(2);
+    expect(b.claim("alpha", "B", "renamed").claimed).toBe(false);
     expect(b.claim("alpha", "B", "second").claimed).toBe(false);
     expect(b.claim("beta", "B", "other").claimed).toBe(true);
     expect(b.list(undefined, 1).nextCursor).toBe("alpha");

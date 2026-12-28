@@ -54,17 +54,20 @@ export default function (pi) {
       message.stopReason = 'error'; message.errorMessage = '503 Service Unavailable';
       stream.push({ type: 'error', reason: 'error', error: message }); stream.end(message); return;
     }
-    if (scenario === 'user-intervention') {
+    // Host guidance may follow the custom wake. Never replay it after a tool result.
+    const wakeText = JSON.stringify(context.messages.slice(context.messages.findLastIndex(m=>m.role==='assistant')+1));
+    if (scenario === 'scope-runs') item = null;
+    else if (scenario === 'user-intervention') {
       if (!sentGoalWrite) { sentGoalWrite = true; item = script[0]; }
       else {
-        if (lastText.includes('Continue the authorized Goal')) resumed = true;
+        if (wakeText.includes('Continue the authorized Goal')) resumed = true;
         if (resumed && resumeStep === 0) { resumeStep = 1; item = ['write', { path: 'proof.txt', content: 'fixture proof' }]; }
         else if (resumed && resumeStep === 1) { resumeStep = 2; item = ['goal_complete', { object: 'goal-test' }]; }
         else item = null;
       }
     } else if (scenario === 'queue-head') {
-      if (lastText.includes('Continue the authorized Goal goal-a')) { activeWake = 'a'; awaitingA = false; }
-      else if (lastText.includes('Continue the authorized Goal goal-b')) { activeWake = 'b'; awaitingB = false; }
+      if (wakeText.includes('Continue the authorized Goal goal-a')) { activeWake = 'a'; awaitingA = false; }
+      else if (wakeText.includes('Continue the authorized Goal goal-b')) { activeWake = 'b'; awaitingB = false; }
       if (activeWake === 'a') {
         if (!awaitingA) { awaitingA = true; item = ['goal_pause', { object: 'goal-a' }]; }
         else { awaitingA = false; item = null; }

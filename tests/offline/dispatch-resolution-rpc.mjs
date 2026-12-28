@@ -235,7 +235,7 @@ try {
   const commands = await proc.waitResponse('commands');
   assert.equal(commands.success, true, JSON.stringify(commands));
   const names = commands.data.commands.filter(command => command.source === 'extension').map(command => command.name).sort();
-  assert.deepEqual(names, ['agent', 'agents', 'crew', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos']);
+  assert.deepEqual(names, ['agent', 'agents', 'crew', 'dynamic', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos', 'workflow']);
 
   proc.send({ id: 'think', type: 'set_thinking_level', level: 'high' });
   const think = await proc.waitResponse('think');

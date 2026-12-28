@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonicalClaimPath, type ForgeLedger } from "../../ledger.js";
-import { freeze, need, text } from "./data.js";
+import { decode, freeze, need, text, object, shape, validateValue } from "./data.js";
 import { checkChannels } from "./channels.js";
 import type { EngineState } from "./engine.js";
 import { parseProgram, type Preview, type Program, type ValueType } from "./program.js";
@@ -9,7 +9,46 @@ import { portableDynamic } from "../project-workflow-files.js";
 export function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-export type Template = { sourceDraft?: import("./typed-adapter.js").SourceDraft; v: 1; name: string; parent?: string; program: Program; parameters: Record<string, ValueType> };
+import { freezeCheck } from "./check.js";
+export type TemplateInfo = { purpose?: string; descriptions?: Record<string,string>; defaults?: Record<string,unknown> };
+function checkStamp(project: string, preview: Preview, ref: string) {
+  const fixed = freezeCheck(project, preview.bindings, ref);
+  return digest([fixed.def, fixed.entry.digest, fixed.files.map(f => f.digest)]);
+}
+// Only reusable declarations, never answers, module paths, command arguments or runtime decisions.
+export type Template = { declarations?: Pick<Preview["bindings"], "groups" | "roles">; defaults?: TemplateInfo["defaults"]; checks?: Record<string,string>; sourceDraft?: import("./typed-adapter.js").SourceDraft; v: 1; name: string; parent?: string; program: Program; parameters: Record<string, ValueType> };
+export function bindTemplate(project: string, saved: Template, bindings: string, values: Record<string,unknown> = {}) {
+  const b = decode<Preview["bindings"]>(bindings, "bindings");
+  object(b, "bindings");
+  shape(values, "values", [], Object.keys(saved.parameters));
+  if (saved.declarations) {
+    for (const key of ["groups", "roles"] as const) {
+      if (!Object.hasOwn(b, key)) Object.assign(b, { [key]: saved.declarations[key] });
+    }
+  }
+  if (!Object.hasOwn(b, "inputs")) b.inputs = {};
+  shape(b.inputs, "bindings.inputs", [], Object.keys(saved.parameters));
+  const missing: string[] = [];
+  for (const [k,type] of Object.entries(saved.parameters)) {
+    const input = b.inputs[k];
+    if (input !== undefined) {
+      shape(input, `inputs.${k}`, ["type", "value"]);
+      need(digest(type) === digest(input.type), `inputs.${k}`, `type drift: expected ${JSON.stringify(type)}`);
+    }
+    const has = Object.hasOwn(values, k);
+    if (!has && !input && !Object.hasOwn(saved.defaults ?? {}, k)) { missing.push(`inputs.${k}: expected ${JSON.stringify(type)}`); continue; }
+    const value = has ? values[k] : input ? input.value : saved.defaults![k];
+    try { validateValue(value, type, b, `inputs.${k}`); }
+    catch (e) { throw Error(`${e}; inputs.${k}: expected ${JSON.stringify(type)}`); }
+    b.inputs[k] = { type, value };
+  }
+  for (const key of ["roles", "modules", "groups", "questions", "artifacts", "checks"] as const) if (!b[key]) missing.push(key);
+  need(!missing.length, "bindings", `missing ${missing.join(", ")}`);
+  const preview = parseProgram(JSON.stringify(saved.program), JSON.stringify(b));
+  for (const [ref, stamp] of Object.entries(saved.checks ?? {}))
+    need(checkStamp(project, preview, ref) === stamp, `checks.${ref}`, "check drift; review and derive a new revision");
+  return preview;
+}
 function parameters(preview: Preview) {
   return Object.fromEntries(Object.entries(preview.bindings.inputs).map(([key, input]) => [key, input.type]));
 }
@@ -39,14 +78,29 @@ export class DynamicStore<T> {
     need(row, "template", "unknown revision");
     return template(row);
   }
-  save(name: string, preview: Preview, parent?: string, sourceDraft?: import("./typed-adapter.js").SourceDraft) {
+  save(name: string, preview: Preview, parent?: string, sourceDraft?: import("./typed-adapter.js").SourceDraft, info: TemplateInfo = {}) {
     text(name, "template.name");
     if (parent !== undefined) this.view(parent);
     const clean = parseProgram(JSON.stringify(preview.program), JSON.stringify(preview.bindings));
-    const candidate: Template = { v: 1, name, parent, program: clean.program, parameters: parameters(clean), ...(sourceDraft && { sourceDraft }) };
+    shape(info, "template", [], ["purpose", "descriptions", "defaults"]);
+    if (info.purpose !== undefined) text(info.purpose, "purpose");
+    for (const field of ["descriptions", "defaults"] as const) if (info[field] !== undefined) {
+      shape(info[field], field, [], Object.keys(clean.bindings.inputs));
+      for (const [k,v] of Object.entries(info[field]!)) {
+        if (field === "descriptions") text(v, `${field}.${k}`);
+        else validateValue(v, clean.bindings.inputs[k].type, clean.bindings, `${field}.${k}`);
+      }
+    }
+    const stamps: Record<string,string> = {};
+    for (const ref of Object.keys(clean.bindings.checks)) {
+      try { stamps[ref] = checkStamp(this.project, clean, ref); }
+      catch { /* Unresolved drafts remain saveable; preparation still freezes every check. */ }
+    }
+    const candidate: Template = { v: 1, name, parent, program: clean.program, parameters: parameters(clean), ...(sourceDraft && { sourceDraft }), ...(info.defaults && { defaults: info.defaults }), ...(Object.keys(stamps).length && { checks: stamps }),
+      declarations: { groups: clean.bindings.groups, roles: clean.bindings.roles } };
     const revision = digest(candidate);
     const files = this.ledger.saveDynamicTemplate(this.runId, this.generation, revision, JSON.stringify(candidate),
-      portableDynamic(`template:${revision}`, revision, clean.program, clean.bindings, name));
+      portableDynamic(`template:${revision}`, revision, clean.program, clean.bindings, name), { purpose: info.purpose, descriptions: info.descriptions });
     return freeze({ ...this.view(revision), ledger: "saved" as const, files });
   }
   derive(revision: string, preview: Preview, sourceDraft?: import("./typed-adapter.js").SourceDraft) {
@@ -57,9 +111,7 @@ export class DynamicStore<T> {
   }
   rebind(revision: string, bindings: string) {
     const saved = this.view(revision);
-    const preview = parseProgram(JSON.stringify(saved.program), bindings);
-    need(digest(parameters(preview)) === digest(saved.parameters), "parameters", "type drift");
-    return preview;
+    return bindTemplate(this.project, saved, bindings);
   }
   list() {
     return this.ledger.dynamicRoots(this.runId).map(root => {

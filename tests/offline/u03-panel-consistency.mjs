@@ -84,6 +84,9 @@ try {
   // resolves to the offline loopback model instead of the unavailable builtins.
   writeFileSync(path.join(agent, 'agents', 'Explore.md'), '---\nname: Explore\ndescription: Offline controls worker\ntools: read\nmodel: offline-script/script\nextensions: false\nskills: false\n---\nReturn the scripted result.\n');
   writeFileSync(path.join(work, 'proof.txt'), 'u03 fixture proof');
+  // Keep a real independent check pending until the paused panel is inspected.
+  // Dispatch pause alone does not withhold already verified results.
+  writeFileSync(path.join(work, 'u03-proof.txt'), 'u03 fixture proof');
   const networkLog = path.join(root, 'network.jsonl');
 
   const sse = (res, id, delta, finish) => {
@@ -236,6 +239,10 @@ try {
   assert.equal(receiptsPaused[0].consumed, 0, 'paused state consumed the receipt');
   const pausedAttempt = stateFor('five')?.swarm?.tasks?.[0]?.attempts?.at(-1);
   assert.equal(pausedAttempt?.status, 'reported', `paused attempt not reported: ${JSON.stringify(pausedAttempt)}`);
+  panel = await sendSlash('/swarm show five', n => n.find(x => /five-only: reported/.test(x.message ?? '')), 'held panel');
+  assert.match(panel.message, /\[reported, stopped, not accepted\]/);
+  assert.match(pausedAttempt.checkFailure, /Pre-existing content/);
+  writeFileSync(path.join(work, 'u03-proof.txt'), 'u03 fixture proof: independently verified');
   stages.push('paused-receipt-not-accepted');
 
   // Resume accepts without rerun; panel flags flip to accepted.
@@ -247,9 +254,13 @@ try {
   assert.equal(resumedAttempt?.status, 'reported', `accepted attempt lost its report: ${JSON.stringify(resumedAttempt)}`);
   panel = await sendSlash('/swarm show five', (n) => n.find(x => /five-only: accepted/.test(x.message ?? '')), 'accepted panel');
   panel = panel.message;
-  // After acceptance the stop fact is "unknown" until the stop confirmation
-  // lands; the panel must show all three facts separately.
-  assert.match(panel, /\[reported, stop unknown, accepted\]/, `panel missing accepted flags:\n${panel}`);
+  // A report is not a stop receipt. Compare the exact resumed attempt with SQLite.
+  const attemptRows = await sqlAllStrict('SELECT dispatch_id, stopped, accepted FROM attempts', 'accepted stop');
+  const acceptedRow = attemptRows.find(row => row.dispatch_id === resumedAttempt.callId);
+  assert.equal(acceptedRow?.accepted, 1);
+  assert.equal(acceptedRow?.stopped, 1);
+  assert.match(panel, /\[reported, stopped, accepted\]/, `panel missing accepted flags:
+${panel}`);
   stages.push('panel-resume-accepted-matches-ledger');
 
   // Stop revokes authorization and freezes the execution.

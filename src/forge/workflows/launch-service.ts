@@ -1,10 +1,13 @@
+import { countedTask, executionFacts } from "./execution-facts.js";
+import { reviseArrangement } from "./arrangement.js";
+import { sessionSource } from "./session-source.js";
 import { directSourcePrompt } from "./basis-adapter.js";
 import { compatibleGoal, reserveComposite, type CompositeAdapter, type StageAdmission } from "./composite-admission.js";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalClaimPath, type ForgeLedger, type WorkflowStartCommit } from "../ledger.js";
 import type { Decision, WorkflowState } from "./workflow-types.js";
 import { parsePlan } from "./plan-file.js";
-import { approvalDigest, planVersion } from "../plan-policy.js";
+import { approvalDigest, arrangementDigest, planVersion } from "../plan-policy.js";
 import type { DecisionChoice, GoalDecisionDefinition, DecisionResult, ModelBinding, WorkflowInspectProjection, WorkflowLaunchDependencies, WorkflowLaunchServiceContract, WorkflowStore } from "./workflow-launch-types.js";
 import { liveGoal, goalBudgetReason, goalDigest, noteGoalContinuation, judgeSupervision, supervisionUnverified } from "./workflow-state.js";
 import { portableProjectDefinition } from "./project-workflow-files.js";
@@ -46,7 +49,7 @@ function boundedInspectCounter(raw: unknown): number | null {
 
 type SourceReceipt = { basis: WorkflowBasis; session: string; project: string; object: string; target: string;
   root: string; preparation: string; approvedAt: number; approvalId: string };
-type BoundState = WorkflowState & { sourceReceipt?: SourceReceipt };
+type BoundState = WorkflowState & { sourceReceipt?: SourceReceipt; attestedBasis?: Extract<WorkflowBasis, { kind: "session" }> };
 
 export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
   private readonly sourceReceipts = new Map<string, SourceReceipt>();
@@ -236,6 +239,63 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     };
   }
 
+  planPreview(session: string, ref: string) {
+    const prepared = this.prepared.get(ref);
+    if (!prepared || prepared.sessionId !== session) throw Error("Current preparation required");
+    return this.planScope(session, prepared.proposal.plans, true);
+  }
+
+  updateArrangement(session: string, object: string, input: import("./arrangement.js").ArrangementUpdate) {
+    const project = this.deps.projectForSession(session), ctx = this.deps.createContext(session);
+    const workflows = this.deps.workflows;
+    if (!ctx || !project || this.deps.currentSession?.() !== session || !this.deps.isTrustedContext(ctx, project) ||
+        workflows.getMode(session).mode !== "normal" || !workflows.executionAuthorized(session, object)) throw Error("Current authorized main session required");
+    const state = workflows.getState(session, object);
+    if (!input.control || input.control.action === "correct") this.checkSourceForResume(state, input.control?.task);
+    const next = reviseArrangement(state, input, agent => this.deps.isRoleAvailable(agent) ? this.deps.roleDigest?.(agent, ctx) : undefined);
+    if (approvalDigest(next) !== state.executionAuthorization?.digest) throw Error("Execution scope changed");
+    const saved = workflows.replace(next, input.generation);
+    const control = input.control;
+    if (control?.callId) {
+      const { callId, task, action } = control;
+      const record = (delivery: string) => {
+        const latest = workflows.getState(session, object);
+        const change = latest.swarm?.tasks.find(t => t.id === task)?.intervention;
+        if (change?.callId !== callId || change.generation !== input.generation) return;
+        change.delivery = delivery;
+        workflows.replace(latest, latest.generation);
+      };
+      // Persist the hold before touching transport. Never resend on restart or infer adoption.
+      void Promise.resolve().then(() => {
+        const current = workflows.getState(session, object).swarm?.tasks.find(t => t.id === task);
+        if (current?.intervention?.generation !== input.generation || current.attempts.at(-1)?.callId !== callId || !["running", "reserved"].includes(current.state)) return "not sent";
+        return this.deps.intervene?.(callId, action, input.reason, ctx);
+      })
+        .then(result => record(result ?? "unavailable"), () => record("unknown")).catch(() => { /* durable unconfirmed hold */ });
+    }
+    try { this.deps.onStarted?.(session, object); }
+    catch { throw Error(`Arrangement committed at generation ${saved.generation}; inspect before continuing, do not replay`); }
+    return workflows.getState(session, object);
+  }
+
+  private planScope(session: string, plans: WorkflowProposal["plans"], preview = false) {
+    const warnings: string[] = [];
+    for (const p of plans ?? []) {
+      const current = this.deps.workflows.snapshot(session).find(s => s.object === p.objectId);
+      if (!current?.plan || current.revision !== p.revision || approvalDigest(current) !== p.digest) throw Error(`Plan ${p.objectId} missing or changed: expected revision ${p.revision}, current ${current?.revision ?? "missing"}; review tasks ${JSON.stringify(p.links)}, inputs and acceptance checks before preparing again`);
+      this.deps.workflows.verifyMirror?.(current);
+      const doc = parsePlan(current.plan);
+      if (p.links.some(link => !doc.tasks.some(t => t.n === link.entry))) throw Error(`Missing Plan entry: ${p.objectId}`);
+      if (doc.status !== "approved" || current.approvedDigest !== p.digest) {
+        if (!preview) throw Error(`Plan ${p.objectId} is not approved`);
+        warnings.push(`Plan ${p.objectId} is not approved`);
+      }
+      warnings.push(JSON.stringify({ plan: p.objectId, revision: p.revision, goal: doc.goal, requirements: doc.sections.get("Requirements"),
+        tasks: doc.tasks.filter(t => p.links.some(l => l.entry === t.n)), acceptance: doc.acceptance, checks: doc.checks }));
+    }
+    return warnings;
+  }
+
   prepare(input: { session: string; rootId?: string; objectId: string; targetId: string; basis: unknown; proposal: unknown; definitionRevision?: number }): PreparationResult {
     const session = validId(input.session, "session id"), objectId = validId(input.objectId, "object id"), targetId = validId(input.targetId, "target id");
     const project = this.deps.projectForSession(session);
@@ -250,6 +310,11 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     const proposal = validateWorkflowProposal(input.proposal, { isRoleAvailable: this.deps.isRoleAvailable, compositeRegistered: id => this.compositeAdapters.has(id) });
     const source = this.deps.verifyBasis(basis, session, project);
     const warnings: string[] = workflowProposalWarnings(proposal);
+    if (proposal.adaptive) warnings.push("Only the current Crew wave or initial Swarm tasks are issued. Further adjustments stay within the displayed roles, isolation, resource claims, seats and objective; tentative suggestions never dispatch automatically.");
+    try {
+      if (proposal.plans?.some(p => p.objectId === objectId || (basis.kind === "plan" && p.objectId === basis.objectId))) throw Error("Use a separate run object for mapped Plans");
+      warnings.push(...this.planScope(session, proposal.plans, true));
+    } catch (error) { return { status: "blocked", missing: [String(error)], warnings }; }
     const missing: string[] = [];
     if (!source.valid) missing.push(source.reason ?? "basis cannot be verified");
     if (source.valid && (basis.kind === "openspec" || basis.kind === "file") && source.digest !== basis.digest) {
@@ -276,7 +341,9 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
       if (!saved?.project || canonicalClaimPath(saved.project) !== canonicalClaimPath(project) || saved.definitionId !== targetId ||
           !Number.isSafeInteger(input.definitionRevision) || saved.revision !== input.definitionRevision ||
           saved.digest !== workflowDigest({ basis: saved.basis, proposal: saved.proposal }) || proposal.kind !== "direct" ||
-          !["crew", "swarm"].includes(proposal.mode) || workflowDigest(saved.proposal) !== workflowDigest(proposal)) {
+          !["crew", "swarm"].includes(proposal.mode) || (workflowDigest(saved.proposal) !== workflowDigest(proposal) &&
+            !(proposal.mode === "crew" && proposal.adaptive && !saved.proposal?.adaptive &&
+              workflowDigest({ ...saved.proposal, adaptive: true }) === workflowDigest(proposal)))) {
         return { status: "blocked", missing: ["saved project definition revision and matching proposal"], warnings };
       }
       definitionSource = { project: canonicalClaimPath(project), definitionId: targetId, fileId: saved.fileId ?? targetId,
@@ -323,14 +390,8 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     return { source, project, ctx };
   }
 
-  // getEntry/getBranch retain summarized history. Only the active Pi projection
-  // can witness the agreement both at confirmation and on a later resume.
   private sessionAgreement(basis: Extract<WorkflowBasis, { kind: "session" }>, ctx: ReturnType<WorkflowLaunchDependencies["createContext"]>): string {
-    const entry = ctx?.sessionManager.buildContextEntries().find(item => item.id === basis.messageId);
-    if (entry?.type !== "message" || entry.message.role !== "user" || !Array.isArray(entry.message.content)) throw new Error("Rebind the current user agreement");
-    const text = entry.message.content.flatMap(item => item.type === "text" ? [item.text] : []).join("\n");
-    if (createHash("sha256").update(text).digest("hex") !== basis.summaryDigest) throw new Error("Session agreement changed");
-    return text;
+    return sessionSource(ctx, basis).content;
   }
 
   private approvalPrompt(record: PreparedWorkflow): string {
@@ -375,9 +436,19 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     this.approvalPrompt(record);
   }
 
-  checkSourceForResume(state: BoundState): void {
+  checkSourceForResume(state: BoundState, taskId?: string): void {
+    this.planScope(state.session, state.mappedPlans?.filter(p => !taskId || p.links.some(link => link.task === taskId)));
     const receipt = state.sourceReceipt;
     if (!receipt) {
+      if (state.basisKind === "session") {
+        // A provider may independently attest the exact binding. The
+        // native session adapter never treats readable text as approval.
+        const basis = state.attestedBasis ?? state.composite?.record.basis;
+        const project = this.deps.projectForSession(state.session);
+        if (!project || basis?.kind !== "session" || basis.sessionId !== state.session) throw Error("Missing session approval; rebind");
+        const verified = this.deps.verifyBasis(basis, state.session, project);
+        if (!verified.valid || !verified.approved || verified.digest !== basis.summaryDigest) throw Error("Missing session approval; rebind");
+      }
       if (state.basisKind === "file" || state.basisKind === "openspec") throw new Error("Missing external source approval");
       return;
     }
@@ -427,6 +498,8 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     const roles = this.roles.get(ref);
     if (record.proposal.tasks.some(task => !this.deps.isRoleAvailable(task.agent) || (roles && roles[task.id] !== this.deps.roleDigest?.(task.agent, ctx))))
       return { status: "blocked", ref, objectId: record.objectId, missing: ["prepared Worker role is no longer available"], warnings: [] };
+    try { this.planScope(record.sessionId, record.proposal.plans); }
+    catch (error) { return { status: "blocked", ref, missing: [String(error)], warnings: [] }; }
     const basis = this.deps.verifyBasis(record.basis, record.sessionId, project);
     const expectedDigest = record.basis.kind === "session" ? record.basis.summaryDigest : record.basis.digest;
     if (!basis.valid || basis.digest !== expectedDigest) return { status: "stale", ref, objectId: record.objectId, missing: [basis.reason ?? "basis revision or digest changed"], warnings: [] };
@@ -494,6 +567,17 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     if (roles) state.roleDigests = structuredClone(roles);
     const swarm = this.toSwarm(record)!;
     state.swarm = swarm;
+    delete state.arrangement;
+    delete state.mappedPlans;
+    delete state.settlementGaps;
+    if (record.proposal.plans) state.mappedPlans = structuredClone(record.proposal.plans);
+    const later = record.proposal.adaptive && state.mode === "crew" ? record.proposal.tasks.filter(t => t.wave !== 1) : [];
+    if (record.proposal.adaptive) {
+      state.arrangement = { original: structuredClone(record.proposal), roles: structuredClone(roles ?? {}), history: [], graphDigest: "" };
+      if (later.length) swarm.tasks = swarm.tasks.filter(t => !later.some(l => l.id === t.id));
+    }
+    if (later.length || record.proposal.tentative) state.workRecord = { ...state.workRecord,
+      tentative: [...(record.proposal.tentative ?? []), ...later.map(t => JSON.stringify(t))] };
     if (state.plan && !existing?.plan) delete state.plan;
     if (!existing) {
       state.plan = undefined;
@@ -510,8 +594,9 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
       delete state.userIntervened;
     }
     swarm.revision = state.revision;
-    if (record.proposal.mode === "crew") state.wave = Object.fromEntries(record.proposal.tasks.map(task => [task.id, task.wave! ]));
+    if (record.proposal.mode === "crew") state.wave = Object.fromEntries(record.proposal.tasks.filter(task => !later.includes(task)).map(task => [task.id, task.wave! ]));
     else delete state.wave;
+    if (state.arrangement) state.arrangement.graphDigest = arrangementDigest(state);
     const proposedDigest = approvalDigest(state);
     if (state.plan) state.approvedDigest = proposedDigest;
     const workflowId = createHash("sha256").update(JSON.stringify([this.deps.runId?.(), record.sessionId, record.objectId])).digest("hex");
@@ -529,6 +614,15 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     // null is an independent launch; absence denotes unverifiable legacy history.
     state.definitionSource = record.definitionSource ? { ...record.definitionSource, launchId: decision.id } : null;
     state.basisKind = record.basis.kind;
+    if (record.proposal.kind === "direct" && record.proposal.mode !== "solo" &&
+        (record.basis.kind === "file" || record.basis.kind === "openspec")) {
+      const source = record.basis;
+      state.workRecord = { ...state.workRecord, sources: [{ kind: source.kind,
+        id: source.kind === "file" ? source.path : source.changeId, digest: source.digest,
+        revision: source.kind === "file" ? `sha256:${source.digest}` : source.revision }] };
+    }
+    if (!receipt && basis.approved && record.basis.kind === "session") (state as BoundState).attestedBasis = structuredClone(record.basis);
+    else delete (state as BoundState).attestedBasis;
     if (receipt) (state as BoundState).sourceReceipt = structuredClone(receipt);
     else delete (state as BoundState).sourceReceipt;
     state.proposalKind = record.proposal.kind;
@@ -562,9 +656,9 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
           const outcome = admissionContext!.reconciler.admitAuthorized({
             session: record.sessionId, objectId: record.objectId, rootId: record.rootId,
             ownerEpoch: state.ownerEpoch!, decisionId, nextState: JSON.parse(nextState),
-            allowedTaskIds: record.proposal.tasks.map(task => task.id),
+            allowedTaskIds: swarm.tasks.map(task => task.id),
           });
-          if (!outcome?.admitted || outcome.blocked.length || outcome.admitted !== (outcome.eligible ?? record.proposal.tasks.length)) {
+          if (!outcome?.admitted || outcome.blocked.length || outcome.admitted !== (outcome.eligible ?? swarm.tasks.length)) {
             throw new Error(outcome?.blocked.join("; ") || "initial batch could not be fully reserved");
           }
           publish = outcome.publish;
@@ -681,7 +775,8 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     const currentSession = validId(session, "session id"), objectId = validId(object, "object id");
     const state = this.deps.workflows.getState(currentSession, objectId);
     const reason: string[] = [];
-    const projectionTasks = state.swarm?.tasks ?? [];
+    const projectionTasks = state.swarm?.tasks.filter(countedTask) ?? [];
+    if (state.swarm) reason.push(...executionFacts(state.swarm.tasks, state.swarm.state, en => en));
     const stopped = state.stopped || state.swarm?.state === "stopped";
     const completed = Boolean(state.goal?.completed);
     const pendingGoal = state.goal && !stopped && !completed;
@@ -689,7 +784,10 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
       && state.executionAuthorization.session === currentSession
       && state.consumed.includes(state.executionAuthorization.decisionId)
       && this.deps.workflows.executionAuthorized(currentSession, objectId));
-    const queue = this.deps.workflows.goalDecision(currentSession);
+    const queue = (() => {
+      try { return this.deps.workflows.goalDecision(currentSession); }
+      catch { reason.push("Goal queue unverified"); return undefined; }
+    })();
     const currentTime = this.now();
     const activeSince = state.goal && liveGoal(state.goal) ? state.goal.activeSince : undefined;
     const effectiveElapsed = state.goal && state.goal.elapsedMinutes + (activeSince === undefined ? 0 : Math.max(0, currentTime - activeSince) / 60000);
@@ -697,8 +795,10 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     const supervisionPaused = pendingGoal && (state.goal?.supervisionPaused || state.userIntervened || state.paused);
     if (pendingGoal && state.userIntervened) reason.push("user intervention; automatic follow-up paused");
     if (state.plan && !state.stopped) {
-      const status = parsePlan(state.plan).status;
-      if (status !== "done" && (status !== "approved" || state.approvedDigest !== approvalDigest(state))) reason.push("Plan approval required");
+      try {
+        const status = parsePlan(state.plan).status;
+        if (status !== "done" && (status !== "approved" || state.approvedDigest !== approvalDigest(state))) reason.push("Plan approval required");
+      } catch { reason.push("Plan document unverified; execution from ledger"); }
     }
     if (state.paused && !stopped) reason.push("dispatch paused");
     if (stopped) reason.push("stopped");
@@ -713,11 +813,11 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
       if (Number.isSafeInteger(state.goal.noProgress) && state.goal.noProgress >= 2) reason.push("no-progress limit reached");
       if (budget === "invalid-budget") reason.push("Goal clock or budget is invalid; verify before supervised resume");
       if (state.goal.completionRequested && !reason.includes("completion-pending")) reason.push("completion-pending");
-      const queueReason = queue.queue.find(item => item.object === objectId)?.reason;
+      const queueReason = queue?.queue.find(item => item.object === objectId)?.reason;
       if (queueReason && !["paused", "supervision-unverified"].includes(queueReason) && !reason.includes(queueReason)) reason.push(queueReason);
     }
     if (projectionTasks.some(task => task.state === "unknown" || task.attempts.at(-1)?.status === "unknown")) reason.push("worker state unknown");
-    if (projectionTasks.some(task => task.state === "reported")) reason.push("independent verification pending");
+    if (projectionTasks.some(task => task.state === "reported")) reason.push("independent verification pending", "report received; acceptance pending");
     if (state.swarm && state.swarm.ownedChildren.length > 0) reason.push("owned child execution is not yet confirmed stopped");
     const accepted = state.swarm ? projectionTasks.filter(task => task.state === "accepted").length : null;
     const pendingVerification = state.swarm ? projectionTasks.filter(task => task.state === "reported").length : null;
@@ -755,7 +855,7 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
       sourceType: state.basisKind ?? null, mode: state.mode,
       progress: { accepted, total: state.swarm ? projectionTasks.length : null, currentTask: shortTaskName ?? null },
       supervision: !state.goal || completed ? "none" : stopped ? "blocked" : supervisionPaused ? "paused" : decision.status === "blocked" ? "blocked" : state.goal.activeSince === undefined ? "queued" : "active",
-      dispatch: stopped ? "stopped" : state.paused ? "paused" : completed && !state.swarm ? "not-started" : dispatchReason ? "blocked" : state.swarm ? "enabled" : "not-started",
+      dispatch: stopped || state.swarm?.state === "closed" ? "stopped" : state.paused ? "paused" : completed && !state.swarm ? "not-started" : dispatchReason ? "blocked" : state.swarm ? "enabled" : "not-started",
       stop: stopped ? "stopped" : "none",
       reasons: [...new Set(reason)],
       nextAction: reason.includes("worker state unknown") || reason.includes("Worker state requires reconciliation")
@@ -763,10 +863,12 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
         : state.swarm?.ownedChildren.length ? "reconcile owned child work before close or handoff"
         : stopped ? "workflow is terminal; create a new explicitly authorized revision"
         : completed && (!state.swarm || state.swarm.state === "closed") ? "Goal completed; review frozen check evidence"
+        : state.swarm?.state === "closed" && !pendingGoal ? "execution closed; review delivery evidence separately"
         : state.paused ? "resume dispatch explicitly after checking remaining reasons"
         : pendingGoal && !isOrdinaryAuthorized && reason.includes("unauthorized") ? "review and approve the Goal and frozen checks"
         : pendingGoal && !isOrdinaryAuthorized && goalBudgetReason(state.goal!, currentTime) ? "verify the original Goal budget and activity before supervised resume"
         : pendingGoal && !isOrdinaryAuthorized ? decision.status === "eligible" ? "monitor Goal progress" : decision.reasons[0] ?? supervisionUnverified
+        : state.arrangement && state.swarm?.state === "active" && projectionTasks.every(t => t.state === "accepted") ? "review feedback and submit the next arrangement or explicitly close with evidence"
         : gaps.length ? "check original task evidence first; verify directly, rework or replan unfinished tasks within authorization"
         : pendingVerification ? "verify reported work independently before unlocking dependents"
         : taskBlockReason ? "review the blocked task and provide only its required authorization or reconciliation"
@@ -781,7 +883,7 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
         activeSince: activeSince ?? null,
         noProgress: boundedInspectCounter(state.goal.noProgress),
       } : null,
-      queueHead: queue.object ? { objectId: boundedInspectId(queue.object) ?? objectId, rootId: boundedInspectId(this.deps.workflows.getState(currentSession, queue.object).rootId) } : null,
+      queueHead: queue?.object ? { objectId: boundedInspectId(queue.object) ?? objectId, rootId: boundedInspectId(this.deps.workflows.getState(currentSession, queue.object).rootId) } : null,
       tasks: state.swarm ? { running, failed, blocked, pendingVerification, unique } : null,
     };
   }

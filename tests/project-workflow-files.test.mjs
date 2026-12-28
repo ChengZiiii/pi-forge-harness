@@ -171,7 +171,7 @@ test('readable edits are reflected in listed definitions after moving', t => {
   const [item] = portableWorkflowState({ object: 'A', plan: renderPlan(plan, '2026-12-26') });
   const saved = ledger.saveWorkflowFiles(root, [item])[0];
   const file = path.join(root, saved.path);
-  writeFileSync(file, readFileSync(file, 'utf8').replace('- 检查', '- [x] 新任务').replace('- 完成', '- 新验收'));
+  writeFileSync(file, readFileSync(file, 'utf8').replace('- [ ] 检查', '- [x] 新任务').replace('- 完成', '- 新验收'));
   cpSync(path.join(root, '.pi'), path.join(moved.root, '.pi'), { recursive: true });
   const entry = moved.ledger.listProjectWorkflowFiles(moved.root)[0];
   assert.deepEqual(entry.item.definition.tasks, ['新任务']);
@@ -197,4 +197,51 @@ test('committed Dynamic progress reaches JSON and Markdown and survives reindexi
   const [entry] = moved.ledger.listProjectWorkflowFiles(moved.root);
   assert.ok(!moved.ledger.saveWorkflowFiles(moved.root, [entry.item])[0].error);
   assert.equal(moved.ledger.workflowFileIndex(moved.root).get('dynamic', 'root').relative, saved.path);
+});
+
+test('public plan restores agreement and work notes but not execution secrets', t => {
+  const { root, ledger } = fixture(t);
+  const input = { ...plan, nonGoals: ['no writes'], requirements: ['swarm <= 2'], checkPurposes: ['report exists'],
+    checks: [{kind:'shell', cmd:'never-export'}, {kind:'contains',file:'report.md',text:'pass'}], revisions:['v1 -> v2'], stopPoint:'review report' };
+  const [item] = portableWorkflowState({object:'work', plan: renderPlan(input, 'now'), executionAuthorization: { decisionId:'never-export' },
+    planCompletion:{evidence:[{criterion:'report',pass:true,evidence:'report.md'}]}});
+  const saved = ledger.saveWorkflowFiles(root,[item])[0];
+  assert.doesNotMatch(readFileSync(path.join(root,saved.path),'utf8'), /never-export/);
+  const entry = listProjectWorkflowFiles(root)[0].item;
+  assert.deepEqual(entry.definition.nonGoals, input.nonGoals);
+  assert.deepEqual(entry.definition.requirements, input.requirements);
+  assert.equal(entry.definition.checks[0].purpose, 'report exists');
+  assert.equal(entry.definition.checks[1].file, 'report.md');
+  assert.equal(entry.notes.stopPoint, input.stopPoint);
+  assert.deepEqual(entry.notes.revisions, input.revisions);
+  assert.match(entry.notes.results[0], /report.md/);
+});
+
+test('task identity survives duplicate names, reordering, manual ticks, evidence and edits', t => {
+  const {root,ledger}=fixture(t), index=ledger.workflowFileIndex(root);
+  const state={object:'p',plan:renderPlan({...plan,tasks:['same','same']},'now')};
+  const [initial]=portableWorkflowState(state);
+  const file=path.join(root,saveProjectWorkflowFile(root,initial,index).path);
+  state.taskEvidence=[{n:1,text:'same',source:'tool',evidence:'one.md'}];
+  state.plan=state.plan.replace('- [ ] 1.', '- [x] 1.');
+  const [next]=portableWorkflowState(state);
+  saveProjectWorkflowFile(root,next,index,true);
+  const read=()=>listProjectWorkflowFiles(root)[0].item;
+  assert.deepEqual(read().definition,initial.definition);
+  const raw=readFileSync(file,'utf8');
+  assert.match(raw,/- \[x\] same <!-- task:task-1/);
+  const swapped=raw.replace(/(- \[x\] same .*?)\n(- \[ \] same .*?-->)/,'$2\n$1');
+  writeFileSync(file,swapped.replace('- [x] same','- [ ] same'));
+  assert.deepEqual(read().notes.marks.map(m=>[m.id,m.done,m.evidence]),[['task-2',false,[]],['task-1',false,['tool: one.md']]]);
+  writeFileSync(file,swapped.replace('- [ ] same','- [x] same'));
+  assert.equal(read().progress.length,2);
+  assert.deepEqual(read().notes.results,[]);
+  writeFileSync(file,swapped.replace('- [x] same','- [x] changed'));
+  assert.deepEqual(read().notes.marks[1].evidence,[]);
+  assert.equal(read().notes.marks[1].done,false);
+  assert.deepEqual(read().notes.history[0].evidence,['tool: one.md']);
+  for(const invalid of [raw.replace('task:task-2','task:task-1'), raw.replace('- [ ] same','- [?] same'),raw.replace(/- \[ \] same .+-->/,'')]) {
+    writeFileSync(file,invalid);
+    assert.match(listProjectWorkflowFiles(root)[0].error,/task/);
+  }
 });

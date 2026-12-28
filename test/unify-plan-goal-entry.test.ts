@@ -11,7 +11,7 @@ vi.mock("../src/current-trust.js", () => ({ currentTrust: () => true }));
 afterEach(() => vi.unstubAllEnvs());
 const legacy = {
   plan: "entry help list show status check write new enter edit exit approve approve-run approve_run run pause resume stop discard reopen handoff tick close",
-  goal: "list dashboard show status check write approve pause resume discard complete attach detach",
+  goal: "list dashboard show status check write approve pause resume discard complete attach detach revise",
 };
 const kinds = ["plan", "goal"] as const;
 async function setup() {
@@ -108,7 +108,9 @@ it.each(kinds)("%s completion only edits; submit preserves newlines and disambig
   const h = await setup();
   const complete = h.cmd(kind).getArgumentCompletions!;
   const choices = complete("")!;
-  expect(choices.map(item => item.label).sort()).toEqual([...new Set([...legacy[kind].split(" "), "help", "draft", "new"])].sort());
+  expect(choices.map(item => item.label)).toEqual(expect.arrayContaining(["draft", "help", "pause", "resume"]));
+  expect(choices.some(item => ["write", "check", "approve_run", "status"].includes(item.label))).toBe(false);
+  for (const action of [...legacy[kind].split(" "), "help", "draft", "new"]) expect(complete(action)?.some(item => item.label === action), action).toBe(true);
   expect(complete("draft body")).toBeNull();
   const provider = new CombinedAutocompleteProvider([h.cmd(kind)], h.directory);
   const prefix = `/${kind} dr`;
@@ -295,4 +297,55 @@ it.each(kinds)("D4 %s preserves first-line indentation and blank lines without l
     await h.run(kind, `draft ${body}`);
     expect(h.send.mock.calls.slice(-2).map(c => c[0])).toEqual(Array(2).fill(`[${kind}]\n${body}`));
   }
+});
+
+async function supervised(...ids: string[]) {
+  const h = await setup();
+  vi.stubEnv("PI_FORGE_AUTO_WAKE_ENABLED", "1");
+  h.ctx.ui.confirm.mockResolvedValue(true);
+  for (const id of ids) {
+    await h.run("goal", `write ${id} {"description":"same title","checks":[{"kind":"contains","file":"proof.txt","text":"ok"}],"maxTurns":4}`);
+    await h.run("goal", `approve ${id}`);
+    expect(h.workflows.getState(h.session, id).goal?.authorization).toBeTruthy();
+  }
+  h.ctx.ui.confirm.mockClear();
+  return h;
+}
+
+it("controls unique supervision without a UI, preserving dispatch and budget on replay", async () => {
+  const h = await supervised("one");
+  h.ctx.hasUI = false;
+  const read = () => h.workflows.getState(h.session, "one");
+  await h.run("goal", "pause");
+  expect(read()).toMatchObject({ paused: false, goal: { supervisionPaused: true, turnsUsed: 0 } });
+  const before = read();
+  await h.run("goal", "pause one");
+  expect(read()).toEqual(before);
+  await h.run("goal", "resume");
+  expect(read().goal?.supervisionPaused).toBe(false);
+  expect(h.ctx.ui.confirm).not.toHaveBeenCalled();
+});
+
+it("does not guess between same-name Goals, accept cancellation or apply a late selector", async () => {
+  const h = await supervised("one", "two");
+  const read = () => h.workflows.snapshot(h.session);
+  const initial = read();
+  h.ctx.hasUI = false;
+  await h.run("goal", "pause");
+  expect(h.ctx.ui.notify.mock.lastCall[0]).toMatch(/Ambiguous Goal/);
+  h.ctx.hasUI = true;
+  await h.run("goal", "pause");
+  expect(read()).toEqual(initial);
+  h.ctx.ui.select.mockImplementationOnce(async (_title: string, labels: string[]) => {
+    expect(new Set(labels).size).toBe(2);
+    await h.run("goal", "pause two");
+    await h.run("goal", "resume two");
+    return labels.find(label => label.startsWith("two "));
+  });
+  await h.run("goal", "pause");
+  expect(h.ctx.ui.notify.mock.lastCall[0]).toMatch(/changed during selection/);
+  expect(read().some(s => s.goal?.supervisionPaused)).toBe(false);
+  h.ctx.ui.select.mockImplementationOnce(async (_title: string, labels: string[]) => labels.find(label => label.startsWith("one ")));
+  await h.run("goal", "pause");
+  expect(read().filter(s => s.goal?.supervisionPaused).map(s => s.object)).toEqual(["one"]);
 });

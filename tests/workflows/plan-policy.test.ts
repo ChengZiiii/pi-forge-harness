@@ -30,6 +30,21 @@ const decision = (w: ReturnType<typeof setup>["w"], action: any, extra: any = {}
 });
 
 describe("semantic approval digest", () => {
+  it("keeps progress and evidence outside approval and binds explicit requirements", () => {
+    const { w } = setup();
+    const state = baseState();
+    state.plan = rendered({ requirements: ["two seats"], context: `example
+- [ ] 1. not work` });
+    w.bind(state);
+    w.decide(decision(w, "approve", { expiresAt: Date.now() + 60000 }));
+    const before = w.decisionDigest("a", "plan");
+    w.tick("a", "plan", 1);
+    const after = w.tick("a", "plan", 1, "report.md");
+    expect(after.plan).toContain("- [ ] 1. not work");
+    expect(after.taskEvidence?.[0]?.text).toBe("one");
+    expect(w.decisionDigest("a", "plan")).toBe(before);
+    expect(approvalDigest({ ...after, plan: after.plan!.replace("two seats", "one seat") })).not.toBe(before);
+  });
   it("ignores timestamps, status, ticks and audit logs but covers plan and execution scope", () => {
     const original = rendered();
     const changedMeta = planFile.transitionStatus(planFile.tickTask(planFile.transitionStatus(original, "approved", "2026-02-02T00:00:00.000Z"), 1, "2026-02-03T00:00:00.000Z"), "done", "2026-02-04T00:00:00.000Z") + "\n## Check Log\n- note\n";

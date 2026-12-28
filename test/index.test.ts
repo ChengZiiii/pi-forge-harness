@@ -397,8 +397,9 @@ describe("extension entry point", () => {
     // Runtime, widgets, slash menu, /agent, todo, permission gate and workflow
     // source capture; plus bounded Bash bind, slow-call progress host bind,
     // background-task session bind and trusted desktop-owner tracking.
+    // Workflow entry reset and operation compatibility also bind on start.
     // Catalog hooks are mocked.
-    expect(calls.length).toBe(12);
+    expect(calls.length).toBe(14);
   });
 
   it("starts with global settings only when persistent denial supersedes cached host trust", async () => {

@@ -346,8 +346,8 @@ it('D3 files use personal reports a blocked project template and local retry',as
   writeFileSync(join(dir,broken+'.json'),'{');
   expect(h.workflows.projectFileAction(h.session,'templates')).toEqual(expect.arrayContaining([
     {scope:'personal',revision:broken,error:true},
-    {scope:'personal',revision:saved.revision,name:'shared'},
-    {scope:'project',revision:saved.revision,name:'shared'},
+    {scope:'personal',revision:saved.revision,name:'shared',parameters:{answer:'string'},required:['answer']},
+    {scope:'project',revision:saved.revision,name:'shared',parameters:{answer:'string'},required:['answer']},
   ]));
 });
 

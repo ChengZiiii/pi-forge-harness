@@ -1,7 +1,10 @@
+import { inspectScope } from "./goal-scope.js";
+import { resolveWorkRecord } from "./work-record.js";
+import { queryProject, original, archivePlans, patchOriginal, verifyOriginalScope, type WorkRef } from "./project-work.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { canonicalClaimPath, type DecisionInput, type ForgeLedger } from "../ledger.js";
-import { missingBindings, verifiedTemplateValue } from "./project-workflow-files.js";
+import { missingBindings, portableWorkflowState, verifiedTemplateValue } from "./project-workflow-files.js";
 import { atomicWorkflowFile, readWorkflowFile, workflowPath } from "./workflow-files.js";
 import { readdirSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
@@ -16,7 +19,7 @@ import { approvalDigest as semanticApprovalDigest, evaluatePlanTool, planVersion
 import { compatibleGoal } from "./composite-admission.js";
 import { WorkflowLaunchService } from "./launch-service.js";
 import { validateWorkflowTaskGraph } from "./launch-control.js";
-import { selectModeReady, type SwarmLedger, type SwarmTask } from "./swarm-scheduler.js";
+import { taskSettled, selectModeReady, type SwarmLedger, type SwarmTask } from "./swarm-scheduler.js";
 import type { WorkflowLaunchServiceContract, WorkflowLaunchDependencies } from "./workflow-launch-types.js";
 import { liveGoal, markGoalLive, matchesGoalBinding, judgeSupervision, goalBudgetReason, supervisionUnverified, goalAuthorized, goalDigest, goalResumeMismatch, noteGoalContinuation, noteGoalProgress } from "./workflow-state.js";
 import type { Decision, ExecutionAuthorization, GoalState, WorkflowState } from "./workflow-types.js";
@@ -114,13 +117,14 @@ export function goalBlockReason(s: WorkflowState, now: () => number, planning: (
 }
 
 /** In-memory rules facade. Durable storage, transactional claims and dispatch remain host responsibilities. */
-import { deliverySummary, type Delivery } from "./dynamic/artifacts.js";
-import { DynamicStore } from "./dynamic/store.js";
+import { capture, deliverySummary, type Delivery } from "./dynamic/artifacts.js";
+import { DynamicStore, digest as dynamicDigest } from "./dynamic/store.js";
 
 export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDependencies = {}) {
   const states = new Map<string, WorkflowState>();
   const modes = new Map<string, PlanModeState>();
   let attached: { ledger: ForgeLedger; runId: string; generation: number; session: string; project: string; owner?: ExtensionContext; resolveRole?: (role: string) => string | undefined } | undefined;
+  const selections = new Map<string, WorkRef>();
   const ownerContexts = new Map<string, ExtensionContext>();
   let dynamicHost: import("./dynamic/entry.js").DynamicHost | undefined;
   let launchService: WorkflowLaunchServiceContract | undefined;
@@ -130,6 +134,12 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       const session = ctx.sessionManager?.getSessionId?.();
       if (session) {
         ownerContexts.set(session, ctx);
+        focus.delete(session);
+        const entry = ctx.sessionManager.getBranch?.().slice().reverse().find(e => e.type === "custom" && e.customType === "forge:work-focus");
+        if (entry?.type === "custom") {
+          const saved = entry.data as { session?: string; target?: Focus };
+          if (saved?.session === session && saved.target) focus.set(session, { ...saved.target, settled: true });
+        }
         if (attached?.session === session) attached.owner = ctx;
       }
     } catch { /* missing owner fails closed at the check boundary */ }
@@ -155,6 +165,14 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     }
     const current = modes.get(session);
     return current ? { ...current } : normalMode();
+  };
+  const verifyPlanMirror = (state: WorkflowState) => {
+    if (!attached || !state.plan || !attached.ledger.workflowFileIndex) return;
+    const id = attached.ledger.workflowIdentity(attached.runId, state.session, state.object)?.workflow_id;
+    if (!id) return;
+    const plan = portableWorkflowState({ ...state, goal: undefined }, id)[0];
+    const index = attached.ledger.workflowFileIndex(attached.project);
+    if (plan && index.get("plan", plan.id)) verifyOriginalScope(requireTrustedOwner(), index, plan);
   };
   const checkState = (before: WorkflowState) => {
     const current = get(before.session, before.object);
@@ -343,7 +361,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         (before.proposalKind !== "direct" && (!composite || !compatibleGoal(before) || composite.record.proposal.supervision !== "none")) || !executionAuthorized(before) || !hasIndependentExecutionAuthorization(before))
       throw new Error("Switch requires an active authorized execution in its original session");
     if (!["crew", "swarm", "solo"].includes(mode) || mode === before.mode) throw new Error("Choose a different execution mode");
-    const remaining = graph.tasks.filter(task => task.state !== "accepted");
+    const remaining = graph.tasks.filter(task => !taskSettled(task));
     if (!remaining.length) throw new Error("No unfinished tasks to transfer");
     for (const task of remaining) {
       const frozen = before.roleDigests?.[task.id];
@@ -370,7 +388,60 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
   };
   const runningChecks = new Set<string>();
   const requestedHere = new Set<string>();
+  type Focus = { object?: string; ref?: WorkRef; originalId?: string; originalKind?: string; settled?: boolean };
+  const focus = new Map<string, Focus>();
+  function remember(session: string, target: Focus) {
+    focus.set(session, target);
+    pi.appendEntry?.("forge:work-focus", { session, target });
+  }
   const api = {
+    stopReceipts(state: WorkflowState) {
+      const stops: Record<string, boolean> = Object.create(null);
+      if (!attached || state.session !== attached.session) return stops;
+      for (const task of state.swarm?.tasks ?? []) {
+        const a = task.attempts.at(-1);
+        if (!a) continue;
+        try {
+          const row = attached.ledger.getAttempt(a.callId);
+          if (row.run_id === attached.runId && row.current_generation === attached.generation &&
+              row.task_id === JSON.stringify([state.object, task.id]) && row.attempt === a.number)
+            stops[a.callId] = row.stopped === 1;
+        } catch { /* Legacy or missing attempt: no proof. */ }
+      }
+      return stops;
+    },
+    focusObject(session: string, object: string) { remember(session, { object }); },
+    clearFocus(session: string) { focus.delete(session); },
+    settleFocus(session: string) {
+      const target = focus.get(session);
+      if (target) target.settled = true;
+    },
+    focusedWork(session: string, prompt?: string) {
+      const target = focus.get(session);
+      if (!target || attached?.session !== session) return;
+      // A settled selection is a reference, not a session-wide default. Only
+      // resolve a complete object phrase or an explicit reference to the selection.
+      if (target.settled) {
+        const id = target.object ?? target.originalId?.replace(/:[a-f0-9]{24}$/, "");
+        if (!id || !prompt) return;
+        const name = id.replace(/[^a-zA-Z0-9_]/gu, c => String.fromCharCode(92) + "u{" + c.codePointAt(0)!.toString(16) + "}");
+        const kind = target.originalKind === "plan" ? "(?:plan|计划|任务)" : "(?:plan|crew|swarm|workflow|goal|dynamic|计划|任务|工作流|目标)";
+        const selected = "(?:this|the selected|the current|selected|current|已选(?:中)?的?|当前的?|这[个份项]|该)";
+        const action = "(?:continue|resume|review|verify|execute|update|check|继续(?:执行)?|接着做|恢复|检查|验收|修改)";
+        const named = String.raw`(?:${selected}\s*)?(?:${kind}\s*)?${name}(?:\s*${kind})?`;
+        const reference = String.raw`(?:${named}|${selected}\s*${kind})`;
+        // Permit follow-up clauses, but don't treat a file extension as punctuation.
+        const boundary = String.raw`(?=\s*(?:$|\.(?=\s|$)|[,;:!?，。；：！？]|并(?:且)?|然后|同时|接着|以及)|\s+(?:at|from|and|then)\s+)`;
+        if (!new RegExp(String.raw`^(?:please\s+|请\s*)?${action}\s*${reference}${boundary}`, "iu").test(prompt.trim())) return;
+      }
+      const project = requireTrustedOwner();
+      if (target.object) return { state: get(session, target.object) };
+      if (target.ref) {
+        const item = original(project, target.ref);
+        if (item.notes?.work?.sources?.length) resolveWorkRecord(project, (item.definition as any).tasks ?? [], item.notes.work);
+        return { item, path: target.ref.path };
+      }
+    },
     switchPreview,
     switchExecution(decision: Decision, mode: WorkflowState["mode"], wave?: Record<string, number>) {
       const { session, object } = decision;
@@ -441,6 +512,10 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       return readMode(session);
     },
     trustedCheckRoot: requireTrustedOwner,
+    scopeStatus(goal: GoalState) {
+      if (!goal.scope || !attached) throw Error("Attached scoped Goal required");
+      return inspectScope(requireTrustedOwner(), attached.ledger, goal.scope);
+    },
     executionAuthorized(session: string, object: string) { return executionAuthorized(get(session, object)); },
     hasIndependentExecutionAuthorization(session: string, object: string) { return hasIndependentExecutionAuthorization(get(session, object)); },
     version(session: string, object: string) { return workflowVersion(get(session, object)); },
@@ -607,20 +682,81 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       persist(before, s, goalDecision);
       return get(decision.session, decision.object);
     },
-    tick(session: string, object: string, task: number) {
+    dynamicStageProof(run: WorkflowState, task: string, final = false) {
+      if (!attached || !run.rootId || !run.composite) throw Error("Missing Dynamic owner");
+      const root = api.dynamicStore<import("./dynamic/runtime.js").Live>(run.session).read(run.rootId);
+      const { state, definition } = root;
+      if (definition.version !== run.composite.record.digest || definition.decisionId !== run.executionAuthorization?.decisionId || state.control.frozen)
+        throw Error("Dynamic decision changed");
+      if (final) {
+        if (!state.complete || run.swarm?.state !== "closed") throw Error("Dynamic final checks pending");
+        deliverySummary(root);
+      }
+      const stage = Object.values(state.engine.instances).find(i => i.path === `body/${task}`);
+      const child = stage?.intent && state.children[stage.intent.key];
+      if (!child || stage?.state !== "accepted" || !child.tasks.length || dynamicDigest(child) !== stage.evidence) throw Error(`pending stage ${task}`);
+      const evidence = child.tasks.map(t => {
+        const id = t.attempts.at(-1)?.callId;
+        const a = state.attempts.find(item => item.id === id);
+        if (!id || t.state !== "accepted" || !a?.stop || !a.acceptance || !a.receipt) throw Error(`pending stage ${task}/${t.id}`);
+        const row = attached!.ledger.getAttempt(id);
+        if (row.stopped !== 1 || row.accepted !== 1 || row.task_id !== JSON.stringify([run.object, `leaf.${id}`]) ||
+            row.evidence !== JSON.stringify([a.acceptance])) throw Error(`unverified stage ${task}/${t.id}`);
+        for (const artifact of state.artifacts.filter(item => item.attempt === id))
+          if (dynamicDigest(capture(root, id, artifact.key)) !== dynamicDigest(artifact)) throw Error(`changed artifact ${artifact.key}`);
+        return { id, acceptance: a.acceptance };
+      });
+      return { task, attempt: stage.evidence, evidence };
+    },
+    // Replay from the authoritative accepted attempt, never from a Worker report or the selected document.
+    settleMapped(session: string, object: string) {
+      const run = get(session, object);
+      const pending: string[] = [];
+      if (!attached || attached.session !== session || !run.swarm || !run.mappedPlans) return pending;
+      for (const plan of run.mappedPlans) {
+        for (const entry of new Set(plan.links.map(l => l.entry))) {
+          try {
+            const linked = plan.links.filter(l => l.entry === entry);
+            const proof = linked.map(link => {
+              if (run.composite?.record.proposal.adapterId?.startsWith("dynamic.")) return api.dynamicStageProof(run, link.task);
+              const task = run.swarm!.tasks.find(t => t.id === link.task), a = task?.attempts.at(-1);
+              if (!a?.evidence?.length || task?.state !== "accepted" || task.intervention) throw Error(`pending ${link.task}`);
+              const row = attached!.ledger.getAttempt(a.callId);
+              if (row.accepted !== 1 || row.stopped !== 1 || row.task_id !== JSON.stringify([object, link.task]) || row.attempt !== a.number ||
+                  row.evidence !== JSON.stringify(a.evidence) || (row.run_id !== attached!.runId && !attached!.ledger.canControlAttempt(a.callId, attached!.runId, attached!.generation)))
+                throw Error(`unverified attempt ${link.task}`);
+              return { task: task.id, attempt: a.callId, evidence: a.evidence };
+            });
+            const current = get(session, plan.objectId);
+            const evidence = JSON.stringify({ revision: plan.revision, proof });
+            if (current.revision !== plan.revision || digest(current) !== plan.digest) throw Error("source revision changed");
+            if (current.taskEvidence?.some(e => e.n === entry && e.evidence === evidence)) continue;
+            verifyPlanMirror(current);
+            api.tick(session, plan.objectId, entry, evidence);
+          } catch (error) { pending.push(`${plan.objectId}/${entry}: ${error instanceof Error ? error.message : String(error)}`); }
+        }
+      }
+      return pending;
+    },
+    tick(session: string, object: string, task: number, evidence?: string) {
 
       const s = get(session, object);
       if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digest(s) || parsePlan(s.plan).status !== "approved") throw new Error("plan not approved or changed");
       const before = snapshot(s);
-      s.plan = tickTask(s.plan, task, new Date(now()).toISOString());
-      if (s.goal) noteGoalProgress(s, `plan:${object}:${task}:${s.revision ?? 0}:${s.generation}`, false);
+      verifyPlanMirror(before);
+      const row = parsePlan(s.plan).tasks.find(t => t.n === task);
+      if (row?.done && evidence?.trim() && s.taskEvidence?.some(e => e.n === task && e.text === row.text && e.evidence === evidence)) return snapshot(s);
+      const source = new Date(now()).toISOString();
+      if (!row?.done || !evidence?.trim()) s.plan = tickTask(s.plan, task, source);
+      if (row && evidence?.trim()) (s.taskEvidence ??= []).push({ n: task, text: row.text, evidence, source });
+      if (s.goal && !row?.done) noteGoalProgress(s, `plan:${object}:${task}:${s.revision ?? 0}:${s.generation}`, false);
       s.generation++;
       persist(before, s);
       return snapshot(s);
     },
     closeExecution(session: string, object: string, mode: "crew" | "swarm") {
       const s = get(session, object), ledger = s.swarm;
-      if (s.mode !== mode || !ledger || ledger.state === "closed" || ledger.tasks.some(t => t.state !== "accepted") || ledger.ownedChildren.length) throw new Error("Execution has unfinished tasks or unconfirmed children");
+      if (s.mode !== mode || !ledger || ledger.state === "closed" || !ledger.tasks.every(taskSettled) || ledger.ownedChildren.length) throw new Error("Execution has unfinished tasks or unconfirmed children");
       const blocked = quiescenceIssue(s, true);
       if (blocked) throw new Error(`Execution close refused: object is not quiescent (${blocked})`);
       const before = snapshot(s);
@@ -680,7 +816,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         if (!goal.supervisionPaused && !s.userIntervened && !s.paused && !s.stopped && !goal.completed && !goal.completionRequested) {
           goal.noProgress = goal.progressSinceSettlement ? 0 : goal.noProgress + 1;
           goal.progressSinceSettlement = false;
-          if (!goalBudgetReason(goal, ended)) noteGoalContinuation(s, `settled:${goal.lastTurnId}`);
+          if (!goal.scope && !goalBudgetReason(goal, ended)) noteGoalContinuation(s, `settled:${goal.lastTurnId}`);
         }
       }
       s.generation++;
@@ -697,7 +833,34 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (!s.plan || s.paused || s.stopped || s.approvedDigest !== digest(s) || parsePlan(s.plan).status !== "approved" || !executionAuthorized(s)) throw new Error("plan not approved or execution not authorized");
       const before = snapshot(s);
       const doc = parsePlan(s.plan);
+      verifyPlanMirror(before);
       const failures = closeCheckFailures(doc, evidence);
+      const mappedGaps = () => list(session).flatMap(run => (run.mappedPlans ?? [])
+        .filter(p => p.objectId === object && p.revision === s.revision && p.digest === digest(s))
+        .flatMap(p => p.links.filter(link => {
+          if (run.composite?.record.proposal.adapterId?.startsWith("dynamic.")) {
+            try {
+              const proof = api.dynamicStageProof(run, link.task, true);
+              return !s.taskEvidence?.some(e => {
+                if (e.n !== link.entry) return false;
+                try {
+                  const receipt = JSON.parse(e.evidence);
+                  return receipt.revision === p.revision && receipt.proof.some((item: unknown) => dynamicDigest(item) === dynamicDigest(proof));
+                } catch { return false; }
+              });
+            } catch { return true; }
+          }
+          const t = run.swarm?.tasks.find(t => t.id === link.task);
+          const attempt = t?.attempts.at(-1);
+          return !t || t.state !== "accepted" || !attempt?.evidence?.length || !s.taskEvidence?.some(e => {
+            if (e.n !== link.entry) return false;
+            try {
+              const receipt = JSON.parse(e.evidence);
+              return receipt.revision === p.revision && receipt.proof.some((item: any) => item.task === t.id && item.attempt === attempt.callId && JSON.stringify(item.evidence) === JSON.stringify(attempt.evidence));
+            } catch { return false; }
+          });
+        }).map(l => `Unsettled mapped task: ${run.object}/${l.task} → ${object}/${l.entry}`)));
+      failures.push(...mappedGaps());
       for (const item of evidence) if (item.pass && !item.evidence.trim()) failures.push(`missing evidence: ${item.criterion}`);
       if (s.swarm) {
         if (s.swarm.state !== "closed") failures.push("Execution layer is not closed");
@@ -713,6 +876,8 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         if (results.length !== doc.checks.length || results.some(r => !r.pass || !r.evidence?.trim())) failures.push("frozen checks failed or missing evidence");
       }
       checkState(before);
+      verifyPlanMirror(before);
+      failures.push(...mappedGaps());
       if (!failures.length) {
         s.plan = transitionStatus(s.plan, "done", new Date().toISOString()); s.approvedDigest = undefined; delete s.executionAuthorization; s.planCompletion = { digest: digestPlan(s.plan), evidence: structuredClone(evidence), checks: results };
         if (s.goal) noteGoalProgress(s, `check:plan:${object}:${digestPlan(s.plan)}`, false);
@@ -738,6 +903,25 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     },
     async settlePendingGoals(session: string, current: () => boolean, warn?: (error: unknown) => void) {
       const owner = attached;
+      if (current() && readMode(session).mode === "normal" && !owner?.ledger.claimedWakes(owner.runId).length && !queue(session).some(s => liveGoal(s.goal!))) {
+        const head = selectGoal(session).object;
+        const state = head && get(session, head);
+        if (state && state.goal?.scope && state.goal.binding && state.goal.id && process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0" && !reason(state)) {
+          try {
+            const status = api.scopeStatus(state.goal);
+            if (!status.failures.length) api.requestGoalCompletion(session, state.object);
+            else {
+              const observation = JSON.stringify(status);
+              if (state.goal.scopeObservation !== observation) {
+                const before = snapshot(state);
+                state.goal.scopeObservation = observation;
+                noteGoalProgress(state, "scope:" + createHash("sha256").update(observation).digest("hex"), true);
+                state.generation++; persist(before, state);
+              }
+            }
+          } catch (error) { warn?.(error); }
+        }
+      }
       for (const { object } of queue(session).filter(pendingCompletion)) {
         if (attached !== owner || !current() || readMode(session).mode !== "normal" ||
             owner?.ledger.claimedWakes(owner.runId).length || queue(session).some(s => liveGoal(s.goal!))) return;
@@ -758,6 +942,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       const s = get(session, object), before = snapshot(s);
       if (!s.goal || s.goal.completed || s.paused || s.stopped || s.userIntervened || s.goal.supervisionPaused) throw new Error("active goal required");
       if (goalAuthorized(s.goal)) {
+        verifyPlanMirror(before);
         if (s.plan && !verifiedPlanCompletion(s)) throw new Error("verified plan completion evidence required");
         if (s.composite?.record.proposal.adapterId?.startsWith("dynamic.") && s.rootId) {
           // A Dynamic task is a template; the checkpoint holds accepted instances.
@@ -771,12 +956,27 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         const checkKey = key(session, object);
         if (runningChecks.has(checkKey)) throw new Error("Goal checks already running");
         runningChecks.add(checkKey);
-        const checks = s.goal.checks!;
+        const checks = s.goal.checks ?? [];
         let results: Awaited<ReturnType<typeof checkPlan>>;
         try {
-          results = await checkPlan(before, checks, signal);
+          const prior = s.goal.scope && api.scopeStatus(s.goal);
+          results = prior?.failures.length ? [] : await checkPlan(before, checks, signal);
           if (signal?.aborted) throw new Error("goal completion cancelled");
           checkState(before);
+          verifyPlanMirror(before);
+          if (s.goal.scope) {
+            const status = api.scopeStatus(s.goal);
+            const failures = prior?.failures.length ? prior.failures : status.failures;
+            if (failures.length) {
+              if (s.goal.completionRequested) {
+                delete s.goal.completionRequested;
+                s.goal.completionFailures = failures;
+                s.generation++; persist(before, s);
+              }
+              return { failures, state: snapshot(s) };
+            }
+            s.goal.scopeEvidence = status.evidence;
+          }
         } finally {
           runningChecks.delete(checkKey);
         }
@@ -796,6 +996,13 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       // A queue position cannot substitute for a pre-send model veto.
       if ((s.goal || s.goalHistory?.length) && !hasIndependentExecutionAuthorization(s)) return [];
       if (!s.swarm) return [];
+      // A stale source must not consume a seat ahead of an unrelated eligible task.
+      if (s.mappedPlans && launchService?.checkSourceForResume) {
+        for (const task of s.swarm.tasks) if (task.state === "ready") {
+          try { launchService.checkSourceForResume(s, task.id); }
+          catch { task.state = "failed"; }
+        }
+      }
       return selectModeReady({ swarm: s.swarm, mode: s.mode, wave: s.wave });
     },
     configureDynamic(host: import("./dynamic/entry.js").DynamicHost) { dynamicHost = host; },
@@ -822,15 +1029,50 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         try {
           const value = JSON.parse(readWorkflowFile(root, `templates/${name}`)!);
           if (value.revision !== revision || !verifiedTemplateValue(value, revision)) throw Error("invalid template");
-          return { scope: "personal", name: value.name, revision };
+          return { scope: "personal", name: value.name, revision, parameters: value.parameters, defaults: value.defaults, required: Object.keys(value.parameters).filter(k => !Object.hasOwn(value.defaults ?? {}, k)) };
         } catch { return { scope: "personal", error: true, revision }; }
       });
+    },
+    projectOriginals(session: string, query: import("./project-work.js").ProjectQuery, fullView = false) {
+      if (!attached || attached.session !== session || dynamicHost?.isWorker()) throw Error("Trusted main session required");
+      const root = requireTrustedOwner();
+      const result = queryProject(root, attached.ledger, query, fullView);
+      for (const row of result.items) if (row.item?.notes?.work?.sources?.length) {
+        try { resolveWorkRecord(root, (row.item.definition as any).tasks ?? [], row.item.notes.work); }
+        catch (error) { result.issues.push({ path: row.path, error: `${error}; source not confirmed; reread and rebind before execution` }); }
+      }
+      return result;
     },
     projectFileAction(session: string, args: string): unknown {
       if (!attached || attached.session !== session) throw new Error("current owner required");
       const project = requireTrustedOwner();
       const [action = "list", kind, id, next] = args.trim() ? args.trim().split(/\s+/) : [];
-      const ledger = attached.ledger, root = ledger.templateRoot();
+      const ledger = attached.ledger;
+      const input = () => JSON.parse(args.trim().slice(action.length).trim() || "{}");
+      const slot = JSON.stringify([session, project]);
+      if (action === "query") {
+        const result = api.projectOriginals(session, input());
+        return { ...result, selected: selections.get(slot) };
+      }
+      if (action === "select") {
+        const { path, digest } = input();
+        const item = original(project, { path, digest });
+        if (item.notes?.work?.sources?.length) resolveWorkRecord(project, (item.definition as any).tasks ?? [], item.notes.work);
+        selections.set(slot, { path, digest });
+        remember(session, { ref: { path, digest }, originalId: item.id, originalKind: item.kind });
+        return { path, digest, item, missing: missingBindings(item), dispatched: false };
+      }
+      if (["archive", "patch", "reindex"].includes(action)) {
+        if (readMode(session).mode !== "normal" || resolvePermission({ sessionId: session, project, projectTrusted: true }).mode === "readOnly") throw Error("Project write permission unavailable");
+        const index = ledger.workflowFileIndex(project);
+        if (action === "archive") return archivePlans(project, index, input());
+        const receipt = patchOriginal(project, index, input(), action === "reindex");
+        if (selections.get(slot)?.path === receipt.path) selections.set(slot, { path: receipt.path, digest: receipt.digest });
+        const item = original(project, receipt);
+        remember(session, { ref: { path: receipt.path, digest: receipt.digest }, originalId: item.id, originalKind: item.kind });
+        return receipt;
+      }
+      const root = ledger.templateRoot();
       if (["personal", "use", "derive", "export"].includes(action) && resolvePermission({ sessionId: session, project, projectTrusted: true }).mode === "readOnly") throw new Error("read-only project");
       if (action === "preview" || action === "export") return ledger.exportProjectDefinitions(project, action === "export");
       if (action === "personal") {
@@ -841,15 +1083,27 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         return { scope: "personal", path: relative, name: template.name, revision: template.revision };
       }
       const entries = ledger.listProjectWorkflowFiles(project);
-      if (action === "templates") {
+      if (action === "templates" || action === "template") {
         const templates = entries.flatMap(({ item }) => {
           if (item?.kind !== "template") return [];
           const { revision } = item;
+          const t = item.definition as import("./dynamic/store.js").Template;
           return [verifiedTemplateValue(item.definition, revision)
-            ? { scope: "project", name: item.title, revision }
+            ? { scope: "project", name: t.name, revision, parameters: t.parameters, defaults: t.defaults, required: Object.keys(t.parameters).filter(k => !Object.hasOwn(t.defaults ?? {}, k)), purpose: item.notes?.purpose, descriptions: item.notes?.descriptions }
             : { scope: "project", error: true, revision }];
         });
-        return [...templates, ...api.personalTemplateIndex(session)];
+        const catalog = [...templates, ...api.personalTemplateIndex(session)];
+        if (action === "templates") return catalog;
+        const selector = input();
+        const matches = catalog.filter(t => t.name && t.name === selector.name &&
+          (selector.scope === undefined || selector.scope === t.scope) && (selector.revision === undefined || selector.revision === t.revision));
+        if (matches.length !== 1) throw Error(`Template missing or ambiguous; choose scope and revision: ${JSON.stringify(matches)}`);
+        const { scope, revision } = matches[0];
+        const raw = scope === "personal" ? JSON.parse(readWorkflowFile(root, `templates/${revision}.json`)!) :
+          entries.find(e => e.item?.kind === "template" && e.item.revision === revision)?.item?.definition;
+        const verified = verifiedTemplateValue(raw, revision);
+        if (!verified) throw Error("Template changed; rediscover before preparing");
+        return { ...JSON.parse(verified), scope, revision };
       }
       if (action === "use") {
         if (!["project", "personal"].includes(kind) || !/^[a-f0-9]{64}$/.test(id)) throw new Error("use <project|personal> <revision>");
@@ -869,7 +1123,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (entries.some(e => e.item && e.item.kind === kind && e.item.id === next)) throw new Error("new id required");
       if (kind === "plan") {
         const d = item.definition as import("./plan-file.js").PlanInput;
-        api.bind({ session, object: next, mode: "solo", generation: 0, revision: 0, paused: false, stopped: false, consumed: [], plan: renderPlan({ goal: d.goal, context: d.context, approach: d.approach, risks: d.risks, tasks: d.tasks, acceptance: d.acceptance }, new Date().toISOString()) });
+        api.bind({ session, object: next, mode: "solo", generation: 0, revision: 0, paused: false, stopped: false, consumed: [], plan: renderPlan({ goal: d.goal, context: d.context, approach: d.approach, risks: d.risks, tasks: d.tasks, acceptance: d.acceptance, requirements: d.requirements, nonGoals: d.nonGoals, checkPurposes: d.checkPurposes }, new Date().toISOString()) });
         return { files: ledger.fileReceipts(), dispatched: false };
       }
       if (!["goal", "crew", "swarm", "dynamic"].includes(kind)) throw new Error("unsupported draft kind");
@@ -880,6 +1134,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       api.bind(state);
       return { files: ledger.fileReceipts(), missing, dispatched: false };
     },
+    verifyMirror: verifyPlanMirror,
     getLaunchService() { return launchService; },
     configureLaunch(service: WorkflowLaunchServiceContract) { launchService = service; },
   };

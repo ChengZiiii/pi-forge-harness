@@ -52,6 +52,10 @@ export type PlanInput = {
   risks: string
   acceptance: string[]
   nonGoals?: string[]
+  requirements?: string[]
+  checkPurposes?: string[]
+  revisions?: string[]
+  stopPoint?: string
   // plan-close-verified D1: optional structured verification checks,
   // goal-shaped but LOCALLY typed — this module shares nothing with
   // goal-file/run-check (decoupling red line); plugin.ts coerces the tool
@@ -113,6 +117,10 @@ const SECTION_ALIASES: Record<string, RegExp> = {
   "Non-Goals": /^(#*)\s*(non-goals?|out of scope|非目标)\s*$/i,
   "Context Findings": /^(#*)\s*(context( findings?)?|findings|上下文发现|上下文)\s*$/i,
   "Approach and Alternatives": /^(#*)\s*(approach( and alternatives)?|方案与备选|方案)\s*$/i,
+  Requirements: /^## Requirements$/,
+  "Check Purposes": /^## Check Purposes$/,
+  Revisions: /^## Revisions$/,
+  "Stop Point": /^## Stop Point$/,
   "Task List": /^(#*)\s*(tasks?|task list|任务清单|任务)\s*$/i,
   Risks: /^(#*)\s*(risks?|风险)\s*$/i,
   "Acceptance Criteria": /^(#*)\s*(acceptance criteria|验收标准|验收)\s*$/i,
@@ -245,6 +253,10 @@ export function renderPlan(input: PlanInput, now: string, createdOverride?: stri
       "(no checks recorded yet)",
       "",
     )
+  }
+  for (const [name, values] of Object.entries({ Requirements: input.requirements, "Check Purposes": input.checkPurposes,
+    Revisions: input.revisions, "Stop Point": input.stopPoint ? [input.stopPoint] : undefined })) {
+    if (values?.length) parts.push(`## ${name}`, "", ...values.map(value => `- ${value.replace(/[\r\n]+/g, " ")}`), "")
   }
   return parts.join("\n")
 }
@@ -402,9 +414,12 @@ function setUpdated(text: string, now: string): string {
 // Throws when n is missing or already ticked; file changes only on success.
 export function tickTask(text: string, n: number, now: string): string {
   const lines = text.split(/\r?\n/)
-  let found = false
+  let found = false, inTasks = false, entered = false
   const out = lines.map((line) => {
-    if (found) return line
+    const header = matchSectionHeader(line)
+    if (header && !entered && header === "Task List") { entered = true; inTasks = true }
+    else if (header && entered) inTasks = false
+    if (found || !inTasks) return line
     const m = line.match(TASK_RE)
     if (!m || Number(m[2]) !== n) return line
     if (m[1].toLowerCase() === "x") {

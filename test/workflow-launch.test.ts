@@ -1,3 +1,4 @@
+import { workflowBackend } from "../src/forge/workflows/workflow-backend.js";
 import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
@@ -389,6 +390,157 @@ describe("WorkflowLaunchService contract", () => {
     expect(f.ledger.attemptsForRun(f.runId)).toHaveLength(1);
   }
 
+  it("pins two Plan mappings, rejects duplicate links, partial approval and drift, ignores ticks", () => {
+    const f = fixture();
+    const service = launchFixture(f, { admission: request => { reserveFirst(f, request); return { admitted: 1, blocked: [] }; } });
+    const plans = ["A", "B"].map(object => {
+      f.workflows.bind({ ...emptyState(f.session, object), plan: planState(f.session).plan });
+      return { kind: "plan" as const, objectId: object, revision: 0, digest: f.workflows.decisionDigest(f.session, object), links: [{ task: "task-1", entry: 1 }] };
+    });
+    const approve = (object: string) => f.workflows.decide({ id: `trusted-approve-${object}`, session: f.session, object, generation: 0,
+      digest: f.workflows.decisionDigest(f.session, object), action: "approve", source: "fixture-user-confirmation" });
+    approve("A"); plans[0]!.revision = 1;
+    const prepare = () => service.prepare(input(f, { proposal: proposal({ mode: "swarm", plans, adaptive: true, tentative: ["review"] }) }));
+    plans.push(plans[0]!);
+    expect(prepare).toThrow(/duplicate/);
+    plans.pop();
+    const prep = prepare();
+    if (prep.status !== "prepared") throw Error(JSON.stringify(prep));
+    expect(prep.warnings.join(" ")).toContain("Plan B is not approved");
+    const ref = prep.prepared.ref;
+    expect(service.decide(ref, "start", trustedEvent(prep.prepared)).status).toBe("blocked");
+    expect(f.ledger.attemptsForRun(f.runId)).toHaveLength(0);
+    approve("B");
+    f.workflows.tick(f.session, "A", 1);
+    expect(service.decide(ref, "start", trustedEvent(prep.prepared)).status).toBe("blocked");
+    plans[1]!.revision = 1;
+    const again = prepare();
+    if (again.status !== "prepared") throw Error(JSON.stringify(again));
+    const event = trustedEvent(again.prepared, Date.now(), { eventId: "combined" });
+    const result = service.decide(again.prepared.ref, "start", event);
+    expect(result).toMatchObject({ status: "started" });
+    expect(service.decide(again.prepared.ref, "start", event)).toEqual(result);
+    const run = f.workflows.getState(f.session, again.prepared.objectId);
+    const task = run.swarm!.tasks[0]!, id = task.attempts[0]!.callId;
+    f.ledger.bind(id, f.ownerGeneration, id); f.ledger.start(id, f.ownerGeneration);
+    f.ledger.recordResult(id, f.ownerGeneration, id, id, "worker result");
+    f.ledger.confirmStopped(id);
+    expect(f.workflows.settleMapped(f.session, run.object)).toHaveLength(2);
+    const evidence = ["shared check inspected"];
+    f.ledger.accept(id, f.ownerGeneration, evidence);
+    task.state = "accepted"; Object.assign(task.attempts[0]!, { status: "reported", evidence });
+    f.workflows.replace(run, run.generation);
+    const changed = f.workflows.getState(f.session, "B");
+    changed.revision!++;
+    f.workflows.replace(changed, changed.generation);
+    for (let replay = 0; replay < 2; replay++) {
+      expect(f.workflows.settleMapped(f.session, run.object)).toEqual(["B/1: source revision changed"]);
+      expect(f.workflows.getState(f.session, "A").taskEvidence).toHaveLength(1);
+      expect(f.workflows.getState(f.session, "B").taskEvidence).toBeUndefined();
+      expect(f.workflows.getState(f.session, "A").planCompletion).toBeUndefined();
+    }
+    expect(f.ledger.attemptsForRun(f.runId)).toHaveLength(1);
+  });
+
+  it("rolls six Swarm tasks through two seats while splitting unissued work atomically", () => {
+    const f = fixture();
+    const service = launchFixture(f, { admission: request => { reserveFirst(f, request); return { admitted: 1, eligible: 1, blocked: [] }; } });
+    const job = (id: string, ...dependencies: string[]) => ({ ...proposal().tasks[0]!, id, dependencies });
+    const tasks = [job("slow"), job("fast"), job("fill"), job("split"), job("duplicate"), job("confirm", "split")];
+    const prep = service.prepare(input(f, { proposal: proposal({ mode: "swarm", seats: 2, tasks, adaptive: true }) }));
+    if (prep.status !== "prepared") throw Error(JSON.stringify(prep));
+    expect(service.decide(prep.prepared.ref, "start", trustedEvent(prep.prepared)).status).toBe("started");
+    const object = prep.prepared.objectId, api = workflowBackend(service, f.session);
+    const snapshot = () => f.workflows.getState(f.session, object);
+    const ready = () => f.workflows.dispatch(f.session, object).map(t => t.id);
+    expect(ready()).toEqual(["fast"]);
+    const state = snapshot();
+    state.swarm!.tasks[0]!.state = "running";
+    state.swarm!.tasks[1]!.state = "accepted";
+    f.workflows.replace(state, state.generation);
+    expect(ready()).toEqual(["fill"]);
+    const before = snapshot();
+    const update = { generation: before.generation, reason: "new finding", tentative: ["note"], remove: ["duplicate", "split"],
+      tasks: [job("investigate", "fill"), job("verify", "investigate"), job("confirm", "investigate")] };
+    for (const [jobs, error] of [[[job("confirm", "absent")], /confirm.*absent/],
+      [[job("confirm", "loop"), job("loop", "confirm")], /confirm.*loop.*confirm/]] as const) {
+      expect(() => api.update(object, { ...update, tasks: [...jobs] })).toThrow(error);
+      expect(snapshot()).toEqual(before);
+    }
+    const next = api.update(object, update);
+    expect(next.goal).toBeUndefined();
+    expect(next.executionAuthorization).toEqual(before.executionAuthorization);
+    expect(next.swarm!.tasks.map(t => t.id)).toEqual(["slow", "fast", "fill", "investigate", "verify", "confirm"]);
+    expect(ready()).toEqual(["fill"]);
+    expect(next.swarm!.tasks[0]!.attempts).toEqual(before.swarm!.tasks[0]!.attempts);
+    for (const [i, expected] of [[2, ["investigate"]], [3, ["verify"]], [0, ["verify", "confirm"]], [4, ["confirm"]], [5, []]] as const) {
+      const live = snapshot(); live.swarm!.tasks[i]!.state = "accepted";
+      f.workflows.replace(live, live.generation);
+      expect(ready()).toEqual(expected);
+    }
+  });
+
+  it.each([true, false])("reuses exact Crew definition with adaptive=%s without mutating future waves", adaptive => {
+    const f = fixture();
+    const service = launchFixture(f, { admission: request => { reserveFirst(f, request); return { admitted: 1, eligible: 1, blocked: [] }; } });
+    const first = { ...proposal().tasks[0]!, wave: 1 };
+    const later = { ...first, id: "later", wave: 2 };
+    const original = proposal({ mode: "crew", seats: 2, tasks: [first, later] });
+    const source = sessionBasis(f.session);
+    service.saveProjectDefinition(f.directory, "definition-a", undefined, source, original);
+    const prepare = () => service.prepare({ ...input(f, { proposal: { ...original, ...(adaptive && { adaptive }) } }), definitionRevision: 1 });
+    const stale = prepare(), current = prepare();
+    if (stale.status !== "prepared" || current.status !== "prepared") throw Error(JSON.stringify(current));
+    expect(service.decide(stale.prepared.ref, "start", trustedEvent(stale.prepared)).status).toBe("blocked");
+    expect(service.decide(current.prepared.ref, "start", trustedEvent(current.prepared))).toMatchObject({ status: "started" });
+    const object = current.prepared.objectId;
+    const state = f.workflows.getState(f.session, object);
+    const backend = workflowBackend(service, f.session);
+    const update = { generation: state.generation, tasks: [{ ...later, id: "regression" }, { ...later, id: "review" }], reason: "feedback", tentative: ["release", "docs"] };
+    expect(() => backend.update(object, update)).toThrow();
+    state.swarm!.tasks[0]!.state = "failed";
+    const failed = f.workflows.replace(state, state.generation);
+    expect(f.workflows.dispatch(f.session, object).some(t => t.id === "later")).toBe(false);
+    failed.swarm!.tasks[0]!.state = "accepted";
+    const settled = f.workflows.replace(failed, failed.generation);
+    expect(f.workflows.dispatch(f.session, object).map(t => t.id)).toEqual(adaptive ? [] : ["later"]);
+    if (!adaptive) return;
+    expect(settled.swarm!.state).toBe("active");
+    expect(settled.workRecord!.tentative![0]).toContain("later");
+    update.generation = settled.generation;
+    expect(() => backend.update(object, { ...update, tasks: [{ ...later, claims: [{ path: "extra", mode: "write" }] }] })).toThrow(/scope/);
+    for (const tasks of [[{ ...later, dependencies: ["absent"] }],
+      [{ ...later, dependencies: ["peer"] }, { ...later, id: "peer", dependencies: ["later"] }]]) {
+      expect(() => backend.update(object, { ...update, tasks })).toThrow(/later.*(absent|peer)/);
+      expect(f.workflows.getState(f.session, object)).toEqual(settled);
+    }
+    const next = backend.update(object, update);
+    expect(next.executionAuthorization).toEqual(state.executionAuthorization);
+    expect(next.workRecord?.tentative).toEqual(update.tentative);
+    expect(f.workflows.dispatch(f.session, object).map(t => t.id)).toEqual(["regression", "review"]);
+    expect(() => backend.update(object, update)).toThrow();
+    expect(service.getPrepared(current.prepared.ref)?.proposal.tasks).toEqual(original.tasks);
+  });
+
+  it("binds UI-free operations to the host session and requires an actual decision", () => {
+    const f = fixture();
+    const service = launchFixture(f, { admission: request => {
+      reserveFirst(f, request);
+      return { admitted: 1, blocked: [] };
+    } });
+    const api = workflowBackend(service, f.session);
+    const result = api.prepare(input(f));
+    if (result.status !== "prepared") throw new Error("expected preparation");
+    const { ref } = result.prepared;
+    const event = trustedEvent(api.prepared(ref));
+    expect(() => workflowBackend(service, "other").prepared(ref)).toThrow();
+    expect(() => api.decide(ref, "start", undefined as never)).toThrow();
+    expect(() => api.decide(ref, "start", { ...event, sessionId: "other" })).toThrow();
+    expect(f.ledger.attemptsForRun(f.runId)).toHaveLength(0);
+    expect(api.decide(ref, "start", event).status).toBe("started");
+    expect(f.ledger.attemptsForRun(f.runId)).toHaveLength(1);
+  });
+
   it("transfers a durable owner through Solo, Crew, Swarm and Solo without duplicating the accepted attempt", () => {
     const f = fixture();
     const service = launchFixture(f, { admission: request => {
@@ -771,7 +923,7 @@ describe("WorkflowLaunchService contract", () => {
       kind: "direct", sourceType: "openspec", mode: "swarm",
       progress: { accepted: 1, total: 3, currentTask: "Running short task" },
       supervision: "blocked", dispatch: "enabled", stop: "none",
-      reasons: ["Goal supervision pending verification: check original model binding or unfinished activity", "independent verification pending"],
+      reasons: ["Goal supervision pending verification: check original model binding or unfinished activity", "independent verification pending", "report received; acceptance pending"],
       nextAction: "verify reported work independently before unlocking dependents",
       goal: { id: "inspect-goal", turnsUsed: 4, maxTurns: 12, elapsedMinutes: 2, maxMinutes: 5_760, activeSince: null, noProgress: 1 },
       queueHead: { objectId: state.object, rootId: "inspect-root" },

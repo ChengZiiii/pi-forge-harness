@@ -1,11 +1,13 @@
 import path from "node:path";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { parsePlan, slugify } from "./plan-file.ts";
+import { closeCheckFailures, parsePlan, slugify } from "./plan-file.ts";
 import { atomicWorkflowFile, readWorkflowFile, workflowPath, writableWorkflowPath } from "./workflow-files.ts";
 
 export type ProjectFileKind = "plan" | "goal" | "crew" | "swarm" | "dynamic" | "template";
-export type ProjectFile = { v: 1; kind: ProjectFileKind; id: string; revision: number | string; title: string; definition: unknown; progress?: string[]; pending?: string[] };
+export type PlanMark = { id: string; text: string; done: boolean; source: string; evidence: string[] };
+export type WorkNotes = { purpose?: string; descriptions?: Record<string,string>; originalEdit?: string; closed?: boolean; archived?: boolean; work?: import("./work-record-types.js").WorkRecord; marks?: PlanMark[]; history?: PlanMark[]; revisions?: string[]; stopPoint?: string; results?: string[] };
+export type ProjectFile = { notes?: WorkNotes; v: 1; kind: ProjectFileKind; id: string; revision: number | string; title: string; definition: unknown; progress?: string[]; pending?: string[] };
 export type ProjectFileIndex = { relative: string; content: string; summary?: string };
 export interface ProjectFileIndexStore { get(kind: ProjectFileKind | "report", id: string): ProjectFileIndex | undefined; put(kind: ProjectFileKind | "report", id: string, index: ProjectFileIndex): void }
 const dirs: Record<ProjectFileKind, string> = { plan: "plans", goal: "goals", crew: "crews", swarm: "swarms", dynamic: "dynamic", template: "templates" };
@@ -14,7 +16,13 @@ const rec = (v: unknown): Record<string, any> => v && typeof v === "object" && !
 const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 const list = (v: unknown) => strings(v).map(s => `- ${s.replace(/\r?\n/g, " ")}`).join("\n") || "- 无";
 const cleanText = (v: unknown) => typeof v === "string" ? v : "";
+export function workNotesDigest(notes?: WorkNotes) {
+  return createHash("sha256").update(JSON.stringify(publicFields({ notes }).notes ?? null)).digest("hex");
+}
 export function publicProjectFile(file: ProjectFile): ProjectFile {
+  return publicFields(file);
+}
+function publicFields<T>(file: T): T {
   return JSON.parse(JSON.stringify(file, (key, value) => {
     if (/^(authorization|executionAuthorization|session|sessionId|credentials?|password|apiKey|token|privateKey|secret|approvedDigest|binding|answers|rawConversation)$/i.test(key)) return undefined;
     if (typeof value !== "string") return value;
@@ -30,9 +38,27 @@ export function portableWorkflowState(state: unknown, workflowId?: string, goalF
   const revision = Number.isSafeInteger(s.revision) && s.revision >= 0 ? s.revision : 0;
   if (typeof s.plan === "string") {
     const doc = parsePlan(s.plan);
-    out.push({ v: 1, kind: "plan", id, revision, title: doc.goal || id, definition: {
+    const bullets = (section: string) => (doc.sections.get(section) ?? "").split("\n").filter(x => x.startsWith("- ")).map(x => x.slice(2));
+    const purposes = bullets("Check Purposes");
+    const taskIds = doc.tasks.map(t => `task-${t.n}`);
+    const completion = rec(s.planCompletion);
+    const notes: WorkNotes = {
+      ...(doc.status === "done" && completion.digest === createHash("sha256").update(s.plan).digest("hex") &&
+        Array.isArray(completion.evidence) && Array.isArray(completion.checks) && completion.checks.length === doc.checks.length &&
+        [...completion.evidence, ...completion.checks].every(c => c?.pass === true && cleanText(c.evidence).trim()) &&
+        !closeCheckFailures(doc, completion.evidence).length && { closed: true }),
+      marks: doc.tasks.map((t, i) => ({ id: taskIds[i]!, text: t.text, done: t.done, source: t.tickedAt ?? "plan",
+        evidence: (s.taskEvidence ?? []).filter((e: any) => e.n === t.n && e.text === t.text).map((e: any) => `${e.source}: ${e.evidence}`) })),
+      revisions: bullets("Revisions"), stopPoint: bullets("Stop Point").join(" "),
+      results: [...(completion.evidence ?? []), ...(completion.checks ?? []).map((c: any, i: number) => doc.checks[i]?.kind === "shell" ? { pass: c.pass, evidence: "shell result (private output omitted)" } : c)].map(c => `${c.criterion ?? "check"}: ${c.pass ? "pass" : "fail"} · ${cleanText(c.evidence) || "缺少证据"}`),
+    };
+    out.push({ v: 1, kind: "plan", notes, id, revision, title: doc.goal || id, definition: {
       goal: doc.goal, context: doc.sections.get("Context Findings") ?? "", approach: doc.sections.get("Approach and Alternatives") ?? "",
-      tasks: doc.tasks.map(t => t.text), risks: doc.sections.get("Risks") ?? "", acceptance: doc.acceptance,
+      nonGoals: bullets("Non-Goals"), requirements: bullets("Requirements"), checkPurposes: purposes,
+      checks: doc.checks.map((c, i) => c.kind === "contains"
+        ? { kind: c.kind, purpose: purposes[i], file: c.file, condition: c.text, rebind: true }
+        : { kind: c.kind, purpose: purposes[i] ?? "shell check", rebind: true }),
+      taskIds, tasks: doc.tasks.map(t => t.text), risks: doc.sections.get("Risks") ?? "", acceptance: doc.acceptance,
     }, progress: doc.tasks.filter(t => t.done).map(t => `[x] ${t.text}`), pending: doc.tasks.filter(t => !t.done).map(t => `[ ] ${t.text}`) });
   }
   const draft = rec(s.projectDraft);
@@ -40,7 +66,7 @@ export function portableWorkflowState(state: unknown, workflowId?: string, goalF
     out.push({ v: 1, kind: draft.kind, id, revision, title: cleanText(draft.title), definition: draft.definition, pending: strings(draft.missing) });
   }
   if (s.goal && typeof s.goal.description === "string") out.push({ v: 1, kind: "goal", id: `${id}:goal:${goalFileId || cleanText(s.goal.id) || "attached"}`, revision,
-    title: s.goal.description, definition: { description: s.goal.description, object: id, acceptance: draft.kind === "goal" ? strings(draft.definition?.acceptance) : (s.goal.checks ?? []).map((c: any) => c.kind === "contains" ? `${c.file}: ${c.text}` : "shell check (rebind)") },
+    title: s.goal.description, definition: { description: s.goal.description, object: id, ...(s.goal.scope && { scope: s.goal.scope }), acceptance: draft.kind === "goal" ? strings(draft.definition?.acceptance) : (s.goal.checks ?? []).map((c: any) => c.kind === "contains" ? `${c.file}: ${c.text}` : "shell check (rebind)") },
     progress: s.goal.completed === true ? ["目标已核实完成"] : [], pending: s.goal.completed === true ? [] : ["目标尚未核实完成"] });
   return out;
 }
@@ -56,16 +82,16 @@ export function portableProjectDefinition(id: string, revision: number, value: u
 }
 /** Match the exact serialized fields used by `use`, without importing or binding a draft. */
 export function verifiedTemplateValue(raw: unknown, revision: unknown): string | undefined {
-  const { v, name, parent, program, parameters, sourceDraft } = rec(raw);
+  const { v, name, parent, program, parameters, sourceDraft, defaults, checks, declarations } = rec(raw);
   if (v !== 1 || typeof name !== "string" || !name.trim() || !program || !parameters ||
       typeof program !== "object" || Array.isArray(program) || typeof parameters !== "object" || Array.isArray(parameters)) return;
-  const value = JSON.stringify({ v, name, parent, program, parameters, sourceDraft });
+  const value = JSON.stringify({ v, name, parent, program, parameters, sourceDraft, defaults, checks, declarations });
   return createHash("sha256").update(value).digest("hex") === revision ? value : undefined;
 }
 export function portableTemplate(revision: string, raw: unknown): ProjectFile {
   const t = rec(raw);
   return { v: 1, kind: "template", id: revision, revision, title: cleanText(t.name) || revision,
-    definition: { v: 1, name: cleanText(t.name), parent: t.parent, program: t.program, parameters: t.parameters, ...(t.sourceDraft && { sourceDraft: t.sourceDraft }) } };
+    definition: { v: 1, name: cleanText(t.name), parent: t.parent, program: t.program, parameters: t.parameters, ...(t.sourceDraft && { sourceDraft: t.sourceDraft }), ...(t.defaults && { defaults: t.defaults }), ...(t.checks && { checks: t.checks }), ...(t.declarations && { declarations: t.declarations }) } };
 }
 export function portableDynamic(id: string, revision: string, program: unknown, bindings: unknown, title = id): ProjectFile {
   const b = rec(bindings);
@@ -96,7 +122,7 @@ export function missingBindings(item: ProjectFile): string[] {
   if (item.kind === "goal") missing.push("goal budget", "goal checks");
   if (item.kind === "plan") missing.push("plan review", "verification checks");
   if (item.kind === "crew" || item.kind === "swarm") {
-    missing.push("plan basis");
+    missing.push(item.notes?.work ? "execution basis" : "plan basis");
     for (const task of Array.isArray(d.tasks) ? d.tasks : []) missing.push(`${task.id}: agent ${task.agent}, claims, checks`);
   }
   if (item.kind === "dynamic") {
@@ -107,12 +133,35 @@ export function missingBindings(item: ProjectFile): string[] {
   return missing;
 }
 
+function notesBlock(notes?: WorkNotes) {
+  if (!notes) return "";
+  const work = notes.work;
+  const arrangement = work ? `\n\n明确保存的约定：${work.agreement ?? "未记录"}\n\n暂定安排：\n${list(work.tentative)}\n\n反馈（非验收）：\n${list(work.feedback)}\n\n调整理由：${work.reason ?? "未记录"}` : "";
+  return `\n\n## 工作记录（不授予执行权）${arrangement}\n\n${notes.archived ? "归档状态：已归档\n\n" : ""}停点：${notes.stopPoint || "未记录"}\n\n修订：\n${list(notes.revisions)}\n\n检查与证据：\n${list(notes.results)}\n\n<!-- forge:notes:start -->\n${JSON.stringify(notes, null, 2)}\n<!-- forge:notes:end -->`;
+}
+function agreementBlock(d: Record<string, any>) {
+  if (!d.taskIds) return "";
+  return `## 非目标\n\n${list(d.nonGoals)}\n\n## 指定方式与范围\n\n${list(d.requirements)}\n\n## 检查意图（需重新绑定）\n\n${list(d.checkPurposes)}\n\n`;
+}
 function markdown(item: ProjectFile): string {
   const d = rec(item.definition), tasks: any[] = Array.isArray(d.tasks) ? d.tasks : [];
-  return `---\nforge-format: 1\ntype: ${item.kind}\nid: ${JSON.stringify(item.id)}\nrevision: ${JSON.stringify(item.revision)}\n---\n\n# ${item.title.replace(/\r?\n/g, " ")}\n\n## 目标\n\n${cleanText(d.goal || d.objective || d.description)}\n\n## 背景与方案\n\n${cleanText(d.context)}\n\n${cleanText(d.approach)}\n\n## 任务、角色与依赖\n\n${tasks.map(t => typeof t === "string" ? `- ${t}` : `- ${cleanText(t.id)}: ${cleanText(t.description)}（角色 ${cleanText(t.agent)}；依赖 ${strings(t.dependencies).join(", ") || "无"}${t.wave ? `；波次 ${t.wave}` : ""}）\n${strings(t.acceptance).map(x => `  - 验收：${x}`).join("\n")}`).join("\n") || "- 无"}\n\n## 风险\n\n${cleanText(d.risks)}\n\n## 验收\n\n${list(d.acceptance)}\n\n<!-- forge:definition:start -->\n\`\`\`json\n${JSON.stringify(item.definition, null, 2)}\n\`\`\`\n<!-- forge:definition:end -->\n\n<!-- forge:progress:start -->\n## 已核实进度\n\n${list(item.progress)}\n\n## 未决\n\n${list(item.pending)}\n<!-- forge:progress:end -->\n`;
+  return `---\nforge-format: 1\ntype: ${item.kind}\nid: ${JSON.stringify(item.id)}\nrevision: ${JSON.stringify(item.revision)}\n---\n\n# ${item.title.replace(/\r?\n/g, " ")}\n\n## 目标\n\n${cleanText(d.goal || d.objective || d.description)}\n\n## 背景与方案\n\n${cleanText(d.context)}\n\n${cleanText(d.approach)}\n\n${agreementBlock(d)}## 任务、角色与依赖\n\n${tasks.map((t, i) => typeof t === "string" ? d.taskIds ? `- [${item.notes?.marks?.find(m => m.id === d.taskIds[i] && m.text === t)?.done ? "x" : " "}] ${t} <!-- task:${d.taskIds[i]} -->` : `- ${t}` : `- ${cleanText(t.id)}: ${cleanText(t.description)}（角色 ${cleanText(t.agent)}；依赖 ${strings(t.dependencies).join(", ") || "无"}${t.wave ? `；波次 ${t.wave}` : ""}）\n${strings(t.acceptance).map(x => `  - 验收：${x}`).join("\n")}`).join("\n") || "- 无"}\n\n## 风险\n\n${cleanText(d.risks)}\n\n## 验收\n\n${list(d.acceptance)}\n\n<!-- forge:definition:start -->\n\`\`\`json\n${JSON.stringify(item.definition, null, 2)}\n\`\`\`\n<!-- forge:definition:end -->\n\n<!-- forge:progress:start -->\n## ${item.kind === "plan" ? "勾选进度（非验收）" : "已核实进度"}\n\n${list(item.progress)}\n\n## 未决\n\n${list(item.pending)}${notesBlock(item.notes)}\n<!-- forge:progress:end -->\n`;
 }
 const summary = (item: ProjectFile) => `# ${item.title.replace(/\r?\n/g, " ")}\n\nDynamic 定义版本：${item.revision}\n\n## 已核实进度\n\n${list(item.progress)}\n\n## 未决\n\n${list(item.pending)}\n\n此摘要由 workflow.json 生成；不能作为运行或验收事实。\n\n\`\`\`json\n${JSON.stringify(item.definition, null, 2)}\n\`\`\`\n`;
+/** Only the authoritative section owns checkbox state; examples can reuse IDs. */
+export function syncPlanMarks(text: string, marks: PlanMark[]) {
+  const byId = new Map(marks.map(mark => [mark.id, mark.done]));
+  return text.replace(/^## 任务、角色与依赖[ \t]*\r?\n[\s\S]*?(?=^## |^<!-- forge:definition:start -->)/m,
+    section => section.replace(/^(- \[)[ xX](\] .+ <!-- task:([\w-]+) -->)(?=\r?$)/gm,
+      (line, prefix, suffix, id) => byId.has(id) ? `${prefix}${byId.get(id) ? "x" : " "}${suffix}` : line));
+}
+export function renderProjectFile(item: ProjectFile) { return render(publicProjectFile(item)); }
 function render(item: ProjectFile): string { return item.kind === "dynamic" || item.kind === "template" ? `${JSON.stringify(item, null, 2)}\n` : markdown(item); }
+export function decodeProjectFile(text: string, kind: ProjectFileKind): ProjectFile {
+  const item = decode(text, kind);
+  if (!cleanText(item.id).trim() || !(Number.isSafeInteger(item.revision) && Number(item.revision) >= 0 || cleanText(item.revision).trim())) throw Error("invalid id/revision; restore original before continuing");
+  return item;
+}
 function decode(text: string, kind: ProjectFileKind): ProjectFile {
   if (kind === "dynamic" || kind === "template") {
     const item = JSON.parse(text) as ProjectFile;
@@ -122,14 +171,39 @@ function decode(text: string, kind: ProjectFileKind): ProjectFile {
   text = text.replaceAll(String.fromCharCode(13, 10), String.fromCharCode(10));
   const m = /^---\nforge-format: 1\ntype: (plan|goal|crew|swarm)\nid: (.+)\nrevision: (.+)\n---\n\n# ([^\n]*)/.exec(text);
   const data = /<!-- forge:definition:start -->\n```json\n([\s\S]*?)\n```\n<!-- forge:definition:end -->/.exec(text);
-  const progress = /<!-- forge:progress:start -->\n## 已核实进度\n\n([\s\S]*?)\n\n## 未决\n\n([\s\S]*?)\n<!-- forge:progress:end -->/.exec(text);
+  const progress = /<!-- forge:progress:start -->\n## (?:已核实进度|勾选进度（非验收）)\n\n([\s\S]*?)\n\n## 未决\n\n([\s\S]*?)\n<!-- forge:progress:end -->/.exec(text);
   if (!m || m[1] !== kind || !data || !progress) throw new Error("invalid workflow Markdown; preserve and repair markers");
   const rows = (s: string) => s.split("\n").filter(x => x.startsWith("- ") && x !== "- 无").map(x => x.slice(2));
   const definition = JSON.parse(data[1]);
+  const notesMatch = /<!-- forge:notes:start -->\n([\s\S]*?)\n<!-- forge:notes:end -->/.exec(progress[2]);
+  const notes: WorkNotes | undefined = notesMatch ? JSON.parse(notesMatch[1]) : undefined;
+  if (notes && notesMatch) {
+    const visible = progress[2].slice(0, notesMatch.index);
+    const stop = /\n\n停点：([\s\S]*?)\n\n修订：/.exec(visible);
+    if (!stop || stop[1] !== (notes.stopPoint || "未记录")) throw Error("停点 conflict: reconcile visible stop point and notes.stopPoint before continuing");
+    const archive = /^归档状态：(.*)$/m.exec(visible);
+    if (archive && (!notes.archived || archive[1] !== "已归档")) throw Error("归档状态 conflict: reconcile archive and notes.archived");
+  }
   const body = text.slice(m[0].length, data.index);
-  const sections = body.split(/^## (?:目标|背景与方案|任务、角色与依赖|风险|验收)\n/m).map(x => x.trim());
-  if (sections.length !== 6) throw new Error("invalid workflow sections; restore headings");
-  const [, objective, context, tasks, risks, acceptance] = sections;
+  // Named machine sections only. Unrelated headings and examples remain untouched in the source.
+  const sections = new Map<string, string>();
+  for (const chunk of body.split(/^## /m).slice(1)) {
+    const end = chunk.indexOf("\n"), name = chunk.slice(0, end).trim();
+    if (sections.has(name) && ["目标", "任务、角色与依赖", "验收", "非目标", "指定方式与范围", "检查意图（需重新绑定）"].includes(name))
+      throw Error(`duplicate section ${name}; keep one authoritative section`);
+    sections.set(name, chunk.slice(end + 1).trim());
+  }
+  const required = (name: string) => {
+    const value = sections.get(name);
+    if (value === undefined) throw Error(`missing section ${name}; restore heading before continuing`);
+    return value;
+  };
+  if (kind === "plan" && definition.taskIds) {
+    definition.nonGoals = rows(required("非目标"));
+    definition.requirements = rows(required("指定方式与范围"));
+    definition.checkPurposes = rows(required("检查意图（需重新绑定）"));
+  }
+  const objective = required("目标"), context = sections.get("背景与方案") ?? "", tasks = required("任务、角色与依赖"), risks = sections.get("风险") ?? "", acceptance = required("验收");
   definition[kind === "plan" ? "goal" : kind === "goal" ? "description" : "objective"] = objective;
   const bullets = (value: string) => {
     if (value.split("\n").some(line => line && !line.startsWith("- "))) throw new Error("invalid list; use Markdown bullets");
@@ -137,7 +211,40 @@ function decode(text: string, kind: ProjectFileKind): ProjectFile {
   };
   if (kind === "plan" || kind === "goal") definition.acceptance = bullets(acceptance);
   if (kind === "plan") {
-    definition.tasks = bullets(tasks);
+    if (definition.taskIds) {
+      const original = JSON.parse(data[1]);
+      const ids = new Set<string>(definition.taskIds);
+      if (!Array.isArray(definition.taskIds) || !Array.isArray(notes?.marks) || !ids.size || ids.size !== definition.taskIds.length ||
+          notes.marks.length !== ids.size || definition.tasks?.length !== ids.size || !objective.trim() || !definition.acceptance.length) throw new Error("invalid plan task identities; restore task records");
+      for (const check of definition.checks ?? []) if (check.task !== undefined && !ids.has(check.task))
+        throw new Error(`check ${check.purpose}: unknown task ${check.task}; restore reference before continuing`);
+      const marks = tasks.split("\n").map(line => {
+        const match = /^- \[([ xX])\] (.+) <!-- task:([\w-]+) -->$/.exec(line);
+        if (!match || !ids.delete(match[3]!)) throw new Error(`invalid or repeated task: ${line}; restore checkbox and task id`);
+        const [, box, value, id] = match;
+        const before = notes.marks!.find(row => row.id === id);
+        if (!before || !value.trim() || !Array.isArray(before.evidence) || before.text !== original.tasks[original.taskIds.indexOf(id)]) throw new Error(`missing or mismatched task record ${id}; restore original reference`);
+        const changed = before.text !== value, done = !changed && box !== " ";
+        if (changed) (notes.history ??= []).push(before);
+        return { ...before, text: value!, done, source: changed || done !== before.done ? "markdown" : before.source, evidence: changed ? [] : before.evidence };
+      });
+      if (ids.size) throw new Error(`missing task: ${[...ids].join(", ")}; restore row before continuing`);
+      const revised = marks.some(mark => original.tasks[original.taskIds.indexOf(mark.id)] !== mark.text);
+      const scopeChanged = ["goal", "requirements", "checkPurposes", "nonGoals", "acceptance"].some(key => JSON.stringify(original[key]) !== JSON.stringify(definition[key]));
+      if (revised || scopeChanged) {
+        (notes.revisions ??= []).push(`Markdown: ${JSON.stringify(original)} → ${JSON.stringify({ ...definition, tasks: marks.map(m => m.text) })}`);
+        if (notes.results?.length) notes.revisions.push(`原检查：${notes.results.join("; ")}`);
+        notes.results = []; delete notes.closed; delete notes.archived;
+      }
+      if (scopeChanged) {
+        (notes.history ??= []).push(...marks.map(mark => ({ ...mark })));
+        for (const mark of marks) { mark.done = false; mark.evidence = []; mark.source = "markdown"; }
+      }
+      if (marks.some(mark => !mark.done)) { delete notes.closed; delete notes.archived; }
+      notes.marks = marks;
+      definition.taskIds = marks.map(t => t.id);
+      definition.tasks = marks.map(t => t.text);
+    } else definition.tasks = bullets(tasks);
     definition.risks = risks;
     if (context !== `${definition.context}\n\n${definition.approach}`.trim()) {
       const [first, ...rest] = context.split("\n\n");
@@ -153,7 +260,20 @@ function decode(text: string, kind: ProjectFileKind): ProjectFile {
       return { id, description, agent, dependencies: deps === "无" ? [] : deps.split(/,\s*/), acceptance: criteria.map(c => c.slice("  - 验收：".length)), ...(wave && { wave: Number(wave) }) };
     });
   }
-  return { v: 1, kind, id: JSON.parse(m[2]), revision: JSON.parse(m[3]), title: m[4], definition, progress: rows(progress[1]), pending: rows(progress[2]) };
+  if (kind === "crew" || kind === "swarm") {
+    const ids = new Set<string>();
+    for (const task of definition.tasks) {
+      if (ids.has(task.id) || !task.id.trim()) throw Error(`duplicate task ${task.id}; restore unique id before dispatch`);
+      ids.add(task.id);
+    }
+    for (const task of definition.tasks) for (const dep of task.dependencies)
+      if (!ids.has(dep) || dep === task.id) throw Error(`task ${task.id}: invalid dependency ${dep}; repair reference before dispatch`);
+    for (const source of notes?.work?.sources ?? []) if (source.task && !ids.has(source.task)) throw Error(`source ${source.id}: restore task ${source.task} before use`);
+  }
+  const marks = notes?.marks;
+  return { v: 1, kind, id: JSON.parse(m[2]), revision: JSON.parse(m[3]), title: m[4], definition, ...(notes && { notes }),
+    progress: marks ? marks.filter(t => t.done).map(t => `[x] ${t.text}`) : rows(progress[1]),
+    pending: marks ? marks.filter(t => !t.done).map(t => `[ ] ${t.text}`) : rows(progress[2].split("\n\n## 工作记录")[0]!) };
 }
 export function workflowRelativePath(item: ProjectFile): string {
   const base = `.pi/forge/${dirs[item.kind]}/${idPart(item.id)}`;
@@ -165,24 +285,40 @@ function candidates(root: string, kind: ProjectFileKind): string[] {
   const dir = `.pi/forge/${dirs[kind]}`;
   const absolute = path.dirname(workflowPath(root, `${dir}/probe`));
   if (!existsSync(absolute)) return [];
-  return readdirSync(absolute).flatMap(name => kind === "dynamic" ? [`${dir}/${name}/workflow.json`] : name.endsWith(kind === "template" ? ".json" : ".md") ? [`${dir}/${name}`] : []);
+  return readdirSync(absolute).flatMap(name => kind === "dynamic" ? name.endsWith(".writer") ? [] : [`${dir}/${name}/workflow.json`] : name.endsWith(kind === "template" ? ".json" : ".md") ? [`${dir}/${name}`] : []);
 }
-export function listProjectWorkflowFiles(root: string): Array<{ path: string; item?: ProjectFile; error?: string }> {
+export function listProjectWorkflowFiles(root: string): Array<{ path: string; digest?: string; item?: ProjectFile; error?: string }> {
   return (Object.keys(dirs) as ProjectFileKind[]).flatMap<{ path: string; item?: ProjectFile; error?: string }>(kind => {
     try { return candidates(root, kind).map(relative => {
-      try { const text = readWorkflowFile(root, relative); if (text === undefined) throw new Error("file missing"); return { path: relative, item: decode(text, kind) }; }
+      try { const text = readWorkflowFile(root, relative); if (text === undefined) throw new Error("file missing"); return { path: relative, digest: createHash("sha256").update(text).digest("hex"), item: decodeProjectFile(text, kind) }; }
       catch (error) { return { path: relative, error: String(error) }; }
     }); } catch (error) { return [{ path: `.pi/forge/${dirs[kind]}`, error: String(error) }]; }
   });
 }
-const locks = new Set<string>();
+/** One short, create-exclusive writer per identity, shared by all sessions and ledgers. */
+export function withProjectWriter<T>(root: string, item: ProjectFile, write: () => T): T {
+  const relative = `.pi/forge/${dirs[item.kind]}/.${idPart(item.id)}.writer`;
+  const lock = workflowPath(root, relative, true);
+  try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); }
+  catch { throw Error(`${relative}: save already in progress or writer unavailable; retry or verify recorded process exited before removing stale lock`); }
+  try { return write(); } finally { unlinkSync(lock); }
+}
 export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: ProjectFileIndexStore, progressOnly = false, onSummary?: (path: string, error?: string) => void) {
   item = publicProjectFile(item);
-  const key = `${root}\0${item.kind}\0${item.id}`;
-  if (locks.has(key)) throw new Error("project file save already in progress");
-  locks.add(key);
-  try {
+  return withProjectWriter(root, item, () => {
+    const validated = decodeProjectFile(render(item), item.kind);
+    if (validated.id !== item.id || validated.revision !== item.revision) throw Error("identity changed; restore id/revision");
     let old = index.get(item.kind, item.id);
+    if (old) {
+      const saved = decodeProjectFile(old.content, item.kind);
+      if (saved.id !== item.id || !candidates(root, item.kind).every(p => p === old!.relative || !(p.includes(`/${idPart(item.id)}`))))
+        throw Error(`${old.relative}: conflicting path or identity; inspect and merge`);
+      if (typeof saved.revision === "number" && typeof item.revision === "number" && item.revision < saved.revision)
+        throw Error(`${old.relative}: stale definition; reload before saving`);
+      if (saved.kind === "plan" && saved.notes?.originalEdit && saved.notes.originalEdit !== item.notes?.originalEdit)
+        throw Error(`${old.relative}: newer original edits; inspect and merge the settled facts without rerunning`);
+      if (saved.notes?.archived && !item.notes?.archived) throw Error(`${old.relative}: archived; preserve original and review before updating`);
+    }
     if (!old) {
       const matches = candidates(root, item.kind).filter(p => path.posix.basename(p).startsWith(idPart(item.id)) || (item.kind === "dynamic" && path.posix.basename(path.posix.dirname(p)) === idPart(item.id)));
       if (matches.length > 1) throw new Error("duplicate project file identity; preserve both and resolve");
@@ -195,7 +331,7 @@ export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: 
         if (existing !== render(item) && (JSON.stringify(parsed.definition) !== JSON.stringify(item.definition) || parsed.revision !== item.revision)) throw new Error(`${matches[0]}: unindexed definition differs; inspect and merge`);
 
         // Equal public definitions do not establish ownership of an unindexed run's progress.
-        if ((item.kind === "crew" || item.kind === "swarm") && existing !== render(item))
+        if ((item.kind === "crew" || item.kind === "swarm" || parsed.notes?.originalEdit || parsed.notes?.archived) && existing !== render(item))
           throw new Error(`${matches[0]}: unindexed progress differs; preserve and inspect`);
         old = { relative: matches[0], content: existing, ...(item.kind === "dynamic" ? { summary: summary(parsed) } : {}) };
       }
@@ -216,7 +352,10 @@ export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: 
       const range = /<!-- forge:progress:start -->[\s\S]*?<!-- forge:progress:end -->/;
       const next = range.exec(content)?.[0];
       if (!next || !range.test(old.content)) throw new Error(`${relative}: progress markers invalid`);
-      content = old.content.replace(range, next);
+      content = old.content.replace(range, () => next);
+      if (item.kind === "plan" && item.notes?.marks) {
+        content = syncPlanMarks(content, item.notes.marks);
+      }
     }
     let nextSummary: string | undefined;
     if (item.kind === "dynamic") {
@@ -240,7 +379,7 @@ export function saveProjectWorkflowFile(root: string, item: ProjectFile, index: 
     } else atomicWorkflowFile(root, relative, content, current);
     index.put(item.kind, item.id, { relative, content, ...(nextSummary === undefined ? {} : { summary: nextSummary }) });
     return { path: relative, revision: progressOnly && old ? decode(old.content, item.kind).revision : item.revision };
-  } finally { locks.delete(key); }
+  });
 }
 export function previewProjectWorkflowFile(root: string, item: ProjectFile, index: ProjectFileIndexStore) {
   try {

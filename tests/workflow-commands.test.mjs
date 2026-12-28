@@ -219,7 +219,7 @@ test('captures owned tool sources after runtime initialization and stays read-on
   const commands = [...f.commands.keys()];
   const expectedSlashActions = {
     plan: ['entry','help','list','show','status','check','write','new','enter','edit','exit','approve','approve-run','approve_run','run','pause','resume','stop','discard','reopen','handoff','tick','close'],
-    goal: ['list','dashboard','show','status','check','write','approve','pause','resume','discard','complete','attach','detach'],
+    goal: ['list','dashboard','show','status','check','write','approve','pause','resume','discard','complete','attach','detach','revise'],
     crew: ['help','list','show','begin','close','pause','resume','stop','accept','rework'],
     swarm: ['help','list','show','status','update','begin','close','pause','resume','stop','accept','rework'],
   };
@@ -230,7 +230,7 @@ test('captures owned tool sources after runtime initialization and stays read-on
     .map(([, group, actions]) => [group, [...actions.matchAll(/"([^"]+)"/g)].map(([, action]) => action)]));
   assert.deepEqual(mappedActions, expectedSlashActions);
   assert.deepEqual(commands, ['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']);
-  const expectedTools = Object.values(WORKFLOW_TOOL_GROUPS).flat().sort();
+  const expectedTools = [...Object.values(WORKFLOW_TOOL_GROUPS).flat(), 'plan_mode','plan_decide','run_control','goal_control','run_start','run_update','work_update','run_verify'].sort();
   assert.deepEqual([...registered].sort(), expectedTools, 'tool surface matches the 19/9/2/3/4 inventory');
   assert.equal(f.loadoutCalls.getAllTools, 0, 'registration must not query Pi before runtime binding');
   assert.deepEqual(f.preparation.prepareGroups(['plan'], 'internal'), {
@@ -275,9 +275,24 @@ test('captures owned tool sources after runtime initialization and stays read-on
 
 test('registers the complete governance tool surface without an unsupported preparation tool', () => {
   const f = fixture();
-  assert.deepEqual([...f.tools.keys()].sort(), ['plan_write','plan_tick','plan_approve','plan_approve_run','plan_close','plan_reopen','plan_discard','plan_handoff','plan_help','plan_list','plan_show','plan_new','plan_enter','plan_edit','plan_exit','plan_run','plan_pause','plan_resume','plan_stop','goal_write','goal_check','goal_approve','goal_complete','goal_pause','goal_resume','goal_discard','goal_attach','goal_detach','crew_begin','crew_close','swarm_begin','swarm_update','swarm_status','swarm_close','dynamic_prepare','dynamic_status','dynamic_template', 'dynamic_respond', 'dynamic_eval'].sort());
+  assert.deepEqual([...f.tools.keys()].sort(), ['plan_mode','plan_decide','run_control','goal_control','run_start','run_update','work_update','run_verify','plan_write','plan_tick','plan_approve','plan_approve_run','plan_close','plan_reopen','plan_discard','plan_handoff','plan_help','plan_list','plan_show','plan_new','plan_enter','plan_edit','plan_exit','plan_run','plan_pause','plan_resume','plan_stop','goal_write','goal_check','goal_approve','goal_complete','goal_pause','goal_resume','goal_discard','goal_attach','goal_detach','crew_begin','crew_close','swarm_begin','swarm_update','swarm_status','swarm_close','dynamic_prepare','dynamic_status','dynamic_template', 'dynamic_respond', 'dynamic_eval'].sort());
   assert.equal(f.tools.has('forge_prepare'), false);
   assert.deepEqual(new Set(f.commands.keys()), new Set(['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']));
+});
+
+test('all five help handlers distinguish project records, supervision and execution in both languages', async () => {
+  const f = fixture();
+  for (const [name, terms] of Object.entries({
+    plan: ['plan_write', '改约'], goal: ['checked', 'accepted', '验收结算'],
+    crew: ['run_update', '下一波'], swarm: ['run_update', '未派任务'], dynamic: ['template list', '重新绑定'],
+  })) {
+    await f.commands.get(name).handler('help', f.ctx);
+    const [text, level] = f.notices.at(-1);
+    assert.equal(level, 'info');
+    for (const term of [...terms, '/workflow files query', '找回原件', 'Pause supervision', 'pause dispatch', 'Cancellation', 'Archive', '暂停监督', '停派', '取消请求', '归档'])
+      assert.ok(text.includes(term), `${name}: ${term}`);
+  }
+  assert.equal(f.states.size, 0);
 });
 
 test('the /plan entry stays short and directs users to the on-demand help command', async () => {
@@ -826,4 +841,74 @@ test('restored controls display ledger state and reject a session change during 
     assert.match(f.notices.at(-1)[0], /Session changed during confirmation/);
     assert.equal(calls, 0);
   }
+});
+
+test('compact declarations validate original nested arguments before host execution', () => {
+  const f=fixture();
+  const check=(name,args)=>f.tools.get(name).prepareArguments(args);
+  const valid={mode:'crew',object:'x',objective:'proof',tasks:[task('a')]};
+  assert.deepEqual(check('run_start',valid),valid);
+  assert.throws(()=>check('run_start',{...valid,tasks:[{id:'missing'}]}),/acceptance/);
+  assert.throws(()=>check('run_update',{mode:'crew',object:'x',update:{generation:1,tasks:[],reason:'new',receipt:true}}),/unknown field/);
+  assert.throws(()=>check('work_update',{mode:'crew',object:'x',generation:1,record:{accepted:true}}),/unknown field/);
+  assert.throws(()=>check('plan_write',{patch:{path:'x',digest:'d',approvedDigest:'x'}}),/unknown field/);
+  assert.throws(()=>check('goal_write',{object:'g',maxTurns:1,plans:[{path:'x',digest:'d',stop:'skip'}]}),/stop/);
+});
+
+test('explicit plan_show refocuses only a successfully resolved object, not listing or a stale ID', async () => {
+  const f = fixture(), selected = [];
+  f.states.set('x',base());
+  f.workflows.focusObject = (sid, object) => selected.push([sid, object]);
+  await call(f,'plan_show',{object:'x'});
+  await call(f,'plan_list',{});
+  await assert.rejects(call(f,'plan_show',{object:'missing'}), /not bound/);
+  assert.deepEqual(selected, [[f.ctx.sessionManager.getSessionId(), 'x']]);
+});
+
+test('shared controls recheck both names, ownership, mode and Worker; allowed sibling stays available', async () => {
+  for (const disabled of ['plan_pause','run_control']) {
+    const f = fixture(); f.states.set('x',base()); f.removeActiveTool(disabled);
+    await assert.rejects(call(f,'run_control',{action:'pause',object:'x'}), /unavailable/);
+    assert(!f.preparation.recallTools().includes('run_control'));
+    assert(!f.preparation.recallTools().includes('plan_pause'));
+    if(disabled==='run_control') await assert.rejects(call(f,'plan_pause',{object:'x'}),/disabled/);
+    assert.equal(JSON.parse(await toolText(call(f,'plan_show',{object:'x'}))).object,'x');
+    assert.equal(f.states.get('x').generation,0);
+  }
+  const f = fixture(); f.states.set('x',base());
+  f.modes.set('session',{mode:'corrupt',epoch:1});
+  await assert.rejects(call(f,'plan_decide',{object:'x',action:'approve'}),/corrupt/);
+  f.modes.set('session',{mode:'plan',epoch:2,selectedObject:'x'});
+  await assert.rejects(call(f,'run_start',{mode:'crew',object:'x',objective:'test',tasks:[task('a')]}),/Plan Mode/);
+  f.modes.clear(); f.workflows.getDynamicHost=()=>({isWorker:()=>true});
+  for(const name of ['plan_pause','run_control']) await assert.rejects(call(f,name,{object:'x',...(name==='run_control'?{action:'pause'}:{})}),/Main session/);
+  f.tools.get('plan_pause').sourceInfo.path='foreign';
+  await assert.rejects(call(f,'run_control',{object:'x',action:'pause'}),/ambiguous/);
+});
+
+test('shared graph start/notes/closure preserve actual usage, responsibilities and checks',async()=>{
+  for(const mode of ['crew','swarm']) {
+    const f=fixture();f.states.set('x',base());const {canonicalClaimPath}=await import('../src/forge/ledger.ts');f.workflows.trustedCheckRoot=()=>canonicalClaimPath(process.cwd());
+    await call(f,'run_start',{mode,object:'x',objective:'proof',tasks:[task('a')]});
+    const state=f.states.get('x');state.goal={turnsUsed:27,maxTurns:60};
+    const before=structuredClone(state);
+    const notes={mode,object:'x',generation:state.generation,record:{stopPoint:'pending'}};
+    for(const field of ['receipt','stopped','accepted','turnsUsed','approvedDigest'])
+      await assert.rejects(call(f,'work_update',{...notes,record:{...notes.record,[field]:0}}),/Invalid/);
+    assert.deepEqual(f.states.get('x'),before);
+    assert.equal(JSON.parse(await toolText(call(f,'work_update',notes))).dispatched,false);
+    const after=f.states.get('x');assert.equal(after.goal.turnsUsed,27);assert.deepEqual(after.swarm,before.swarm);
+    await assert.rejects(call(f,'run_verify',{mode,object:'x'}),/unfinished/);
+  }
+});
+
+test('plan_list defaults to session and forwards only a project query; plan_write patch does not enter a mode', async () => {
+  const f = fixture(), calls=[];
+  f.workflows.projectFileAction=(_sid, args)=>{ calls.push(args); return {dispatched:false}; };
+  assert.deepEqual(JSON.parse((await call(f,'plan_list',{})).content[0].text),[]);
+  assert.deepEqual(calls,[]);
+  await call(f,'plan_list',{project:{search:'same',offset:20}});
+  await call(f,'plan_write',{patch:{path:'example',digest:'abc',stopPoint:'note'}});
+  assert.deepEqual(calls,['query {"search":"same","offset":20}','patch {"path":"example","digest":"abc","stopPoint":"note"}']);
+  assert.equal(f.states.size,0);
 });

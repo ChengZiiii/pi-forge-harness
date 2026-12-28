@@ -10,6 +10,8 @@ export function canonicalPlanContent(plan: string): unknown {
       nonGoals: (doc.sections.get("Non-Goals") ?? "").trim(),
       context: (doc.sections.get("Context Findings") ?? "").trim(),
       approach: (doc.sections.get("Approach and Alternatives") ?? "").trim(),
+      requirements: doc.sections.get("Requirements"),
+      checkPurposes: doc.sections.get("Check Purposes"),
       tasks: doc.tasks.map(task => ({ n: task.n, text: task.text.trim() })),
       risks: (doc.sections.get("Risks") ?? "").trim(),
       acceptance: doc.acceptance.map(item => item.trim()),
@@ -49,7 +51,13 @@ export function canonicalExecutionScope(state: {
   };
 }
 
+export function arrangementDigest(state: Parameters<typeof canonicalExecutionScope>[0] & { roleDigests?: Record<string, string> }) {
+  return createHash("sha256").update(JSON.stringify([canonicalExecutionScope(state), state.roleDigests])).digest("hex");
+}
+
 export function approvalDigest(state: {
+  arrangement?: import("./workflows/workflow-types.js").WorkflowState["arrangement"];
+  mappedPlans?: import("./workflows/launch-control.js").PlanMapping[];
   plan?: string;
   mode: string;
   swarm?: Parameters<typeof canonicalExecutionScope>[0]["swarm"];
@@ -58,7 +66,9 @@ export function approvalDigest(state: {
   return createHash("sha256").update(JSON.stringify({
     version: 1,
     plan: state.plan ? canonicalPlanContent(state.plan) : null,
-    execution: canonicalExecutionScope(state),
+    execution: state.arrangement && state.arrangement.original.mode === state.mode && state.arrangement.graphDigest === arrangementDigest(state)
+      ? { original: state.arrangement.original, roles: state.arrangement.roles } : canonicalExecutionScope(state),
+    ...(state.mappedPlans && { mappedPlans: state.mappedPlans }),
   })).digest("hex");
 }
 
@@ -69,6 +79,7 @@ export type PlanModeState = { mode: "normal" | "plan" | "corrupt"; epoch: number
 const SAFE_READ_TOOLS = new Set(["read", "grep", "find", "ls", "get_subagent_result"]);
 const READONLY_STATUS_TOOLS = new Set(["goal_check", "swarm_status", "swarm_update"]);
 const PLAN_CONTROL_TOOLS = new Set([
+  "plan_mode", "plan_decide", "run_control",
   "plan_write", "plan_help", "plan_enter", "plan_edit", "plan_exit", "plan_new",
   "plan_approve", "plan_approve_run", "plan_run", "plan_pause", "plan_resume", "plan_stop",
   "plan_reopen", "plan_discard", "plan_handoff", "plan_list", "plan_show",

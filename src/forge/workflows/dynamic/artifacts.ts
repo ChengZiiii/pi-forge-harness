@@ -5,11 +5,8 @@ import { need } from "./data.js";
 import { attempt, type Journal } from "./recovery.js";
 import { digest, type DynamicRoot } from "./store.js";
 
-export class ArtifactError extends Error {
-  constructor(key: string, path: string, reason: string) {
-    super(`artifact ${key} (${path}): ${reason}`);
-  }
-}
+import { ArtifactError } from "./artifact-error.js";
+export { ArtifactError } from "./artifact-error.js";
 
 function inspect(project: string, path: string) {
   const base = realpathSync(project);

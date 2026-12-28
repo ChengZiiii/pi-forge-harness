@@ -51,6 +51,19 @@ it.each(["crew", "swarm"] as const)("limits %s gaps to the original stopped atte
   for (const patch of [{ paused: true }, { stopped: true }, { ownerEpoch: 4 }, { session: "other" }, { consumed: [] },
     { goal: { maxMinutes: 10, elapsedMinutes: 0, turnsUsed: 0, maxTurns: 1, noProgress: 0 } },
     { goalHistory: [{ maxMinutes: 10, elapsedMinutes: 0, turnsUsed: 0, maxTurns: 1, noProgress: 0 }] }]) expect(gap(patch)).toBeUndefined();
+  state.arrangement = { original: {} as never, history: [], graphDigest: "g", roles: {} };
+  const task = state.swarm!.tasks[0]!;
+  task.state = "reported"; task.decision = undefined;
+  task.attempts[0]!.status = "reported"; delete task.attempts[0]!.checkFailure;
+  expect(gap()?.reason).toBe("review worker report");
+  task.state = "accepted";
+  Object.assign(row, { accepted: 1 });
+  state.swarm!.tasks.push({ ...task, id: "remaining", attempts: [], state: "ready" });
+  expect(gap()).toBeUndefined();
+  state.swarm!.tasks.pop();
+  expect(gap()?.reason).toMatch(/arrangement settled/);
+  expect(gap()?.key).toBe(gap({ generation: 99 })?.key);
+  expect(gap({ userIntervened: true })).toBeUndefined();
   row.observation_state = "unknown";
   expect(gap()).toBeUndefined();
 });

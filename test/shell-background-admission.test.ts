@@ -184,6 +184,8 @@ describe("AgentManager background admission", () => {
     runs[0].resolve();
     await manager.getRecord(agentId)!.promise;
     await waitFor(() => manager.getBackgroundCapacity().active === 0, "agent capacity release");
+    const available = vi.fn();
+    manager.setBackgroundSeatListener(available);
     const seat = manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "cap-2" });
     expect(seat.ok).toBe(true);
     if (!seat.ok) return;
@@ -200,6 +202,11 @@ describe("AgentManager background admission", () => {
     runs[1].resolve();
     await manager.getRecord(queuedId)!.promise;
     await waitFor(() => manager.getBackgroundCapacity().active === 0, "all capacity release");
+    expect(available).not.toHaveBeenCalled();
+    const command = manager.admitBackgroundCommand({ ctx, cwd: dir, requestId: "cap-3" });
+    if (!command.ok) throw Error(command.reason);
+    command.release(); command.release();
+    expect(available).toHaveBeenCalledTimes(1);
   });
 
   it("blocks background commands that overlap another attempt's protected claims, with path-prefix boundaries", async () => {
