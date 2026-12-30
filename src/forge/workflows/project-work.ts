@@ -116,7 +116,7 @@ ${JSON.stringify(item.notes, null, 2)}
   });
 }
 
-export type OriginalPatch = WorkRef & { remove?: boolean; suggestion?: string; stopPoint?: string; task?: string; done?: boolean; evidence?: string; text?: string; add?: string[]; check?: string; reason?: string };
+export type OriginalPatch = WorkRef & { remove?: boolean; suggestion?: string; stopPoint?: string; task?: string; done?: boolean; evidence?: string; text?: string; add?: string[]; check?: string; reason?: string; changes?: Array<{ id: string; done: boolean }> };
 const single = (value: string) => {
   if (typeof value !== "string" || !value.trim() || /[\r\n]|<!--/.test(value)) throw Error("Expected a nonempty single line without markers");
   return value.trim();
@@ -141,13 +141,19 @@ export function patchOriginal(root: string, index: ProjectFileIndexStore, reques
       return commit(root, index, request, item, before, before);
     }
     if (item.kind !== "plan" || !item.notes?.marks || item.notes.archived) throw Error("Select an active Plan with stable task records");
-    if (Object.keys(request).some(k => !["path", "digest", "remove", "suggestion", "task", "stopPoint", "text", "done", "evidence", "add", "check", "reason"].includes(k))) throw Error("Unknown patch field; progress cannot grant authority or close work");
+    if (Object.keys(request).some(k => !["path", "digest", "remove", "suggestion", "task", "stopPoint", "text", "done", "evidence", "add", "check", "reason", "changes"].includes(k))) throw Error("Unknown patch field; progress cannot grant authority or close work");
     const notes = item.notes, marks = item.notes.marks, d = item.definition as any;
     if (prior) {
       const previous = decodeProjectFile(prior.content, "plan");
       for (const mark of previous.notes?.marks ?? []) if (!marks.some(m => m.id === mark.id))
         throw Error(`${request.path}: missing task ${mark.id}; progress not saved, restore task or review changed scope`);
       if (previous.id !== item.id || Number(previous.revision) > Number(item.revision)) throw Error(`${request.path}: stale Plan identity/revision; restore original`);
+    }
+    if (request.changes !== undefined) {
+      if (!Array.isArray(request.changes) || !request.changes.length || Object.keys(request).some(k => !["path", "digest", "changes"].includes(k)) ||
+          request.changes.some(c => !c || typeof c.id !== "string" || typeof c.done !== "boolean" || Object.keys(c).some(k => !["id", "done"].includes(k))) ||
+          new Set(request.changes.map(c => c.id)).size !== request.changes.length || request.changes.some(c => !marks.some(m => m.id === c.id)))
+        throw Error("Invalid progress batch; original unchanged");
     }
     const mark = marks.find(m => m.id === request.task);
     if (!mark && (request.task !== undefined || request.done !== undefined || request.evidence !== undefined || request.text !== undefined))
@@ -163,6 +169,11 @@ export function patchOriginal(root: string, index: ProjectFileIndexStore, reques
     }
     if (semantic && (request.done !== undefined || request.evidence !== undefined)) throw Error("Review new requirements before recording progress");
     if (request.stopPoint !== undefined) { notes.stopPoint = single(request.stopPoint); changed.push("stopPoint"); }
+    if (request.changes) for (const change of request.changes) {
+      const target = marks.find(m => m.id === change.id)!;
+      target.done = change.done; target.source = "document update"; changed.push(target.id);
+      if (!target.done) delete notes.closed;
+    }
     if (request.done !== undefined && mark) {
       if (typeof request.done !== "boolean") throw Error("done must be boolean");
       mark.done = request.done; mark.source = "document update"; changed.push(mark.id);

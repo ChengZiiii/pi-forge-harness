@@ -268,3 +268,22 @@ test("scoped supervision charges only matching live turns, not duplicate/late ev
   h.w.replace(next, next.generation);
   expect(h.w.getState(session, object)).toMatchObject({ userIntervened: true, goal: { supervisionPaused: true, binding, turnsUsed: 27, elapsedMinutes: elapsed } });
 });
+
+
+test("Plan progress batch persists together, rejects stale and invalid batches without writes", () => {
+  const h = harness(), path = h.save("batch");
+  const row = () => h.call("query", { status: "all", path, detail: true }).items[0];
+  const first = row(), marks = first.item.notes.marks;
+  const saved = h.call("patch", { path, digest: first.digest, changes: marks.map((m: any) => ({ id: m.id, done: true })) });
+  expect(row().item.notes.marks.map((m: any) => m.done)).toEqual([true, true]);
+  const before = readFileSync(join(h.directory, path), "utf8");
+  expect(() => h.call("patch", { path, digest: first.digest, changes: [{ id: marks[0].id, done: false }] })).toThrow();
+  expect(() => h.call("patch", { path, digest: saved.digest, changes: [{ id: marks[0].id, done: false }, { id: "missing", done: true }] })).toThrow();
+  expect(readFileSync(join(h.directory, path), "utf8")).toBe(before);
+  h.call("patch", { path, digest: saved.digest, changes: [{ id: marks[0].id, done: false }] });
+  expect(row().item.notes.marks.map((m: any) => m.done)).toEqual([false, true]);
+  const latest = row(), unchanged = readFileSync(join(h.directory, path), "utf8");
+  h.w.setMode(h.session, "plan", "bound", 0);
+  expect(() => h.call("patch", { path, digest: latest.digest, changes: [{ id: marks[1].id, done: false }] })).toThrow(/permission/);
+  expect(readFileSync(join(h.directory, path), "utf8")).toBe(unchanged);
+});

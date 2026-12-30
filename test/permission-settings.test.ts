@@ -127,6 +127,26 @@ describe("permission resolution and persistence", () => {
     }
   });
 
+  it("preserves legacy global behavior across project edits and retires it on global clear", () => {
+    setTrustedProjectRoot(projectDir);
+    for (const legacy of ["readOnly", "yolo", "session"] as const) {
+      writeFileSync(globalCanonical(), JSON.stringify({ permissionMode: legacy, unrelated: 7 }));
+      const before = resolvePermission();
+      expect(saveProjectPermissionMode(projectDir, "standard")).toBe(true);
+      expect(resolvePermission()).toEqual(before);
+      expect(resolvePermission({ project: projectDir, projectTrusted: false })).toEqual(before);
+      expect(resolvePermission({ project: projectDir, projectTrusted: true })).toMatchObject({ mode: "standard", source: "project" });
+      expect(saveProjectPermissionMode(projectDir, undefined)).toBe(true);
+      expect(resolvePermission({ project: projectDir, projectTrusted: true })).toEqual(before);
+      expect(saveGlobalPermissionMode(undefined)).toBe(true);
+      expect(resolvePermission()).toEqual({ mode: "standard", source: "default", legacy: false, sessionMemory: false });
+      const persisted = readGlobal();
+      writeFileSync(globalCanonical(), JSON.stringify(persisted));
+      expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default", legacy: false });
+      expect(persisted.unrelated).toBe(7);
+    }
+  });
+
   it("v2 permission section supersedes the legacy flat key", () => {
     writeFileSync(globalCanonical(), JSON.stringify({
       permissionMode: "yolo",
@@ -195,11 +215,12 @@ describe("permission resolution and persistence", () => {
     expect(readGlobal()).toEqual({ ...raw, permission: { ...raw.permission, global: "readOnly" } });
   });
 
-  it("does not claim a successful edit that would exceed the resolver file limit", () => {
+  it("saves and resolves a permission beyond the former file limit", () => {
     const before = JSON.stringify({ data: "a".repeat(1_048_540) });
     writeFileSync(globalCanonical(), before);
-    expect(saveGlobalPermissionMode("yolo")).toBe(false);
-    expect(readFileSync(globalCanonical(), "utf8")).toBe(before);
+    expect(saveGlobalPermissionMode("yolo")).toBe(true);
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toMatchObject({ data: "a".repeat(1_048_540), permission: { version: 2, global: "yolo" } });
+    expect(resolvePermission().mode).toBe("yolo");
   });
 
   it("rejects invalid modes and fails closed when the global file is corrupt", () => {
@@ -474,6 +495,15 @@ describe("showPermissionModeMenu", () => {
     expect(clearSessionOrdinaryGrants).not.toHaveBeenCalled();
   });
 
+  it("clears the global override back to the built-in default", async () => {
+    writeFileSync(globalCanonical(), JSON.stringify({ permission: { version: 2, global: "yolo" }, keep: 7 }));
+    const h = fakeCtx();
+    h.answer(globalOption("YOLO"), "Restore inheritance (use built-in standard)", undefined);
+    await showPermissionModeMenu(h.ctx);
+    expect(resolvePermission()).toMatchObject({ mode: "standard", source: "default" });
+    expect(readGlobal()).toEqual({ permission: { version: 2, globalMigrated: true }, keep: 7 });
+  });
+
   it("a failed global save keeps the old effective mode and grants, warns and loops", async () => {
     writeFileSync(globalCanonical(), "{broken");
     const h = fakeCtx();
@@ -659,4 +689,19 @@ describe("showPermissionModeMenu", () => {
     expect(h.notify).toHaveBeenCalledWith("设置已变化，请重新选择。", "warning");
     expect(h.select).toHaveBeenCalledTimes(3);
   });
+});
+
+it("shares one parse across permission and settings checks but notices same-size revocation", () => {
+  const raw = JSON.stringify({ permissionMode: "yolo", marker: "parse-count-fixture" });
+  writeFileSync(globalCanonical(), raw);
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    for (let i = 0; i < 4; i++) {
+      loadSettings(projectDir, { projectTrusted: false });
+      expect(resolvePermission().mode).toBe("yolo");
+    }
+    expect(parse.mock.calls.filter(([text]) => text === raw)).toHaveLength(1);
+    writeFileSync(globalCanonical(), raw.replace("yolo", "oops"));
+    expect(resolvePermission().mode).toBe("standard");
+  } finally { parse.mockRestore(); }
 });

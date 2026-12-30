@@ -3,6 +3,7 @@ import type { PreparedWorkflow, WorkflowProposal } from "../forge/workflows/laun
 import { supportsCustomUi } from "./host-capability.js";
 import { matchesKey, visibleWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
 import { t } from "../i18n.js";
+import { WorkflowPage } from "./workflow-panel.js";
 
 export type WorkflowPreviewAction = "approve-source" | "start" | "defer";
 export type WorkflowPreviewActions = {
@@ -422,27 +423,9 @@ function choiceRows(labels: string[], selected: number, width: number): string[]
   return rows;
 }
 
-class OverlayPage {
-  offset = 0;
-  maxOffset = 0;
-  pageSize = 1;
-
-  layout(height: number, width: number, title: string, content: string[], choices: string[], help: string[]) {
-    const header = wrapTextWithAnsi(title, width);
-    const lines = content.flatMap(line => wrapTextWithAnsi(line, width));
-    // Pi clips excess rows from the bottom. Keep controls fixed and scroll any excess title with the body.
-    const fixed = Math.max(0, height - choices.length - help.length - 2);
-    lines.unshift(...header.splice(fixed));
-    this.pageSize = Math.max(1, height - header.length - choices.length - help.length - 1);
-    this.maxOffset = Math.max(0, lines.length - this.pageSize);
-    this.offset = Math.min(this.offset, this.maxOffset);
-    const end = Math.min(this.offset + this.pageSize, lines.length);
-    return [...header, ...lines.slice(this.offset, end), `(${this.offset + 1}-${end}/${lines.length})`, ...choices, ...help];
-  }
-}
-
-class PreviewComponent extends OverlayPage {
+class PreviewComponent extends WorkflowPage {
   private details = false;
+  private summaryOffset = 0;
   private selected = 0;
   private readonly summary: string[];
   private readonly full: string[];
@@ -450,6 +433,12 @@ class PreviewComponent extends OverlayPage {
     super();
     this.summary = summaryLines(prepared, scope);
     this.full = scope.split("\n");
+  }
+  resume(previous: PreviewComponent) {
+    this.details = previous.details;
+    this.selected = previous.selected;
+    this.offset = previous.offset;
+    this.summaryOffset = previous.summaryOffset;
   }
   invalidate() {}
   handleInput(data: string) {
@@ -463,7 +452,11 @@ class PreviewComponent extends OverlayPage {
     else if (matchesKey(data, "pageDown")) this.offset = Math.min(this.maxOffset, this.offset + this.pageSize);
     else if (matchesKey(data, "enter")) {
       const selected = actions[this.selected]!;
-      if (selected.id === "details") { this.details = !this.details; this.offset = 0; }
+      if (selected.id === "details") {
+        if (!this.details) this.summaryOffset = this.offset;
+        this.details = !this.details;
+        this.offset = this.details ? 0 : this.summaryOffset;
+      }
       else return this.done(selected.id);
     }
     this.tui.requestRender();
@@ -485,7 +478,7 @@ class PreviewComponent extends OverlayPage {
   }
 }
 
-class ScopeConfirmationComponent extends OverlayPage {
+class ScopeConfirmationComponent extends WorkflowPage {
   private selected: 0 | 1 = 1;
   constructor(private readonly tui: TUI, private readonly title: string, private readonly prompt: string,
     private readonly alive: () => boolean, private readonly done: (approved: boolean) => void) { super(); }
@@ -545,12 +538,15 @@ function acquire(ctx: ExtensionContext, alive: () => boolean, replace = true) {
   };
 }
 
-async function runTuiPreview(ctx: ExtensionContext, prepared: PreparedWorkflow, scope: string, state: ReturnType<typeof acquire>): Promise<ActionChoice | undefined> {
+async function runTuiPreview(ctx: ExtensionContext, prepared: PreparedWorkflow, scope: string, state: ReturnType<typeof acquire>, parent: { page?: PreviewComponent }): Promise<ActionChoice | undefined> {
   if (!supportsCustomUi(ctx)) return undefined;
   return await ctx.ui.custom<ActionChoice | undefined>((tui, _theme, _keys, done) => {
     state.setClose(() => done(undefined));
-    return new PreviewComponent(tui, prepared, scope, state.alive, done);
-  }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
+    const page = new PreviewComponent(tui, prepared, scope, state.alive, done);
+    if (parent.page) page.resume(parent.page);
+    parent.page = page;
+    return page;
+  });
 }
 
 async function runRpcPreview(ctx: ExtensionContext, scope: string, state: ReturnType<typeof acquire>): Promise<ActionChoice | undefined> {
@@ -620,11 +616,12 @@ export async function showWorkflowPreview(ctx: ExtensionContext, prepared: Prepa
   }
   const scope = fullScopeWithPrevious(prepared, callbacks.previous);
   const state = acquire(ctx, callbacks.alive);
+  const parent: { page?: PreviewComponent } = {};
   try {
     while (state.alive()) {
       let action: ActionChoice | undefined;
       try {
-        action = supportsCustomUi(ctx) ? await runTuiPreview(ctx, prepared, scope, state) : await runRpcPreview(ctx, scope, state);
+        action = supportsCustomUi(ctx) ? await runTuiPreview(ctx, prepared, scope, state, parent) : await runRpcPreview(ctx, scope, state);
       } catch (error) {
         if (state.alive()) notify(ctx, t(`Preview display failed; no workflow action was taken: ${errorMessage(error)}`, `预览显示失败；未执行工作流操作：${errorMessage(error)}`), "error");
         return;
@@ -652,7 +649,7 @@ export async function confirmWorkflowScope(ctx: ExtensionContext, title: string,
     const answer = await ctx.ui.custom<boolean>((tui, _theme, _keys, done) => {
       state.setClose(() => done(false));
       return new ScopeConfirmationComponent(tui, title, prompt, state.alive, done);
-    }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
+    });
     return answer === true && state.alive();
   } catch (error) {
     if (state.alive()) notify(ctx, t(`Confirmation failed; no approval was recorded: ${errorMessage(error)}`, `确认失败；未记录批准：${errorMessage(error)}`), "error");

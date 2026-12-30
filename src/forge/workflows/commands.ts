@@ -1,3 +1,5 @@
+import { confirmPlanVersion, editPlanProgress, showRunControls } from "../../ui/workflow-control.js";
+
 import { conciseTool, registerOperations } from "./operation-tools.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { sessionSource } from "./session-source.js";
@@ -163,6 +165,7 @@ export function registerWorkflowCommands(
   questions?: Pick<import("../../messaging/service.js").CoordinatorMessaging, "listPendingWorkerQuestions" | "answerWorkerQuestion">,
   progressiveDisclosure = false,
   isAgentsMenuBusy: () => boolean = () => false,
+  concurrency?: Pick<import("../../agent-manager.js").AgentManager, "getRunConcurrency" | "setRunConcurrency">,
 ): WorkflowCommandPreparation & {
   recallTools(): string[];
   ensureModeTools(session: string): void;
@@ -362,7 +365,9 @@ export function registerWorkflowCommands(
       combined ? "This single explicit decision records BOTH plan approval AND execution authorization, and exits Plan Mode." : "This approves the displayed version only; it starts nothing and keeps the current session mode.",
       showDiff(sid, object, state, snap), detailAction("approve", object, combined),
     ].join("\n\n");
-    if (!await ctx.ui.confirm(title, body)) return { cancelled: true };
+    const confirmed = await confirmPlanVersion(ctx, title, body, () => session(ctx) === sid && ctx.cwd === ownerProject);
+    if (session(ctx) !== sid) throw new Error("Session changed during confirmation");
+    if (!confirmed) return { cancelled: true };
     checkBoundary(sid, object, ctx, ownerProject, snap, started, expiresAt);
     const action: Decision["action"] = combined ? "approve_run" : "approve";
     const saved = applyDecision(makeDecision(sid, object, action, snap, expiresAt, { scope: "plan:" + snap.version }));
@@ -518,8 +523,49 @@ export function registerWorkflowCommands(
       return prepareGroups(context, groups, source);
     },
   };
+  const planProgress = async (ctx: ExtensionContext, object: string, alive: () => boolean) => {
+    const sid = session(ctx), project = requireTrusted(ctx), row = workflows.planProgressRef(sid, object);
+    const editable = () => alive() && session(ctx) === sid && ctx.cwd === project && currentTrust(ctx) &&
+      getMode(sid).mode === "normal" && resolvePermission({ sessionId: sid, project, projectTrusted: true }).mode !== "readOnly";
+    const marks = row.item?.notes?.marks;
+    if (!marks?.length || row.item?.notes?.archived) throw Error("Active Plan task records unavailable");
+    const result = await editPlanProgress(ctx, {
+      alive: () => alive() && session(ctx) === sid && ctx.cwd === project && currentTrust(ctx),
+      read: async () => ({ version: row.digest!, editable: editable(), tasks: marks.map(m => ({ id: m.id, text: m.text, done: m.done })) }),
+      save: async (version, changes) => {
+        requireTrusted(ctx, project);
+        if (!editable()) throw Error("Project write permission unavailable");
+        const current = workflows.planProgressRef(sid, object);
+        if (current.path !== row.path || current.digest !== version || current.id !== row.id) throw Error("Plan changed; reopen progress");
+        workflows.projectFileAction(sid, 'patch ' + JSON.stringify({ path: row.path, digest: version, changes }));
+      },
+    });
+    workflowDiagnostic(ctx, result === "saved" ? t("Plan progress saved", "计划进度已保存") : t("Plan progress unchanged", "计划进度未更改"), "info");
+  };
   const panels = workflowEntryActions(workflows, {
     main(ctx) { requireTrusted(ctx); dynamicContext(session(ctx), ctx); },
+    planProgress,
+    async runLimit(ctx, root, alive) {
+      if (!concurrency) throw Error("Run concurrency unavailable");
+      const sid = session(ctx), project = requireTrusted(ctx);
+      await showRunControls(ctx, {
+        alive: () => alive() && session(ctx) === sid && ctx.cwd === project && currentTrust(ctx),
+        read: async () => {
+          const state = concurrency.getRunConcurrency(sid, root);
+          return {
+            title: `${state.kind} · ${root}`,
+            details: [
+              `${t("Active (run / category)", "占用（本次／同类）")}: ${state.local} / ${state.active}`,
+              `${t("Program seats", "程序席位")}: ${state.programSeats ?? "—"} · ${t("Waiting", "等待")}: ${state.waiting.length}`,
+              ...(state.waitReason ? [state.waitReason] : []),
+            ],
+            actions: [], limit: `${t("Limit", "上限")}: ${state.value} (${t("Source", "来源")}: ${state.source})`,
+          };
+        },
+        execute: async () => {},
+        setLimit: async value => { requireTrusted(ctx, project); if (!alive() || session(ctx) !== sid) throw Error("Session changed"); concurrency.setRunConcurrency(sid, root, value); },
+      });
+    },
     decide: (ctx, action, ref, alive) => workflowCommand({ action, key: ref, alive }, ctx),
     async control(ctx, action, object, alive) {
       const sid = session(ctx), state = find(sid, object);
@@ -646,8 +692,16 @@ export function registerWorkflowCommands(
           const target = object ?? await selectObject(sid, ctx, "approve");
           const combined = action !== "approve" || rest[0] === "run";
           const result = await approve(target, ctx, combined);
-          ctx.ui.notify(JSON.stringify(result, null, 2), "info");
+          const summary = "cancelled" in result ? t("Approval cancelled", "已取消审批")
+            : "notice" in result ? result.notice
+            : combined ? t("Approved and authorized to run", "已批准并授权执行") : t("Approved only; nothing started", "仅批准，未启动");
+          workflowDiagnostic(ctx, ctx.mode === "tui" ? `${target} · ${summary}` : JSON.stringify(result, null, 2), "info");
           notifyPreparationWarning();
+          return;
+        }
+        if (name === "plan" && action === "progress") {
+          const sid = session(ctx), target = object ?? await selectObject(sid, ctx, "progress");
+          await planProgress(ctx, target, panels.scope(ctx));
           return;
         }
         if (name === "plan" && action === "run") {
@@ -1491,7 +1545,7 @@ ${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: t
     }
     validateWorkflowTaskGraph(mode, args.tasks.map((task: any) => ({ id: task.id, dependencies: task.dependencies, ...(task.wave !== undefined ? { wave: task.wave } : {}) })));
     state.mode = mode;
-    state.swarm = { version: 1, runId: state.object, owner: sid, objective: args.objective, revision: 1, seats: args.seats ?? 4, state: "active", tasks: normalized.map(({ task: t, claims, agent }): SwarmTask => ({ id: t.id, description: t.description, dependencies: [...t.dependencies], claims: structuredClone(claims), acceptance: [...t.acceptance], agent, ...(t.checks ? { checks: structuredClone(t.checks) } : {}), ...(t.isolation ? { isolation: t.isolation } : {}), state: "ready", attempts: [] })), ownedChildren: [] };
+    state.swarm = { version: 1, runId: randomUUID(), owner: sid, objective: args.objective, revision: 1, seats: args.seats ?? 4, state: "active", tasks: normalized.map(({ task: t, claims, agent }): SwarmTask => ({ id: t.id, description: t.description, dependencies: [...t.dependencies], claims: structuredClone(claims), acceptance: [...t.acceptance], agent, ...(t.checks ? { checks: structuredClone(t.checks) } : {}), ...(t.isolation ? { isolation: t.isolation } : {}), state: "ready", attempts: [] })), ownedChildren: [] };
     if (mode === "crew") state.wave = Object.fromEntries(args.tasks.map((t: any) => [t.id, t.wave]));
   };
   const confirmBegin = async (sid: string, args: any, mode: "crew" | "swarm", ctx: any, fromModel = false) => {

@@ -187,7 +187,8 @@ describe("settings language and global-only routing", () => {
     expect(ctx.ui.select.mock.calls[0][0]).toBe("Settings");
     expect(ctx.ui.select.mock.calls[0][1]).toEqual([
       "General (global)",
-      "Permissions & desktop (session / trusted project / global)",
+      "Permissions & access control (session / trusted project / global)",
+      "Concurrency control (session / trusted project / global)",
       "Context compaction (global)",
       "Subagent runs (project)",
       "Interface & display (project)",
@@ -289,7 +290,7 @@ describe("settings language and global-only routing", () => {
     const before = readFileSync(projectLegacy(), "utf8");
     const { pi, emitted } = wirePi();
     const { getters, setters } = fakeAccessors();
-    const ctx = fakeCtx(projectDir, ["Permissions & desktop (session / trusted project / global)", "Computer use (current: disabled · global)"], false);
+    const ctx = fakeCtx(projectDir, ["Permissions & access control (session / trusted project / global)", "Computer use (current: disabled · global)"], false);
 
     await showSettings(ctx as any, fakeManager(), pi, {} as any, getters, setters);
 

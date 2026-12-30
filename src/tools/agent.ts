@@ -1016,7 +1016,7 @@ ${suggestions}`;
           `Type: ${displayName}\n` +
           `Description: ${params.description}\n` +
           (record?.outputFile ? `Output file: ${record.outputFile}\n` : "") +
-          (isQueued ? `Position: queued (max ${manager.getMaxConcurrent()} concurrent)\n` : "") +
+          (isQueued ? `Position: queued (max ${manager.getConcurrency?.("agent").value ?? manager.getMaxConcurrent()} concurrent)\n` : "") +
           `\nYou will be notified when this agent completes.\n` +
           `Use get_subagent_result to retrieve full results, send_subagent_message to send live coordinator messages, or steer_subagent for running-only compatibility steering.\n` +
           `Do not duplicate this agent's work.`,

@@ -434,6 +434,7 @@ test("non-standard driver path requires its own confirmation even with an inject
  resolveInput.env = { OPENCODE_CUA_DRIVER_CMD: nonstandard };
  let spawns = 0;
  const controller = registerDesktop(pi, {
+  getPermission: () => ({ mode: "standard", legacy: false }),
   contract: contractFor(nonstandard), resolveInput, lockPath: join(dir, "lock.sqlite"),
   sessionDeps: { spawnTransport: () => { spawns++; return fake; } },
  });

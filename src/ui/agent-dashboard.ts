@@ -51,10 +51,11 @@ import {
 import {
   type Component,
   decodePrintableKey,
+  truncateToWidth,
   type TUI,
 } from "./tui-shim.js";
 
-const MIN_VIEWPORT = 8;
+
 export const DASHBOARD_HEIGHT_PCT = 100;
 
 /** Fast refresh when agents are running (5 fps). */
@@ -69,7 +70,14 @@ const HIGH_LOAD_REFRESH_MS = 150;
 /** Minimum time between render calls, even under pressure (60 fps cap). */
 const MIN_RENDER_GAP_MS = 16;
 
+export interface DashboardPosition {
+  id?: string;
+  offset?: number;
+  checked?: string[];
+}
+
 export interface AgentDashboardOptions {
+  position?: DashboardPosition;
   manager: AgentManager;
   agentActivity: Map<string, AgentActivity>;
   scheduler?: SubagentScheduler;
@@ -81,6 +89,9 @@ export interface AgentDashboardOptions {
 }
 
 export class AgentDashboard implements Component {
+  private richChrome = 13;
+  private compact = false;
+  private tooSmall = false;
   private scrollOffset = 0;
   private selectedIndex = 0;
   private closed = false;
@@ -170,6 +181,16 @@ export class AgentDashboard implements Component {
     private readonly done: (result: undefined) => void,
   ) {
     this.refreshAgents();
+    const position = options.position;
+    if (position?.id) {
+      const index = this.agents.findIndex(agent => agent.id === position.id);
+      if (index >= 0) {
+        this.selectedIndex = index;
+        this.scrollOffset = position.offset ?? 0;
+      }
+      const checked = new Set(position.checked);
+      this.selectedIds = new Set(this.agents.filter(agent => checked.has(agent.id)).map(agent => agent.id));
+    }
     this.startRefreshTimer();
   }
 
@@ -294,6 +315,11 @@ export class AgentDashboard implements Component {
     if (this.statusMessageTimer) {
       clearTimeout(this.statusMessageTimer);
       this.statusMessageTimer = null;
+    }
+    if (this.options.position) {
+      this.options.position.id = this.agents[this.selectedIndex]?.id;
+      this.options.position.offset = this.scrollOffset;
+      this.options.position.checked = [...this.selectedIds];
     }
     this.done(undefined);
   }
@@ -428,11 +454,17 @@ export class AgentDashboard implements Component {
   }
 
   handleInput(data: string): void {
+    if (this.closed) return;
     const rec = this.agents[this.selectedIndex];
     const viewportHeight = this.getViewportHeight();
     const maxScroll = Math.max(0, this.bodyLineCount - viewportHeight);
     const keys = getDashboardKeybindings();
     const key = (action: DashboardAction): boolean => matchDashboardKey(data, action, keys);
+
+    if (this.tooSmall) {
+      if (key("escapeKey") || key("quitKey")) this.close();
+      return;
+    }
 
     // ── Command mode ───────────────────────────────────────────────
     if (this.inCommandMode) {
@@ -554,7 +586,7 @@ export class AgentDashboard implements Component {
     // ── Overlay scroll navigation ─────────────────────────────────
     // When an overlay (help/tree/schedules) is active, navigation keys scroll
     // the overlay instead of moving the underlying agent selection.
-    const isSubViewActive = this.showHelp || this.showTree || this.showSchedules;
+    const isSubViewActive = this.showPerf || this.showHelp || this.showTree || this.showSchedules;
     if (isSubViewActive) {
       const vh = this.getViewportHeight();
       if (key("moveUp")) {
@@ -825,23 +857,7 @@ export class AgentDashboard implements Component {
   private getViewportHeight(): number {
     const rows = this.tui.terminal.rows;
     const maxRows = Math.floor((rows * DASHBOARD_HEIGHT_PCT) / 100);
-    return Math.max(MIN_VIEWPORT, maxRows - this.chromeLines());
-  }
-
-  /**
-   * Dynamically compute chrome lines based on terminal height.
-   * Small terminals get proportionally less chrome; large terminals get more.
-   * - Very small (< 30 rows): 10 lines (minimal chrome)
-   * - Small (30-50 rows): 13 lines
-   * - Normal (50-80 rows): 16 lines
-   * - Large (> 80 rows): 19 lines
-   */
-  private chromeLines(): number {
-    const rows = this.tui.terminal.rows;
-    if (rows < 30) return 10;
-    if (rows < 50) return 13;
-    if (rows < 80) return 16;
-    return 19;
+    return Math.max(1, maxRows - (this.compact ? 3 : this.richChrome));
   }
 
   private keepSelectedBodyLineVisible(): void {
@@ -874,6 +890,50 @@ export class AgentDashboard implements Component {
     };
   }
 
+  private renderCompact(width: number, th: DashboardTheme, box: BoxChars): string[] {
+    const vh = this.getViewportHeight();
+    const inner = width - 4;
+    let title = t("Runs", "运行管理");
+    let body: string[];
+    let footer = t("↑↓ move · Enter view · Esc back", "↑↓ 移动 · Enter 查看 · Esc 返回");
+    if (this.showTree || this.showSchedules || this.showHelp || this.showPerf) {
+      footer = t("↑↓ scroll · Esc back", "↑↓ 滚动 · Esc 返回");
+      if (this.showTree) {
+        title = t("Execution tree", "执行树");
+        body = renderTreeView(inner, th, box, this.agents);
+      } else if (this.showSchedules && this.options.scheduler) {
+        title = t("Schedules", "定时任务");
+        body = renderSchedulesSection(inner, th, box, this.options.scheduler);
+      } else if (this.showPerf) {
+        title = t("Performance", "性能");
+        const metrics = this.perfView === "widget" ? this.getWidgetMetrics() : undefined;
+        body = renderDashboardPerf(inner, th, box, metrics ?? this.renderMetrics.snapshot(), this.perfView);
+      } else {
+        title = t("Help", "帮助");
+        body = renderDashboardHelp(inner, th, box);
+      }
+      this.subViewScrollOffset = Math.min(this.subViewScrollOffset, Math.max(0, body.length - vh));
+      body = body.slice(this.subViewScrollOffset, this.subViewScrollOffset + vh);
+    } else if (this.topViewMode) {
+      title = "AGENT TOP";
+      footer = t("←→ page · t list · Esc back", "←→ 翻页 · t 列表 · Esc 返回");
+      const entries = sortEntries(getAgentTopEntries(this.agents, this.options.agentActivity), this.topSortKey, this.topSortAsc);
+      this.topPage = Math.min(this.topPage, Math.max(0, Math.ceil(entries.length / vh) - 1));
+      body = entries.slice(this.topPage * vh, (this.topPage + 1) * vh).map(entry => entry.tokens + " · " + entry.name + " #" + entry.id);
+    } else {
+      this.bodyLineCount = this.agents.length;
+      this.bodyFocusLineByAgentId = new Map(this.agents.map((agent, index) => [agent.id, index]));
+      this.keepSelectedBodyLineVisible();
+      body = this.agents.slice(this.scrollOffset, this.scrollOffset + vh).map((agent, i) =>
+        (this.scrollOffset + i === this.selectedIndex ? "❯ " : "  ") +
+        (this.selectedIds.has(agent.id) ? "☑ " : "") + agent.status + " · " + (agent.description || agent.type) + " #" + agent.id + (agent.swarmId ? " · " + agent.swarmId : ""));
+      if (!body.length) body.push(t("No agents", "暂无代理"));
+    }
+    const action = this.inCommandMode ? this.commandBuffer + "▌" : this.statusMessage || t("Actions", "操作");
+    if (this.inCommandMode) footer = t("Enter run · Esc cancel", "Enter 运行 · Esc 取消");
+    return ["── " + title, ...body, "── " + action, footer].map(line => truncateToWidth(line, width));
+  }
+
   render(width: number): string[] {
     const renderStart = performance.now();
 
@@ -888,18 +948,42 @@ export class AgentDashboard implements Component {
     const th = this.getTheme();
     const box = this.getBox();
 
-    // Robust width handling
-    const terminalCols =
-      this.tui?.terminal?.columns ??
-      process.stdout?.columns ??
-      120;
-
-    const requestedWidth = width || terminalCols;
-    const safeWidth = Math.max(60, Math.min(requestedWidth, terminalCols - 2));
-    const innerW = Math.max(1, safeWidth - 4);
+    const rows = this.tui.terminal.rows;
+    const safeWidth = Math.max(1, width);
+    this.tooSmall = rows < 5 || width < 34;
+    if (this.tooSmall) return rows > 0 ? [truncateToWidth(t("Esc · enlarge window", "Esc · 请放大窗口"), safeWidth)] : [];
+    this.compact = width < 60 || rows < 24;
+    if (this.compact) return this.renderCompact(safeWidth, th, box);
+    const innerW = safeWidth - 4;
 
     const state = this.renderState();
     const lines = renderDashboardHeader(safeWidth, th, box, state, this.options.manager);
+
+    const footer: string[] = [];
+    // Show command input line when in command mode.
+    if (this.inCommandMode) {
+      const cursor = " ".repeat(Math.max(0, innerW - 2 - this.commandBuffer.length - 2));
+      const cmdLine = `${th.accent}${this.commandBuffer}${cursor}${th.dim}▌${th.reset}`;
+      footer.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
+      footer.push(borderLine(safeWidth, th, box, "mid"));
+      footer.push(framedRow(`${th.title}${t("cmd", "命令")}${th.reset}  ${cmdLine}`, innerW, th, box));
+      footer.push(framedRow(`${th.dim}${t("Enter to run · Esc to cancel", "Enter 运行 · Esc 取消")}${th.reset}`, innerW, th, box));
+      footer.push(...renderDashboardFooter(safeWidth, th, box, this.options.agentActivity));
+    } else {
+      footer.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
+      // Show temporary status message in the footer.
+      if (this.statusMessage) {
+        footer.push(framedRow(`${th.highlight}⚠ ${this.statusMessage}${th.reset}`, innerW, th, box));
+      }
+      footer.push(...renderDashboardFooter(safeWidth, th, box, this.options.agentActivity));
+    }
+
+    footer.push(t("── ↑↓ move · Enter view · Esc back", "── ↑↓ 移动 · Enter 查看 · Esc 返回"));
+    this.richChrome = lines.length + footer.length;
+    if (this.richChrome >= rows) {
+      this.compact = true;
+      return this.renderCompact(safeWidth, th, box);
+    }
 
     if (this.showTree) {
       const overlayLines = [
@@ -990,23 +1074,7 @@ export class AgentDashboard implements Component {
       for (let i = visible.length; i < vh; i++) lines.push(framedRow("", innerW, th, box));
     }
 
-    // Show command input line when in command mode.
-    if (this.inCommandMode) {
-      const cursor = " ".repeat(Math.max(0, innerW - 2 - this.commandBuffer.length - 2));
-      const cmdLine = `${th.accent}${this.commandBuffer}${cursor}${th.dim}▌${th.reset}`;
-      lines.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
-      lines.push(borderLine(safeWidth, th, box, "mid"));
-      lines.push(framedRow(`${th.title}${t("cmd", "命令")}${th.reset}  ${cmdLine}`, innerW, th, box));
-      lines.push(framedRow(`${th.dim}${t("Enter to run · Esc to cancel", "Enter 运行 · Esc 取消")}${th.reset}`, innerW, th, box));
-      lines.push(...renderDashboardFooter(safeWidth, th, box, this.options.agentActivity));
-    } else {
-      lines.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
-      // Show temporary status message in the footer.
-      if (this.statusMessage) {
-        lines.push(framedRow(`${th.highlight}⚠ ${this.statusMessage}${th.reset}`, innerW, th, box));
-      }
-      lines.push(...renderDashboardFooter(safeWidth, th, box, this.options.agentActivity));
-    }
+    lines.push(...footer);
 
     // Reset dirty flag after a full render.
     this.dirty = false;
@@ -1018,7 +1086,11 @@ export class AgentDashboard implements Component {
     }
     this.renderMetrics.record(performance.now() - renderStart, activeAgents);
 
-    return lines;
+    if (lines.length > rows) {
+      this.compact = true;
+      return this.renderCompact(safeWidth, th, box);
+    }
+    return lines.map(line => truncateToWidth(line, safeWidth));
   }
 
   /** Get render performance metrics snapshot. */
@@ -1052,7 +1124,7 @@ export class AgentDashboard implements Component {
 }
 
 /**
- * Launch the interactive agent dashboard as an overlay.
+ * Await child navigation only after the host has released the dashboard.
  */
 export async function showAgentDashboard(
   ctx: ExtensionCommandContext,
@@ -1064,22 +1136,27 @@ export async function showAgentDashboard(
   onSteer?: (id: string) => Promise<void>,
   onShowPermissions?: (record: AgentRecord) => Promise<void>,
   onSwarmAction?: (action: string, agentIds: string[]) => Promise<void>,
+  position?: DashboardPosition,
 ): Promise<void> {
+  let child: (() => Promise<void>) | undefined;
   await ctx.ui.custom<undefined>(
     (tui, _theme, _keybindings, done) => {
       return new AgentDashboard(
         tui as import("./tui-shim.js").TUI,
-        { manager, agentActivity, scheduler, onViewConversation, onAbort, onSteer, onShowPermissions, onSwarmAction },
+        {
+          manager, agentActivity, scheduler, position, onAbort,
+          onViewConversation: onViewConversation && (async record => { child = () => onViewConversation(record); }),
+          onSteer: onSteer && (async id => { child = () => onSteer(id); }),
+          onShowPermissions: onShowPermissions && (async record => { child = () => onShowPermissions(record); }),
+          // Swarm creation updates records synchronously before the dashboard closes.
+          onSwarmAction: onSwarmAction && (async (action, ids) => {
+            const pending = onSwarmAction(action, ids);
+            child = () => pending;
+          }),
+        },
         done,
       );
     },
-    {
-      overlay: true,
-      overlayOptions: {
-        anchor: "top-left",
-        width: "100%",
-        maxHeight: "100%",
-      },
-    },
   );
+  await child?.();
 }

@@ -467,7 +467,7 @@ describe("TodoController /todos command", () => {
     }
   });
 
-  it("renders a scrolling TUI overlay within width, supports navigation and Esc, and does not change state", async () => {
+  it("renders a scrolling TUI details panel within width, supports navigation and Esc, and does not change state", async () => {
     const tasks = Array.from({ length: 30 }, (_, i) => ({
       id: i + 1,
       subject: `长中文任务名称第${i + 1}项用于窄屏检验`,
@@ -493,15 +493,18 @@ describe("TodoController /todos command", () => {
     expect(harness.custom).toHaveBeenCalledTimes(1);
     expect(component).toBeTruthy();
     const first = component.render(40);
-    expect(first.join("\n")).toMatch(/1-9\/31/);
+    expect(harness.custom.mock.calls[0]).toHaveLength(1);
+    expect(first[0]).toContain("Todos");
+    expect(first.join("\n")).toMatch(/1-8\/\d+/);
     for (const line of first) expect(visibleWidth(line)).toBeLessThanOrEqual(40);
     expect(first.some(line => line.includes("Esc close"))).toBe(true);
     component.handleInput("pagedown");
     const second = component.render(40);
-    expect(second[0]).not.toBe(first[0]);
+    expect(second[1]).not.toBe(first[1]);
     component.handleInput("end");
     const last = component.render(40);
-    expect(last.join("\n")).toContain("31/31");
+    expect(last.join("\n")).toContain("#30");
+    expect(last.join("\n")).toContain("用于窄屏检验");
     component.handleInput("escape");
     expect(finished).toBeUndefined();
     await run;

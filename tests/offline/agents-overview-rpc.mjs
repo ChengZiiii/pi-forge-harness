@@ -164,10 +164,10 @@ try {
   const commandsResp = await proc.waitResponse('commands');
   assert.equal(commandsResp.success, true, JSON.stringify(commandsResp));
   const extensionCommands = commandsResp.data.commands.filter(command => command.source === 'extension');
-  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
+  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'dynamic', 'workflow', 'agents', 'agent', 'hooks', 'forge', 'todos'];
   const names = extensionCommands.map(command => command.name).sort();
   assert.deepEqual(names, [...expectedCommands].sort(), `extension commands mismatch: ${JSON.stringify(names)}`);
-  assert.equal(new Set(names).size, 9);
+  assert.equal(new Set(names).size, expectedCommands.length);
   assert(!names.some(name => ['forge-pool','forge-desktop','swarm-accept'].includes(name) || name.startsWith('forge-pool:') || name.startsWith('todos:')));
   for (const command of extensionCommands) {
     assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} source ${command.sourceInfo?.path}`);
@@ -378,28 +378,33 @@ try {
     answerSelect(current, 'Workflows');
     let workflows = await proc.waitUi('select');
     trackSelects();
-    assert.equal(workflows.title, 'Workflows\nRead-only view of Plan / Crew / Goal / Swarm; use the original commands for control');
-    assert.deepEqual(workflows.options, ['Plan status', 'Crew status', 'Goal status', 'Swarm status', 'Original command usage', 'Back']);
+    assert.equal(workflows.title, 'Workflows\nView session status; select an existing item for available actions');
+    assert.deepEqual(workflows.options, ['Plan status', 'Crew status', 'Goal status', 'Swarm status', 'Dynamic status', 'Original command usage', 'Back']);
     answerSelect(workflows, 'Plan status');
 
     const objectSelect = await proc.waitUi('select');
     trackSelects();
-    assert.equal(objectSelect.title, 'Select plan object (read-only)');
-    assert.equal(objectSelect.options.length, 2, `expected 2 seeded plan objects: ${JSON.stringify(objectSelect.options)}`);
-    const alphaLabel = objectSelect.options.find(option => option.startsWith('alpha · '));
-    assert(alphaLabel, `missing alpha plan: ${JSON.stringify(objectSelect.options)}`);
-    assert(objectSelect.options.some(option => option.startsWith('beta · ')));
+    assert.match(objectSelect.title, /^Plan · running 0 · waiting 2 · session history 2$/);
+    assert.deepEqual(objectSelect.options.slice(2), ['Project information','Close status']);
+    assert.equal(objectSelect.options.length,4);
+    const alphaLabel = objectSelect.options.find(option => option.includes('alpha · Plan draft'));
+    assert(alphaLabel, JSON.stringify(objectSelect.options));
+    assert(objectSelect.options.some(option => option.includes('beta · Plan draft')));
     answerSelect(objectSelect, alphaLabel);
-    const planEditor = await proc.waitUi('editor');
-    assert.equal(planEditor.title, 'plan — alpha (read-only)');
-    assert.match(planEditor.prefill ?? planEditor.text ?? '', /Workflow alpha .*draft/);
-    cancelUi(planEditor);
-
-    // Crew has no fixture objects: explicit empty state with guidance
+    const planEditor = await proc.waitUi('select');
+    assert.match(planEditor.title, /^Workflow details · .*alpha/);
+    assert.match(planEditor.title, /Object: alpha/);
+    assert.match(planEditor.title, /Alpha draft/);
+    assert.match(planEditor.title, /Inspect Alpha draft/);
+    answerSelect(planEditor, 'Back');
+    answerSelect(await proc.waitUi('select'), 'Close status');
     workflows = await proc.waitUi('select');
     trackSelects();
     answerSelect(workflows, 'Crew status');
-    await until(() => notifyLog.some(note => /No crew objects in this session/.test(note.message)), 'crew empty notify');
+    const crew = await proc.waitUi('select');
+    assert.match(crew.title, /Crew · running 0 · waiting 0 · session history 0 · No active runs · Example: \/crew/);
+    assert.deepEqual(crew.options,['Project information','Close status']);
+    answerSelect(crew,'Close status');
     workflows = await proc.waitUi('select');
     trackSelects();
     answerSelect(workflows, 'Original command usage');
@@ -407,9 +412,10 @@ try {
     assert.equal(guidance.title, 'Workflow command usage');
     const guidanceText = guidance.prefill ?? guidance.text ?? '';
     assert.match(guidanceText, /\/plan list/);
-    assert.match(guidanceText, /\/crew list/);
+    assert.match(guidanceText, /\/crew +status; \/crew <request> prepare; \/crew begin\|pause\|resume\|stop/);
     assert.match(guidanceText, /\/goal dashboard/);
-    assert.match(guidanceText, /\/swarm list/);
+    assert.match(guidanceText, /\/swarm +status; \/swarm <request> prepare; \/swarm begin\|pause\|resume\|stop/);
+    assert.match(guidanceText, /\/dynamic +status; \/dynamic <request> prepare/);
     cancelUi(guidance);
     workflows = await proc.waitUi('select');
     trackSelects();

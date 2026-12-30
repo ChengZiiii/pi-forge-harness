@@ -150,6 +150,7 @@ describe("AgentManager worker desktop wiring", () => {
     previousComputerUse = isComputerUseEnabled();
     setComputerUseEnabled(true);
     dir = mkdtempSync(path.join(tmpdir(), "forge-worker-desktop-"));
+    vi.stubEnv("PI_CODING_AGENT_DIR", path.join(dir, "agent"));
     registerAgents(new Map([
       ["desk-worker", role("desk-worker")],
       ["desk-off", role("desk-off", { computerUse: false })],
@@ -172,6 +173,7 @@ describe("AgentManager worker desktop wiring", () => {
     for (const finish of runner.finishes) finish();
     manager.dispose();
     registerAgents(new Map());
+    vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
 

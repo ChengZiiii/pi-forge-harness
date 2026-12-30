@@ -512,7 +512,6 @@ export async function runExternalExtensionsPicker(
         };
         return component;
       },
-      { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left" } },
     );
     if (!result) return undefined;
     state = result.state;

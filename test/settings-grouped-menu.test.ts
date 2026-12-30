@@ -116,9 +116,9 @@ describe("grouped settings menu", () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("exposes the 24 grouped entries with scope markers and no free-models toggle", () => {
+  it("exposes the 27 grouped entries with scope markers and no free-models toggle", () => {
     const entries = buildSettingEntries(noopSubmenus);
-    expect(entries).toHaveLength(24);
+    expect(entries).toHaveLength(27);
     expect(entries.filter((entry) => entry.id === "freeModelsOnly")).toHaveLength(0);
 
     const byGroup = Object.fromEntries(
@@ -127,9 +127,9 @@ describe("grouped settings menu", () => {
     expect(byGroup).toEqual({
       general: ["language"],
       permissionsDesktop: ["permissionMode", "computerUse", "progressiveToolDisclosure", "workflowAutoStart", "allowCrewFromChat", "allowSwarmFromChat", "allowDynamicFromChat"],
+      concurrency: ["concurrency.agent", "concurrency.crew", "concurrency.swarm", "concurrency.dynamic"],
       contextCompression: ["contextCompaction"],
       subagentRuns: [
-        "maxConcurrent",
         "sessionLimits",
         "defaultMaxTurns",
         "graceTurns",
@@ -144,6 +144,7 @@ describe("grouped settings menu", () => {
     expect(SETTINGS_GROUP_SCOPES).toEqual({
       general: "global",
       permissionsDesktop: "layered",
+      concurrency: "layered",
       contextCompression: "global",
       subagentRuns: "project",
       interfaceDisplay: "project",
@@ -168,7 +169,7 @@ describe("grouped settings menu", () => {
     const label = entries.find((entry) => entry.id === "progressiveToolDisclosure")?.label({ getters, setters } as any);
     expect(label).toContain("preference off");
     const ctx = fakeCtx(projectDir, [
-      "Permissions & desktop (session / trusted project / global)",
+      "Permissions & access control (session / trusted project / global)",
       label,
       undefined,
       undefined,
@@ -210,7 +211,7 @@ describe("grouped settings menu", () => {
     rmSync(join(projectDir, "forgeharness.json"));
     const crew = workflowEntries[0].label({ getters, setters } as any);
     const ctx = fakeCtx(projectDir, [
-      "权限与桌面（会话 / 可信项目 / 全局）",
+      "权限与访问控制（会话 / 可信项目 / 全局）",
       crew,
       undefined,
       undefined,
@@ -431,18 +432,6 @@ describe("grouped settings menu", () => {
       return ctx;
     };
 
-    const malformedConcurrency = await run("Max concurrency (current: 8)", "5abc");
-    expect(malformedConcurrency.ui.notify).toHaveBeenCalledWith(
-      "Must be an integer from 1 to 1024.",
-      "warning",
-    );
-
-    const outOfRangeConcurrency = await run("Max concurrency (current: 8)", "2048");
-    expect(outOfRangeConcurrency.ui.notify).toHaveBeenCalledWith(
-      "Must be an integer from 1 to 1024.",
-      "warning",
-    );
-
     const malformedTurns = await run("Default max turns (current: 50)", "10abc");
     expect(malformedTurns.ui.notify).toHaveBeenCalledWith(
       "Must be 0 (unlimited) or a positive integer up to 10000.",
@@ -537,7 +526,7 @@ describe("grouped settings menu", () => {
     const { getters, setters } = fakeAccessors();
     const pi = { events: { emit: vi.fn() } };
 
-    const projectCtx = fakeCtx(projectDir, ["Permissions & desktop (session / trusted project / global)", undefined, undefined]);
+    const projectCtx = fakeCtx(projectDir, ["Permissions & access control (session / trusted project / global)", undefined, undefined]);
     await showSettings(projectCtx, fakeManager(), pi as any, {} as any, getters, setters);
     expect(projectCtx.ui.select.mock.calls[1][1]).toContain(
       "Permission mode (effective: YOLO · from trusted project)",
@@ -547,7 +536,7 @@ describe("grouped settings menu", () => {
     try {
       const sessionCtx = fakeCtx(
         projectDir,
-        ["Permissions & desktop (session / trusted project / global)", undefined, undefined],
+        ["Permissions & access control (session / trusted project / global)", undefined, undefined],
         { sessionId: "session-1" },
       );
       await showSettings(sessionCtx, fakeManager(), pi as any, {} as any, getters, setters);

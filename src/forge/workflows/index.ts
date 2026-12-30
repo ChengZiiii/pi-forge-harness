@@ -156,7 +156,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
   const readMode = (session: string): PlanModeState => {
     if (attached) {
       if (session !== attached.session) return normalMode();
-      const record = attached.ledger.getSessionModeRecord(attached.project, session);
+      const record = attached.ledger.getSessionModeRecord(attached.project, session, attached.runId);
       if (!record) return normalMode();
       if (record.corrupt || (record.mode !== "normal" && record.mode !== "plan")) {
         return { mode: "corrupt", epoch: record.epoch, ...(record.selectedObject ? { selectedObject: record.selectedObject } : {}) };
@@ -1042,6 +1042,18 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         catch (error) { result.issues.push({ path: row.path, error: `${error}; source not confirmed; reread and rebind before execution` }); }
       }
       return result;
+    },
+    planProgressRef(session: string, object: string) {
+      if (!attached || attached.session !== session) throw new Error("current owner required");
+      const project = requireTrustedOwner(), state = get(session, object);
+      if (!state.plan) throw Error("No plan");
+      const id = attached.ledger.workflowIdentity(attached.runId, session, object)?.workflow_id;
+      const plan = id && portableWorkflowState({ ...state, goal: undefined }, id)[0];
+      const entry = plan && attached.ledger.workflowFileIndex(project).get("plan", plan.id);
+      if (!entry) throw Error("Plan original unavailable");
+      const rows = queryProject(project, attached.ledger, { kind: "plan", path: entry.relative, status: "all", detail: true }).items;
+      if (rows.length !== 1 || !rows[0]!.path || !rows[0]!.digest || rows[0]!.id !== plan.id) throw Error("Plan original changed or unavailable");
+      return rows[0]!;
     },
     projectFileAction(session: string, args: string): unknown {
       if (!attached || attached.session !== session) throw new Error("current owner required");

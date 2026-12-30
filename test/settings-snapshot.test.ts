@@ -111,12 +111,12 @@ describe("buildSettingsSnapshot — manager-owned fields", () => {
     expect(snapshot.perAgentTokenLimit).toBe(125000);
   });
 
-  it("pulls maxConcurrent from the manager", () => {
+  it("does not include old maxConcurrent in the project snapshot", () => {
     const snapshot = buildSettingsSnapshot(
       asManager(makeManager({ getMaxConcurrent: () => 8 })),
       makeGetters(),
     );
-    expect(snapshot.maxConcurrent).toBe(8);
+    expect(snapshot.maxConcurrent).toBeUndefined();
   });
 
   it("spreads getSessionLimits() into the snapshot (max agents + max turns)", () => {
@@ -244,7 +244,7 @@ describe("buildSettingsSnapshot — call-count invariants", () => {
       getSessionMaxTurns: vi.fn(() => 0),
     };
     buildSettingsSnapshot(asManager(spy), makeGetters());
-    expect(spy.getMaxConcurrent).toHaveBeenCalledTimes(1);
+    expect(spy.getMaxConcurrent).not.toHaveBeenCalled();
     expect(spy.getPerAgentTokenLimit).toHaveBeenCalledTimes(1);
     expect(spy.getSessionLimits).toHaveBeenCalledTimes(1);
     expect(spy.getSessionMaxSpawns).not.toHaveBeenCalled();
@@ -277,7 +277,6 @@ describe("buildSettingsSnapshot — snapshot shape", () => {
     // The keys that saveAndEmitChanged persists — anything missing here would
     // be silently dropped on save.
     const expectedKeys = [
-      "maxConcurrent",
       "perAgentTokenLimit",
       "defaultMaxTurns",
       "graceTurns",

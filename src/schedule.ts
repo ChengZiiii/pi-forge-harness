@@ -9,9 +9,7 @@
  *
  * Differences vs pi-cron-schedule:
  *   - Persistence is via ScheduleStore (PID-locked, session-scoped, atomic).
- *   - `executeJob` calls `manager.spawn(..., { bypassQueue: true })` instead
- *     of dispatching a user message — schedule fires bypass maxConcurrent so
- *     a 5-minute interval can't be deferred behind 4 long-running agents.
+ *   - `executeJob` queues through ordinary background Agent admission.
  *   - Result delivery is implicit: spawn → background completion → existing
  *     `subagent-notification` followUp path. No new delivery code.
  */
@@ -351,8 +349,7 @@ export class SubagentScheduler {
   }
 
   /**
-   * Fire a job: persist running state, spawn (bypassing the concurrency
-   * queue), persist completion. Fire-and-forget: the timer tick returns
+   * Fire a job: persist running state, enqueue a background Agent, persist completion. Fire-and-forget: the timer tick returns
    * immediately so other jobs keep firing.
    */
   private async executeJob(id: string): Promise<void> {
@@ -458,7 +455,7 @@ export class SubagentScheduler {
         await finalize("error").catch(() => {});
       }
     } else {
-      // Spawn returned without a promise (defensive — bypassQueue path always sets one).
+      // Spawn returned without a promise (defensive — ordinary queue also sets one).
       await finalize("success").catch(() => {});
     }
     } catch (err) {

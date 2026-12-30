@@ -256,3 +256,65 @@ test('session mode and decisions persist idempotently and reject replay or stale
   assert.equal(next.consumeDecision('r', g2, 'dec-1', { workflowId: 'wf-1', action: 'approve', digest: 'd1', shownVersion: 'rev1', session: 'p' }), false);
   next.close();
 });
+
+test('session copies cannot acquire the original workflow run and its grants', t => {
+  const project = mkdtempSync(path.join(tmpdir(), 'forge-run-origin-'));
+  const db = path.join(project, 'ledger.sqlite');
+  let ledger = new ForgeLedger(db);
+  t.after(() => { ledger.close(); rmSync(project, { recursive: true, force: true }); });
+  const file = path.join(project, 'original.jsonl'), copy = path.join(project, 'copy.jsonl');
+  const bind = name => ledger.bindSessionRun(project, 'same', name);
+  const original = bind(file);
+  assert.equal(original, runIdFor(project, 'same'));
+  writeFileSync(file, 'fixture');
+  ledger.materializeSessionRun(original, file);
+  writeFileSync(copy, readFileSync(file));
+  const imported = bind(copy);
+  assert.notEqual(imported, original);
+  for (const runId of [original, imported]) {
+    ledger.openRun({ runId, project, parentSession: 'same' });
+    const gen = ledger.acquireControl(runId, 'test');
+    if (runId === imported) assert.equal(ledger.getSessionModeRecord(project, 'same', runId), undefined);
+    ledger.setSessionMode(runId, gen, runId === original ? 'plan' : 'normal');
+    ledger.releaseControl(runId, 'test', gen);
+  }
+  assert.equal(ledger.getSessionModeRecord(project, 'same', original).mode, 'plan');
+  assert.equal(ledger.getSessionModeRecord(project, 'same', imported).mode, 'normal');
+  ledger.close(); ledger = new ForgeLedger(db);
+  assert.equal(bind(copy), imported);
+  assert.equal(bind(file), original);
+  assert.notEqual(bind(undefined), original);
+  assert.notEqual(ledger.bindSessionRun(project, 'fork', file), original);
+});
+
+test('unbound legacy runs cannot be claimed regardless of which file opens first', t => {
+  const project = mkdtempSync(path.join(tmpdir(), 'forge-legacy-origin-'));
+  let ledger = new ForgeLedger(path.join(project, 'ledger.sqlite'));
+  t.after(() => { ledger.close(); rmSync(project, { recursive: true, force: true }); });
+  for (const first of ['original', 'copy']) {
+    const session = `legacy-${first}`, oldRun = runIdFor(project, session);
+    ledger.openRun({ runId: oldRun, project, parentSession: session });
+    const generation = ledger.acquireControl(oldRun, 'legacy');
+    ledger.workflowBind(oldRun, generation, session, 'old-plan', JSON.stringify({ session, object: 'old-plan', generation: 1 }));
+    ledger.setSessionMode(oldRun, generation, 'plan');
+    ledger.releaseControl(oldRun, 'legacy', generation);
+    const source = path.join(project, `${session}-original.jsonl`), copy = path.join(project, `${session}-copy.jsonl`);
+    writeFileSync(source, 'fixture'); writeFileSync(copy, readFileSync(source));
+    const ordered = first === 'original' ? [source,copy] : [copy,source];
+    const isolated = ordered.map(file => ledger.bindSessionRun(project, session, file));
+    assert(isolated.every(id => id !== oldRun)); assert.notEqual(isolated[0], isolated[1]);
+    assert.equal(ledger.unverifiedSessionHistory(project, session).workflows.length, 1);
+    assert.equal(ledger.unverifiedSessionHistory(project + '-other', session), undefined);
+    for (const runId of isolated) {
+      ledger.openRun({ runId, project, parentSession: session });
+      const gen = ledger.acquireControl(runId, 'new');
+      assert.deepEqual(ledger.workflowSnapshot(runId, gen, session), []);
+      assert.equal(ledger.getSessionModeRecord(project, session, runId), undefined);
+      ledger.releaseControl(runId, 'new', gen);
+    }
+    ledger.close(); ledger = new ForgeLedger(path.join(project, 'ledger.sqlite'));
+    assert.deepEqual(ordered.map(file => ledger.bindSessionRun(project, session, file)), isolated);
+    assert.equal(ledger.unverifiedSessionHistory(project, session).workflows.length, 1);
+    assert.equal(ledger.runInfo(oldRun).generation, generation);
+  }
+});

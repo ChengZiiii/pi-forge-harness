@@ -120,6 +120,14 @@ function graph(scope: Scope, checkpoint?: DynamicRoot<Live>): Node[] {
 function executionNodes(state: WorkflowState, ledger: ForgeLedger) {
   const swarm = state.swarm!;
   const nodes = tasks(swarm.tasks, `×${swarm.seats}`);
+  if (state.mode === "crew") {
+    for (const [index, task] of swarm.tasks.entries()) {
+      const wave = state.wave?.[task.id];
+      const label = `${t("Wave", "波次")} ${line(wave)}`;
+      nodes[index]!.summary = `${label} · ${nodes[index]!.summary}`;
+      nodes[index]!.detail.unshift(label);
+    }
+  }
   const intervals = swarm.tasks.flatMap((task, i) => task.attempts.map(attempt => {
     let row: Readonly<Record<string, unknown>> = {};
     try {

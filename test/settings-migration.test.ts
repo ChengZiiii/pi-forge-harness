@@ -465,6 +465,20 @@ describe("D1 settings file rename and migration", () => {
     expect(existsSync(join(otherDir, ".pi"))).toBe(false);
   });
 
+  it("rejects a competing writer without removing its lock, then saves after release", () => {
+    writeProject(projectCanonical(), { maxConcurrent: 1, unrelated: "keep" });
+    const lock = projectCanonical() + ".writer";
+    mkdirSync(lock);
+    const original = readFileSync(projectCanonical());
+    expect(saveSettings({ maxConcurrent: 2 }, projectDir, { projectTrusted: true })).toBe(false);
+    expect(readFileSync(projectCanonical()).equals(original)).toBe(true);
+    expect(existsSync(lock)).toBe(true);
+    rmSync(lock, { recursive: true });
+    expect(saveSettings({ maxConcurrent: 2 }, projectDir, { projectTrusted: true })).toBe(true);
+    expect(JSON.parse(readFileSync(projectCanonical(), "utf8"))).toMatchObject({ maxConcurrent: 2, unrelated: "keep" });
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("injects write, close, fsync, and publish failures without leaving temp files or altering bytes", () => {
     writeProject(projectCanonical(), { maxConcurrent: 1 });
     const original = readFileSync(projectCanonical());
@@ -488,6 +502,7 @@ describe("D1 settings file rename and migration", () => {
       expect(saveSettings({ maxConcurrent: 2 }, projectDir, { projectTrusted: true })).toBe(false);
       expect(readFileSync(projectCanonical()).equals(original)).toBe(true);
       expect(tempFiles(join(projectDir, ".pi"))).toEqual([]);
+      expect(existsSync(projectCanonical() + ".writer")).toBe(false);
       (fsHooks as any)[hook] = null;
     }
   });

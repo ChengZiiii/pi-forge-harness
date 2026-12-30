@@ -235,7 +235,7 @@ describe("background runtime management UI", () => {
 
     expect(a.selectCalls).toHaveLength(5);
     expect(a.selectCalls[0].title).toContain("Background commands");
-    expect(a.selectCalls[0].title).toContain("Shared background slots: 1/3 active");
+    expect(a.selectCalls[0].title).toContain("Agent and background command slots: 1/3 active");
     const row = a.selectCalls[0].options[0];
     expect(row).toContain(`#${taskId}`);
     expect(row).toContain("npm test");

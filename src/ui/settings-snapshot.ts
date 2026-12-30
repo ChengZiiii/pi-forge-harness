@@ -22,7 +22,7 @@ import type { SettingsGetters, SubagentsSettings } from "../settings.js";
  */
 export function buildSettingsSnapshot(manager: AgentManager, getters: SettingsGetters): SubagentsSettings {
   return {
-    maxConcurrent: manager.getMaxConcurrent(),
+    // Personal concurrency preferences never belong in project patches.
     perAgentTokenLimit: manager.getPerAgentTokenLimit(),
     ...manager.getSessionLimits(),
     // 0 = unlimited — per SubagentsSettings.defaultMaxTurns docstring and

@@ -56,6 +56,7 @@ export interface SettingsUiDeps {
   pi: ExtensionAPI;
   manager: AgentManager;
   scheduler: SubagentScheduler;
+  concurrency?: ConcurrencySettingsAdapter;
   getters: SettingsGetters;
   setters: SettingsSetters;
   /** False once the originating session/snapshot/menu is stale. */
@@ -89,6 +90,7 @@ export interface SettingEntry {
 export const SETTINGS_GROUPS = [
   "general",
   "permissionsDesktop",
+  "concurrency",
   "contextCompression",
   "subagentRuns",
   "interfaceDisplay",
@@ -100,7 +102,8 @@ export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number];
 /** Bilingual group titles shown in the category picker and page titles. */
 export const SETTINGS_GROUP_LABELS: Record<SettingsGroupId, { en: string; zh: string }> = {
   general: { en: "General", zh: "通用" },
-  permissionsDesktop: { en: "Permissions & desktop", zh: "权限与桌面" },
+  permissionsDesktop: { en: "Permissions & access control", zh: "权限与访问控制" },
+  concurrency: { en: "Concurrency control", zh: "并发控制" },
   contextCompression: { en: "Context compaction", zh: "上下文压缩" },
   subagentRuns: { en: "Subagent runs", zh: "子代理运行" },
   interfaceDisplay: { en: "Interface & display", zh: "界面与显示" },
@@ -113,6 +116,7 @@ export type SettingsScope = "global" | "project";
 export const SETTINGS_GROUP_SCOPES: Record<SettingsGroupId, SettingsScope | "layered"> = {
   general: "global",
   permissionsDesktop: "layered",
+  concurrency: "layered",
   contextCompression: "global",
   subagentRuns: "project",
   interfaceDisplay: "project",
@@ -374,6 +378,97 @@ const UI_STYLE_OPTIONS = [
   { style: "plain" as const, en: "plain — minimal markers, plain text with no ANSI styles", zh: "plain — 极简标记、纯文本无 ANSI 样式" },
 ];
 
+/** Adapter implemented by the shared preference/session layer and supplied by integration. */
+export type ConcurrencyKind = "agent" | "crew" | "swarm" | "dynamic";
+export type ConcurrencyScope = "global" | "project" | "session";
+export type ConcurrencyValue = number | "unlimited";
+export interface ConcurrencyPreferenceView {
+  effective: ConcurrencyValue;
+  source: "default" | ConcurrencyScope;
+  explicit: Partial<Record<ConcurrencyScope, ConcurrencyValue>>;
+  inherited: Record<ConcurrencyScope, ConcurrencyValue>;
+}
+export interface ConcurrencySettingsAdapter {
+  read(ctx: Ctx, kind: ConcurrencyKind): ConcurrencyPreferenceView;
+  write(ctx: Ctx, kind: ConcurrencyKind, scope: ConcurrencyScope, value: ConcurrencyValue | undefined): boolean | "temporary" | Promise<boolean | "temporary">;
+}
+const CONCURRENCY_KINDS: readonly ConcurrencyKind[] = ["agent", "crew", "swarm", "dynamic"];
+const CONCURRENCY_SCOPES: readonly ConcurrencyScope[] = ["session", "project", "global"];
+function concurrencyValue(value: ConcurrencyValue): string {
+  return value === "unlimited" ? t("unlimited", "不限") : String(value);
+}
+function concurrencyScope(scope: ConcurrencyScope | "default"): string {
+  switch (scope) {
+    case "session": return t("session", "会话");
+    case "project": return t("trusted project", "可信项目");
+    case "global": return t("global", "全局");
+    case "default": return t("built-in", "内置");
+  }
+}
+function concurrencyEntry(kind: ConcurrencyKind): SettingEntry {
+  const name = kind === "agent" ? "Agent" : kind[0].toUpperCase() + kind.slice(1);
+  return {
+    id: `concurrency.${kind}`,
+    group: "concurrency",
+    label: (deps, ctx) => {
+      if (!ctx || !deps.concurrency) return t(`${name}: unavailable`, `${name}：不可用`);
+      try {
+        const view = deps.concurrency.read(ctx, kind);
+        return t(`${name}: ${concurrencyValue(view.effective)} · from ${concurrencyScope(view.source)}`, `${name}：${concurrencyValue(view.effective)} · 来源：${concurrencyScope(view.source)}`);
+      } catch { return t(`${name}: unavailable`, `${name}：不可用`); }
+    },
+    edit: async (ctx, deps) => {
+      const adapter = deps.concurrency;
+      if (!adapter) { ctx.ui.notify(t("Concurrency preferences are unavailable.", "并发偏好暂不可用。"), "warning"); return; }
+      while (deps.isCurrent()) {
+        let view: ConcurrencyPreferenceView;
+        try { view = adapter.read(ctx, kind); } catch { ctx.ui.notify(t("Cannot read concurrency preferences.", "无法读取并发偏好。"), "error"); return; }
+        const language = getLanguage();
+        const labels = CONCURRENCY_SCOPES.map(scope => {
+          const explicit = view.explicit[scope];
+          const value = explicit === undefined ? t("inherit", "继承") : concurrencyValue(explicit);
+          const place = scope === "session" ? t("session storage", "会话存储") : t("user settings file", "用户设置文件");
+          return `${concurrencyScope(scope)} · ${value} · ${t("after clear", "清除后")}: ${concurrencyValue(view.inherited[scope])} · ${place}`;
+        });
+        const choice = await ctx.ui.select(t(`${name} concurrency · effective ${concurrencyValue(view.effective)} · from ${concurrencyScope(view.source)}`, `${name} 并发 · 生效 ${concurrencyValue(view.effective)} · 来源 ${concurrencyScope(view.source)}`), labels);
+        if (!deps.isCurrent() || !choice) return;
+        if (language !== getLanguage()) { ctx.ui.notify(t("Settings changed — please select again.", "设置已变化，请重新选择。"), "warning"); continue; }
+        const index = labels.indexOf(choice);
+        if (index < 0) { ctx.ui.notify(t("Invalid settings option.", "无效的设置选项。"), "warning"); continue; }
+        const scope = CONCURRENCY_SCOPES[index];
+        if (scope === "project" && !currentTrust(ctx)) { ctx.ui.notify(t("Project is not trusted.", "项目未受信。"), "warning"); continue; }
+        const choices = [t("Restore inheritance", "恢复继承"), t("Unlimited", "不限制"), t("Custom positive integer", "自定义正整数")];
+        const action = await ctx.ui.select(concurrencyScope(scope), choices);
+        if (!deps.isCurrent() || !action) return;
+        if (language !== getLanguage() || !choices.includes(action)) { ctx.ui.notify(t("Settings changed — please select again.", "设置已变化，请重新选择。"), "warning"); continue; }
+        let value: ConcurrencyValue | undefined;
+        if (action === choices[1]) value = "unlimited";
+        if (action === choices[2]) {
+          const input = await ctx.ui.input(t("Positive integer", "正整数"));
+          if (!deps.isCurrent() || input === undefined) return;
+          if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(Number(input))) { ctx.ui.notify(t("Enter a positive integer.", "请输入正整数。"), "warning"); continue; }
+          value = Number(input);
+        }
+        if (!deps.isCurrent()) return;
+        try {
+          if (language !== getLanguage() || JSON.stringify(adapter.read(ctx, kind)) !== JSON.stringify(view)) {
+            ctx.ui.notify(t("Settings changed — please select again.", "设置已变化，请重新选择。"), "warning");
+            continue;
+          }
+          if (scope === "project" && !currentTrust(ctx)) {
+            ctx.ui.notify(t("Project is not trusted.", "项目未受信。"), "warning");
+            continue;
+          }
+          const result = await adapter.write(ctx, kind, scope, value);
+          if (result === "temporary") ctx.ui.notify(t("Temporary session limit applied; not saved yet.", "会话并发仅临时生效，尚未保存。"), "warning");
+          else if (result) ctx.ui.notify(t("Concurrency preference saved.", "并发偏好已保存。"), "info");
+          else ctx.ui.notify(t("Could not save concurrency preference.", "并发偏好保存失败。"), "error");
+        } catch { ctx.ui.notify(t("Could not save concurrency preference.", "并发偏好保存失败。"), "error"); }
+      }
+    },
+  };
+}
+
 export function buildSettingEntries(submenus: {
   openCoordination: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
   openCompression: (ctx: Ctx, deps: SettingsUiDeps) => Promise<void>;
@@ -453,11 +548,12 @@ export function buildSettingEntries(submenus: {
           readOnly: { en: "auto-approve read-only", zh: "自动批准只读" },
           yolo: { en: "YOLO", zh: "YOLO" },
         };
-        const sourceText: Record<ResolvedPermission["source"], { en: string; zh: string }> = {
+        const sourceText: Record<string, { en: string; zh: string }> = {
           session: { en: "current session", zh: "当前会话" },
           project: { en: "trusted project", zh: "可信项目" },
           global: { en: "global default", zh: "全局默认" },
           default: { en: "built-in standard", zh: "内置标准" },
+          runtime: { en: "headless runtime", zh: "无头运行时" },
         };
         const mode = modeText[resolved.mode];
         const source = sourceText[resolved.source];
@@ -533,16 +629,7 @@ export function buildSettingEntries(submenus: {
       scope: () => scopeTag("global"),
       note: () => t("Controls only new workflow creation from ordinary chat; existing workflows and command launches are unaffected.", "仅控制普通对话能否新建工作流；不影响已有工作流和命令发起。"),
     }))),
-    intEntry({
-      id: "maxConcurrent",
-      group: "subagentRuns",
-      name: () => t("Max concurrency", "最大并发数"),
-      get: (deps) => deps.manager.getMaxConcurrent(),
-      set: (deps, v) => deps.manager.setMaxConcurrent(v),
-      min: 1,
-      max: 1024,
-      prompt: () => t("Max concurrent background agents", "后台子代理最大并发数"),
-    }),
+    ...CONCURRENCY_KINDS.map(concurrencyEntry),
     {
       id: "sessionLimits",
       group: "subagentRuns",

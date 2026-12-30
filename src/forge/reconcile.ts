@@ -1,3 +1,4 @@
+import { workflowKind } from "./concurrency.js";
 import { parsePlan } from "./workflows/plan-file.js";
 import { scopedRequirements } from "./workflows/work-context.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -169,9 +170,9 @@ export class WorkflowReconciler {
     }
     const batch: WorkflowStartBatch = { ledger: this.ledger, reserved: 0, starts: [] };
     // Reserve the whole eligible batch, not hypothetical seats beyond live capacity.
-    const capacity = this.manager.getBackgroundCapacity();
-    const candidates = this.workflows.dispatch(session, objectId).slice(0, Math.max(0, capacity.max - capacity.active));
-    if (!candidates.length && capacity.active >= capacity.max) throw Error("Waiting for background capacity");
+    const capacity = this.manager.getConcurrency(workflowKind(state), rootId);
+    const candidates = this.workflows.dispatch(session, objectId).slice(0, capacity.value === "unlimited" ? undefined : Math.max(0, capacity.value - capacity.active));
+    if (!candidates.length && capacity.full) throw Error(`Waiting for ${capacity.kind} capacity`);
     let admitted = 0;
     const blocked: string[] = [];
     for (const task of candidates) {
@@ -606,7 +607,7 @@ export class WorkflowReconciler {
       if (batch || spawned) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       if (recordInvalidClaim(reason)) return;
-      if (/dispatch disabled|capacity|resource conflict|role unavailable/i.test(reason)) {
+      if (/dispatch disabled|capacity|seat release|resource conflict|role unavailable/i.test(reason)) {
         this.update(object, s => {
           const t = s.swarm?.tasks.find(x => x.id === taskId), a = t?.attempts.at(-1);
           if (t?.state === "ready" && s.generation === currentState.generation && t.waitReason !== reason) {

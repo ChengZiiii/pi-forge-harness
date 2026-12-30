@@ -26,6 +26,7 @@
  * live and die with the owning session id and never touch shared config.
  */
 
+import { parseSettingsJson } from "../settings-json.js";
 import { lstatSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -35,7 +36,7 @@ import { canonicalClaimPath } from './ledger.js';
 import { isProjectRootTrusted } from '../project-trust.js';
 
 export type PermissionMode = 'standard' | 'readOnly' | 'yolo';
-export type PermissionSource = 'session' | 'project' | 'global' | 'default';
+export type PermissionSource = 'runtime' | 'session' | 'project' | 'global' | 'default';
 
 export interface ResolvedPermission {
   mode: PermissionMode;
@@ -53,6 +54,12 @@ function isMode(value: unknown): value is PermissionMode {
 
 // ---- session-scoped state (never persisted) ----
 
+const headlessMain = new Map<string, string>();
+export function clearMainInvocation(id: string) { headlessMain.delete(id); }
+export function bindMainInvocation(id: string, project: string, mode: string | undefined) {
+  if (mode === 'print' || mode === 'json') headlessMain.set(id, projectKey(project) ?? project);
+  else headlessMain.delete(id);
+}
 const sessionOverrides = new Map<string, PermissionMode>();
 const sessionMemoryToggles = new Map<string, boolean>();
 // Pi exposes only the final trust decision. A rewrite of its shared store
@@ -79,10 +86,10 @@ function readPermissionFileSnapshot(): { path: string; stamp: string; bytes: Buf
     const path = join(getAgentDir(), 'forgeharness.json');
     const before = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!before) return { path, stamp: 'absent', absent: true };
-    if (!before.isFile() || before.nlink !== 1n || before.size > 1_048_576n) return Symbol();
+    if (!before.isFile() || before.nlink !== 1n) return Symbol();
     const bytes = readFileSync(path);
     const after = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    if (!after || !after.isFile() || after.nlink !== 1n || after.size > 1_048_576n ||
+    if (!after || !after.isFile() || after.nlink !== 1n ||
         before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs ||
         before.mtimeNs !== after.mtimeNs || before.size !== after.size || BigInt(bytes.length) !== after.size) return Symbol();
     return {
@@ -103,7 +110,7 @@ function permissionFileRevision(): string | symbol {
 
 function parsePermissionFile(snapshot: Exclude<ReturnType<typeof readPermissionFileSnapshot>, symbol>): Record<string, unknown> | undefined {
   if ('absent' in snapshot) return undefined;
-  const raw = JSON.parse(snapshot.bytes.toString('utf8').replace(/^\uFEFF/, '')) as unknown;
+  const raw = parseSettingsJson(snapshot.path, snapshot.bytes);
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
 }
 
@@ -133,7 +140,7 @@ function globalPermissionRevision(): string | symbol {
     if (!raw) return Symbol();
     const v2 = parsePermissionSection(raw.permission);
     const relevant = v2
-      ? { version: 2, global: v2.global }
+      ? { version: 2, global: v2.global, legacy: v2.inheritLegacy ? raw.permissionMode : undefined }
       : { legacyPresent: raw.permission === undefined, legacy: raw.permission === undefined ? raw.permissionMode : undefined };
     const fingerprint = createHash('sha256').update(JSON.stringify(relevant)).digest('hex');
     return `${snapshot.path}:global:${fingerprint}`;
@@ -265,6 +272,7 @@ export function clearSessionPermissionState(sessionId: string): void {
   sessionOverrides.delete(sessionId);
   sessionEpochs.delete(sessionId);
   sessionMemoryToggles.delete(sessionId);
+  headlessMain.delete(sessionId);
 }
 
 export function getSessionPermissionOverride(sessionId: string): PermissionMode | undefined {
@@ -281,8 +289,8 @@ function readGlobalRaw(): Record<string, unknown> | undefined {
   try {
     const file = join(getAgentDir(), 'forgeharness.json');
     const info = lstatSync(file);
-    if (!info.isFile() || info.nlink !== 1 || info.size > 1_048_576) return undefined;
-    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    if (!info.isFile() || info.nlink !== 1) return undefined;
+    const parsed = parseSettingsJson(file, readFileSync(file));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
     return parsed as Record<string, unknown>;
   } catch {
@@ -294,6 +302,8 @@ function readGlobalRaw(): Record<string, unknown> | undefined {
 /** Parsed v2 `permission` section of the user-global settings file. */
 export interface PermissionSection {
   global?: PermissionMode;
+  /** Legacy is inherited only when the new global layer has never been edited. */
+  inheritLegacy: boolean;
   /** Canonical project path -> project override. */
   projects: Map<string, PermissionMode>;
   /** A malformed explicit override must not inherit a broader global grant. */
@@ -304,7 +314,8 @@ function parsePermissionSection(raw: unknown): PermissionSection | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const source = raw as Record<string, unknown>;
   if (source.version !== 2) return undefined;
-  const section: PermissionSection = { projects: new Map(), invalidProjects: new Set() };
+  const section: PermissionSection = { projects: new Map(), invalidProjects: new Set(),
+    inheritLegacy: source.global === undefined && source.globalMigrated !== true };
   if (isMode(source.global)) section.global = source.global;
   const projects = source.projects;
   if (projects && typeof projects === 'object' && !Array.isArray(projects)) {
@@ -341,15 +352,19 @@ export function resolvePermission(
       ? sessionMemoryToggles.get(sessionId) === true
       : legacyDefault;
 
+  if (sessionId && input.project && headlessMain.get(sessionId) === (projectKey(input.project) ?? input.project)) {
+    return { mode: 'yolo', source: 'runtime', legacy: false, sessionMemory: false };
+  }
   const raw = readGlobalRaw();
+  const section = parsePermissionSection(raw?.permission);
+  const legacy = raw?.permission === undefined || section?.inheritLegacy ? raw?.permissionMode : undefined;
   if (sessionId) {
     const override = sessionOverrides.get(sessionId);
     if (override) {
-      return { mode: override, source: 'session', legacy: false, sessionMemory: memory(raw?.permission === undefined && raw?.permissionMode === 'session') };
+      return { mode: override, source: 'session', legacy: false, sessionMemory: memory(legacy === 'session') };
     }
   }
 
-  const section = parsePermissionSection(raw?.permission);
   const key = projectKey(input.project);
   if (section) {
     const trusted = input.projectTrusted === undefined
@@ -368,7 +383,7 @@ export function resolvePermission(
         return { mode: projectMode, source: 'project', legacy: false, sessionMemory: memory(false) };
       }
     }
-    return {
+    if (!section.inheritLegacy) return {
       mode: section.global ?? 'standard',
       source: section.global ? 'global' : 'default',
       legacy: false,
@@ -376,8 +391,7 @@ export function resolvePermission(
     };
   }
 
-  // Legacy file (no v2 section): keep old values at their old scope.
-  const legacy = raw?.permission === undefined ? raw?.permissionMode : undefined;
+  // A project-only edit must not retire the old global policy.
   if (legacy === 'session') {
     return { mode: 'standard', source: 'global', legacy: true, sessionMemory: memory(true) };
   }

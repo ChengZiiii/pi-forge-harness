@@ -379,7 +379,7 @@ export class PreviewComponent implements Component {
         : []),
     ];
     const body = wrapped.slice(this.scrollOffset, this.scrollOffset + this.viewport());
-    while (body.length < this.viewport()) body.push("");
+    if (!(this.tui as TUI & { forgeDock?: boolean }).forgeDock) while (body.length < this.viewport()) body.push("");
     lines.push(...body);
     lines.push(truncateToWidth(footer, safeWidth));
     return lines.map((line) => ` ${line}`);
@@ -405,7 +405,6 @@ export async function showRolePreview(
   if (!isExplicitNonTui(ctx) && typeof ctx.ui.custom === "function") {
     return await ctx.ui.custom<PreviewResult | undefined>(
       (tui, _theme, _kb, done) => new PreviewComponent(tui as TUI, model, done),
-      { overlay: true, overlayOptions: previewOverlayOptions() },
     );
   }
   if (typeof ctx.ui.select !== "function") {
@@ -421,6 +420,7 @@ export async function showRolePreview(
     ? [model.requiresUnverifiedConfirm ? confirmUnverified : confirmSave, back]
     : [back];
   const choice = await ctx.ui.select(title, options);
+  if (!choice || !options.includes(choice)) return undefined;
   if (choice === confirmSave) return { action: "confirm", unverifiedConfirmed: false };
   if (choice === confirmUnverified) return { action: "confirm", unverifiedConfirmed: true };
   return choice ? { action: "back" } : undefined;

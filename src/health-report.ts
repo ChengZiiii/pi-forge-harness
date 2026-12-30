@@ -53,7 +53,7 @@ export type BashBackgroundApproval = "explicit" | "full-yolo" | "unknown";
 
 export interface BashCapacitySnapshot {
   active: number;
-  max: number;
+  max: number | "unlimited";
   running: number;
   starting: number;
   commands: number;
@@ -207,7 +207,8 @@ export interface HealthReport {
     uiStyle: string;
     orchestrationMode: string;
     dashboardRefreshInterval: number;
-    maxConcurrent: number;
+    maxConcurrent: number | "unlimited";
+    concurrency?: Record<string, number | "unlimited">;
     promptCompressionLevel: string;
     freeModelsOnly: boolean;
   };
@@ -279,7 +280,7 @@ function readBackgroundCapacity(manager: AgentManager): BashCapacitySnapshot | n
     if (!capacity || typeof capacity !== "object") return null;
     return {
       active: typeof capacity.active === "number" ? capacity.active : 0,
-      max: typeof capacity.max === "number" ? capacity.max : 0,
+      max: capacity.max === "unlimited" || typeof capacity.max === "number" ? capacity.max : 0,
       running: typeof capacity.running === "number" ? capacity.running : 0,
       starting: typeof capacity.starting === "number" ? capacity.starting : 0,
       commands: typeof capacity.commands === "number" ? capacity.commands : 0,
@@ -317,7 +318,7 @@ function buildBashBackground(
     }
   }
   const failureReasons = [...(observation?.failureReasons ?? [])];
-  const capacityFull = capacity !== null && capacity.max > 0 && capacity.active >= capacity.max;
+  const capacityFull = capacity !== null && typeof capacity.max === "number" && capacity.max > 0 && capacity.active >= capacity.max;
   if (capacity === null) failureReasons.push("background capacity is unavailable");
   else if (capacityFull) failureReasons.push(`background capacity is full (${capacity.active}/${capacity.max})`);
   if (approval === "explicit" && interactiveConfirm === false) {
@@ -552,7 +553,8 @@ export function buildHealthReport(deps: HealthReportDeps): HealthReport {
       uiStyle,
       orchestrationMode,
       dashboardRefreshInterval,
-      maxConcurrent: manager.getMaxConcurrent(),
+      maxConcurrent: manager.getConcurrency?.("agent").value ?? manager.getMaxConcurrent(),
+      concurrency: manager.getConcurrency && Object.fromEntries((["agent", "crew", "swarm", "dynamic"] as const).map(kind => [kind, manager.getConcurrency(kind).value])),
       promptCompressionLevel,
       freeModelsOnly,
     },
@@ -668,7 +670,7 @@ export function formatHealthReport(r: HealthReport): string {
   push("");
 
   push(t("## Settings", "## 设置"));
-  push(`  maxConcurrent              : ${r.settings.maxConcurrent}`);
+  push(`  concurrency                : ${JSON.stringify(r.settings.concurrency ?? {agent: r.settings.maxConcurrent})}`);
   push(`  defaultMaxTurns            : ${r.settings.defaultMaxTurns ?? t("unlimited", "不限")}`);
   push(`  graceTurns                 : ${r.settings.graceTurns}`);
   push(`  maxEndHookRevisions        : ${r.settings.maxEndHookRevisions}`);

@@ -3,7 +3,7 @@
  * `pi-forge-todos` widget. The canonical snapshot always comes from the current
  * Pi branch; this class only caches a display copy and never writes sidecars.
  */
-import { matchesKey } from "../ui/keys.js";
+import { showReadOnlyPanel } from "../ui/read-only-panel.js";
 import {
   applyTodoAction,
   encodeTodoDetails,
@@ -94,99 +94,12 @@ function widgetKeyLines(snapshot: TodoSnapshot, width?: number): string[] | unde
   });
 }
 
-function visibleLineWidth(text: string): number {
-  let width = 0;
-  for (const ch of Array.from(text)) {
-    const cp = ch.codePointAt(0) ?? 0;
-    const wide =
-      (cp >= 0x1100 && cp <= 0x115f) ||
-      (cp >= 0x2e80 && cp <= 0xa4cf) ||
-      (cp >= 0xac00 && cp <= 0xd7a3) ||
-      (cp >= 0xf900 && cp <= 0xfaff) ||
-      (cp >= 0xfe10 && cp <= 0xfe6f) ||
-      (cp >= 0xff00 && cp <= 0xff60) ||
-      (cp >= 0xffe0 && cp <= 0xffe6) ||
-      (cp >= 0x1f300 && cp <= 0x1f64f) ||
-      (cp >= 0x1f900 && cp <= 0x1f9ff) ||
-      (cp >= 0x20000 && cp <= 0x3fffd);
-    width += wide ? 2 : 1;
-  }
-  return width;
-}
-
 function tuiWidgetLines(snapshot: TodoSnapshot, width: number): string[] {
   const lines = widgetKeyLines(snapshot, width);
   if (!lines) return [];
   const hint = "/todos";
   const hintLine = truncateTodoLine(hint, Math.max(1, width));
   return [...lines, hintLine];
-}
-
-/** Read-only interactive `/todos` viewer with line scrolling and Esc exit. */
-async function showInteractiveTodoList(ctx: any, lines: readonly string[]): Promise<void> {
-  const all = lines.slice();
-  await ctx.ui.custom(
-    (tui: any, _theme: unknown, _kb: unknown, done: (result: undefined) => void) => {
-      let offset = 0;
-      const pageHeight = () => {
-        const rows = Number(tui?.terminal?.rows);
-        return Number.isFinite(rows) && rows > 1 ? Math.floor(rows) - 1 : 20;
-      };
-      const maxOffset = () => Math.max(0, all.length - pageHeight());
-      const clamp = () => {
-        offset = Math.min(Math.max(0, offset), maxOffset());
-      };
-      return {
-        render(width: number) {
-          const safeWidth = Number.isFinite(width) && width > 0 ? Math.floor(width) : 80;
-          clamp();
-          const height = pageHeight();
-          const start = offset;
-          const end = Math.min(all.length, start + height);
-          const visible = all.slice(start, end).map(line => truncateTodoLine(line, safeWidth));
-          const first = all.length === 0 ? 0 : start + 1;
-          const fullFooter = `Lines ${first}-${end} of ${all.length} · ↑/↓ PgUp/PgDn · Esc close`;
-          const compactFooter = `${first}-${end}/${all.length} · ↑↓ PgUp/PgDn · Esc close`;
-          const footer = truncateTodoLine(
-            visibleLineWidth(compactFooter) <= safeWidth ? compactFooter : fullFooter,
-            safeWidth,
-          );
-          return [...visible, footer];
-        },
-        handleInput(data: string) {
-          if (matchesKey(data, "escape")) {
-            done(undefined);
-            return;
-          }
-          if (matchesKey(data, "up") || matchesKey(data, "k")) {
-            offset -= 1;
-          } else if (matchesKey(data, "down") || matchesKey(data, "j")) {
-            offset += 1;
-          } else if (matchesKey(data, "pageup")) {
-            offset -= pageHeight();
-          } else if (matchesKey(data, "pagedown")) {
-            offset += pageHeight();
-          } else if (matchesKey(data, "home")) {
-            offset = 0;
-          } else if (matchesKey(data, "end")) {
-            offset = maxOffset();
-          } else {
-            return;
-          }
-          clamp();
-          try {
-            tui?.requestRender?.();
-          } catch {
-            /* render best-effort */
-          }
-        },
-        invalidate() {
-          /* no cache */
-        },
-      };
-    },
-    { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left", margin: 0 } },
-  );
 }
 
 export class TodoController {
@@ -397,7 +310,7 @@ export class TodoController {
 
     if (mode === "tui" && typeof ctx?.ui?.custom === "function") {
       try {
-        await showInteractiveTodoList(ctx, lines);
+        await showReadOnlyPanel(ctx, "Todos", lines.join("\n"));
         return;
       } catch {
         /* fall through to non-blocking text feedback */

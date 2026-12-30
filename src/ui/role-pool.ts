@@ -408,7 +408,7 @@ export class RolePoolComponent implements Component {
   }
 
   render(width: number): string[] {
-    const height = Math.max(8, this.tui?.terminal?.rows ?? 24);
+    const height = Math.max(1, this.tui?.terminal?.rows ?? 24);
     const viewport = Math.max(1, height - 4);
     const idx = this.rows.findIndex((row) => row.key === this.state.selectedKey);
     const focusIndex = idx < 0 ? 0 : idx;
@@ -452,12 +452,12 @@ export async function showRolePoolComponent(
           done,
           { title: input.title, env: input.snapshot.env },
         ),
-      { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left" } },
     );
-    if (custom !== undefined) return custom;
+    return custom;
   }
-  // Minimal-context fallback (plain mock contexts and RPC mode where custom()
-  // resolves undefined without rendering). It remains a single standard select
+  // Minimal-context and explicit non-TUI fallback. A custom result of undefined
+  // is cancellation, not evidence of missing host support.
+  // It remains a single standard select
   // for both non-empty and empty lists and never depends on custom().
   const actionMap = new Map<string, RolePoolAction>();
   const options: string[] = [];

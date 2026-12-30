@@ -11,6 +11,7 @@ import type { PreparedWorkflow } from "../forge/workflows/launch-control.js";
 import type { WorkflowState } from "../forge/workflows/workflow-types.js";
 import type { RootControl } from "../forge/workflows/dynamic/control.js";
 import { matchesKey, truncateToWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
+import { workflowFrame } from "./workflow-panel.js";
 
 import { executionPhase, goalPresentation, goalViewStates, type GoalViewState } from "../forge/workflows/goal-dashboard.js";
 import { parsePlanLoose } from "../forge/workflows/plan-file.js";
@@ -104,7 +105,7 @@ function statusFor(state: WorkflowState, view?: WorkflowInspectProjection, dynam
 function stateDetails(state: WorkflowState, view?: WorkflowInspectProjection, dynamic?: DynamicSummary): string[] {
   const lines = [
     `${t("Object", "工作流对象")}: ${clean(state.object)}`,
-    `${t("Run", "运行")}: ${clean(state.rootId, "—")}`,
+    `${t("Run", "运行")}: ${clean(state.rootId ?? state.swarm?.runId, "—")}`,
     `${t("Status", "状态")}: ${statusFor(state, view, dynamic)}`,
     `${t("Type", "类型")}: ${dynamic ? "Dynamic" : state.mode === "crew" ? "Crew" : state.mode === "swarm" ? "Swarm" : "Plan / solo"}`,
   ];
@@ -131,6 +132,16 @@ function stateDetails(state: WorkflowState, view?: WorkflowInspectProjection, dy
     const waiting = tasks.find(row => row.waitReason || row.state === "reported" || row.state === "unknown");
     if (waiting) lines.push(`${t("Waiting reason", "等待原因")}: ${clean(waiting.waitReason, clean(waiting.state))}`);
   } else lines.push(`${t("Progress", "进度")}: ${t("not available", "暂无")}`);
+  if (!dynamic && state.swarm) {
+    for (const task of state.swarm.tasks.filter(countedTask)) {
+      const wave = state.mode === "crew" && state.wave?.[task.id] !== undefined ? ` · ${t("Wave", "波次")} ${state.wave[task.id]}` : "";
+      const deps = task.dependencies.length ? ` · ${t("Dependencies", "依赖")}: ${task.dependencies.map(id => clean(id)).join(", ")}` : "";
+      lines.push(`${t("Task", "任务")} ${clean(task.id)} · ${clean(task.description)} · ${clean(task.state)}${wave}${deps}`);
+      if (task.waitReason) lines.push(`${t("Waiting reason", "等待原因")}: ${clean(task.waitReason)}`);
+      const attempt = task.attempts.at(-1);
+      if (attempt?.report) lines.push(`${t("Receipt", "回执")}: ${clean(attempt.report)}`);
+    }
+  }
   lines.push(`${t("Generation", "代次")}: ${clean(state.generation)}`);
   if (dynamic?.nextAction) lines.push(`${t("Next action", "后续动作")}: ${clean(dynamic.nextAction)}`);
   else if (view?.nextAction) lines.push(`${t("Next action", "后续动作")}: ${clean(view.nextAction)}`);
@@ -257,20 +268,20 @@ export function projectWorkflowStatus(
         const label = { running: t("in flight", "在途"), reported: t("reported · pending review", "报告已返回 · 待验收"), failed: t("failed", "失败"), unknown: t("unverified", "待核实") }[key];
         return n ? [`${n} ${label}`] : [];
       }) : []),
-      ...(plan ? [`Plan ${plan.status} · ${state.mode} · ${approvalDigest(state).slice(0, 10)} · ${plan.tasks.filter(task => task.done).length}/${plan.tasks.length}`] : []),
+      ...(plan ? [`Plan ${plan.status} · ${t("session snapshot", "会话快照")} · ${state.mode} · ${approvalDigest(state).slice(0, 10)} · ${plan.tasks.filter(task => task.done).length}/${plan.tasks.length}`] : []),
       ...(kind === "plan" || kind === "goal" ? [`${t("Execution", "执行")}: ${stopped ? status : phase}`] : []),
       ...(goal && supervision ? [`Goal ${goalStatus} · ${relation} · ${goal.turnsUsed}/${goal.maxTurns} ${t("turns", "轮")} · ${Number.isFinite(supervision.elapsed) ? Number(supervision.elapsed.toFixed(2)) : "?"}/${goal.maxMinutes} ${t("min", "分")}`,
         ...(!goal.completed && goal.completionFailures?.length && (goal.supervisionPaused || state.paused) ? [t("check failed", "检查失败")] : [])] : []),
     ];
     const summary = [...(kind === "plan" || kind === "goal" ? [] : [status, progress, current ? `${t("current", "当前")}: ${clean(current)}` : ""]), ...facets].filter(Boolean).join(" · ");
     return {
-      key: `workflow:${state.object}`, objectId: state.object, rootId: state.rootId, kind, prepared: false,
+      key: `workflow:${state.object}`, objectId: state.object, rootId: state.rootId ?? state.swarm?.runId, kind, prepared: false,
       generation: state.generation, paused: state.paused, stopped, executionEnded,
       category: waiting ? "waiting" : active ? "running" : "other", waiting, active,
       ...rowTitle(state.object, objective),
       summary,
       details: [...(kind === "goal" || kind === "plan" ? [`${t("Object", "工作流对象")}: ${clean(state.object)} · ${state.mode} · ${(state as GoalViewState).sessionMode ?? "—"}`] : stateDetails(state, view, dynamic)),
-        ...facets, ...(plan ? plan.tasks.map(task => `${task.done ? "[x]" : "[ ]"} ${clean(task.text)}`) : []),
+        ...facets, ...(plan && kind === "plan" ? [t("Snapshot tasks only. Open Edit Plan progress for the current project file.", "下列任务仅属会话快照。请打开“编辑计划进度”查看当前项目原文。") ] : []), ...(plan ? plan.tasks.map(task => `${task.done ? "[x]" : "[ ]"} ${clean(task.text)}`) : []),
         ...agreement, ...(goal?.completionFailures ?? []).map(reason => clean(reason)), `${t("Objective", "目标")}: ${objective}`],
     } satisfies Row;
   });
@@ -329,6 +340,7 @@ class WorkflowStatusBrowser {
   private focusKey?: string;
   private detailKey?: string;
   private offset = 0;
+  private pageSize = 1;
   private rows: Row[];
   private data: StatusData;
   constructor(private readonly tui: TUI, initial: StatusData, private readonly valid: () => boolean,
@@ -356,8 +368,8 @@ class WorkflowStatusBrowser {
     if (this.detailKey) {
       if (matchesKey(data, "up") || matchesKey(data, "k")) this.offset = Math.max(0, this.offset - 1);
       else if (matchesKey(data, "down") || matchesKey(data, "j")) this.offset++;
-      else if (matchesKey(data, "pageup")) this.offset = Math.max(0, this.offset - 10);
-      else if (matchesKey(data, "pagedown")) this.offset += 10;
+      else if (matchesKey(data, "pageup")) this.offset = Math.max(0, this.offset - this.pageSize);
+      else if (matchesKey(data, "pagedown")) this.offset += this.pageSize;
       else if (matchesKey(data, "enter")) {
         const row = this.rows.find(item => item.key === this.detailKey);
         if (row) this.done({ type: "actions", key: row.key, objectId: row.objectId, rootId: row.rootId, ref: row.ref });
@@ -368,6 +380,8 @@ class WorkflowStatusBrowser {
     const current = Math.max(0, this.rows.findIndex(row => row.key === this.focusKey));
     if (matchesKey(data, "up") || matchesKey(data, "k")) this.focusKey = this.rows[Math.max(0, current - 1)]?.key;
     else if (matchesKey(data, "down") || matchesKey(data, "j")) this.focusKey = this.rows[Math.min(this.rows.length - 1, current + 1)]?.key;
+    else if (matchesKey(data, "pageUp")) this.focusKey = this.rows[Math.max(0, current - this.pageSize)]?.key;
+    else if (matchesKey(data, "pageDown")) this.focusKey = this.rows[Math.min(this.rows.length - 1, current + this.pageSize)]?.key;
     else if (matchesKey(data, "enter")) {
       const row = this.rows.find(item => item.key === this.focusKey) ?? this.rows[current];
       if (row?.prepared) this.done({ type: "preview", key: row.key, objectId: row.objectId, rootId: row.rootId, ref: row.ref });
@@ -380,13 +394,12 @@ class WorkflowStatusBrowser {
     const dataTitle = headline(this.data);
     const row = this.detailKey ? this.rows.find(item => item.key === this.detailKey) : undefined;
     const headerText = row ? `${t("Workflow details", "工作流详情")} · ${row.tuiTitle ?? row.title}` : dataTitle;
-    const header = wrapTextWithAnsi(headerText, Math.max(1, width - 1)).slice(0, Math.max(1, this.tui.terminal.rows - 2)).map(this.accent);
     const rows = this.rows.map(item => `${item.key === this.focusKey ? "> " : "  "}${item.tuiTitle ?? item.title} · ${item.summary}`);
     const help = row
       ? t("↑↓/j/k scroll · Enter actions · Esc back", "↑↓/j/k 滚动 · Enter 操作 · Esc 返回")
       : t("↑↓/j/k select · Enter details / preview · p project data · Esc close", "↑↓/j/k 选择 · Enter 详情／预览 · p 项目资料 · Esc 关闭");
-    const footer = wrapTextWithAnsi(help, Math.max(1, width - 1)).slice(0, Math.max(1, this.tui.terminal.rows - header.length - 1)).map(this.accent);
-    const height = Math.max(1, this.tui.terminal.rows - header.length - footer.length - 1);
+    const { header, footer, height } = workflowFrame(headerText, help, this.tui.terminal.rows, width, this.accent);
+    this.pageSize = height;
     let body: string[];
     if (row) {
       const lines = row.details.flatMap(line => wrapTextWithAnsi(line, width));
@@ -429,6 +442,8 @@ export async function showWorkflowStatus(
     preview: (ref: string) => Promise<void>;
     control: (action: "pause-dispatch" | "resume-dispatch" | "cancel", objectId: string) => Promise<void>;
     project: () => Promise<void>;
+    runLimit?: (root: string) => Promise<void>;
+    planProgress?: (object: string) => Promise<void>;
   },
 ): Promise<void> {
   if (ctx.hasUI !== true || !ctx.ui || !actions.alive()) return;
@@ -455,7 +470,7 @@ export async function showWorkflowStatus(
     if (currentRelease === release) currentRelease = undefined;
     controller.abort();
     if (timer) clearInterval(timer);
-    try { releaseCustom?.(); } catch { /* The host may already have closed the overlay. */ }
+    try { releaseCustom?.(); } catch { /* The host may already have closed the panel. */ }
     try { ctx.ui.setWidget(WIDGET, undefined, widgetOptions); } catch { /* Display is optional. */ }
   };
   currentRelease = release;
@@ -534,9 +549,22 @@ export async function showWorkflowStatus(
     const controlLabel = t("Run control", "运行控制");
     const projectLabel = t("Project information", "项目资料");
     const backLabel = t("Back", "返回");
-    const options = [...(controlOptions(row).length ? [controlLabel] : []), projectLabel, backLabel];
+    const progressLabel = t("Edit Plan progress", "编辑计划进度");
+    const limitLabel = t("Adjust run concurrency", "调整本次并发");
+    const options = [...(row.kind === "plan" && actions.planProgress ? [progressLabel] : []), ...(controlOptions(row).length ? [controlLabel] : []), ...(row.rootId && actions.runLimit && controlOptions(row).length ? [limitLabel] : []), projectLabel, backLabel];
     const selected = await choose(detailTitle, options);
-    if (selected === controlLabel) await runControl(row);
+    if (selected === progressLabel && valid()) { try { await actions.planProgress?.(row.objectId); } catch (error) { if (valid()) ctx.ui.notify(String(error), "error"); } }
+    else if (selected === controlLabel) await runControl(row);
+    else if (selected === limitLabel && row.rootId && options.includes(limitLabel) && valid()) {
+      try {
+        const live = read().rows.find(item => item.key === row.key && item.rootId === row.rootId);
+        if (!live || live.generation !== row.generation || !controlOptions(live).length) {
+          ctx.ui.notify(t("Run changed. Select the current run again.", "运行已变化，请重新选择当前运行。"), "warning");
+          return;
+        }
+        await actions.runLimit?.(row.rootId);
+      } catch (error) { if (valid()) ctx.ui.notify(clean(String(error)), "error"); }
+    }
     else if (selected === projectLabel) await runProject();
   };
   const runRpc = async () => {
@@ -579,7 +607,7 @@ export async function showWorkflowStatus(
         component = browser;
         releaseCustom = () => done({ type: "close" });
         return browser;
-      }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
+      });
       component = undefined;
       releaseCustom = undefined;
       stopTimer();

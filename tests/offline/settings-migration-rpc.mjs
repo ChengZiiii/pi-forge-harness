@@ -88,6 +88,7 @@ function readJson(file) {
 function assertNoLimitNotice(proc, label) {
   const raw = JSON.stringify(proc.records);
   assert(!raw.includes('Default max turns changed'), `${label}: unexpected turn-limit notice`);
+  assert(!raw.includes('Per-agent token warning threshold changed'), `${label}: unexpected token-threshold notice`);
   assert(!raw.includes('默认最大轮次已从'), `${label}: unexpected Chinese turn-limit notice`);
   const notices = proc.uiRequests('notify').filter(e => /max turns|最大轮次/i.test(e.message ?? ''));
   assert.equal(notices.length, 0, `${label}: unexpected limit notify ${JSON.stringify(notices)}`);
@@ -146,7 +147,7 @@ try {
   assert.equal(commandsResp.success, true, JSON.stringify(commandsResp));
   const extensionCommands = commandsResp.data.commands.filter(command => command.source === 'extension');
   const commandNames = extensionCommands.map(command => command.name).sort();
-  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
+  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'dynamic', 'workflow', 'agents', 'agent', 'hooks', 'forge', 'todos'];
   assert.deepEqual(commandNames, [...expectedCommands].sort(), `extension commands mismatch: ${JSON.stringify(commandNames)}`);
   for (const command of extensionCommands) {
     assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} source ${command.sourceInfo?.path}`);
@@ -174,7 +175,8 @@ try {
   answer(proc, category, 'Settings');
   const EN_CATEGORIES = [
     'General (global)',
-    'Permissions & desktop (session / trusted project / global)',
+    'Permissions & access control (session / trusted project / global)',
+    'Concurrency control (session / trusted project / global)',
     'Context compaction (global)',
     'Subagent runs (project)',
     'Interface & display (project)',
@@ -182,7 +184,8 @@ try {
   ];
   const ZH_CATEGORIES = [
     '通用（全局）',
-    '权限与桌面（会话 / 可信项目 / 全局）',
+    '权限与访问控制（会话 / 可信项目 / 全局）',
+    '并发控制（会话 / 可信项目 / 全局）',
     '上下文压缩（全局）',
     '子代理运行（项目）',
     '界面与显示（项目）',
@@ -225,15 +228,15 @@ try {
   assert(languageNotices.length >= 1, `missing Chinese language toast: ${JSON.stringify(proc.uiRequests('notify'))}`);
   summary.afterLanguage = { global: globalAfterLanguage, files: digestState() };
 
-  // Chinese category -> Settings -> Permissions & desktop -> Computer use toggle (global only).
+  // Chinese category -> Settings -> Permissions & access control -> Computer use toggle (global only).
   answer(proc, category, '设置');
   settings = await nextSelect('p1 chinese settings categories', item => {
     assert.equal(item.title, '设置');
     assert.deepEqual(item.options, ZH_CATEGORIES);
   });
-  answer(proc, settings, '权限与桌面（会话 / 可信项目 / 全局）');
+  answer(proc, settings, '权限与访问控制（会话 / 可信项目 / 全局）');
   settings = await nextSelect('p1 chinese settings menu', item => {
-    assert.equal(item.title, '权限与桌面（会话 / 可信项目 / 全局）');
+    assert.equal(item.title, '权限与访问控制（会话 / 可信项目 / 全局）');
     assert(item.options.includes('Computer use（当前：关闭 · 全局）'), JSON.stringify(item.options));
     assert(item.options.some(option => option.startsWith('权限模式（当前生效：标准')), JSON.stringify(item.options));
     assert(!item.options.some(option => /免费|free/i.test(option)), `free toggle leaked: ${JSON.stringify(item.options)}`);
@@ -241,7 +244,7 @@ try {
   answer(proc, settings, 'Computer use（当前：关闭 · 全局）');
   // After an edit the group page redraws; Esc from the page returns to categories.
   settings = await nextSelect('p1 chinese permissions page after computer use', item => {
-    assert.equal(item.title, '权限与桌面（会话 / 可信项目 / 全局）');
+    assert.equal(item.title, '权限与访问控制（会话 / 可信项目 / 全局）');
     assert(item.options.includes('Computer use（当前：开启 · 全局）'), JSON.stringify(item.options));
   });
   cancel(proc, settings);
@@ -280,7 +283,8 @@ try {
   settings = await nextSelect('p1 subagent runs menu', item => {
     assert.equal(item.title, '子代理运行（项目）');
     assert(item.options.includes('后台代理结果汇报方式（当前：smart）'), JSON.stringify(item.options));
-    assert.equal(item.options.length, 7, `subagent runs must hold seven entries: ${JSON.stringify(item.options)}`);
+    assert.deepEqual(item.options, ['会话上限（代理数：不限（继承），轮次：不限（继承））', '默认最大轮次（当前：30）', '宽限轮次（当前：5）',
+      '后台代理结果汇报方式（当前：smart）', '单个子代理 token 预警阈值（当前：0）', '定时任务（当前：开启）']);
   });
   answer(proc, settings, '后台代理结果汇报方式（当前：smart）');
   let coordination = await nextSelect('p1 reporting menu', item => {
@@ -431,11 +435,29 @@ try {
     assert.equal(item.title, 'Settings');
     assert.deepEqual(item.options, EN_CATEGORIES);
   });
+  answer(proc, settings, EN_CATEGORIES[2]);
+  settings = await nextSelect3('p3 concurrency', item => {
+    assert.equal(item.title, EN_CATEGORIES[2]);
+    assert.equal(item.options.length, 4);
+    assert.equal(item.options[0], 'Agent: 8 · from global');
+  });
+  answer(proc, settings, settings.options[0]);
+  const scopes = await nextSelect3('p3 agent limits', item => {
+    assert.equal(item.title, 'Agent concurrency · effective 8 · from global');
+    assert.match(item.options[1], /^trusted project · /);
+  });
+  answer(proc, scopes, scopes.options[1]);
+  const denied = await nextSelect3('p3 denied project override', item => assert.deepEqual(item.options, scopes.options));
+  assert(proc.uiRequests('notify').some(e => e.message === 'Project is not trusted.'));
+  cancel(proc, denied);
+  settings = await nextSelect3('p3 leave concurrency', item => assert.equal(item.title, EN_CATEGORIES[2]));
+  cancel(proc, settings);
+  settings = await nextSelect3('p3 back to categories', item => assert.deepEqual(item.options, EN_CATEGORIES));
   answer(proc, settings, 'Subagent runs (project)');
   settings = await nextSelect3('p3 subagent runs menu', item => {
     assert.equal(item.title, 'Subagent runs (project)');
     assert(item.options.includes('Background agent reporting (current: smart)'), JSON.stringify(item.options));
-    assert(item.options.includes('Max concurrency (current: 8)'), JSON.stringify(item.options));
+    assert(item.options.includes('Per-agent token warning threshold (current: 0)'), JSON.stringify(item.options));
   });
   answer(proc, settings, 'Background agent reporting (current: smart)');
   const coordination3 = await nextSelect3('p3 reporting menu', item => {
@@ -465,17 +487,17 @@ try {
 
   // Editing a project-scoped setting in an untrusted project applies in-session
   // only and visibly warns that persistence failed, without touching project files.
-  answer(proc, settings, 'Max concurrency (current: 8)');
+  answer(proc, settings, 'Per-agent token warning threshold (current: 0)');
   const input3 = await proc.waitUi('input');
-  assert.equal(input3.title, 'Max concurrent background agents');
+  assert.equal(input3.title, 'Per-subagent token warning threshold (0 = off; warnings do not stop the agent)');
   proc.respond(input3, { value: '5' });
   await until(
-    () => proc.uiRequests('notify').some(e => /Max concurrency set to 5 \(session only; failed to persist\)/.test(e.message ?? '')),
+    () => proc.uiRequests('notify').some(e => /Per-agent token warning threshold set to 5 \(session only; failed to persist\)/.test(e.message ?? '')),
     'untrusted project persistence warning',
   );
   settings = await nextSelect3('p3 subagent runs after untrusted edit', item => {
     assert.equal(item.title, 'Subagent runs (project)');
-    assert(item.options.includes('Max concurrency (current: 5)'), JSON.stringify(item.options));
+    assert(item.options.includes('Per-agent token warning threshold (current: 5)'), JSON.stringify(item.options));
   });
   cancel(proc, settings);
   settings = await nextSelect3('p3 settings categories after untrusted edit', item => {

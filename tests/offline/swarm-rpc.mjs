@@ -9,7 +9,9 @@ import { checkVersions, checkExecutedSdk } from './version-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_CMD || path.join(process.env.USERPROFILE, '.pi', 'agent', 'bin', 'pi.cmd');
-const extension = path.resolve(here, '../../src/index.ts');
+const extension = process.env.PI_FORGE_DIST || path.resolve(here, '../../src/index.ts');
+const panel = process.argv.includes('--panel');
+let panelStage = 0, panelDetails = '';
 const mode = process.argv.includes('--crew') ? 'crew' : 'swarm';
 const root = mkdtempSync(path.join(here, '.swarm-'));
 const agent = path.join(root, 'agent'), work = path.join(root, 'work');
@@ -26,9 +28,10 @@ const server = createServer(async (req, res) => {
     const request = JSON.parse(body); requests.push(request); assert.equal(request.model, 'script');
     const tools = (request.tools || []).map(t => t.function?.name), messages = request.messages || [];
     let response;
-    if (tools.includes('swarm_begin')) {
+    if (tools.includes('run_start')) {
       const results = messages.filter(m => m.role === 'tool');
-      if (results.length === 0) response = { tool: `${mode}_begin`, args: { object: 'swarm-fixture', objective: 'offline dependency fixture', seats: mode === 'crew' ? 2 : 1, tasks: [task('first', []), task('second', mode === 'crew' ? [] : ['first'])] } };
+      if (results.length === 0) response = { tool: 'plan_write', args: { object: 'swarm-fixture', plan: { goal: 'offline dependency fixture', context: 'isolated fixture', approach: 'read proof', tasks: ['first', 'second'], risks: 'none', acceptance: ['independent proof'] } } };
+      else if (results.length === 1) response = { tool: 'run_start', args: { mode, object: 'swarm-fixture', objective: 'offline dependency fixture', seats: mode === 'crew' ? 2 : 1, tasks: [task('first', []), task('second', mode === 'crew' ? [] : ['first'])] } };
       else response = { text: 'parent-idle' };
     } else {
       childRequests.push({ tools, messages });
@@ -70,8 +73,26 @@ try {
     child.on('error', reject); child.stderr.on('data', c => { stderr += c; });
     child.stdout.on('data', c => { buffer += c; let n; while ((n = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, n).trim(); buffer = buffer.slice(n + 1); if (!line) continue; try {
       const e = JSON.parse(line); events.push(e);
-      if (e.type === 'extension_ui_request' && e.method === 'confirm') { confirmations++; assert.equal(confirmations, 1, 'unexpected extra approval'); assert.match(e.title || '', new RegExp(`${mode} begin`, 'i')); assert.match(e.message, /"first"/); assert.match(e.message, /"second"/); child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: e.id, confirmed: true }) + '\n'); }
-      if (e.type === 'agent_settled') { settled++; if (settled === 1) releaseFirst(); }
+      if (e.type === 'extension_ui_request' && e.method === 'confirm') { confirmations++; assert(confirmations <= 2, 'unexpected extra approval'); if (confirmations === 1) { assert.match(e.title || '', new RegExp(`${mode} begin`, 'i')); assert.match(e.message, /"first"/); assert.match(e.message, /"second"/); } else { assert.match(e.title || '', /Approve and run/i); assert.match(e.message, /first/); assert.match(e.message, /second/); } child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: e.id, confirmed: true }) + '\n'); }
+      if (e.type === 'agent_settled') { settled++; if (settled === 1) child.stdin.write(JSON.stringify({ id: 'authorize', type: 'prompt', message: '/plan approve swarm-fixture run' }) + String.fromCharCode(10)); }
+      if (e.type === 'response' && e.id === 'authorize') {
+        assert.equal(e.success, true);
+        if (panel) child.stdin.write(JSON.stringify({ id: 'team-panel', type: 'prompt', message: `/${mode}` }) + '\n');
+        else releaseFirst();
+      }
+      if (panel && e.type === 'extension_ui_request' && e.method === 'select') {
+        const label = [/swarm-fixture/, /Back/, /Close status/][panelStage];
+        const value = e.options.find(x => label?.test(x));
+        console.log(JSON.stringify({ panelStage, title: e.title, options: e.options, at: Date.now() }));
+        assert(value);
+        if (panelStage === 1) panelDetails = e.title;
+        panelStage++;
+        child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: e.id, value }) + '\n');
+      }
+      // Hold the first worker through an actual RPC sampling cycle, even on fast hosts.
+      if (panel && events.some(x => x.id === 'team-panel' && x.type === 'response' && x.success) &&
+          events.some(x => x.widgetKey === 'pi-forge-workers' && x.widgetLines?.length)) releaseFirst();
+      if (e.id === 'team-panel' && e.type === 'response') assert(e.success);
     } catch (error) { reject(error); } } });
     child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`Pi exit ${code}: ${stderr}`)); });
     child.stdin.write(JSON.stringify({ id: 'prompt', type: 'prompt', message: 'Run the scripted swarm fixture.' }) + '\n');
@@ -79,7 +100,20 @@ try {
     child.on('exit', () => clearInterval(poll));
   });
   if (serverError) throw serverError;
-  assert.equal(confirmations, 1); assert.equal(childRequests.length, 2);
+  if (panel) {
+    assert.equal(panelStage, 3);
+    assert.match(panelDetails, /swarm-fixture-second/);
+    assert.match(panelDetails, /Run: [0-9a-f-]{36}/);
+    assert.match(panelDetails, mode === 'crew' ? /Wave 2/ : /Dependencies: first/);
+    const widgets = events.filter(e => e.method === 'setWidget');
+    for (const key of ['pi-forge-workflow-status', 'pi-forge-workflows', 'pi-forge-workers']) {
+      const updates = widgets.filter(e => e.widgetKey === key);
+      assert(updates.some(e => e.widgetPlacement === 'aboveEditor' && e.widgetLines?.length && !e.widgetLines.join('').includes('\x1b')), key);
+      assert.equal(updates.at(-1).widgetLines, undefined, key);
+      console.log(JSON.stringify({ key, updates: updates.length, cleared: true }));
+    }
+  }
+  assert.equal(confirmations, 2); assert.equal(childRequests.length, 2);
   assert(!events.some(e => e.type === 'extension_error'));
   for (const e of events.filter(e => e.type === 'message_end' && e.message?.role === 'assistant')) { assert.equal(e.message.provider, 'offline-script'); assert.equal(e.message.usage.totalTokens, 0); }
   const db = new DatabaseSync(path.join(root, 'forge', 'ledger.sqlite'), { readOnly: true });
@@ -96,6 +130,7 @@ try {
     }
     assert.equal(db.prepare('SELECT count(*) AS n FROM claims c JOIN attempts a USING(dispatch_id) WHERE a.stopped=0').get().n, 0);
     const state = JSON.parse(workflows[0].state); const [first, second] = state.swarm.tasks;
+    if (panelStage) assert(panelDetails.includes(`Run: ${state.swarm.runId}`));
     assert.equal(state.mode, mode); assert.equal(first.state, 'accepted'); assert.equal(second.state, 'accepted');
     if (mode === 'crew') { assert.deepEqual(state.wave, { first: 1, second: 2 }); assert.deepEqual(second.dependencies, []); }
     for (const [i, a] of attempts.entries()) { assert.equal(a.stopped, 1); assert.equal(a.accepted, 1); assert(a.child_id); assert.match(a.evidence, /contains.*sha256=/); assert.equal(claims.find(c => c.dispatch_id === a.dispatch_id)?.mode, 'read'); assert.equal(JSON.parse(receipts.find(r => r.dispatch_id === a.dispatch_id).result).result.trim(), `${i ? 'second' : 'first'}-worker-returned`); }

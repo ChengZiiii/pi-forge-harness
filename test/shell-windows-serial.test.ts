@@ -695,7 +695,9 @@ describe.skipIf(process.platform !== "win32")("Windows Bash serial compatibility
 
   it("preserves background approval once and never replays an approved launch failure", async () => {
     vi.useFakeTimers();
-    const cwd = join(tmpdir(), `forge-serial-bg-${randomUUID()}`);
+    const cwd = mkdtempSync(join(tmpdir(), "forge-serial-bg-"));
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
+    onTestFinished(() => { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }); });
     let seats = 0;
     const manager: BackgroundManagerPort = {
       setUnconfirmedShellProbe() {},

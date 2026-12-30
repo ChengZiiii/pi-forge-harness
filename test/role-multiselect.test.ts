@@ -392,6 +392,23 @@ describe("Tools picker", () => {
 });
 
 describe("Permission picker", () => {
+  it("keeps all controls visible with a long selected list in a short dock", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const ctx = createScriptedCtx({ env: t.env });
+      const names = Array.from({length: 50}, (_,i) => `very-long-skill-name-${i}`);
+      let rendered: string[] = [];
+      ctx.ui.custom = async (factory: any) => new Promise(resolve => {
+        const component = factory({terminal:{rows:8,columns:48},requestRender(){}}, {}, {}, resolve);
+        rendered = component.render(48);
+        component.handleInput("escape");
+      });
+      expect(await runPermissionPicker(ctx as any, {field:"skills",initial:{mode:"selected",names},discovered:names})).toBeUndefined();
+      expect(rendered.length).toBeLessThanOrEqual(8);
+      for (const key of ["Space", "Enter", "Esc"]) expect(rendered.join(" ")).toContain(key);
+    } finally { t.cleanup(); }
+  });
+
   it("creates states, shows not-discovered entries, skips info rows and toggles", () => {
     let state = createPermissionPickerState({ mode: "selected", names: ["b", "a", "a"] });
     expect(state.permission).toEqual({ mode: "selected", names: ["a", "b"] });

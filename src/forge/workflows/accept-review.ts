@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { currentTrust } from "../../current-trust.js";
+import { confirmWorkflowScope } from "../../ui/workflow-preview.js";
 
 export interface AcceptReviewWorkflows {
   getState(sessionId: string, object: string): {
@@ -41,7 +42,9 @@ export function createAcceptReviewer(options: AcceptReviewOptions) {
     }
     const noModification = typeof attempt.checkFailure === "string" && attempt.checkFailure.startsWith("Pre-existing content already satisfied check:");
     const warning = noModification ? `\n\nNo-modification decision: ${attempt.checkFailure}\nAccepting records an explicit trusted no-modification decision.` : "";
-    const approved = await ctx.ui.confirm(`Accept ${state.mode} ${object}/${taskId}?`, `Mode: ${state.mode}\nReport:\n${attempt.report ?? ""}\n\nCriteria and independent evidence:\n${task.acceptance.map((c, i) => `${c}: ${evidence[i]}`).join("\n")}${warning}`);
+    const approved = await confirmWorkflowScope(ctx, `Accept ${state.mode} ${object}/${taskId}?`, `Mode: ${state.mode}\nReport:\n${attempt.report ?? ""}\n\nCriteria and independent evidence:\n${task.acceptance.map((c, i) => `${c}: ${evidence[i]}`).join("\n")}${warning}`, () => {
+      try { requireTrusted(); return true; } catch { return false; }
+    });
     if (!approved) throw new Error("Acceptance cancelled by reviewer");
     requireTrusted();
     const current = options.workflows.getState(sid, object);

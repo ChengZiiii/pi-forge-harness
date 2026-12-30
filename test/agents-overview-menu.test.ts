@@ -476,6 +476,14 @@ describe("/agents lightweight overview navigation", () => {
     expect(rpc.custom).not.toHaveBeenCalled();
   });
 
+  it("keeps RPC overview a single standard select of six original values", async () => {
+    const h = makeHarness({ mode: "rpc", answers: [undefined] });
+    await showAgentsMenu(h.ctx, h.deps);
+    expect(h.ctx.ui.select).toHaveBeenCalledTimes(1);
+    expect(h.selects[0].options).toEqual(["Runs", "Roles", "Workflows", "Settings & schedules", "Health & diagnostics", "Top widget"]);
+    expect(h.custom).not.toHaveBeenCalled();
+  });
+
   it("catches source read failure and keeps the menu usable with unknown summaries", async () => {
     const h = makeHarness();
     h.read.mockImplementation(() => { throw new Error("source exploded"); });

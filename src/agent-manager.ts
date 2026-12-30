@@ -1,3 +1,8 @@
+import { validLimit, workflowKind, type ConcurrencyKind, type ConcurrencyLimit, type ConcurrencyResolver, type ConcurrencyResolution } from "./forge/concurrency.js";
+import { readyChildren } from "./forge/workflows/dynamic/dispatch.js";
+import type { DynamicRoot } from "./forge/workflows/dynamic/checkpoint-types.js";
+import type { EngineState } from "./forge/workflows/dynamic/engine.js";
+import type { SwarmLedger } from "./forge/workflows/swarm-scheduler.js";
 import { logger } from "./logger.js";
 /**
  * agent-manager.ts — Tracks agents, background execution, resume support.
@@ -19,7 +24,8 @@ import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-wor
 import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
 import type { TrustedBackgroundTaskEvent, TrustedForegroundBashSettlement } from "./forge/shell/tool.js";
 import { searchPrompt } from "./forge/permission-policy.js";
-import { isFullYolo, permissionEpoch, resolvePermission, type ResolvedPermission } from "./forge/permission-mode.js";
+import { resolveInvocationPermission, type InvocationPermission } from "./forge/permission-invocation.js";
+import { permissionEpoch, resolvePermission } from "./forge/permission-mode.js";
 import { currentTrust } from "./current-trust.js";
 import { getAllTypes, getAgentConfig, getConfig, isValidType } from "./agent-types.js";
 import {
@@ -151,11 +157,7 @@ export interface SpawnOptions {
   inheritContext?: boolean;
   thinkingLevel?: ThinkingLevel;
   isBackground?: boolean;
-  /**
-   * Skip the maxConcurrent queue check for this spawn — start immediately even
-   * if the configured concurrency limit would otherwise queue it. Used by the
-   * scheduler so a fired job can't be deferred past its trigger window.
-   */
+  /** @deprecated Ignored: scheduled work uses ordinary background admission. */
   bypassQueue?: boolean;
   /** Isolation mode — "worktree" creates a temp git worktree for the agent. */
   isolation?: IsolationMode;
@@ -306,6 +308,7 @@ interface DurableAttemptState {
 }
 
 type LivePermissionOwner = {
+  mainMode?: ExtensionContext["mode"];
   sessionId?: string;
   project?: string;
   projectTrusted?: boolean;
@@ -318,7 +321,7 @@ interface QueuedPermissionSnapshot {
   project: string;
   projectTrusted: boolean;
   epoch?: symbol;
-  permission: ResolvedPermission;
+  permission: InvocationPermission;
 }
 
 export class AgentManager {
@@ -376,7 +379,7 @@ export class AgentManager {
   /** Permission/owner snapshot captured when a background Worker is queued. */
   private queuedPermissions = new Map<string, QueuedPermissionSnapshot>();
   /** Shared background capacity seats held by approved background commands. */
-  private backgroundCommandSeats = new Map<string, { requestId: string; worker?: string; cwd?: string }>();
+  private backgroundCommandSeats = new Map<string, { kind?: ConcurrencyKind; root?: string; requestId: string; worker?: string; cwd?: string }>();
   private backgroundSeatSeq = 0;
   /**
    * Active durable attempt claims tracked for conflict admission. Entries are
@@ -657,24 +660,103 @@ export class AgentManager {
 
   private seatListener?: () => void;
   setBackgroundSeatListener(listener: () => void) { this.seatListener = listener; }
-  private backgroundSeatReleased() {
+  private backgroundSeatReleased(kind: ConcurrencyKind = "agent") {
     this.drainQueue();
-    if (this.backgroundOccupancy() < this.maxConcurrent) this.seatListener?.();
+    if (!this.getConcurrency(kind).full) this.seatListener?.();
   }
 
-  private backgroundOccupancy(): number {
-    return this.runningBackground + this.startingBackground + this.backgroundCommandSeats.size;
+  private resolver?: ConcurrencyResolver;
+  private readonly concurrencyListeners = new Set<() => void>();
+  onConcurrencyChanged(listener: () => void) {
+    this.concurrencyListeners.add(listener);
+    return () => this.concurrencyListeners.delete(listener);
+  }
+  private readonly liveSeats = new Map<string, { kind: ConcurrencyKind; root?: string; running: boolean }>();
+
+  /** The extension binds this synchronous resolver to the current session. */
+  setConcurrencyResolver(resolve?: ConcurrencyResolver) {
+    this.resolver = resolve;
+    this.refreshConcurrency();
   }
 
-  /** Shared live background accounting (agents + approved background commands). */
-  getBackgroundCapacity(): { active: number; max: number; running: number; starting: number; commands: number } {
-    return {
-      active: this.backgroundOccupancy(),
-      max: this.maxConcurrent,
-      running: this.runningBackground,
-      starting: this.startingBackground,
-      commands: this.backgroundCommandSeats.size,
-    };
+  refreshConcurrency() {
+    this.drainQueue();
+    this.seatListener?.();
+    for (const notify of [...this.concurrencyListeners]) notify();
+  }
+
+  private category(options: SpawnOptions): ConcurrencyKind {
+    const a = options.workflowAdmission;
+    if (!a) return "agent";
+    return a.dynamic ? "dynamic" : workflowKind(JSON.parse(a.expectedWorkflowState));
+  }
+
+  getConcurrency(kind: ConcurrencyKind, root?: string) {
+    const p = this.persistence;
+    const session = p && root ? p.ledger.runInfo(p.runId)?.parent_session : undefined;
+    const override = p && session && root ? p.ledger.runConcurrency(p.runId, session, root) : undefined;
+    const resolved: ConcurrencyResolution = this.resolver?.(kind, override) ?? (override !== undefined
+      ? { value: override, source: "run" } : { value: this.maxConcurrent, source: "builtin" });
+    if (!validLimit(resolved.value)) throw new Error("invalid concurrency limit");
+    // Union by dispatch ID: a staged batch is already in SQLite before publication.
+    const ids = new Map<string, string | undefined>();
+    if (p) for (const row of p.ledger.activeSeats(p.runId, kind)) ids.set(row.id, row.root);
+    let starting = 0, running = 0, commands = 0;
+    for (const [id, seat] of this.liveSeats) if (seat.kind === kind) {
+      ids.set(id, seat.root);
+      if (seat.running) running++; else starting++;
+    }
+    for (const [id, seat] of this.backgroundCommandSeats) if ((seat.kind ?? "agent") === kind) {
+      ids.set(seat.root ? seat.requestId : id, seat.root);
+      commands++;
+    }
+    const active = ids.size;
+    const local = root ? [...ids.values()].filter(r => r === root).length : active;
+    const full = resolved.value !== "unlimited" && active >= resolved.value;
+    return { kind, root, ...resolved, active, local, starting, running, commands, full,
+      waitReason: full ? `capacity limit reached (${active}/${resolved.value} active)` : undefined };
+  }
+
+  getRunConcurrency(session: string, root: string) {
+    const p = this.persistence;
+    if (!p) throw new Error("missing concurrency owner");
+    const state = p.ledger.concurrencyOwner(p.runId, session, root);
+    const kind = workflowKind(state);
+    const capacity = this.getConcurrency(kind, root);
+    // Dynamic's outer swarm is a template, not its runtime queue. A stage
+    // can be in flight, not yet expanded, or instantiated more than once.
+    if (kind === "dynamic") {
+      const checkpoint = p.ledger.dynamicCheckpoint(p.runId, root);
+      if (!checkpoint) throw new Error("missing Dynamic checkpoint");
+      const { snapshot } = JSON.parse(checkpoint.checkpoint) as { snapshot: DynamicRoot<{ engine: EngineState; children: Record<string, SwarmLedger> }> };
+      const { state: live, definition: { preview } } = snapshot;
+      const waiting = Object.values(live.engine.instances).flatMap(instance => {
+        const intent = instance.intent;
+        if (instance.state !== "pending" || intent?.step.op !== "stage") return [];
+        const child = live.children[intent.key];
+        if (!child) return [];
+        return readyChildren(preview.bindings.groups[intent.step.group], child).map(task => ({
+          id: `${intent.key}:${task.id}`, reason: task.waitReason ?? capacity.waitReason,
+        }));
+      });
+      return { ...capacity, session, programSeats: preview.program.limits.parallel, waiting };
+    }
+    const waiting = state.swarm?.tasks.filter(t => t.state === "ready" || t.waitReason).map(t => ({ id: t.id, reason: t.waitReason })) ?? [];
+    return { ...capacity, session, programSeats: state.swarm?.seats, waiting };
+  }
+
+  setRunConcurrency(session: string, root: string, value?: ConcurrencyLimit) {
+    const p = this.persistence;
+    if (!p || this.getActiveAgentId()) throw new Error("missing concurrency owner");
+    p.ledger.setRunConcurrency(p.runId, p.generation, session, root, value);
+    this.refreshConcurrency();
+    return this.getRunConcurrency(session, root);
+  }
+
+  /** Compatibility view for ordinary background commands. */
+  getBackgroundCapacity() {
+    const { active, value: max, running, starting, commands } = this.getConcurrency("agent");
+    return { active, max, running, starting, commands };
   }
 
   private static pathsOverlap(a: string, b: string): boolean {
@@ -1013,7 +1095,7 @@ export class AgentManager {
    * Atomically revalidate requester, capacity, foreground uncertainty and
    * existing claims, then reserve one shared background command seat.
    */
-  admitBackgroundCommand(input: { ctx: ExtensionContext; worker?: string; cwd: string; requestId: string }): BackgroundCommandAdmission {
+  admitBackgroundCommand(input: { dynamicRoot?: string; ctx: ExtensionContext; worker?: string; cwd: string; requestId: string }): BackgroundCommandAdmission {
     const inspect = this.inspectBackgroundRequester(input.ctx, input.worker);
     if (!inspect.ok) return inspect;
     const requester = inspect.value;
@@ -1038,11 +1120,12 @@ export class AgentManager {
     if (!cwdAllowed) {
       return { ok: false, code: "identity", reason: "background cwd is outside the owning project" };
     }
-    if (this.backgroundOccupancy() >= this.maxConcurrent) {
+    const capacity = this.getConcurrency(input.dynamicRoot ? "dynamic" : "agent", input.dynamicRoot);
+    if (capacity.full) {
       return {
         ok: false,
         code: "capacity",
-        reason: `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`,
+        reason: capacity.waitReason!,
       };
     }
     const conflict = this.backgroundConflict(cwdCanonical, input.worker);
@@ -1050,6 +1133,7 @@ export class AgentManager {
     const seatId = `bg-seat-${++this.backgroundSeatSeq}`;
     this.backgroundCommandSeats.set(seatId, {
       requestId: input.requestId,
+      ...(input.dynamicRoot ? { kind: "dynamic" as const, root: input.dynamicRoot } : {}),
       ...(input.worker ? { worker: input.worker } : {}),
       cwd: cwdCanonical,
     });
@@ -1058,7 +1142,7 @@ export class AgentManager {
       if (released) return false;
       released = true;
       const removed = this.backgroundCommandSeats.delete(seatId);
-      if (removed) this.backgroundSeatReleased();
+      if (removed) this.backgroundSeatReleased(input.dynamicRoot ? "dynamic" : "agent");
       return removed;
     };
     return { ok: true, seatId, requester, release };
@@ -1329,10 +1413,6 @@ export class AgentManager {
 
   /** Queue of background agents waiting to start. */
   private queue: { id: string; args: SpawnArgs }[] = [];
-  /** Number of currently running background agents. */
-  private runningBackground = 0;
-  /** Background starts that have reserved capacity but haven't reached running yet. */
-  private startingBackground = 0;
   /** Queued request intents that exist before any attempt/reservation is made. */
   private queuedRequests = new Map<string, { ledger: ForgeLedger; runId: string; generation: number; requestId: string }>();
   /** Host context needed to resume a durable attempt after its original spawn returned. */
@@ -1400,6 +1480,7 @@ export class AgentManager {
     return {
       ...(sessionId ? { sessionId } : {}),
       project,
+      mainMode: ownerCtx.mode,
       projectTrusted: currentTrust(ownerCtx),
       isProjectTrusted: () => ownerCtx.cwd === project && currentTrust(ownerCtx),
     };
@@ -1412,7 +1493,7 @@ export class AgentManager {
     // Bind both the decision and its epoch to the same live owner project.
     // A worktree's settings source is not a permission owner.
     const projectTrusted = owner.isProjectTrusted?.() === true;
-    const permission = resolvePermission({ sessionId, project, projectTrusted });
+    const permission = resolveInvocationPermission(resolvePermission({ sessionId, project, projectTrusted }), owner.mainMode);
     return {
       ownerKey: this.ownerKey(fallback),
       sessionId,
@@ -1444,11 +1525,11 @@ export class AgentManager {
     if (snapshot.sessionId && permissionEpoch(snapshot.sessionId, snapshot.project) !== snapshot.epoch) {
       return "permission authorization epoch changed after queueing; queued request will not start";
     }
-    const resolved = resolvePermission({
+    const resolved = resolveInvocationPermission(resolvePermission({
       sessionId: snapshot.sessionId,
       project: snapshot.project,
       projectTrusted: snapshot.projectTrusted,
-    });
+    }), current.mainMode);
     if (resolved.mode !== snapshot.permission.mode ||
         resolved.source !== snapshot.permission.source ||
         resolved.legacy !== snapshot.permission.legacy) {
@@ -1632,12 +1713,12 @@ export class AgentManager {
       try {
         // Match the controller even when its owner lookup fell back to standard
         // after a canceled switch: YOLO never authorizes a new executable.
-        const resolved = resolvePermission({
+        const resolved = resolveInvocationPermission(resolvePermission({
           sessionId: run.mainSessionId,
           project: typeof main.cwd === "string" && main.cwd.trim() ? main.cwd : undefined,
           projectTrusted: currentTrust(main),
-        });
-        if (isFullYolo(resolved)) {
+        }), main.mode);
+        if (resolved.mode === "yolo" && !resolved.legacy) {
           return operation && !signal.aborted && Date.now() <= deadline &&
             this.workerDesktopEligibility(record, run, run.toolInput).ok;
         }
@@ -1717,8 +1798,7 @@ export class AgentManager {
   /** Update the max concurrent background agents limit. */
   setMaxConcurrent(n: number) {
     this.maxConcurrent = Math.max(1, n);
-    // Start queued agents if the new limit allows
-    this.drainQueue();
+    this.refreshConcurrency();
   }
 
   getMaxConcurrent(): number {
@@ -2079,15 +2159,16 @@ export class AgentManager {
       ...(parentRecord ? { parentRecord } : {}),
       verifiedReadOnly: this.verifiedReadOnlyCapability(type, options, roleSnapshot),
     });
-    const atCapacity = options.isBackground === true && this.backgroundOccupancy() + staged >= this.maxConcurrent;
+    const capacity = options.isBackground ? this.getConcurrency(this.category(options), options.workflowAdmission?.rootId) : undefined;
+    const atCapacity = !!capacity?.full;
     if (atCapacity && options.workflowAdmission) {
-      const reason = `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`;
+      const reason = capacity!.waitReason!;
       // No reservation has been committed. Leave this task ready for the next seat release.
       throw new Error(reason);
     }
     const willQueue = atCapacity;
     if (willQueue) {
-      this.persistQueueIntent(id, type, prompt, options, `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`);
+      this.persistQueueIntent(id, type, prompt, options, capacity!.waitReason!);
     }
     // Honor a caller-supplied correlation id (used by tests and by
     // any future code path that wants a deterministic id) but always
@@ -2162,7 +2243,7 @@ export class AgentManager {
 
     if (willQueue) {
       record.status = "queued";
-      record.waitReason = `capacity limit reached (${this.backgroundOccupancy()}/${this.maxConcurrent} active)`;
+      record.waitReason = this.getConcurrency("agent").waitReason;
       this.queuedPermissions.set(id, this.permissionSnapshotFor(record, ctx));
       this.queue.push({ id, args });
       return;
@@ -2171,11 +2252,11 @@ export class AgentManager {
     // Reserve a capacity seat synchronously before any async worktree setup so
     // concurrent spawns can never over-admit past maxConcurrent.
     const slot = { held: options.isBackground === true };
-    if (slot.held) this.startingBackground++;
+    if (slot.held) this.liveSeats.set(id, { kind: this.category(options), root: options.workflowAdmission?.rootId, running: false });
     // startAgent is async (worktree creation is non-blocking) — catch
     // late startup failures and clean up the record.
     this.startAgent(id, record, args, slot, prepared).catch((err) => {
-      if (slot.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
+      this.liveSeats.delete(id);
       // Clean up orphaned record on startup failure (e.g. worktree creation).
       this.sessionUsage.spawnedAgents--;
       record.status = "error";
@@ -2302,7 +2383,8 @@ export class AgentManager {
         const committed = dState.ledger.admit(dState.runId, dState.generation, {
           session: dState.ledger.runInfo(dState.runId)?.parent_session ?? "",
           objectId: admitted.objectId,
-          ...(admitted.dynamic ? { dynamic: admitted.dynamic, sessionCapacity: this.maxConcurrent } : {}),
+          sessionCapacity: this.getConcurrency(this.category(options), admitted.rootId).value,
+          ...(admitted.dynamic ? { dynamic: admitted.dynamic } : {}),
           rootId: admitted.rootId,
           taskId,
           workflowTaskId: admitted.workflowTaskId,
@@ -2329,7 +2411,8 @@ export class AgentManager {
         d.ledger.reserve(
           { runId: d.runId, taskId, attempt: options.attempt ?? 1, dispatchId: id, generation: d.generation, requestId: id, requestDigest: this.requestDigest(type, prompt, options) },
           ledgerClaims,
-          { workspaceRoot: effectiveCwd, unknownWrite, autoTask },
+          { workspaceRoot: effectiveCwd, unknownWrite, autoTask,
+            ...(options.isBackground && { seat: { kind: "agent" as const, limit: this.getConcurrency("agent").value } }) },
         );
       }
 
@@ -2360,7 +2443,7 @@ export class AgentManager {
     this.assertDispatchAllowed();
     // Release a pre-reserved capacity seat if startup abandons before running.
     const releaseSlot = () => {
-      if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
+      if (slot?.held) { slot.held = false; this.liveSeats.delete(id); }
     };
     // Caller-supplied final admission check at the real start boundary.
     const checkBeforeStart = reserved ? options.workflowAdmission?.validateBeforePrompt : options.workflowAdmission?.validateBeforeAdmission ?? options.preStartCheck;
@@ -2463,8 +2546,9 @@ export class AgentManager {
     record.startedAt = Date.now();
     this.syncAttemptHistory(record);
     if (options.isBackground) {
-      if (slot?.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
-      this.runningBackground++;
+      if (slot) slot.held = false;
+      const seat = this.liveSeats.get(id);
+      if (seat) seat.running = true;
     }
     this.onStart?.(record);
 
@@ -2767,7 +2851,7 @@ export class AgentManager {
 
     // Background agent bookkeeping
     if (isBackground) {
-      this.runningBackground--;
+      this.liveSeats.delete(record.id);
       try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
       this.drainQueue();
     }
@@ -2779,7 +2863,7 @@ export class AgentManager {
     // Use head-index instead of .shift() to avoid O(N²) on large queues (P5).
     let head = 0;
     while (head < this.queue.length) {
-      if (this.backgroundOccupancy() >= this.maxConcurrent) break;
+      if (this.getConcurrency("agent").full) break;
       const next = this.queue[head];
       const record = this.agents.get(next.id);
       if (record?.status !== "queued") { head++; continue; }
@@ -2827,18 +2911,13 @@ export class AgentManager {
       this.queuedPermissions.delete(next.id);
       head++;
       const slot = { held: true };
-      this.startingBackground++;
+      this.liveSeats.set(next.id, { kind: "agent", running: false });
       // startAgent is async — handle late failures via catch
       this.startAgent(next.id, record, next.args, slot).catch((err) => {
-        if (slot.held) { slot.held = false; this.startingBackground = Math.max(0, this.startingBackground - 1); }
+        this.liveSeats.delete(next.id);
         // Late failure (e.g. strict worktree-isolation) — clean up counters,
         // surface on the record so the user/agent can see it via /agents, then keep draining.
         this.sessionUsage.spawnedAgents--;
-        // runningBackground is only incremented after successful startup; do not
-        // decrement it when startAgent throws before that point.
-        if (record.status === "running") {
-          this.runningBackground--;
-        }
         record.status = "error";
         record.error = err instanceof Error ? err.message : String(err);
         record.completedAt = Date.now();
@@ -3210,6 +3289,9 @@ export class AgentManager {
     this.ownerStopListeners.clear();
     this.activeAttemptClaims.clear();
     this.backgroundCommandSeats.clear();
+    this.liveSeats.clear();
+    this.concurrencyListeners.clear();
+    this.resolver = undefined;
     // Settle every non-terminal record — queue members, dequeued-but-still-
     // starting (status "queued"), and running. Clearing the gate map alone
     // would leave spawn-time promises pending for waitForAll()/get-result.

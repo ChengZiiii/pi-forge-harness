@@ -1,6 +1,7 @@
+import { ForgeDock, dockApi } from "./ui/dock.js";
 import { workReminder, originalReminder } from "./forge/workflows/work-context.js";
 import { sessionSource } from "./forge/workflows/session-source.js";
-import { setLanguage } from "./i18n.js";
+import { setLanguage, t } from "./i18n.js";
 import { logger } from "./logger.js";
 /**
  * pi-agents — A pi extension providing Claude Code-style autonomous sub-agents.
@@ -22,6 +23,7 @@ import path from "node:path";
 import { ForgeLedger, canonicalClaimPath, runIdFor, type Claim } from "./forge/ledger.js";
 import { clearSessionGrants } from "./forge/permission-policy.js";
 import { registerPermissionGate } from "./forge/permission-gate.js";
+import { startPreferences, stopPreferences, activePreferences } from "./forge/preference-binding.js";
 import { resolvePermission } from "./forge/permission-mode.js";
 import { currentTrust } from "./current-trust.js";
 import { ForgeRuntime } from "./forge/runtime.js";
@@ -341,6 +343,12 @@ export default async function (pi: ExtensionAPI) {
   pi.events.emit(channel, probe);
   if (probe.claimed) return;
   const mainHarness = acquireMainHarness(pi);
+  const dock = new ForgeDock();
+  const hostApi = pi;
+  let agentCatalog: ReturnType<typeof bindAgentCatalog>;
+  pi = dockApi(pi, dock, tool => {
+    agentCatalog = bindAgentCatalog(hostApi, tool, () => runtime.isReady());
+  });
   pi.events.on(channel, request => {
     if (request && typeof request === "object" && "claimed" in request && request.claimed === false) {
       request.claimed = true;
@@ -469,9 +477,10 @@ export default async function (pi: ExtensionAPI) {
   const workflowCommands = registerWorkflowCommands(pi, workflows, (session, resume) => { if (resume) wake?.resume(); queueGoalWake(session); }, session => onExecutionChanged(session), () => backgroundTaskIds(),
     (object, taskId, ctx) => reviewAccept(object, taskId, ctx), messaging,
     loadSettings(process.cwd(), { projectTrusted: false }).progressiveToolDisclosure === true,
-    () => isAgentsMenuBusy());
+    () => isAgentsMenuBusy(), { getRunConcurrency: (sid, root) => manager.getRunConcurrency(sid, root), setRunConcurrency: (sid, root, value) => manager.setRunConcurrency(sid, root, value) });
   const desktopOwners = new Map<string, { ctx: ExtensionContext; project: string }>();
   pi.on("session_start", (_event, ctx) => {
+    dock.start();
     try {
       const sessionId = ctx.sessionManager?.getSessionId?.();
       if (!sessionId || !ctx.cwd) return;
@@ -921,6 +930,15 @@ export default async function (pi: ExtensionAPI) {
   }
 
   let forgeLedger: ForgeLedger | undefined;
+  let sessionRun: { project: string; sessionId: string; file?: string; runId: string } | undefined;
+  const boundRun = (project: string, sessionId: string, ctx: ExtensionContext) => {
+    const owner = sessionRun;
+    if (!owner) return runIdFor(project, sessionId);
+    if (owner.project !== project || owner.sessionId !== sessionId || owner.file !== ctx.sessionManager.getSessionFile()) {
+      throw new Error("Session file changed");
+    }
+    return owner.runId;
+  };
   let control: { runId: string; owner: string; generation: number } | undefined;
   let observationTimer: ReturnType<typeof setTimeout> | undefined;
   const observedAttempts = new Set<string>();
@@ -961,7 +979,7 @@ export default async function (pi: ExtensionAPI) {
     }
     if (gap) return { messages: gap };
   });
-  pi.on("session_tree", (_event, ctx) => { workflows.clearFocus(ctx.sessionManager.getSessionId()); gapTurn = undefined; });
+  pi.on("session_tree", (_event, ctx) => { dock.changeBranch(); workflows.clearFocus(ctx.sessionManager.getSessionId()); gapTurn = undefined; });
   function scheduleWorkflowGap(record: AgentRecord): boolean {
     const owner = control, ledger = forgeLedger, ctx = currentCtx, session = runtime.status().sessionId;
     if (!owner || !ledger || !ctx || !session) return false;
@@ -1099,7 +1117,15 @@ export default async function (pi: ExtensionAPI) {
     delivery?.dispose(); delivery = undefined;
     workflowWidget.dispose();
   }
-  pi.on("agent_end", () => { setImmediate(() => requests?.refresh()); });
+  pi.on("agent_end", (_event, ctx) => {
+    activePreferences()?.flush();
+    const run = sessionRun;
+    if (run?.file && control?.runId === run.runId && ctx.sessionManager.getSessionId() === run.sessionId && ctx.sessionManager.getSessionFile() === run.file) {
+      try { forgeLedger?.materializeSessionRun(run.runId, run.file); }
+      catch (error) { logger.warn("Could not bind materialized session file", { error: String(error) }); }
+    }
+    setImmediate(() => requests?.refresh());
+  });
   function bindWorkflowWidget(ctx: ExtensionContext, ledger: ForgeLedger, runId: string, generation: number, sessionId: string) {
     disposeWorkflowViews();
     const current = () => currentCtx === ctx && control?.generation === generation && control.runId === runId &&
@@ -1147,6 +1173,7 @@ export default async function (pi: ExtensionAPI) {
     disposeWorkflowViews();
     dynamic.dispose();
     currentCtx = ctx;
+    sessionRun = undefined;
     // Main harness lifecycle: each real session start (startup/new/resume/
     // reload/fork) begins a new attempt generation under the stable key.
     mainHarness.onSessionStart(ctx);
@@ -1168,8 +1195,11 @@ export default async function (pi: ExtensionAPI) {
       await reloadCustomAgents(ctx.cwd, { projectTrusted: trustedProject });
       mkdirSync(dataRoot, { recursive: true });
       forgeLedger ??= new ForgeLedger(path.join(dataRoot, "ledger.sqlite"));
+      startPreferences(ctx, manager, path.join(dataRoot, "ledger.sqlite"));
       const ledger = forgeLedger;
-      const runId = runIdFor(project, sessionId);
+      const file = ctx.sessionManager.getSessionFile();
+      const runId = ledger.bindSessionRun(project, sessionId, file);
+      sessionRun = { project, sessionId, file, runId };
       ledger.openRun({ runId, project, parentSession: sessionId });
       const owner = randomUUID();
       const generation = ledger.acquireControl(runId, owner);
@@ -1347,6 +1377,7 @@ export default async function (pi: ExtensionAPI) {
   // Runtime shutdown is not a user's workflow stop. Fence dispatch first and
   // retain unresolved durable attempts for recovery before stopping children.
   pi.on("session_shutdown", async (event, ctx) => {
+    dock.shutdown();
     const session = ctx?.sessionManager.getSessionId() ?? runtime.status().sessionId;
     if (session) workflows.clearFocus(session);
     gapTurn = undefined;
@@ -1356,7 +1387,7 @@ export default async function (pi: ExtensionAPI) {
     // Main harness lifecycle: quit destroys the core; replacement reasons
     // only retire the current generation until the next session_start.
     const closingSession = runtime.status().sessionId;
-    if (closingSession) clearSessionGrants(closingSession);
+    if (closingSession) { stopPreferences(closingSession); clearSessionGrants(closingSession); }
     mainHarness.onSessionShutdown(event.reason);
     stopObservation();
     manager.stopDispatch();
@@ -1641,7 +1672,7 @@ export default async function (pi: ExtensionAPI) {
 
   // ---- Tools ----
   const agentTool = createAgentTool(toolCtx);
-  const agentCatalog = bindAgentCatalog(pi, agentTool, () => runtime.isReady());
+  // dockApi binds the actual registered definition after adapting execute.
   pi.registerTool(agentTool);
   pi.registerTool(createSessionSearchTool({ allowedTools: workflowCommands.recallTools }));
   pi.registerTool(createGetResultTool(toolCtx));
@@ -1870,7 +1901,7 @@ export default async function (pi: ExtensionAPI) {
     return {
       sessionId,
       project,
-      runId: runIdFor(project, sessionId),
+      runId: boundRun(project, sessionId, ctx),
       runtimeEpoch: status.epoch,
       controller: control ? { ...control } : undefined,
     };
@@ -1891,7 +1922,7 @@ export default async function (pi: ExtensionAPI) {
       if (
         sessionId !== binding.sessionId
         || project !== binding.project
-        || runIdFor(project, sessionId) !== binding.runId
+        || boundRun(project, sessionId, ctx) !== binding.runId
         || status.epoch !== expectedEpoch
         || status.sessionId !== binding.sessionId
         || status.project !== binding.project
@@ -1933,7 +1964,7 @@ export default async function (pi: ExtensionAPI) {
   const currentRunId = (ctx: any) => {
     const sid = ctx?.sessionManager?.getSessionId?.();
     if (!sid) return undefined;
-    try { return runIdFor(canonicalClaimPath(ctx.cwd), sid); } catch { return undefined; }
+    try { return boundRun(canonicalClaimPath(ctx.cwd), sid, ctx); } catch { return undefined; }
   };
   const buildForgeStatus = (ctx: any) => {
     const sessionId = ctx?.sessionManager?.getSessionId?.();
@@ -1953,6 +1984,13 @@ export default async function (pi: ExtensionAPI) {
             .filter(item => item.state === "claimed")
             .map(item => ({ wakeId: item.wakeId, reason: item.reason ?? "claimed; awaiting delivery observation" })),
           stats: forgeLedger.stats(),
+          ...(sessionId && currentTrust(ctx) ? (() => {
+            const history = forgeLedger!.unverifiedSessionHistory(canonicalClaimPath(ctx.cwd), sessionId);
+            return history ? { unverifiedSessionOrigin: {
+              explanation: t("Prior session origin is unverified. History is read-only; prior approvals, run limits and control are not restored. Review the history and use the existing explicit authorization flow for a new run. Unconfirmed old work retains its claims.", "旧会话来源未核实。历史仅供只读查看，不恢复旧批准、本次上限或控制权。请核对历史并通过现有显式授权流程新建运行；未确认停止的旧任务继续保留资源占用。"),
+              history,
+            } } : {};
+          })() : {}),
         };
       } catch (error) { ledgerView.error = error instanceof Error ? error.message : String(error); }
     }

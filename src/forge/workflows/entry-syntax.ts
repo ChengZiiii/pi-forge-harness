@@ -68,6 +68,7 @@ const ACTION_ZH: Record<string, string> = {
 // Keep it aligned with the existing explicit command handlers.
 const ACTIONS: Record<CommandKind, readonly Action[]> = {
   plan: [
+    { action: "progress", description: "Edit Plan progress", zh: "编辑计划进度" },
     ...draftActions,
     { action: "entry", description: "Show session mode and bindings", zh: "显示模式和绑定" },
     { action: "new", description: "Enter Plan Mode for a new object [object]", zh: "确认进入新对象的规划模式 [对象]" },
@@ -155,7 +156,7 @@ const ACTIONS: Record<CommandKind, readonly Action[]> = {
 };
 
 // Recognition and non-empty prefixes always use the complete action table.
-const shortcuts = new Set(["new", "draft", "help", "list", "show", "edit", "exit", "approve", "approve-run", "run",
+const shortcuts = new Set(["new", "draft", "help", "list", "show", "edit", "exit", "progress", "approve", "approve-run", "run",
   "pause", "resume", "stop", "close", "complete", "start", "cancel", "pause-dispatch", "resume-dispatch", "pause-supervision", "resume-supervision"]);
 
 function actionsFor(kind: CommandKind): readonly Action[] {

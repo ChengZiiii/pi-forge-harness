@@ -1,15 +1,10 @@
 /**
- * health-view.ts — TUI overlay for the `/agents → Health check` command.
- *
- * Renders a `HealthReport` as a read-only scrollable text buffer using
- * `ctx.ui.editor(...)`. The editor is the same primitive used by
- * "View execution tree" and the prompt-compression comparison view, so
- * the rendering cost is one offscreen buffer and keybindings come for
- * free (Esc/Enter to close).
+ * health-view.ts — read-only details for `/agents → Health check`.
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { t } from "../i18n.js";
+import { showReadOnlyPanel } from "./read-only-panel.js";
 import type { AgentManager } from "../agent-manager.js";
 import {
   buildHealthReport,
@@ -247,6 +242,6 @@ export async function showHealth(
     bash: observeBash(ctx, deps),
   });
   const text = formatHealthReport(report);
-  await ctx.ui.editor(t("Health check", "健康检查"), text);
+  await showReadOnlyPanel(ctx, t("Health check", "健康检查"), text);
   return report;
 }

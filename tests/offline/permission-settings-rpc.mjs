@@ -58,7 +58,7 @@ try {
       assertOverviewPayload(overview);
       pick(overview, 'Settings & schedules');
       pick(await select(), 'Settings');
-      pick(await select(), 'Permissions & desktop (session / trusted project / global)');
+      pick(await select(), 'Permissions & access control (session / trusted project / global)');
       const effectiveLabel = current === 'standard' ? 'standard' : current === 'readOnly' ? 'auto-approve read-only' : 'YOLO';
       pick(await select(), `Permission mode (effective: ${effectiveLabel} · from global default)`);
       let menu = await select();
@@ -172,7 +172,7 @@ try {
       const select = async () => { const s = await waitSelectFrom(proc, idx); idx = s.index + 1; return s.event; };
       pick(proc, await select(), 'Settings & schedules');
       pick(proc, await select(), 'Settings');
-      pick(proc, await select(), 'Permissions & desktop (session / trusted project / global)');
+      pick(proc, await select(), 'Permissions & access control (session / trusted project / global)');
       const permEntry = await select();
       pick(proc, permEntry, permEntry.options.find(o => o.startsWith('Permission mode (effective:')));
       return await select();

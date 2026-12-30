@@ -3,6 +3,8 @@ import { parseArgs, type ExtensionAPI, type ToolDefinition } from "@earendil-wor
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { toolProvenance } from "../permission-gate.js";
+import { Text } from "../../ui/tui-shim.js";
+import { workflowToolResult } from "../../ui/workflow-tool-summary.js";
 
 const controls = ["pause", "resume", "stop"];
 const supervision = ["pause", "resume", "discard"];
@@ -33,14 +35,20 @@ const signatures: Record<string, Record<string,string>> = {
   work_update: { record },
 };
 export function conciseTool(tool: ToolDefinition): ToolDefinition {
+  const renderResult: NonNullable<ToolDefinition["renderResult"]> = (result, options, _theme, context) =>
+    workflowToolResult(result, options.expanded, context.isError);
+  const renderCall: NonNullable<ToolDefinition["renderCall"]> = (args, _theme, context) =>
+    new Text(context.expanded ? `${tool.name}
+${JSON.stringify(args, null, 2)}` : tool.name, 0, 0);
+  const displayed = { ...tool, renderCall: tool.renderCall ?? renderCall, renderResult: tool.renderResult ?? renderResult };
   const signature = signatures[tool.name];
-  if (!signature) return tool;
+  if (!signature) return displayed;
   const parameters = tool.parameters as any;
   const properties = { ...parameters.properties };
   for (const [name, description] of Object.entries(signature)) {
     properties[name] = properties[name].type === "array" ? Type.Array(Type.Object({}), { description }) : Type.Object({}, { description });
   }
-  return { ...tool, parameters: { ...parameters, properties }, prepareArguments(args) {
+  return { ...displayed, parameters: { ...parameters, properties }, prepareArguments(args) {
     return validateToolArguments(tool, { type: "toolCall", id: tool.name, name: tool.name, arguments: args as any });
   } };
 }

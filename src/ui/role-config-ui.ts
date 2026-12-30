@@ -1959,7 +1959,6 @@ export async function showTextPreview(
     await ctx.ui.custom(
       (tui, _theme, _kb, done) =>
         new PreviewComponent(tui as import("./tui-shim.js").TUI, model, () => done(undefined)),
-      { overlay: true, overlayOptions: previewOverlayOptions() },
     );
     return;
   }

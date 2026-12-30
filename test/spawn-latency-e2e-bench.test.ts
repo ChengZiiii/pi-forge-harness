@@ -72,6 +72,9 @@ vi.mock("@earendil-works/pi-coding-agent", async () => {
 });
 
 vi.mock("../src/agent-types.js", () => ({
+  // Model the uninitialized registry directly. A missing export makes Vitest
+  // build and throw a diagnostic on every role check in the timed loop.
+  getAllTypes: () => [],
   getConfig: vi.fn(() => ({
     displayName: "Explore",
     description: "Explore",

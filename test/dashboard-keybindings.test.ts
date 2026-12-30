@@ -145,6 +145,57 @@ describe("AgentDashboard swarm interaction", () => {
     vi.useRealTimers();
   });
 
+  it("fits the panel budget on resize, reveals selection, and rejects blind input", async () => {
+    const { visibleWidth } = await import("../src/ui/tui-shim.js");
+    const manager = new SwarmMockManager();
+    manager.agents = swarmAgents(32);
+    manager.agents[0].description = "宽字符".repeat(40);
+    const tui = mockTui(35, 120);
+    const done = vi.fn();
+    const view = vi.fn(async () => {});
+    const dash = new AgentDashboard(tui as never, { manager: manager as never, agentActivity: new Map(), onViewConversation: view }, done);
+    const render = (width: number, rows: number) => {
+      tui.terminal.rows = rows;
+      const lines = dash.render(width);
+      expect(lines.length).toBeLessThanOrEqual(rows);
+      expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
+      return lines;
+    };
+    render(120, 35);
+    expect(render(48, 7).at(-1)).toContain("Esc");
+    for (let i = 0; i < 10; i++) dash.handleInput("j");
+    expect(render(48, 7).find(line => line.startsWith("❯"))).toContain("worker 11");
+    expect(render(100, 6).at(-1)).toContain("Esc");
+    render(120, 35);
+    expect(render(48, 7).find(line => line.startsWith("❯"))).toContain("worker 11");
+    expect(render(20, 3)[0]).toContain("Esc");
+    dash.handleInput(String.fromCharCode(13));
+    expect(view).not.toHaveBeenCalled();
+    dash.handleInput(String.fromCharCode(27));
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores the selected agent and checked ids after a child closes", () => {
+    const manager = new SwarmMockManager();
+    manager.agents = swarmAgents(3);
+    const position: import("../src/ui/agent-dashboard.js").DashboardPosition = {};
+    const seen: string[] = [];
+    const create = () => new AgentDashboard(mockTui() as never, {
+      manager: manager as never, agentActivity: new Map(), position,
+      onViewConversation: async (record) => { seen.push(record.id); },
+    }, () => {});
+    const first = create();
+    first.handleInput("\x1b[B");
+    first.handleInput(" ");
+    first.handleInput("\r");
+    expect(position.id).toBe("swarm-agent-2");
+    expect(position.checked).toEqual(["swarm-agent-2"]);
+    const second = create();
+    second.handleInput("\r");
+    expect(seen).toEqual(["swarm-agent-2", "swarm-agent-2"]);
+    second.dispose();
+  });
+
   it("renders swarm members and navigates with vim keys", () => {
     const manager = new SwarmMockManager();
     manager.agents = swarmAgents(5);

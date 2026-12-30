@@ -342,19 +342,21 @@ describe("role pool rendering and component input", () => {
       ]);
       expect(ctx._calls.select[0].options.some((option: string) => option.includes("legend"))).toBe(false);
 
-      // RPC/minimal contexts expose ui.custom but resolve it to undefined; the
-      // fallback select must still open the pool instead of silently exiting.
-      const undefinedCustomCtx = createScriptedCtx({ env: t.env, custom: async () => undefined });
-      undefinedCustomCtx.answer("select", label);
-      const fallbackAction = await showRolePoolComponent(undefinedCustomCtx as any, {
-        rows,
-        state: createRolePoolState(),
-        snapshot,
-        title: "Role Pool",
-      });
-      expect(fallbackAction?.action).toBe("open");
-      expect(undefinedCustomCtx._calls.select[0].title).toContain("Role Pool (");
-      expect(undefinedCustomCtx._calls.select[0].options.length).toBe(rows.length + 5);
+      // A cancelled custom page must not reopen as a standard select.
+      const cancelledCtx = createScriptedCtx({ env: t.env, custom: async () => undefined });
+      expect(await showRolePoolComponent(cancelledCtx as any, {
+        rows, state: createRolePoolState(), snapshot, title: "Role Pool",
+      })).toBeUndefined();
+      expect(cancelledCtx._calls.select).toHaveLength(0);
+
+      // Explicit RPC uses the standard selector even if custom is exposed.
+      const rpcCtx = createScriptedCtx({ env: t.env, custom: async () => { throw new Error("custom called in RPC"); } });
+      (rpcCtx as any).mode = "rpc";
+      rpcCtx.answer("select", label);
+      expect((await showRolePoolComponent(rpcCtx as any, {
+        rows, state: createRolePoolState(), snapshot, title: "Role Pool",
+      }))?.action).toBe("open");
+      expect(rpcCtx._calls.select[0].options).toHaveLength(rows.length + 5);
 
       const emptyCtx = createScriptedCtx({ env: t.env });
       emptyCtx.answer("select", "New role");

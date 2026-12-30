@@ -1,3 +1,4 @@
+import { validLimit, workflowKind, type ConcurrencyKind, type ConcurrencyLimit } from "./concurrency.ts";
 import { taskSettled } from "./workflows/swarm-scheduler.ts";
 import type { Decision, WorkflowState } from "./workflows/workflow-types.js";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
@@ -53,7 +54,7 @@ export function runIdFor(project: string, sessionId: string): string {
 export type LedgerOptions = { migrationBackupPath?: string; migrationFault?: string; now?: () => number };
 export type DecisionInput = { decisionId: string; workflowId: string; action: string; scope: string; digest: string; shownVersion: string; session: string; source: string; expiresAt?: number };
 export type DynamicReservation = { template: string; child: string; resources: string[]; commit: () => void };
-export type AdmitInput = { dynamic?: DynamicReservation; sessionCapacity?: number; session: string; objectId: string; rootId: string; taskId: string; workflowTaskId: string; taskDefinition: string; attemptId: string; ownerEpoch: number; expectedWorkflowState: string; nextWorkflowState: string; attempt: number; claims: Claim[]; workspaceRoot?: string; unknownWrite?: boolean; autoTask?: boolean; decisionId?: string; requestId?: string; definitionDigest: string; role: string; roleDigest: string; modelBinding?: { provider?: string; modelId?: string; source: string } };
+export type AdmitInput = { dynamic?: DynamicReservation; sessionCapacity?: ConcurrencyLimit; session: string; objectId: string; rootId: string; taskId: string; workflowTaskId: string; taskDefinition: string; attemptId: string; ownerEpoch: number; expectedWorkflowState: string; nextWorkflowState: string; attempt: number; claims: Claim[]; workspaceRoot?: string; unknownWrite?: boolean; autoTask?: boolean; decisionId?: string; requestId?: string; definitionDigest: string; role: string; roleDigest: string; modelBinding?: { provider?: string; modelId?: string; source: string } };
 export type AdmitResult = { admitted: true; attemptId: string; ownerEpoch: number; state: string };
 export type WorkflowAdmissionIntent = { requestId: string; rootId: string; objectId: string; taskId: string; attemptId: string; ownerEpoch: number; definitionDigest: string; role: string; roleDigest: string; modelBinding?: { provider?: string; modelId?: string; source: string } };
 export type WorkflowStartCommit = {
@@ -162,6 +163,7 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS dynamic_roots(run_id TEXT NOT NULL REFERENCES runs(run_id), root TEXT NOT NULL, seq INTEGER NOT NULL, checkpoint TEXT NOT NULL, PRIMARY KEY(run_id,root));
       CREATE TABLE IF NOT EXISTS dynamic_events(run_id TEXT NOT NULL, root TEXT NOT NULL, seq INTEGER NOT NULL, operation TEXT NOT NULL, event TEXT NOT NULL,
         PRIMARY KEY(run_id,root,seq), UNIQUE(run_id,root,operation), FOREIGN KEY(run_id,root) REFERENCES dynamic_roots(run_id,root));
+      CREATE TABLE IF NOT EXISTS run_origins(run_id TEXT PRIMARY KEY, session_path TEXT NOT NULL, file_id TEXT);
       CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, project TEXT NOT NULL, parent_session TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, owner TEXT);
       CREATE TABLE IF NOT EXISTS attempts(dispatch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), task_id TEXT NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL, child_id TEXT UNIQUE, state TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, claims_released INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, evidence TEXT, bash_evidence TEXT NOT NULL DEFAULT '[]', unknown_since INTEGER, stop_evidence TEXT, observation_reason TEXT, observation_state TEXT, accepted_by_run TEXT, accepted_by_generation INTEGER, request_id TEXT, scope_root TEXT, unknown_write INTEGER NOT NULL DEFAULT 0, auto_task INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,task_id,attempt));
       CREATE TABLE IF NOT EXISTS claims(dispatch_id TEXT NOT NULL REFERENCES attempts(dispatch_id), path TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(dispatch_id,path));
@@ -174,6 +176,8 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS workflows(run_id TEXT NOT NULL REFERENCES runs(run_id), session_id TEXT NOT NULL, object_id TEXT NOT NULL, state TEXT NOT NULL, workflow_id TEXT, state_version INTEGER NOT NULL DEFAULT 0, created_at INTEGER, updated_at INTEGER, PRIMARY KEY(run_id,session_id,object_id));
       CREATE TABLE IF NOT EXISTS project_definitions(project TEXT NOT NULL, definition_id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(project,definition_id));
       CREATE TABLE IF NOT EXISTS project_file_index(project TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, relative TEXT NOT NULL, digest TEXT NOT NULL, content TEXT NOT NULL, summary TEXT, PRIMARY KEY(project,kind,object_id));
+      CREATE TABLE IF NOT EXISTS concurrency_overrides(run_id TEXT NOT NULL REFERENCES runs(run_id), session_id TEXT NOT NULL, root_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(run_id,session_id,root_id));
+      CREATE TABLE IF NOT EXISTS dispatch_seats(dispatch_id TEXT PRIMARY KEY REFERENCES attempts(dispatch_id) ON DELETE CASCADE, kind TEXT NOT NULL, root_id TEXT);
       CREATE TABLE IF NOT EXISTS workflow_admissions(run_id TEXT NOT NULL REFERENCES runs(run_id),session_id TEXT NOT NULL,object_id TEXT NOT NULL,root_id TEXT NOT NULL,task_id TEXT NOT NULL,attempt_id TEXT NOT NULL,owner_epoch INTEGER NOT NULL,definition_digest TEXT NOT NULL,role TEXT NOT NULL,role_digest TEXT NOT NULL,model_provider TEXT,model_id TEXT,model_source TEXT,created_at INTEGER NOT NULL,PRIMARY KEY(run_id,root_id,task_id),UNIQUE(run_id,attempt_id),UNIQUE(run_id,session_id,object_id,task_id,owner_epoch));
       CREATE TABLE IF NOT EXISTS supervised_bindings(run_id TEXT NOT NULL REFERENCES runs(run_id),session_id TEXT NOT NULL,request_id TEXT NOT NULL,provider TEXT NOT NULL,model_id TEXT NOT NULL,source TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(run_id,session_id,request_id));
       CREATE TABLE IF NOT EXISTS workflow_transfers(transfer_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, project TEXT NOT NULL, object_id TEXT NOT NULL, from_run_id TEXT NOT NULL, from_session TEXT NOT NULL, from_generation INTEGER NOT NULL, to_run_id TEXT NOT NULL, to_session TEXT NOT NULL, to_generation INTEGER, evidence TEXT NOT NULL, transferred_at INTEGER NOT NULL);
@@ -1032,6 +1036,50 @@ export class ForgeLedger {
     });
   }
 
+  /** Unresolved attempts still hold their seat after recovery. Older workflow
+   * rows predate dispatch_seats, so derive their category from the owner. */
+  activeSeats(runId: string, kind: ConcurrencyKind) {
+    const rows = this.db.prepare(`SELECT a.dispatch_id AS id, coalesce(s.root_id,w.root_id) AS root, w.object_id AS objectId,
+      s.kind, CASE WHEN s.kind IS NULL THEN f.state END AS legacy
+      FROM attempts a LEFT JOIN dispatch_seats s USING(dispatch_id)
+      LEFT JOIN workflow_admissions w ON w.run_id=a.run_id AND w.attempt_id=a.dispatch_id
+      LEFT JOIN workflows f ON f.run_id=w.run_id AND f.session_id=w.session_id AND f.object_id=w.object_id
+      WHERE a.run_id=? AND a.stopped=0 AND (s.kind=? OR (s.kind IS NULL AND w.attempt_id IS NOT NULL))`)
+      .all(runId, kind) as { id: string; root?: string; objectId?: string; kind?: string; legacy?: string }[];
+    return rows.filter(row => row.kind === kind || (row.legacy && workflowKind(JSON.parse(row.legacy)) === kind));
+  }
+
+  runConcurrency(runId: string, session: string, root: string): ConcurrencyLimit | undefined {
+    const row = this.db.prepare("SELECT value FROM concurrency_overrides WHERE run_id=? AND session_id=? AND root_id=?")
+      .get(runId, session, root) as { value: string } | undefined;
+    if (!row) return;
+    const value = JSON.parse(row.value);
+    if (!validLimit(value)) throw new Error("invalid run concurrency");
+    return value;
+  }
+
+  concurrencyOwner(runId: string, session: string, root: string): WorkflowState {
+    const row = this.db.prepare("SELECT state FROM workflows WHERE run_id=? AND session_id=? AND coalesce(json_extract(state,'$.rootId'),json_extract(state,'$.swarm.runId'))=?")
+      .get(runId, session, root) as { state: string } | undefined;
+    if (!row || this.runInfo(runId)?.parent_session !== session) throw new Error("unknown concurrency owner");
+    return JSON.parse(row.state);
+  }
+
+  setRunConcurrency(runId: string, generation: number, session: string, root: string, value?: ConcurrencyLimit) {
+    this.tx(() => {
+      this.controller(runId, generation);
+      const owner = this.concurrencyOwner(runId, session, root);
+      if (owner.stopped || owner.swarm?.state !== "active") throw new Error("inactive concurrency owner");
+      if (value === undefined) {
+        this.db.prepare("DELETE FROM concurrency_overrides WHERE run_id=? AND session_id=? AND root_id=?").run(runId, session, root);
+      } else {
+        if (!validLimit(value)) throw new Error("invalid run concurrency");
+        this.db.prepare(`INSERT INTO concurrency_overrides VALUES(?,?,?,?) ON CONFLICT(run_id,session_id,root_id)
+          DO UPDATE SET value=excluded.value`).run(runId, session, root, JSON.stringify(value));
+      }
+    });
+  }
+
   admit(runId: string, generation: number, input: AdmitInput): AdmitResult {
     this.writable();
     for (const [name, value] of Object.entries(input)) if (name !== "claims" && name !== "nextWorkflowState") text(String(value), name);
@@ -1098,11 +1146,6 @@ export class ForgeLedger {
             savedRoot.mode === "crew" && scope.record.proposal.tasks.some(other => (savedRoot.wave?.[other.id] ?? 1) < (savedRoot.wave?.[definition.id] ?? 1) &&
               !savedRoot.swarm!.tasks.some(item => item.id === other.id && item.state === "accepted")))
           throw new Error("composite prerequisites not accepted");
-        const seats = this.db.prepare(`SELECT count(*) AS total, count(w.attempt_id) AS local FROM attempts a
-          LEFT JOIN workflow_admissions w ON w.run_id=a.run_id AND w.attempt_id=a.dispatch_id AND w.root_id=?
-          WHERE a.run_id=? AND a.stopped=0`).get(input.rootId, runId) as { total: number; local: number };
-        const capacity = input.sessionCapacity ?? savedRoot.swarm!.seats;
-        if (!Number.isSafeInteger(capacity) || seats.total >= capacity || seats.local >= (savedRoot.mode === "solo" ? 1 : savedRoot.swarm!.seats)) throw new Error("waiting for a real seat release");
         if (!task) throw new Error("missing task");
         if (!dynamic) {
           task.state = "reserved";
@@ -1125,6 +1168,13 @@ export class ForgeLedger {
       if (active && active.owner_epoch !== input.ownerEpoch) throw new Error("stable workflow task belongs to another owner epoch");
       const previous = this.db.prepare("SELECT dispatch_id,accepted,state,stopped,attempt FROM attempts WHERE run_id=? AND task_id=? ORDER BY attempt DESC LIMIT 1").get(runId, input.taskId) as { dispatch_id: string; accepted: number; state: string; stopped: number; attempt: number } | undefined;
       if (previous && (!previous.stopped || !["reported", "not-started"].includes(previous.state))) throw new Error("previous workflow attempt is unresolved");
+      const kind = input.dynamic ? "dynamic" : workflowKind(savedRoot);
+      const seats = this.activeSeats(runId, kind);
+      const capacity = this.runConcurrency(runId, input.session, input.rootId) ?? input.sessionCapacity;
+      const programSeats = savedRoot.mode === "solo" ? 1 : savedRoot.swarm?.seats;
+      if ((capacity !== undefined && (!validLimit(capacity) || (capacity !== "unlimited" && seats.length >= capacity))) ||
+          (programSeats !== undefined && seats.filter(s => s.root === input.rootId && (savedRoot.rootId || s.objectId === input.objectId)).length >= programSeats))
+        throw new Error("waiting for a real seat release");
       if (previous && (previous.accepted || active?.attempt_id !== previous.dispatch_id)) throw new Error("workflow predecessor is accepted or not owned by this execution");
       if (previous) this.reserveWorkflowSuccessor(runId, input, previous.dispatch_id);
       if (previous && input.attempt !== previous.attempt + 1) throw new Error("workflow attempt number changed during admission");
@@ -1178,6 +1228,7 @@ export class ForgeLedger {
         this.db.prepare("INSERT INTO workflow_admissions(run_id,session_id,object_id,root_id,task_id,attempt_id,owner_epoch,definition_digest,role,role_digest,model_provider,model_id,model_source,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(runId, input.session, input.objectId, input.rootId, input.taskId, input.attemptId, input.ownerEpoch, input.definitionDigest, input.role, input.roleDigest, input.modelBinding?.provider ?? null, input.modelBinding?.modelId ?? null, input.modelBinding?.source ?? null, this.now());
       }
       this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task,reserved_at) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?)").run(input.attemptId, runId, input.taskId, input.attempt, generation, input.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0, this.now());
+      this.db.prepare("INSERT INTO dispatch_seats VALUES(?,?,?)").run(input.attemptId, kind, input.rootId);
       const insert = this.db.prepare("INSERT INTO claims VALUES(?,?,?)");
       for (const claim of claims) insert.run(input.attemptId, claim.path, claim.mode);
       if (input.requestId) {
@@ -1442,7 +1493,7 @@ export class ForgeLedger {
         .get(old.decisionId, row.workflow_id, runId, session, dynamic ? before.rootId! : "", old.scope ?? "", generation, this.executionBinding(before));
       if (!original) throw new Error("original execution decision unavailable");
       if (composite) {
-        const mode = this.getSessionModeRecord(composite.project, session);
+        const mode = this.getSessionModeRecord(composite.project, session, runId);
         if (auth.authorizedAt !== old.authorizedAt || composite.record.proposal.supervision !== "none" ||
             (mode && (mode.corrupt || mode.mode !== "normal")) || (mode?.epoch ?? 0) !== composite.modeEpoch)
           throw new Error("invalid composite switch authority");
@@ -1722,6 +1773,63 @@ export class ForgeLedger {
     this.writable(); text(scope.runId, "run"); text(scope.project, "project"); text(scope.parentSession, "parent session");
     this.db.prepare("INSERT INTO runs(run_id,project,parent_session) VALUES(?,?,?)").run(scope.runId, scope.project, scope.parentSession);
   }
+  /** Pi reserves the file name before its first assistant turn. Pin the
+   * resulting file only to the already bound run, never to a different path. */
+  materializeSessionRun(runId: string, file: string): void {
+    this.writable();
+    const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!stat?.isFile() || !stat.ino || stat.birthtimeNs <= 0n) return;
+    this.db.prepare("UPDATE run_origins SET file_id=? WHERE run_id=? AND session_path=? AND file_id IS NULL")
+      .run(`${stat.dev}:${stat.ino}:${stat.birthtimeNs}`, runId, canonicalClaimPath(file));
+  }
+  /** Keep the original run key for handoff. Copies with the same host ID get
+   * independent runs, including when both sessions are open concurrently. */
+  bindSessionRun(project: string, session: string, file: string | undefined): string {
+    this.writable();
+    const base = runIdFor(project, session);
+    const source = file ? canonicalClaimPath(file) : "";
+    const stat = file ? statSync(file, { bigint: true, throwIfNoEntry: false }) : undefined;
+    const id = stat?.isFile() && stat.ino && stat.birthtimeNs > 0n
+      ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` : null;
+    return this.tx(() => {
+      const bind = (run: string) => {
+        const row = this.db.prepare("SELECT session_path,file_id FROM run_origins WHERE run_id=?").get(run) as
+          { session_path: string; file_id: string | null } | undefined;
+        if (!row) {
+          this.db.prepare("INSERT INTO run_origins VALUES(?,?,?)").run(run, source, id);
+          return true;
+        }
+        if (row.session_path !== source || (row.file_id && row.file_id !== id)) return false;
+        if (!row.file_id && id) this.db.prepare("UPDATE run_origins SET file_id=? WHERE run_id=?").run(id, run);
+        return true;
+      };
+      const legacy = this.db.prepare("SELECT 1 FROM runs WHERE run_id=? AND project=? AND parent_session=?").get(base, project, session);
+      const known = this.db.prepare("SELECT 1 FROM run_origins WHERE run_id=?").get(base);
+      // Old ledgers did not record a file origin. Neither a copy nor the first
+      // file to open may claim their decisions or controller generation.
+      if ((!legacy || known) && bind(base)) return base;
+      const alternate = (identity: string | null) => createHash("sha256").update(JSON.stringify([base, source, identity])).digest("hex");
+      const copy = alternate(null);
+      if (bind(copy)) return copy;
+      if (id && bind(alternate(id))) return alternate(id);
+      return randomUUID();
+    });
+  }
+  /** Historical unbound run is diagnostic only; do not attach its controller. */
+  unverifiedSessionHistory(project: string, session: string) {
+    const runId = runIdFor(project, session);
+    if (this.db.prepare("SELECT 1 FROM run_origins WHERE run_id=?").get(runId)) return undefined;
+    const row = this.db.prepare("SELECT run_id FROM runs WHERE run_id=? AND project=? AND parent_session=?").get(runId, project, session);
+    if (!row) return undefined;
+    return {
+      run: this.runInfo(runId),
+      workflows: this.db.prepare("SELECT state FROM workflows WHERE run_id=? AND session_id=? ORDER BY object_id").all(runId, session)
+        .map((item: any) => JSON.parse(item.state)),
+      attempts: this.attemptsForRun(runId), receipts: this.receiptsForRun(runId),
+      controlRecoveries: this.controlRecoveries(runId),
+      decisions: this.db.prepare("SELECT * FROM decisions WHERE run_id=? ORDER BY created_at").all(runId),
+    };
+  }
   /** Open a session's stable run without stealing an existing controller. */
   openRun(scope: RunScope): number {
     this.writable(); text(scope.runId, "run"); text(scope.project, "project"); text(scope.parentSession, "parent session");
@@ -1789,7 +1897,7 @@ export class ForgeLedger {
       return this.getRequest(runId, requestId)!;
     });
   }
-  reserve(identity: Reservation, claims: Claim[], scope: { workspaceRoot?: string; unknownWrite?: boolean; autoTask?: boolean } = {}): void {
+  reserve(identity: Reservation, claims: Claim[], scope: { workspaceRoot?: string; unknownWrite?: boolean; autoTask?: boolean; seat?: { kind: ConcurrencyKind; root?: string; limit: ConcurrencyLimit } } = {}): void {
     this.writable(); text(identity.runId, "run"); text(identity.taskId, "task"); text(identity.dispatchId, "dispatch");
     if (!Array.isArray(claims)) throw new Error("invalid reservation");
     const scopeRoot = scope.workspaceRoot ? canonicalClaimPath(scope.workspaceRoot) : null;
@@ -1847,6 +1955,12 @@ export class ForgeLedger {
         }
       }
       this.db.prepare("INSERT INTO attempts(dispatch_id,run_id,task_id,attempt,generation,state,request_id,scope_root,unknown_write,auto_task,reserved_at,queued_at) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?)").run(identity.dispatchId, identity.runId, identity.taskId, identity.attempt, identity.generation, identity.requestId ?? null, scopeRoot, unknownWrite ? 1 : 0, autoTask ? 1 : 0, this.now(), intent?.created_at ?? null);
+      if (scope.seat) {
+        const { kind, root, limit } = scope.seat;
+        if (!validLimit(limit) || (limit !== "unlimited" && this.activeSeats(identity.runId, kind).length >= limit))
+          throw new Error("waiting for a real seat release");
+        this.db.prepare("INSERT INTO dispatch_seats VALUES(?,?,?)").run(identity.dispatchId, kind, root ?? null);
+      }
       const insert = this.db.prepare("INSERT INTO claims VALUES(?,?,?)");
       for (const c of normalized) insert.run(identity.dispatchId, c.path, c.mode);
       this.updateRequestState(identity.runId, identity.requestId, "reserved", identity.dispatchId);
@@ -2068,6 +2182,12 @@ export class ForgeLedger {
   getDecision(decisionId: string): Readonly<Record<string, unknown>> | undefined {
     return this.db.prepare("SELECT * FROM decisions WHERE decision_id=?").get(decisionId) as any;
   }
+  // Preserve existing mode rows for canonical sessions and legacy callers.
+  // An imported copy must neither inherit nor overwrite the original mode.
+  private modeSession(project: string, session: string, runId?: string) {
+    if (!runId || runId === runIdFor(project, session)) return session;
+    return this.db.prepare("SELECT 1 FROM run_origins WHERE run_id=?").get(runId) ? `copy:${runId}` : session;
+  }
   setSessionMode(runId: string, generation: number, mode: "normal" | "plan", selectedObject?: string): Readonly<{ mode: string; epoch: number }> {
     this.writable();
     if (mode !== "normal" && mode !== "plan") throw new Error("invalid session mode");
@@ -2076,9 +2196,10 @@ export class ForgeLedger {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
       if (!run) throw new Error("unknown run");
-      const prior = this.db.prepare("SELECT epoch FROM session_modes WHERE project=? AND session_id=?").get(run.project, run.parent_session) as { epoch: number } | undefined;
+      const modeSession = this.modeSession(run.project, run.parent_session, runId);
+      const prior = this.db.prepare("SELECT epoch FROM session_modes WHERE project=? AND session_id=?").get(run.project, modeSession) as { epoch: number } | undefined;
       const epoch = (prior?.epoch ?? 0) + 1;
-      this.db.prepare("INSERT INTO session_modes(project,session_id,mode,epoch,updated_at,selected_object,corrupt) VALUES(?,?,?,?,?,?,0) ON CONFLICT(project,session_id) DO UPDATE SET mode=excluded.mode,epoch=excluded.epoch,updated_at=excluded.updated_at,selected_object=excluded.selected_object,corrupt=0").run(run.project, run.parent_session, mode, epoch, this.now(), selectedObject ?? null);
+      this.db.prepare("INSERT INTO session_modes(project,session_id,mode,epoch,updated_at,selected_object,corrupt) VALUES(?,?,?,?,?,?,0) ON CONFLICT(project,session_id) DO UPDATE SET mode=excluded.mode,epoch=excluded.epoch,updated_at=excluded.updated_at,selected_object=excluded.selected_object,corrupt=0").run(run.project, modeSession, mode, epoch, this.now(), selectedObject ?? null);
       return { mode, epoch };
     });
   }
@@ -2087,8 +2208,8 @@ export class ForgeLedger {
     return row && { mode: row.mode, epoch: row.epoch };
   }
   /** Full explicit-mode row; invalid/corrupt stored values are surfaced, never inferred from drafts. */
-  getSessionModeRecord(project: string, session: string): Readonly<{ mode: string; epoch: number; selectedObject?: string; corrupt: boolean }> | undefined {
-    const row = this.db.prepare("SELECT mode,epoch,selected_object,corrupt FROM session_modes WHERE project=? AND session_id=?").get(project, session) as { mode: string; epoch: number; selected_object: string | null; corrupt: number } | undefined;
+  getSessionModeRecord(project: string, session: string, runId?: string): Readonly<{ mode: string; epoch: number; selectedObject?: string; corrupt: boolean }> | undefined {
+    const row = this.db.prepare("SELECT mode,epoch,selected_object,corrupt FROM session_modes WHERE project=? AND session_id=?").get(project, this.modeSession(project, session, runId)) as { mode: string; epoch: number; selected_object: string | null; corrupt: number } | undefined;
     if (!row) return undefined;
     const valid = (row.mode === "normal" || row.mode === "plan") && Number.isSafeInteger(row.epoch) && row.epoch >= 1 && !row.corrupt;
     return { mode: valid ? row.mode : "corrupt", epoch: Number.isSafeInteger(row.epoch) ? row.epoch : 0, ...(row.selected_object ? { selectedObject: row.selected_object } : {}), corrupt: !valid };

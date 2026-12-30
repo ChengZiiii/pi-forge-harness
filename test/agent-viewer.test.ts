@@ -59,13 +59,9 @@ describe("viewAgentConversation", () => {
     const rec = makeRecord({ status: "completed", session: mockSession as any });
     await viewAgentConversation(ctx as any, rec, new Map());
 
-    expect(ctx.ui.custom).toHaveBeenCalledWith(
-      expect.any(Function),
-      expect.objectContaining({
-        overlay: true,
-        overlayOptions: expect.objectContaining({ anchor: "center" }),
-      }),
-    );
+    expect(ctx.ui.custom).toHaveBeenCalledTimes(1);
+    expect(ctx.ui.custom.mock.calls[0]).toEqual([expect.any(Function)]);
+    expect(ctx.ui.custom.mock.calls[0][1]).toBeUndefined();
   });
 
   it("passes activity data to the viewer", async () => {

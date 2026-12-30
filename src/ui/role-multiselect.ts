@@ -271,7 +271,6 @@ export async function runChecklist(
         done,
         input.status,
       ),
-    { overlay: true, overlayOptions: { width: "85%", maxHeight: "90%" } },
   );
 }
 
@@ -452,6 +451,11 @@ export async function runToolsPicker(
               innerWidth,
             );
             const terminalRows = (tui as TUI).terminal.rows;
+            const statusBudget = Math.max(0, terminalRows - 3 - helpLines.length);
+            if (modeLines.length > statusBudget) {
+              modeLines.splice(statusBudget);
+              if (modeLines.length) modeLines[modeLines.length - 1] = truncateToWidth(modeLines.at(-1)!, innerWidth - 1) + "…";
+            }
             const available = Math.max(1, terminalRows - 3 - modeLines.length - helpLines.length);
             const maxOffset = Math.max(0, rows.length - available);
             if (state.focusIndex < state.scrollOffset) state.scrollOffset = state.focusIndex;
@@ -480,7 +484,6 @@ export async function runToolsPicker(
         };
         return component;
       },
-      { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left" } },
     );
     if (!result?.submitted) return undefined;
     state = result.state;
@@ -690,6 +693,11 @@ export async function runPermissionPicker(
               innerWidth,
             );
             const terminalRows = (tui as TUI).terminal.rows;
+            const statusBudget = Math.max(0, terminalRows - 3 - helpLines.length);
+            if (modeLines.length > statusBudget) {
+              modeLines.splice(statusBudget);
+              if (modeLines.length) modeLines[modeLines.length - 1] = truncateToWidth(modeLines.at(-1)!, innerWidth - 1) + "…";
+            }
             const available = Math.max(1, terminalRows - 3 - modeLines.length - helpLines.length);
             const maxOffset = Math.max(0, rows.length - available);
             if (state.focusIndex < state.scrollOffset) state.scrollOffset = state.focusIndex;
@@ -718,7 +726,6 @@ export async function runPermissionPicker(
         };
         return component;
       },
-      { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left" } },
     );
     if (!result) return undefined;
     state = result.state;

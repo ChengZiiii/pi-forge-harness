@@ -236,7 +236,7 @@ try {
   assert.equal(commandsResp.success, true, JSON.stringify(commandsResp));
   const extensionCommands = commandsResp.data.commands.filter(command => command.source === 'extension');
   const commandNames = extensionCommands.map(command => command.name).sort();
-  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
+  const expectedCommands = ['plan', 'goal', 'crew', 'swarm', 'dynamic', 'workflow', 'agents', 'agent', 'hooks', 'forge', 'todos'];
   assert.deepEqual(commandNames, [...expectedCommands].sort(), `extension commands mismatch: ${JSON.stringify(commandNames)}`);
   for (const command of extensionCommands) {
     assert.equal(path.resolve(command.sourceInfo?.path ?? '').toLowerCase(), extension.toLowerCase(), `command ${command.name} source ${command.sourceInfo?.path}`);
@@ -268,7 +268,8 @@ try {
     assert.equal(item.title, 'Settings');
     assert.deepEqual(item.options, [
       'General (global)',
-      'Permissions & desktop (session / trusted project / global)',
+      'Permissions & access control (session / trusted project / global)',
+      'Concurrency control (session / trusted project / global)',
       'Context compaction (global)',
       'Subagent runs (project)',
       'Interface & display (project)',
@@ -285,7 +286,8 @@ try {
     assert.equal(item.title, '设置');
     assert.deepEqual(item.options, [
       '通用（全局）',
-      '权限与桌面（会话 / 可信项目 / 全局）',
+      '权限与访问控制（会话 / 可信项目 / 全局）',
+      '并发控制（会话 / 可信项目 / 全局）',
       '上下文压缩（全局）',
       '子代理运行（项目）',
       '界面与显示（项目）',
@@ -365,7 +367,8 @@ try {
     assert.equal(item.title, 'Settings');
     assert.deepEqual(item.options, [
       'General (global)',
-      'Permissions & desktop (session / trusted project / global)',
+      'Permissions & access control (session / trusted project / global)',
+      'Concurrency control (session / trusted project / global)',
       'Context compaction (global)',
       'Subagent runs (project)',
       'Interface & display (project)',
@@ -403,7 +406,8 @@ try {
     assert.equal(item.title, 'Settings');
     assert.deepEqual(item.options, [
       'General (global)',
-      'Permissions & desktop (session / trusted project / global)',
+      'Permissions & access control (session / trusted project / global)',
+      'Concurrency control (session / trusted project / global)',
       'Context compaction (global)',
       'Subagent runs (project)',
       'Interface & display (project)',
@@ -582,7 +586,7 @@ try {
   const reasonerThinking = await nextSelect('pC reasoner thinking menu', item => {
     assert.equal(
       item.title,
-      'Thinking level — model fixture-host/reasoner (available)\nSupported by host: off, low, high',
+      'Thinking level — model fixture-host/reasoner (available)\nModel source: role pin (Global)\nSupported by host: off, low, high',
     );
     assert.deepEqual(item.options, [
       'inherit (parent reasoning)',

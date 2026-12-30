@@ -9,6 +9,7 @@
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { t } from "../../i18n.js";
+import { showReadOnlyPanel } from "../../ui/read-only-panel.js";
 import {
   formatBackgroundTaskDetails,
   getBackgroundTask,
@@ -57,8 +58,8 @@ export async function showBackgroundCommandsMenu(
       const capacity = typeof manager.getBackgroundCapacity === "function" ? manager.getBackgroundCapacity() : undefined;
       if (capacity) {
         capacityLine = t(
-          `Shared background slots: ${capacity.active}/${capacity.max} active`,
-          `共享后台席位：${capacity.active}/${capacity.max} 使用中`,
+          `Agent and background command slots: ${capacity.active}/${capacity.max} active`,
+          `普通 Agent 与后台命令席位：${capacity.active}/${capacity.max} 使用中`,
         );
       }
     } catch {
@@ -106,8 +107,7 @@ export async function showBackgroundCommandsMenu(
       if (action === viewLabel) {
         const text = formatBackgroundTaskDetails(fresh);
         const titleText = t(`Background task #${fresh.id}`, `后台任务 #${fresh.id}`);
-        if (typeof ctx.ui.editor === "function") await ctx.ui.editor(titleText, text);
-        else ctx.ui.notify(`${titleText}\n${text}`, "info");
+        await showReadOnlyPanel(ctx, titleText, text);
         continue;
       }
       if (action === stopLabel) {

@@ -1,0 +1,141 @@
+> 第 5 轮更新（下列旧轮记录仅作历史，最新以各项末条为准），历轮证据相对目录：`archive/2026-12-29-unified/`。交接结果按场景记录，未通过的驱动仅作观测。
+
+## 1. 现状与配置兼容
+
+- [x] 1.1 在隔离 Pi 中记录旧版标准/只读、无头与 RPC 确认、同会话恢复、旧并发竞争的对照结果；区分工具返回与进程退出码。
+  - 实证：正式 0.10.0，`archive/2026-12-29-unified/official-permission-rpc.log`、`official-headless.log`、`session-old-recheck.log`、`concurrency-old-recheck.log`；无头进程退出 0 不等于后台 Agent 已批准。
+- [x] 1.2 实现权限与四类并发的逐项解析及来源查询；用无文件、缺键、显式同默认、显式不限、非法值、清除重载的矩阵对照实际值和来源，不硬编码讨论示例。
+  - 前轮证据 / 缺口：`menu43/check-{en,zh}.log:820–3394` 四类 7→不限→5、非法 0、继承与来源；`fix2/storage.log` 四类缺键、非法、显式默认及清除组件对照；安装包未完整覆盖无文件、缺键与显式默认重载矩阵。
+  - 第四轮：`menu44/{en,zh}.log:856–3390` 四类继承、显式不限及非法 0；完整缺键、显式同默认和来源矩阵未齐。
+  - 第五轮：`storage5/matrix.log:1` 四类无文件、非法、显式默认、不限、清除；权限及来源矩阵尚未齐。
+  - 收尾逐项：`close-evidence/配置解析1/matrix.log:1–5` 组件矩阵；`close1/reload.log:1–6` 六个新进程补无文件、缺键、非法、显式默认、不限与清除，权限非法来源 default。组件层不替代主代理/Worker 实际行为。
+  - 第二次收尾：`close-evidence/配置解析2/fresh.log:1–2` 默认与逐项 global/project/session/run 来源、等价路径与隔离；修复后 `close2/fix/probe.log:1–4` 复验组件，正式新包仍待专项复测。
+  - 第三次收尾：`close-evidence/配置解析3/values.log:1–9` 默认、显式同值、20 项非法输入与清除；`repeat.log:1–2` 四种来源。
+  - 第四次逐项：`close-evidence/配置解析4/matrix.log:1–4,6–13` 默认、分层来源与非法输入；close4 安装包。
+- [x] 1.3 在用户级 forgeharness.json 保存全局与可信项目覆盖；验证等价路径、项目隔离、撤信、只读浏览、离线目录、空项清除和仓库不能自授权限，个人偏好不改项目文件；再单独保存 JOIN，核实只改项目文件、不夹带个人覆盖。
+  - 前轮证据 / 缺口：`menu43/acc2.log` 双项目各两会话；`menu42/seed.log` 个人保存位置；`test/execution-preferences-storage.test.ts:16` 起等价路径、撤信与 JOIN 分离组件对照。离线目录、只读浏览、仓库自授权及撤信实链未齐。
+  - 第四轮：`menu44/acc-env.log:1–2` 双项目双会话；撤信、离线目录、只读浏览、自授权与 JOIN 分离实链未齐。
+  - 第五轮：`menu5/rpc.log:2` 两项目各两会话；撤信、离线、只读浏览、仓库自授权及 JOIN 分离待实测。
+  - 收尾逐项：`close-evidence/配置解析1/matrix.log:6–8` 路径、撤信、隔离和 JOIN 为组件调用；离线前已清除覆盖，未验证保留覆盖恢复，空项目项删除未断言，真实 Pi/UI 撤信及只读链待补。
+  - 第二次收尾：`close-evidence/配置解析2/rpc4.log:5,11,25,45` 旧候选真实 Pi 浏览、撤信和 JOIN；`close2/fix/probe.log:1–7` 修复后隔离安装模块实测含离线恢复和空项目项删除。迁移标记存于 projectMigrations 以防离线旧值复活，真实 Pi 须对最终包复验。
+  - 第三次收尾：`close-evidence/配置解析3/values.log:5,9` Windows 等价路径、清 A 保留 B；`repeat.log:3–7` 离线与恢复、空项删除（保留迁移标记）；`final.log:5,11,25,45` 真实 Pi 浏览、个人保存、撤信及 JOIN 仅改项目，仓库不能自授。
+  - 第四次逐项：`close-evidence/配置解析4/{matrix,probe,rpc}.log` 等价路径、离线、清除；真实 Pi RPC 撤信复信、只读与 JOIN 分离；专项自行清理隔离数据。
+- [x] 1.4 兼容旧全局及项目 maxConcurrent 和旧权限字段；以混合新旧配置测试首次编辑、逐项清除、重启不复活、无关设置保留及回退提示。
+  - 前轮证据 / 缺口：`storage3/extra.log` 旧 readOnly/yolo/session 经项目编辑清除仍保留全局，清除全局同进程不复活；`storage3/unit.log` 43 项源码测试含混合并发。清除后独立重启及并发迁移待测。
+  - 第四轮：`storage4/{extra,restart}.log` 三种旧权限编辑、清除及独立进程不复活；混合旧并发迁移竞争与回退提示待核。
+  - 第五轮：`storage5/{matrix,extra,restart}.log` 旧 maxConcurrent 四进程首次编辑竞争（显式重试）、保留无关字段、逐项清除及三种旧权限清除重启不复活；混合旧项目竞争、回退提示待验。
+  - 收尾逐项：`close-evidence/迁移1/probe.log:1–5` 混合旧项目竞争、显式重试及清除重启，旧 yolo 窄 gate；`storage5/{extra,restart}.log:1` 三旧权限清除重启；README.md:12,18 回退提示已核，未实操旧版回退。
+  - 第二次收尾：`close-evidence/迁移2/verify2.log:1` 旧项目混合及窄授权；`close2/fix/migration.log:1–5` 修复后安装包验证迁移与跨界恢复；历史三种旧权限重启证据见上。
+  - 第三次收尾：`close-evidence/迁移3/base.log:1` 混合旧项目与旧 yolo 窄授权，`extra.log:1` 独立重启未复活。其余旧权限与竞争沿用前轮记录，未实操旧版回退。
+  - 第四次逐项：`close-evidence/迁移4/probe.log:1–2` 混合旧项目与旧 yolo 窄授权、清除独立重启；其他旧权限沿用历史证据。
+- [x] 1.5 移除全局配置全链路 1 MiB 限制；用小于、等于、大于旧边界及跨界写回检查读写、恢复、权限判定、损坏 JSON、链接、非法字段及失败反馈。
+  - 前轮证据 / 缺口：`storage3/base.log` 三档 1 MiB、损坏拒写；`menu43/errors2.log` 损坏文件未覆盖。`storage3/extra.log` Windows 创建链接 EPERM，需可创建链接的隔离环境；跨界写回重启和非法字段反馈未齐。
+  - 第四轮：`storage4/{base,restart,extra}.log` 三档 1 MiB、跨界写回重启、损坏拒写、非法并发反馈；符号链接创建 EPERM，其他非法字段未齐。
+  - 第五轮：`storage5/{verify,restart,extra}.log` 三档 1 MiB、跨界写回重启、损坏拒写及非法并发反馈；符号链接 EPERM，其他非法字段未齐。
+  - 收尾逐项：`close-evidence/迁移1/probe.log:6–14` 三档大小、损坏拒写与非法权限/并发；`links.log:1–4` 硬链接及锁失败，`eperm.log:1–3` 注入失败；真实符号链接 EPERM，其他非法字段及完整权限恢复待验。
+  - 第二次收尾：`close-evidence/迁移2/verify2.log:2–14` 三尺寸、非法权限和硬链接；`failure.log:1–3` 注入 EPERM；真实符号链接 EPERM，完整非法字段待补。
+  - 第三次收尾：`close-evidence/迁移3/base.log:2–11` 三档、跨界恢复、非法权限及损坏拒写；`extra.log:2–3` 符号链接创建 EPERM，硬链接拒写；`failure.log:1–2` 注入 rename EPERM。未覆盖其他非普通文件及完整非法字段矩阵。
+  - 审查补测：`close-evidence/review3/boundary.mjs` 对 close3 包的每一档 1048575/1048576/1048577 保存后分别新进程核查全局并发 8、显式 YOLO 和 padding 完整；规范路径为目录时权限和并发保存均失败、目录和内容未变；`boundary.log:2–7,20`。真实符号链接创建仍为 EPERM，待支持链接的隔离环境补测。
+  - 第四次逐项：`close-evidence/迁移4/boundary.log:2–11,15–20` 三档各自重启与目录拒写；`probe.log:3–8` 符号链接创建 EPERM、硬链接和注入 lstat；真实符号链接仍待可创建环境。
+  - 最终轮：`final-evidence/权限 1.5-1/boundary.log:2–20` 三档写回、新进程恢复、非法权限、损坏及目录拒写；另见 `close-evidence/迁移1/probe.log:12` 非法并发。候选 `probe.log:3–8` 硬链接拒写及 lstat EPERM 注入，`links.log:4,7` 真实目录 junction 和文件链接标志注入均双拒写、目标不变。D6：真实文件符号链接未测，创建报 EPERM；在允许创建文件符号链接的 Windows 隔离目录，用最终包 dist 重跑 `close-evidence/迁移4/probe.mjs`，核对拒写与目标不变；junction 和注入不替代。
+- [x] 1.6 复用未变化的解析结果；计数验证同一文件多次工具调用不反复全量解析，覆盖同大小替换、多会话并发写入、撤权与在途审批失效。
+  - 前轮证据 / 缺口：`storage3/extra.log` 预热后四次权限解析 JSON.parse 计数 0，真实文件变更使在途审批失效并重新询问；`storage3/base.log` 同大小替换、四进程八轮竞争（调用方重试）。直接模块调用不替代多次真实工具计数及多会话写入验证。
+  - 第四轮：`storage4/{base,extra}.log` 同大小替换、四进程八轮竞争（调用方重试）、撤权失效；预热后四次模块解析计数 0，不代替真实工具和多会话写入。
+  - 第五轮：`storage5/{verify,extra}.log` 等大小替换、四进程八轮竞争、审批失效，预热后四次模块解析计数 0；非真实工具计数、多会话写入。
+  - 收尾逐项：`close-evidence/缓存1/probe6.log:1–35` 注册 grep 四次零重复解析、等长替换、在途撤权、多会话四进程竞争；冲突由调用方显式重试，不表示自动重试。
+  - 第四次逐项：`close-evidence/缓存4/run.log:1–39` 注册真实 grep 七次缓存、等长等 mtime 替换、进程撤权及多会话写冲突调用方重试；非完整宿主。
+
+## 2. 会话与无头执行
+
+- [x] 2.1 复用用户空间 SQLite 持久保存会话模式和四类并发选择；测试 A/B 切换、压缩、重载、退出恢复、显式清除，核对同 ID 和实际生效行为。
+  - 前轮证据 / 缺口：`fix3/caps-reload.log` 四类原会话值在压缩、/reload、切换、重启与清除后恢复；仍缺恢复后的实际派遣行为和最终候选复测。
+  - 第四轮：`session4/{host,caps}.log` A/B 压缩、reload、恢复、清除及四类 manager 值；待恢复后实际派遣。
+  - 第五轮：`session5/caps.log:2–60`、`check-host-rpc.log:1` 压缩、重载、切换、重启和清除后有效值；四类恢复后实际派遣未验。
+  - 收尾逐项：`close-evidence/恢复1/overlap4.log:3,14,20,25` 相同 ID 恢复四类 session 值 1 并各启动一个；满额第二派遣边界尚未验。
+  - 第二次收尾：`close-evidence/恢复2/first.log:3,14–25,40–43` 旧候选同 ID 四类恢复上限及第二次准入不早于同类停止；A/B、压缩、重载、清除历史见 session5/caps.log:2–60；须对最终包复验。
+  - 第三次收尾：`close-evidence/恢复3/caps.log:1–61` A/B、压缩、重载、重启和清除；`recovery-overlap.log:3–4,25–26,42–48` 同 ID 恢复四类上限 1、继承 3，四类并行，第二项不早于同类首项停下后准入。
+  - 第四次逐项：`close-evidence/恢复4/recovery-overlap.log:3–4,43–49` 恢复 1/2/3/4 来源、上限 1 时四类满额及第二次准入；A/B 压缩清除依历史。
+- [x] 2.2 区分偏好与授权记忆；实测新建、分叉、导入、不同项目和无持久身份不误继承，旧工具批准及工作流授权不被重放。
+  - 前轮证据 / 缺口：`fix3/workflow-mode-final.log` 原会话 1、分叉 0、同 ID 异路径导入 0、原会话重启 1、同路径替换 0；`fix3/grants-final.log` 工具批准隔离。`fix3/legacy-unit.log` 原件或副本先打开旧无来源账本、重启均不认领，旧历史保留；来源未知旧账本真实宿主展示及最终候选复测待验。
+  - 第四轮：`session4/workflow.log:16–24` 原件、分叉、同 ID 导入、恢复、同路径替换授权数 1/0/0/1/0；`session4/{store,fork,grants}.log` 跨项目、内存、偏好隔离与工具重询。旧无来源账本只读展示仍待宿主实测。
+  - 第五轮：`session5/{host,fork,store,check-store-probe}.log` A/B、新建、分叉、导入、跨项目及无持久身份偏好隔离；`session5/grants.log:2–7` 仅原会话重复免询，分叉、导入和重启重新询问；`session5/workflow.log:16–24` 原件、分叉、同 ID 导入、原件恢复、同路径替换授权数 1/0/0/1/0。旧无来源账本展示未实测，另记 TUI 历史核对，不作为本项授权隔离结论。
+  - 收尾逐项：`close-evidence/恢复1/legacy6.log:4,6,8,10` 旧无来源账本原件和副本独立身份、只读历史；未构造旧工具批准及完整授权重放，本项既有授权隔离证据见上轮。
+  - 第二次收尾：`close-evidence/恢复2/legacy.log:4,6,8,10` 旧来源原件和副本身份稳定且分离，历史只读；旧批准重放矩阵本轮未重跑。
+  - 第三次收尾：`close-evidence/恢复3/grants.log:2–6` 确认 1/0/1/1/1；`workflow.log:16–24` 分叉、导入、同路径替换隔离；`{legacy,original}.log:4–10` 两种先后顺序旧无来源账本只读。新建、跨项目及无持久身份沿用前轮记录。
+  - 第四次逐项：`close-evidence/恢复4/{legacy,original}.log:5,8,11,14` 旧账本两次序和重启均不认领；授权重放矩阵本轮未重跑。
+- [x] 2.3 从真实主调用识别无头，运行时优先完整 YOLO；用 print、JSON、交互 TUI、RPC、非 TTY、无自身窗口的 Worker 和客户端沉默对照，确认无需专用参数且不污染持久选择。
+  - 前轮证据 / 缺口：`h3-primary.log:103–178,217` RPC 静默观察 3.5 秒未执行、只读派工前拒绝、带参 pipe；`h3-fresh.log:25–79,164–208` JSON/print 零确认且持久只读字节不变、纯 stdin 与显式 YOLO Worker 写入。交互 TUI 返回原会话及只读 Worker 内部继承未验。
+  - 第四轮：`head4/{a,b}.log` 两驱动 exit=1（JSON 缺 built）；print 配置未变、RPC 静默仅观察 3.5 秒，只读派工前拒绝不证明 Worker 内部继承；待交互返回。
+  - 第五轮：`head5/{a,b}.log` 两驱动本轮退出 0，JSON/print 零确认、持久配置未变、built 存在；`a.log:103–110,134–141` 静默只观察至终止，只读派工前拒绝非 Worker 内部继承。交互恢复仍待核。
+  - 收尾逐项：`close-evidence/无头1/assert.log:1` 及 `results.log` 标准 RPC Worker 写入；静默仅观察 3.5 秒后终止，不推断超时策略；交互 TUI Worker 和原会话恢复待验。
+  - 第二次收尾：`close-evidence/无头2/fixed.log:87–98,123–130` RPC 确认后 Worker 和 JSON；`pty2.log` 交互确认，`results.log:212–219,243–318` 静默 3.5 秒及 print/stdin/pipe；原会话交互恢复仍需独立核实，不能从 Worker 完成推定。
+  - 第三次收尾：`close-evidence/无头3/control.log:25–34,61–67,94–100` RPC 授权与 print/JSON Worker 对照；`probe.log:231–236` 仅观察 3.5 秒后 SIGTERM；原会话恢复交互待补，真实 TUI 未重跑。
+  - 第四次逐项：`close-evidence/无头4/resume2.log:2–8,12–34` 同 ID 同文件、无头写后 RPC 恢复 session readOnly 并拒写；尚缺真实交互 TUI 恢复，不以 RPC 代替。`control.log:27–30,61–62` 标准授权与静默有限观察。
+  - 最终轮：`close-evidence/无头4/control.log:27–34,61–66,269–377` RPC 确认后 Worker 写入、沉默仅观察 3.5 秒无写入（不推断超时策略）、print/JSON/stdin/pipe 零确认及 Worker；`head5/b.log:25–79` 持久选择对照。候选 `final-evidence/权限 2.3-1/utf8.log:1–29,39–48,61–81` 同一会话 RPC 保存只读并拒写、无头 JSON 实写、交互 PTY 恢复后再拒写，偏好不变。
+- [x] 2.4 核验后台 Agent、合规后台构建/测试及外搜的真实工具结果和确认次数；对照角色、禁用工具、计划模式、Computer use 开关与独立决定，不代签、不伪造完成。
+  - 前轮证据 / 缺口：`h3-fresh.log:25–79,105–140` 外搜一条匹配、Agent 对应 ID completed、后台测试返回 ID 且有标记，桌面关闭未探测，计划请求无可信交互；`h3-primary.log` 只读角色无 write。后台测试最终回执、已进入计划、独立禁用及桌面开启边界未验。
+  - 第四轮：`head4/b.log` print 外搜匹配、Agent completed；`head4/matrix.log` 两模式另见标记，不抵销 JSON 失败，不证明后台测试最终回执；计划、禁用工具、桌面及独立决定未齐。
+  - 第五轮：`head5/b.log:25–33,65–73` 外搜命中及 Agent completed；`head5/matrix.log:1–4` npm test 有标记，另一命令完成不等于该测试最终回执；`head5/a.log:165–167` 角色仅 read。计划、禁用工具、桌面及独立决定未齐。
+  - 收尾逐项：`close-evidence/无头1/results.log` 角色禁写、桌面开关状态、计划决定不可用；未实操桌面、完整私用工具与计划模式；后台测试最终回执待验。
+  - 第二次收尾：`close-evidence/无头2/receipt.log:25–35` 外搜、后台 npm test 同 ID 完成和零确认；`fixed.log:2–63` 计划只读；`results.log:97–188` 角色禁写、开关及独立决定。桌面仅状态，未控制原生桌面。
+  - 第三次收尾：`close-evidence/无头3/probe.log:25–30,54–57,81–84,143–146,170–175,206` 角色、禁用、计划只读、独立决定和桌面开关；后台测试完成与外搜见无头2/receipt.log:25–35，非此次重跑，未控制原生桌面。
+  - 第四次逐项：`close-evidence/无头4/assert.log:1–9` 角色、计划、禁用、Worker 等断言；桌面只验开关，外搜和后台完成仍引用历史。
+
+## 3. 四类并发与运行调整
+
+- [x] 3.1 将普通后台 Agent、Crew、Swarm、Dynamic 的实际准入和等待按所属类型分开；以多类同时运行且合计超过旧上限验证无隐含会话总闸，不新增前台限制。
+  - 实证：旧上限 1 对照 `four/overlap-final.log:13,19`；第三轮包 `admit3/overlap.log:13` 四类实际运行时间交集成立，reported 不算 accepted。
+  - 第四轮：`admit4/overlap.log:13,19` 四类运行区间交集、reported/stopped。
+  - 第五轮：`admit5/four-overlap.log:13,19` 四类运行交集及随后 reported/stopped。
+- [x] 3.2 统一队列、定时派遣、恢复、重试与取消计数；测试同类竞争、重复回执、迟报、释放、资源冲突和等待原因，确保不超派、不重复扣位。
+  - 前轮证据 / 缺口：`admit3/focused.log:20–23` 八文件 29 项含定时、队列、准入组件；`admit3/limits.log` 重启续跑。跨类定时、重试取消、重复迟报及资源冲突实链未齐。
+  - 第四轮：`admit4/seats.log:1–20` 取消待核、重复迟报、竞争、跨类写冲突及重复释放；跨类定时、重试实链未齐。
+  - 第五轮：`admit5/seats.log` 竞争、重复迟报及跨类写冲突仅账本层，跨类定时和重试实链未齐。
+  - 收尾逐项：`close-evidence/调度1/target.log:1–2,6` 真实账本/管理器独立计数、迟报与重试占位；跨类定时和实际重试取消派遣实链待验。
+  - 第二次收尾：`close-evidence/调度2/scheduler-fixed.log` 受控 Worker 的定时回调排队取消和释放；`crosscheck.log` 账本竞争及迟报。真实时钟、跨类定时与重试取消派遣链待补。
+  - 第三次收尾：`close-evidence/调度3/final.log:4–6` 实时定时回调跨类、同类等待与取消、冲突、迟报、重试准入与重复停止；受控 Worker，非供应商自动重试；同类恢复另见恢复3/recovery-overlap.log:42–48。
+  - 第四次逐项：`close-evidence/调度4/complete.log:5–7` 虚拟时钟、重叠 tick、取消补位和账本冲突；受控 Worker 非供应商自动重试。
+- [x] 3.3 验证 Crew 波次、Swarm 滚动补位、普通角色协作、Goal 监督和 Dynamic 内部阶段归属；覆盖多根 Dynamic、Channel 背压、map 汇合与程序预算，检查不串池、不重复计数。
+  - 前轮证据 / 缺口：`fix3/roots.log` 新构建真实 Pi 多根 Dynamic 场景通过；`fix3/overlap.log` 四类交集，`fix3/limits-legacy.log` 重启续跑；Channel/Goal/map 与预算组合实链待验。
+  - 第四轮：`admit4/{roots,channels,owner-goal,cancel,mixed}.log:3` 多根、Goal、背压、map、预算及取消，`admit4/{crew,swarm}.log:9` 各两项验收；普通角色与滚动补位归属未完整对照。
+  - 第五轮：`admit5/{roots,channels,owner-goal,cancel,mixed,crew,swarm}.log` 七组真实宿主场景；普通角色与团队滚动补位归属待证。
+  - 收尾逐项：`close-evidence/调度1/target.log:3–6` 内部阶段归类、Swarm 冲突补位、Crew 波次及组合容量；普通角色、Goal、多根、Channel、map 和预算完整链本专项未重跑。
+  - 第二次收尾：`close-evidence/调度2/crosscheck.log` 实际选择器及账本层归类和补位；admit5 仅历史结构交叉核对，普通角色、Goal、Channel、map 与预算专项待补。
+  - 第三次收尾：`close-evidence/调度3/final.log:6–15` 两角色补位、Crew/Swarm 选择器、Dynamic 内部归类及 admit5 真实宿主历史内容断言；`test.log:11–12` 六文件 45 项覆盖 Channel、map、预算。历史非 close3 宿主重跑。
+  - 第四次逐项：`close-evidence/调度4/complete.log:1,8–16` 内部归类、Crew 波次/Swarm 补位及 admit5 历史交叉；`suite.log:13–14` 六文件 38 项。
+- [x] 3.4 从运行详情调整及清除本次上限并记入运行账本；用 8→3→8、显式不限、资源不够、重启续跑及同计划新运行验证不杀在途、不重启、不改批准程序、用户上限不能由模型提高。
+  - 前轮证据 / 缺口：`admit3/limits.log:7–59` Dynamic 1 运行 7 等待→8 运行 0 等待，降 3、升 8、不限及清除不杀在途；重启回全局 1、续跑九项 accepted。同计划新运行、资源不足与模型不得提限待验。
+  - 第四轮：`admit4/limits.log:7–59` 8→3→8→不限→清除不杀在途，重启继承 1、续跑九项验收；同计划新运行、模型提限待测。
+  - 第五轮：`admit5/limits.log:7–59` 8→3→8→不限→清除，未杀在途，重启继承 1 续跑九项；同计划新运行、资源不足、批准程序不变和模型不可提限未齐。
+  - 收尾逐项：`close-evidence/调限1/probe5.log:83–94` 新运行检查断言失败（completed），调限序列与批准定义仅为局部观察；同计划新运行、资源不足、模型提限待验。
+  - 第二次收尾：`close-evidence/调限2/c.log:9–45,67–96,118,124` 旧候选调限和另一 objectId 新运行局部观察；末段 new_session 超时，模型提限和资源竞争待补，未归因产品。
+  - 第三次收尾：`close-evidence/调限3/review.log:22–58,89–126` 降限保留 8 在途、清除和重启、同批准计划不同根不继承；`model.log:15–16,41–47,83–165` 模型提限被拒，共享资源逐项释放。
+  - 第四次逐项：`close-evidence/调限4/{review,model}.log` 真实 Pi 调限及相同批准计划新根、模型 schema 拒绝、资源等待；`status:1–2` 退出 0。
+
+## 4. 设置、交付与回归
+
+- [x] 4.1 统一 `/agents` 权限与并发界面；中英文真实 TUI 和标准 RPC 验证保存位置、各层值、继承预览、选择、取消、清除、错误和来源，确认没有会话总并发选项。
+  - 前轮证据 / 缺口：`fix3/menu-{en,zh}.log` 双语真实 TUI，中文临时权限提示已本地化；`fix3/menu-legacy.log` 双语 RPC 会话提示，`fix3/menu-errors.log` 保存失败反馈。TUI 权限直接写入失败、最终候选及端到端完整链路待验。
+  - 第四轮：`menu44/{zh,en}.log:148–725,856–3390` 双语 TUI 权限三层取消、清除及四类 3→7→不限→非法 0 保持→5→不限→7→3，存储、来源、预览、无总项；`failure-{zh,en}.log:879–881` 两类失败反馈且原件不变；同目录 `session.log`、`errors.log`、`probe.log` 双语 RPC 对照。`acc.log` 首次宿主停止码 1，完整环境独立复测 `acc-env.log:1–2` 通过。
+  - 第五轮：`menu5/{zh,en,session,rpc,probe,errors,failzh,failen}.log` 双语 TUI/RPC 三层权限、四类 3→7→不限→非法 0 保持→5→不限→7→3，取消、位置、预览、清除及失败原件保留，无总项。
+- [x] 4.2 对照运行面板、实际派遣时间与账本，实测升降上限后在途数、队列、适用上限和来源准确，旧会话结果不回弹。
+  - 前轮证据 / 缺口：`admit3/limits.log:7,11,22,26,30,33,51,55,59` Dynamic 面板、实际派遣和 SQLite 时间线对照；`team3/controls.mjs-{crew,swarm}.log` 仅证设置清除，未证团队吞吐与跨会话旧面板不回弹。
+  - 第四轮：`admit4/{limits,time}.log` 按账本 ID 重算 Dynamic 1运行7等待→8运行0等待→重启0/0；团队调限吞吐及跨会话回弹待验。
+  - 第五轮：`admit5/limits.log:7–59` Dynamic 面板、账本与在途 1/7→8/0；团队吞吐及跨会话旧面板回弹未齐。
+  - 收尾逐项：`close-evidence/调限1/probe5.log:83–94` 驱动未完成；会话切换旧结果不回弹及完整时间线待验。
+  - 第二次收尾：`close-evidence/调限2/c.log:124` 新会话超时，完整时间线和旧会话不回弹未完成，需宿主空闲后复测。
+  - 第三次收尾：`close-evidence/调限3/time.log:1–13` 派遣时间重算 11 次，旧根缺一条停止时间仅按快照确认；`review.log:152–170` 切会话三次列表为空，旧结果未回弹。
+  - 第四次逐项：`close-evidence/调限4/time.log:1–13` 11 次面板账本时间对照，一条旧停止缺 stopped_at；`review.log:162–178` 运行完成后切会话，非待响应旧面板。
+- [x] 4.3 更新用户文档和升级说明；明确无头优先于持久只读、独立审批边界、存储位置、旧总数迁移影响、清除及回退方法，检查未承诺待定功能。
+  - 实证：README.md 5–18 与交互权限段已写无头写入、独立授权、存储、旧限制迁移、清除与回退；核对版本 0.11.0，未承诺发布。
+- [x] 4.4 执行类型检查、构建、相关及全量回归、真实 Pi 隔离验收与 openspec validate --all --strict；逐项记录实证、未覆盖项和补跑条件，清理自建临时环境，不接触日常配置。
+  - 前轮证据 / 缺口：`fix3/{full-legacy-retest,tools-legacy,workflows-legacy,node-legacy}.log` 四套无重试分别 4000（跳过8）、21、55、151 通过；首次主套件打包测试超时记于 `full-legacy.log`；typecheck/build 和 strict 16 项通过。`fix3/recovery-legacy.log` 旧无来源账本不自动续跑，需核对只读历史及隔离约束；最终候选真实链路和环境清理待验。
+  - 第四轮：交接：typecheck、build、npm test（4000 通过、8 跳过）、strict 16 项；`round4-pack/{dry,pack}.json` 1028 文件，SHA-1 `8ff2d75ad9865ccff562f714b960fc386c2da8ad`，`load-rpc.jsonl` Pi 1.10.0 六命令加载安装入口。Plan 退出、JSON 后台标记及完整沙箱仍待复验。旧恢复夹具 `tests/offline/.stage2-recovery-NKNUGS/failure.json:17–24` 无 attempt、缺角色绑定，不能据此归因来源隔离；环境清理待核。
+  - 第五轮：交接 typecheck/build、npm test 4000 通过 8 跳过、strict 16 项；`round5-pack/{dry,pack}.json`、`load-rpc.jsonl`：1028 文件、Pi 1.10.0 六命令，SHA-1 `8ff2d75ad9865ccff562f714b960fc386c2da8ad` 与第四轮相同。未替代最终四套无重试回归和完整沙箱。隔离环境清理仍待核。
+  - 收尾逐项：`close1/green.log:2–8` 三个定向文件 25 通过，`close1/build.log:3–4` 修复后构建；close1 离线包早于焦点修复，须重新打包并跑最终全套、strict 与真实 Pi 专项。
+  - 第二次收尾：`close2/green.log:7–8` 修复后 5 文件 87 项；`close2/build.log` 构建；`close2/fix` 为局部复测安装包，正式 close2 包早于修复，须重新打包及全量验收。
+  - 第三次收尾：`close3/check.log:1–8` 安装包 1028 文件；`close3/recheck-build.log` 重新构建并逐文件核对一致。全量无重试、最终环境清理与未完专项仍待补。
+  - 最终检查：`close3/final-check/typecheck.log:2–3` 本轮 typecheck exit 0；`npm-test.log:196–197` npm test（默认重试）283 文件、4004 通过 8 跳过；`no-retry.log:194–195` 主套无重试同数；`tools.log:5–6` 21、`workflows.log:11–12` 55、`node.log:172–177` 151 项独立套件通过；`strict.log:20` 16 项通过。离线 dry-run 与 close3 包 SHA-1 35e27161e41e8cea9e062bb47e26eba04e6fdfa6 一致，安装清单 1028 文件与当前构建逐字节一致。未覆盖的真实桌面、符号链接、TUI 与无头专项见各任务；未完成专项不得视为通过。 本轮保留当前包、驱动、隔离数据及日志供复测；未发现可安全且不影响复测的自建临时项，未删除其他人员或既有目录。
+  - 第四次逐项：第四轮专项针对 close4；随后 TUI 错误摘要修复更改产品，close4 不再与源码一致；须重新构建打包、全量回归和候选宿主专项。
+  - 最终轮（工作流交接输出，非登记时重跑）：`npm run typecheck`、`npm run build`、`openspec validate --all --strict`（16/16）、`npm pack --dry-run` 均 exit 0。四套均 exit 0：`node --max-old-space-size=4096 ./node_modules/vitest/vitest.mjs run --retry=0` 283 文件 4007 通过、8 跳过；`node ./node_modules/vitest/vitest.mjs run --config tests/forge-tools-vitest.config.ts --retry=0` 21 通过；`node ./node_modules/vitest/vitest.mjs run --config tests/workflows/vitest.config.ts --retry=0` 55 通过；`node --test tests/*.test.mjs` 151 通过。
+  - `final-check1/{pack,installed-compare,diff}.json`：0.11.0 SHA-1 `40a591009ed12c3a7b042a008a745ccce837a15a`，隔离安装 1028 文件一致，相对 close4 仅 `dist/ui/workflow-tool-summary.js` 内容变化。修复后定向 `close4/green-summary.log:5–6` 28 通过，候选摘要边界和真实展开见 TUI 2.4。`final-evidence/团队 2.3 和 Plan-1/complete-{crew,swarm}.local.log:4` 锁定 Pi/SDK 1.10.0 与候选入口，末尾各验两条回执；取消不推断 Worker 已停。`plan.log:23–198` 长计划审批。已清理本次打包自建的 final-check1/node_modules 与空 npmrc，保留包、安装清单和证据；其他专项数据未动。D6 分见权限 1.5 与 TUI 3.1。

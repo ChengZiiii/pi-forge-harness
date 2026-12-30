@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, openSync, readSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { ArtifactError } from "./artifact-error.js";
 import { runFixedEntry } from "../../tools/run-check.js";
@@ -7,6 +7,20 @@ import { freeze, need, type Bindings } from "./data.js";
 
 export type CheckGate = { trustedCheckRoot(): string; getActiveTools(): string[]; remainingMs(): number };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+// Re-read every byte at each drift check, but avoid allocating a full Node
+// executable per snapshot. No digest or path identity is reused across checks.
+function runtimeHash(file: string) {
+  const fd = openSync(file, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(512 * 1024);
+    const digest = createHash("sha256");
+    for (;;) {
+      const read = readSync(fd, buffer, 0, buffer.length, null);
+      if (!read) return digest.digest("hex");
+      digest.update(buffer.subarray(0, read));
+    }
+  } finally { closeSync(fd); }
+}
 function locate(root: string, relative: string, dir = false) {
   let path = root;
   if (relative !== ".") for (const part of relative.split("/")) {
@@ -41,7 +55,7 @@ export function freezeCheck(project: string, bindings: Bindings, ref: string, sc
   const declared = (def as typeof def & { scripts?: string[] }).scripts ?? [];
   const files = [...new Set([...declared, ...scripts])].map((path, i) => resolveFile(path, `scripts[${i}]`));
   return freeze({ root, ref, def, executable, argv, artifacts, scripts: [...scripts], cwd, entry, files,
-    runtime: js ? hash(readFileSync(executable)) : entry.digest });
+    runtime: js ? runtimeHash(executable) : entry.digest });
 }
 type Fixed = ReturnType<typeof freezeCheck>;
 function evidence(fixed: Fixed, bindings: Bindings) {

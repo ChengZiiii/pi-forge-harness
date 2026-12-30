@@ -18,11 +18,13 @@ import {
   groupMenuLabel,
   JOIN_REPORT_OPTIONS,
   SETTINGS_GROUPS,
+  type ConcurrencySettingsAdapter,
   type SettingsGroupId,
   type SettingsSaveOptions,
   type SettingsUiDeps,
 } from "./settings-schema.js";
 import { buildSettingsSnapshot } from "./settings-snapshot.js";
+import { showReadOnlyPanel } from "./read-only-panel.js";
 
 type Ctx = ExtensionCommandContext;
 
@@ -38,6 +40,7 @@ function sessionIdOf(ctx: Ctx): string | undefined {
 export interface ShowSettingsOptions {
   /** False once the originating session/overview snapshot is stale. */
   isAlive?: () => boolean;
+  concurrency?: ConcurrencySettingsAdapter;
 }
 
 export async function showSettings(
@@ -59,7 +62,7 @@ export async function showSettings(
   };
 
   const deps: SettingsUiDeps = {
-    pi, manager, scheduler, getters, setters,
+    pi, manager, scheduler, getters, setters, concurrency: options.concurrency,
     isCurrent,
     notifyApplied: (c, message, settingId, saveOptions) => {
       if (!isCurrent()) return;
@@ -374,7 +377,7 @@ ${rule}
 优先级：单个代理 prompt_compression > 生效设置（可信项目覆盖全局）> balanced。
 `,
   );
-  await ctx.ui.editor(t("Instruction Brevity Scope", "指令精简范围"), table);
+  await showReadOnlyPanel(ctx, t("Instruction Brevity Scope", "指令精简范围"), table);
 }
 
 export function notifyApplied(

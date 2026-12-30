@@ -26,6 +26,7 @@
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getLanguage, t } from "../i18n.js";
+import { activePreferences } from "./preference-binding.js";
 import { currentTrust } from "../current-trust.js";
 import { canonicalClaimPath } from "./ledger.js";
 import {
@@ -83,8 +84,8 @@ function baseSection(current: ForgePermissionSection | undefined): ForgePermissi
  * legacy flat key. Returns false when the write fails or the read-back does
  * not match (callers must keep the old effective value and grants).
  */
-export function saveGlobalPermissionMode(mode: PermissionMode): boolean {
-  if (!isPermissionMode(mode)) return false;
+export function saveGlobalPermissionMode(mode: PermissionMode | undefined): boolean {
+  if (mode !== undefined && !isPermissionMode(mode)) return false;
   const preWriteRevision = permissionFileRevisionForWrite();
   const next = baseSection(readGlobalPermissionSection());
   next.global = mode;
@@ -126,6 +127,7 @@ const MODE_TEXT: Record<PermissionMode, { en: string; zh: string }> = {
 };
 
 const SOURCE_TEXT: Record<ResolvedPermission["source"], { en: string; zh: string }> = {
+  runtime: { en: "headless runtime", zh: "无头运行时" },
   session: { en: "current session", zh: "当前会话" },
   project: { en: "trusted project", zh: "可信项目" },
   global: { en: "global default", zh: "全局默认" },
@@ -185,10 +187,11 @@ function layerOptionLabels(
     mode,
     label: `${modeText(mode, zh)}${marker(current === mode, zh)}`,
   }));
-  if (kind !== "global") {
+  {
     const inheritLabel = kind === "session"
       ? (zh ? INHERIT_SESSION_LABEL_ZH : INHERIT_SESSION_LABEL_EN)
-      : (zh ? INHERIT_PROJECT_LABEL_ZH : INHERIT_PROJECT_LABEL_EN);
+      : kind === "project" ? (zh ? INHERIT_PROJECT_LABEL_ZH : INHERIT_PROJECT_LABEL_EN)
+      : (zh ? "恢复继承（使用内置标准）" : "Restore inheritance (use built-in standard)");
     options.push({
       mode: "inherit",
       label: `${inheritLabel}${marker(current === undefined, zh)}`,
@@ -210,6 +213,7 @@ export async function showPermissionModeMenu(
   ctx: MenuCtx,
   isAlive: () => boolean = () => true,
 ): Promise<void> {
+  const binding = activePreferences();
   const openedSessionId = currentSessionId(ctx);
   const openedCwd = ctx.cwd;
   const isCurrent = (): boolean =>
@@ -366,8 +370,8 @@ export async function showPermissionModeMenu(
       const sessionOptions = layerOptionLabels("session", sessionOverride, zh);
       const selection = await ctx.ui.select(
         t(
-          `Session override — current: ${currentText} · affects only this active session and is never saved · ${scopeHint}`,
-          `会话覆盖 — 当前：${currentText} · 仅影响当前活跃会话且不保存 · ${scopeHint}`,
+          `Session override — current: ${currentText} · saved with this session when available · ${scopeHint}`,
+          `会话覆盖 — 当前：${currentText} · 有持久身份时保存到当前会话 · ${scopeHint}`,
         ),
         sessionOptions.map(option => option.label),
       );
@@ -393,6 +397,7 @@ export async function showPermissionModeMenu(
           );
           continue;
         }
+        if (binding && !binding.permission(sessionId, undefined, ctx.ui)) continue;
         setSessionPermissionOverride(sessionId, undefined);
         policyClearSessionApprovals(sessionId);
         ctx.ui.notify(
@@ -408,12 +413,13 @@ export async function showPermissionModeMenu(
         );
         continue;
       }
+      if (binding && !binding.permission(sessionId, picked.mode, ctx.ui)) continue;
       setSessionPermissionOverride(sessionId, picked.mode);
       policyClearSessionApprovals(sessionId);
       ctx.ui.notify(
         t(
-          `Session override set to ${modeText(picked.mode, zh)}; not saved and cleared when this session closes.`,
-          `会话覆盖已设为 ${modeText(picked.mode, zh)}；不会保存，本会话关闭时清除。`,
+          `Session override set to ${modeText(picked.mode, zh)}.`,
+          `会话覆盖已设为 ${modeText(picked.mode, zh)}。`,
         ),
         "info",
       );
@@ -499,25 +505,27 @@ export async function showPermissionModeMenu(
       continue;
     }
     const picked = globalOptions.find(option => option.label === selection);
-    if (!picked || picked.mode === "inherit") {
+    if (!picked) {
       ctx.ui.notify(
         t("Invalid permission mode option — please select again.", "无效的权限模式选项，请重新选择。"),
         "warning",
       );
       continue;
     }
-    if (globalDefault === picked.mode) {
+    const nextGlobal = picked.mode === "inherit" ? undefined : picked.mode;
+    const shownGlobal = nextGlobal === undefined ? t("built-in standard", "内置标准") : modeText(nextGlobal, zh);
+    if (globalDefault === nextGlobal && !legacyGlobal) {
       ctx.ui.notify(
-        t(`Global default already ${modeText(picked.mode, zh)}.`, `全局默认已经是 ${modeText(picked.mode, zh)}。`),
+        t(`Global default already ${shownGlobal}.`, `全局默认已经是 ${shownGlobal}。`),
         "info",
       );
       continue;
     }
-    if (!saveGlobalPermissionMode(picked.mode)) {
+    if (!saveGlobalPermissionMode(nextGlobal)) {
       ctx.ui.notify(
         t(
-          `Failed to persist global default ${modeText(picked.mode, zh)}; effective mode unchanged.`,
-          `全局默认 ${modeText(picked.mode, zh)} 保存失败；当前生效模式未改变。`,
+          `Failed to persist global default ${shownGlobal}; effective mode unchanged.`,
+          `全局默认 ${shownGlobal} 保存失败；当前生效模式未改变。`,
         ),
         "warning",
       );
@@ -526,8 +534,8 @@ export async function showPermissionModeMenu(
     policyInvalidatePermissionGrants();
     ctx.ui.notify(
       t(
-        `Global default set to ${modeText(picked.mode, zh)}; applies to all projects without overrides and future sessions; cached approvals revoked.`,
-        `全局默认已设为 ${modeText(picked.mode, zh)}；适用于所有无覆盖项目及后续会话；已缓存批准已撤销。`,
+        `Global default set to ${shownGlobal}; applies to all projects without overrides and future sessions; cached approvals revoked.`,
+        `全局默认已设为 ${shownGlobal}；适用于所有无覆盖项目及后续会话；已缓存批准已撤销。`,
       ),
       "info",
     );

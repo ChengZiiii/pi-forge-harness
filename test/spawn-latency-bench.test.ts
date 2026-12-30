@@ -532,11 +532,15 @@ describe("Benchmark: preloadSkills — skill loading from disk", () => {
 
     const start = performance.now();
     for (let i = 0; i < 100; i++) {
-      preloadSkills(names, dir);
+      preloadSkills(names, dir, { projectTrusted: true });
     }
     const elapsed = performance.now() - start;
     const perCall = elapsed / 100;
 
+    expect(preloadSkills(names, dir, { projectTrusted: true }).map(s => s.content)).toEqual(
+      names.map((_, i) => `# Directory Skill ${i}
+
+Content for benchmark directory skill ${i}.`));
     benchmarkLog("preloadSkills 5 dir-skill found", perCall, 10);
     expect(perCall).toBeLessThan(10);
   });
@@ -564,11 +568,15 @@ describe("Benchmark: preloadSkills — skill loading from disk", () => {
 
     const start = performance.now();
     for (let i = 0; i < 50; i++) {
-      preloadSkills(names, dir);
+      preloadSkills(names, dir, { projectTrusted: true });
     }
     const elapsed = performance.now() - start;
     const perCall = elapsed / 50;
 
+    expect(preloadSkills(names, dir, { projectTrusted: true }).map(s => s.content)).toEqual(
+      names.map((_, i) => `# Skill ${i}
+
+Content.`));
     benchmarkLog("preloadSkills 10 dir-skill found", perCall, 20);
     expect(perCall).toBeLessThan(20);
   });

@@ -70,7 +70,7 @@ export type BackgroundPermissionOwner = {
 
 export type BackgroundCapacitySnapshot = {
   active: number;
-  max: number;
+  max: number | "unlimited";
   running: number;
   starting: number;
   commands: number;

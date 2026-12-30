@@ -1,3 +1,4 @@
+import { resolveInvocationPermission } from "../../permission-invocation.js";
 import { pendingOwnerAsk } from "./owner.js";
 import { isLocal } from "./local.js";
 import { evaluateLocal, preflightLocal, hasReads } from "./local-read.js";
@@ -37,6 +38,18 @@ export type Live = Delivery & {
 type Root = DynamicRoot<Live>;
 const intents = (s: Live) => Object.values(s.engine.instances).flatMap(i => i.state === "pending" && i.intent ? [i.intent] : []);
 const request = (i: Intent) => digest(i.requestId);
+function dynamicCapacity(manager: AgentManager, root: string) {
+  if (manager.getConcurrency) return manager.getConcurrency("dynamic", root);
+  // Legacy embedded adapters implement only the capacity snapshot.
+  const { active, max } = manager.getBackgroundCapacity();
+  return { value: max, full: max !== "unlimited" && active >= max };
+}
+
+function channelSeats(manager: AgentManager, root: string, parallel: number) {
+  const { value } = dynamicCapacity(manager, root);
+  return value === "unlimited" ? parallel : Math.min(parallel, value);
+}
+
 function advance(s: Live, preview: DynamicScope["preview"], event?: Settlement, reuse?: Plan["reuse"], seats?: number) {
   const { project, session } = s.control;
   const overlay = s.overlay ??= emptyOverlay();
@@ -112,7 +125,9 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
     }
   }
   function permission(session: string, project: string, state: WorkflowState) {
-    return digest([state.roleDigests, resolvePermission({ sessionId: session, project, projectTrusted: true }).mode]);
+    const owner = current();
+    const saved = resolvePermission({ sessionId: session, project, projectTrusted: true });
+    return digest([state.roleDigests, resolveInvocationPermission(saved, owner?.session === session ? owner.ctx.mode : undefined).mode]);
   }
   // The only transport here is the local owner inbox. A reservation is not
   // an outbound model request. Renew an expired reference, never its charge.
@@ -163,7 +178,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
     const { preview, objectId, basis } = scope;
     const { program, bindings } = preview;
     const pool = new WorkerLeasePool();
-    const seats = () => program.channels ? manager.getBackgroundCapacity().max : undefined;
+    const seats = () => program.channels ? channelSeats(manager, root, program.limits.parallel) : undefined;
     const store = storeFor(owner);
     const project = store.project;
     const fixed = freeze(Object.fromEntries(Object.keys(bindings.checks).map(ref => [ref, freezeCheck(project, bindings, ref)])));
@@ -171,6 +186,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       taskId: `g.${group}.${task}`, objectId: digest([objectId, group, task]), mode: g.mode,
     })));
     let root = "", epoch = 0, decision = "";
+    let unsubscribe: (() => void) | undefined;
     let signal: AbortSignal;
     let goalDeadlineAt: number | null | undefined;
     const deadline = new AbortController();
@@ -357,7 +373,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
     }
     async function check(i: Intent, ref: string, prepared?: string) {
       const id = prepared ?? randomUUID(), ctx = current()!.ctx;
-      const seat = manager.admitBackgroundCommand({ ctx, cwd: project, requestId: id });
+      const seat = manager.admitBackgroundCommand({ ctx, cwd: project, requestId: id, dynamicRoot: root });
       if (!seat.ok) {
         if (seat.code === "capacity" || seat.code === "conflict") waiting.set(root, seat.code === "capacity" ? "capacity" : "resource");
         else block("verify command permission");
@@ -374,7 +390,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         }), "duplicate check");
         const input = checkInput(store.read(root), id, ref);
         const state = guard();
-        need(resolvePermission({ sessionId: session, project, projectTrusted: true }).mode !== "readOnly" &&
+        need(resolveInvocationPermission(resolvePermission({ sessionId: session, project, projectTrusted: true }), ctx.mode).mode !== "readOnly" &&
           digest(freezeCheck(project, bindings, ref)) === digest(fixed[ref]), "check permission or drift");
         const won = claimCheckSend(store, root, store.read(root).seq, id, !!prepared, (s, c) => {
           need(c.definition.decisionId === decision && s.control.ownerEpoch === epoch, "decision");
@@ -390,7 +406,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         if (!won) return;
         const taskId = JSON.stringify([objectId, `check.${id}`]);
         ledger.defineTask(runId, generation, taskId, JSON.stringify(input));
-        ledger.reserve({ runId, generation, taskId, attempt: 1, dispatchId: id }, [{ path: project, mode: "exclusive" }], { workspaceRoot: project, unknownWrite: true, autoTask: true });
+        ledger.reserve({ runId, generation, taskId, attempt: 1, dispatchId: id }, [{ path: project, mode: "exclusive" }], { workspaceRoot: project, unknownWrite: true, autoTask: true, seat: { kind: "dynamic", root, limit: dynamicCapacity(manager, root).value } });
         ledger.bind(id, generation, id);
         ledger.start(id, generation);
         started = true;
@@ -398,7 +414,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           trustedCheckRoot: () => workflows.trustedCheckRoot!(), getActiveTools: () => pi.getActiveTools(),
           remainingMs() {
             guard();
-            need(resolvePermission({ sessionId: session, project, projectTrusted: true }).mode !== "readOnly", "shell permission");
+            need(resolveInvocationPermission(resolvePermission({ sessionId: session, project, projectTrusted: true }), ctx.mode).mode !== "readOnly", "shell permission");
             const b = store.read(root).state.budget;
             return b.limitMs - b.elapsedMs - (Date.now() - b.last);
           },
@@ -474,6 +490,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           workflows.replace(state, state.generation);
           if (state.mappedPlans) settlePlans(session, objectId);
           service.releaseProjectDefinition(project, scope.targetId, session, root, "released");
+          unsubscribe?.();
           active.delete(root); waiting.delete(root);
           return;
         }
@@ -489,8 +506,8 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         if (selected.waiting === "ownership") throw new Error("stale Dynamic grant");
         if (selected.waiting === "capacity") waiting.set(root, "capacity");
         for (const { i, task } of selected.tasks) {
-          const capacity = manager.getBackgroundCapacity();
-          if (capacity.active >= capacity.max || store.read(root).state.control.flights.length >= program.limits.parallel) {
+          const capacity = dynamicCapacity(manager, root);
+          if (capacity.full || store.read(root).state.control.flights.length >= program.limits.parallel) {
             waiting.set(root, "capacity"); break;
           }
           launch(i, task);
@@ -587,7 +604,14 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       publish(state, abort) {
         bind(state); signal = abort;
         waitReasons.delete(root);
+        unsubscribe = manager.onConcurrencyChanged?.(() => {
+          if (signal.aborted || retired || current()?.session !== session) return;
+          waiting.delete(root);
+          wake();
+        });
+        signal.addEventListener("abort", () => unsubscribe?.(), { once: true });
         active.set(root, { signal, wake, retire() {
+          unsubscribe?.();
           retired = true;
           pool.close();
           unschedule();
@@ -763,7 +787,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       store.commit(root, c.seq, `resize:${c.seq}`, { id, target }, s => {
         o.ledger.assertDynamicOwner(o.runId, o.generation, state);
         need(!s.complete && !s.error && !s.budget.blocked, "inactive pool");
-        adjustPool(s.control, s.engine, c.definition.preview, id, target, o.manager.getBackgroundCapacity().max);
+        adjustPool(s.control, s.engine, c.definition.preview, id, target, channelSeats(o.manager, root, c.definition.preview.program.limits.parallel));
       });
       controller.wake();
       return { status: "adjusted", runId: root, pool: id, parallel: target };
@@ -828,7 +852,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
               return !!expected && expected === o.manager.workflowRoleDigest(spec.role, pi, o.ctx);
             })) && Object.keys(s.fixed).every(ref => digest(freezeCheck(c.project, preview.bindings, ref)) === digest(s.fixed[ref]));
         });
-        advance(s, preview, undefined, undefined, preview.program.channels ? o.manager.getBackgroundCapacity().max : undefined);
+        advance(s, preview, undefined, undefined, preview.program.channels ? channelSeats(o.manager, root, c.definition.preview.program.limits.parallel) : undefined);
         need((local ? s.error === c.state.error : !s.error) && !clock(s, goalDeadline).blocked, "invalid fill");
       });
       notifyGoal(sid, state.object, root);
@@ -848,7 +872,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       storeFor(o).commit(root, c.seq, `answer:${id}`, { id, digest: digest(raw) }, s => {
         if (local) o.ledger.assertDynamicInbox(o.runId, o.generation, state);
         advance(s, c.definition.preview, { ...i, kind: "answer", trusted: true, raw, evidence: digest([id, raw]) }, undefined,
-          c.definition.preview.program.channels ? o.manager.getBackgroundCapacity().max : undefined); clock(s, goalDeadline);
+          c.definition.preview.program.channels ? channelSeats(o.manager, root, c.definition.preview.program.limits.parallel) : undefined); clock(s, goalDeadline);
       });
       notifyGoal(sid, state.object, root);
       live?.wake();

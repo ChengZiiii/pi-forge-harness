@@ -243,7 +243,7 @@ try {
   const commands = await proc.waitRecordFrom(start, e => e.type === 'response' && e.id === 'commands', 'commands');
   assert.equal(commands.success, true);
   const extensionCommands = commands.data.commands.filter(c => c.source === 'extension').map(c => c.name).sort();
-  assert.deepEqual(extensionCommands, ['agent', 'agents', 'crew', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos']);
+  assert.deepEqual(extensionCommands, ['agent', 'agents', 'crew', 'dynamic', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos', 'workflow']);
   await until(() => proc.extensionErrors().length === 0, 'no extension errors');
 
   // 1. Initial idle: no worker frames after a couple of refresh periods.

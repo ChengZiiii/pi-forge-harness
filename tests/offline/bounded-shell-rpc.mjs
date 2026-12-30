@@ -250,7 +250,7 @@ try {
   const commands = await proc.waitRecordFrom(cmdStart, e => e.type === 'response' && e.id === 'commands', 'commands');
   assert.equal(commands.success, true);
   const extensionCommands = commands.data.commands.filter(c => c.source === 'extension').map(c => c.name).sort();
-  assert.deepEqual(extensionCommands, ['agent', 'agents', 'crew', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos'], `extension commands drifted: ${JSON.stringify(extensionCommands)}`);
+  assert.deepEqual(extensionCommands, ['agent', 'agents', 'crew', 'dynamic', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos', 'workflow'], `extension commands drifted: ${JSON.stringify(extensionCommands)}`);
 
   // ---- 2.2 HELLO: cwd + quotes + exit code, short command unaffected.
   // (This first prompt also feeds the provider request that carries the main

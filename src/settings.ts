@@ -6,6 +6,7 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  rmdirSync,
   openSync,
   readFileSync,
   renameSync,
@@ -13,6 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { parseSettingsJson } from "./settings-json.js";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -27,6 +29,8 @@ import { sanitizeDashboardKeybindings } from "./ui/dashboard-keybindings.js";
 import type { FooterStatusConfig } from "./ui/footer-status-config.js";
 import { sanitizeFooterStatusConfig } from "./ui/footer-status-config.js";
 import type { PermissionMode } from "./forge/permission-mode.js";
+import { canonicalClaimPath } from "./forge/ledger.js";
+import { isConcurrencyLimit, resolvePreference, type ConcurrencyKind, type ConcurrencyLimit, type PreferenceLayer } from "./execution-preferences.js";
 
 /** Persisted permission section (redesign-permission-modes). Global-only. */
 export interface ForgePermissionSection {
@@ -463,7 +467,7 @@ function readSource(path: string): RawReadResult {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bytes.toString("utf8").replace(/^﻿/, ""));
+    parsed = parseSettingsJson(path, bytes);
   } catch (error) {
     const reason = errorMessage(error);
     warnMalformed(path, reason);
@@ -484,7 +488,7 @@ function readSource(path: string): RawReadResult {
 }
 
 function cloneRaw(raw: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+  return structuredClone(raw);
 }
 
 /** Remove keys that may only come from the global settings file. */
@@ -705,8 +709,11 @@ function patchPermissionLayer(base: Record<string, unknown>, clean: ForgePermiss
   const old = base.permission;
   if (old !== undefined && !sanitizePermissionSection(old)) return false;
   const next: Record<string, unknown> = { ...(old as Record<string, unknown>), version: 2 };
-  if (!key) next.global = clean.global;
-  else {
+  if (!key) {
+    next.global = clean.global;
+    // An explicit global edit (including clear) retires the legacy value.
+    if (clean.global === undefined) next.globalMigrated = true;
+  } else {
     if (next.projects !== undefined && (!next.projects || typeof next.projects !== "object" || Array.isArray(next.projects))) return false;
     const projects = { ...(next.projects as Record<string, Record<string, unknown>>) };
     if (clean.projects?.[key]) projects[key] = { ...projects[key], mode: clean.projects[key].mode };
@@ -716,6 +723,51 @@ function patchPermissionLayer(base: Record<string, unknown>, clean: ForgePermiss
   }
   base.permission = next;
   return true;
+}
+
+type ConcurrencyRecord = Record<string, unknown>;
+function objectRecord(value: unknown): ConcurrencyRecord | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as ConcurrencyRecord : undefined;
+}
+
+/** Resolve one independent class. Callers provide the built-in policy, not a guessed default. */
+export function resolveConcurrencyPreference(input: {
+  cwd: string; kind: ConcurrencyKind; defaultValue: ConcurrencyLimit;
+  session?: ConcurrencyLimit; run?: ConcurrencyLimit; projectTrusted?: boolean;
+}) {
+  const trusted = input.projectTrusted ?? isProjectRootTrusted(input.cwd);
+  const global = loadGlobalScope();
+  const project = trusted ? loadProjectScope(input.cwd) : undefined;
+  const section = objectRecord(global.raw.concurrency);
+  const globalLayer = objectRecord(section?.global);
+  const key = trusted ? canonicalClaimPath(input.cwd) : undefined;
+  const projects = objectRecord(section?.projects);
+  const projectLayer = key ? objectRecord(projects?.[key]) : undefined;
+  const retired = key ? objectRecord(objectRecord(section?.projectMigrations)?.[key]) : undefined;
+  const makeLayer = (raw: ConcurrencyRecord | undefined, legacy: unknown): PreferenceLayer<ConcurrencyLimit> => ({
+    value: isConcurrencyLimit(raw?.[input.kind]) ? raw[input.kind] as ConcurrencyLimit : undefined,
+    legacy: isConcurrencyLimit(legacy) ? legacy : undefined,
+    migrated: objectRecord(raw?.migrated)?.[input.kind] === true,
+  });
+  return resolvePreference({ defaultValue: input.defaultValue, validate: isConcurrencyLimit, layers: {
+    global: makeLayer(globalLayer, global.settings.maxConcurrent),
+    project: trusted ? makeLayer(retired ? { ...projectLayer, migrated: {
+      ...objectRecord(projectLayer?.migrated), ...retired,
+    } } : projectLayer, project?.settings.maxConcurrent) : undefined,
+    session: { value: input.session }, run: { value: input.run },
+  } });
+}
+
+/** Persist only one concurrency choice in the user file; undefined explicitly clears it. */
+export function saveConcurrencyPreference(input: {
+  cwd: string; kind: ConcurrencyKind; value?: ConcurrencyLimit; scope: "global" | "project"; projectTrusted?: boolean;
+}): { ok: boolean; reason?: string } {
+  if (input.value !== undefined && !isConcurrencyLimit(input.value)) return { ok: false, reason: "invalid concurrency limit" };
+  if (input.scope === "project" && !(input.projectTrusted ?? isProjectRootTrusted(input.cwd))) return { ok: false, reason: "project is not trusted" };
+  let key: string | undefined;
+  try { if (input.scope === "project") key = canonicalClaimPath(input.cwd); }
+  catch { return { ok: false, reason: "invalid project path" }; }
+  return saveScopePatch("global", input.cwd, {}, { replaceEditable: false, concurrencyEdit: { kind: input.kind, value: input.value, key } });
 }
 
 export interface LoadSettingsOptions {
@@ -783,7 +835,7 @@ function readWriteBase(scope: SettingsScope, cwd: string, permissionEdit = false
       logger.warn(`Refusing to save settings at ${paths.canonical}: ${reason}`);
       return { ok: false, reason };
     }
-    if (permissionEdit && (canonicalLstat.nlink !== 1 || canonicalLstat.size > 1_048_576)) {
+    if (permissionEdit && canonicalLstat.nlink !== 1) {
       return { ok: false, reason: "unsafe permission settings file" };
     }
     const canonical = readSource(paths.canonical);
@@ -853,6 +905,39 @@ function mergeSettingsPatch(
   return raw;
 }
 
+function patchConcurrencyLayer(base: Record<string, unknown>, edit: { kind: ConcurrencyKind; value?: ConcurrencyLimit; key?: string }): boolean {
+  if (base.concurrency !== undefined && !objectRecord(base.concurrency)) return false;
+  const section = { ...objectRecord(base.concurrency) };
+  if (section.global !== undefined && !objectRecord(section.global)) return false;
+  if (section.projects !== undefined && !objectRecord(section.projects)) return false;
+  const projects = { ...objectRecord(section.projects) };
+  const existing = edit.key ? projects[edit.key] : section.global;
+  if (existing !== undefined && !objectRecord(existing)) return false;
+  const layer = { ...objectRecord(existing) };
+  if (layer.migrated !== undefined && !objectRecord(layer.migrated)) return false;
+  const migrated = { ...objectRecord(layer.migrated), [edit.kind]: true };
+  layer.migrated = migrated;
+  if (edit.value === undefined) delete layer[edit.kind];
+  else layer[edit.kind] = edit.value;
+  if (edit.key) {
+    // A cleared preference is not a project override. Keep only the migration
+    // metadata separately so a temporarily missing legacy file cannot revive it.
+    if (section.projectMigrations !== undefined && !objectRecord(section.projectMigrations)) return false;
+    const migrations = { ...objectRecord(section.projectMigrations) };
+    const prior = migrations[edit.key];
+    if (prior !== undefined && !objectRecord(prior)) return false;
+    migrations[edit.key] = { ...objectRecord(prior), ...migrated };
+    section.projectMigrations = migrations;
+    delete layer.migrated;
+    if (Object.keys(layer).length) projects[edit.key] = layer;
+    else delete projects[edit.key];
+    if (Object.keys(projects).length) section.projects = projects;
+    else delete section.projects;
+  } else section.global = layer;
+  base.concurrency = section;
+  return true;
+}
+
 interface ScopeSaveResult {
   ok: boolean;
   written?: Record<string, unknown>;
@@ -863,7 +948,7 @@ function saveScopePatch(
   scope: SettingsScope,
   cwd: string,
   patch: SubagentsSettings,
-  options: LoadSettingsOptions & { replaceEditable?: boolean; permissionEdit?: { projectKey?: string } } = {},
+  options: LoadSettingsOptions & { replaceEditable?: boolean; permissionEdit?: { projectKey?: string }; concurrencyEdit?: { kind: ConcurrencyKind; value?: ConcurrencyLimit; key?: string } } = {},
 ): ScopeSaveResult {
   if (scope === "project") {
     const trusted = options.projectTrusted ?? isProjectRootTrusted(cwd);
@@ -871,16 +956,24 @@ function saveScopePatch(
   }
   const paths = scope === "global" ? globalPaths() : projectPaths(cwd);
 
+  const lockPath = paths.canonical + ".writer";
+  try {
+    mkdirSync(dirname(paths.canonical), { recursive: true });
+    mkdirSync(lockPath, { mode: 0o700 });
+  } catch (error) { return { ok: false, reason: `settings writer unavailable: ${errorMessage(error)}` }; }
+  try {
   for (let attempt = 0; attempt < 3; attempt++) {
     const baseResult = readWriteBase(scope, cwd, !!options.permissionEdit);
     if (!baseResult.ok) return { ok: false, reason: baseResult.reason };
-    const merged = options.permissionEdit ? baseResult.raw
+    const merged = options.permissionEdit || options.concurrencyEdit ? baseResult.raw
       : mergeSettingsPatch(scope, baseResult.raw, patch, options.replaceEditable !== false);
+    if (options.concurrencyEdit && !patchConcurrencyLayer(merged, options.concurrencyEdit)) {
+      return { ok: false, reason: "invalid concurrency section" };
+    }
     if (options.permissionEdit && (!patch.permission || !patchPermissionLayer(merged, patch.permission, options.permissionEdit.projectKey))) {
       return { ok: false, reason: "invalid permission section" };
     }
     const bytes = Buffer.from(JSON.stringify(merged, null, 2), "utf8");
-    if (options.permissionEdit && bytes.length > 1_048_576) return { ok: false, reason: "permission settings too large" };
 
     try {
       if (baseResult.canonicalExists) {
@@ -899,6 +992,9 @@ function saveScopePatch(
   const reason = "concurrent settings creation kept winning";
   logger.warn(`Failed to save settings at ${paths.canonical}: ${reason}`);
   return { ok: false, reason };
+  } finally {
+    try { rmdirSync(lockPath); } catch (error) { logger.warn(`Settings writer cleanup failed: ${errorMessage(error)}`); }
+  }
 }
 
 /**
@@ -1306,7 +1402,7 @@ export function workflowAutoStartRevision(): string | undefined {
   try {
     const file = globalPaths().canonical;
     const stamp = lstatSync(file, { bigint: true });
-    if (!stamp.isFile() || JSON.parse(readFileSync(file, "utf8"))?.workflowAutoStart !== true) return undefined;
+    if (!stamp.isFile() || (parseSettingsJson(file, readFileSync(file)) as Record<string, unknown> | null)?.workflowAutoStart !== true) return undefined;
     const after = lstatSync(file, { bigint: true });
     if (after.dev !== stamp.dev || after.ino !== stamp.ino || after.ctimeNs !== stamp.ctimeNs || after.mtimeNs !== stamp.mtimeNs) return undefined;
     return `${stamp.dev}:${stamp.ino}:${stamp.ctimeNs}:${stamp.mtimeNs}`;

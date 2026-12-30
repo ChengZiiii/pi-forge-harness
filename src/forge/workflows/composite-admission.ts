@@ -1,3 +1,4 @@
+import { workflowKind } from "../concurrency.js";
 import { randomUUID } from "node:crypto";
 import { workflowDigest, type PreparedWorkflow } from "./launch-control.js";
 import type { WorkflowLaunchDependencies } from "./workflow-launch-types.js";
@@ -129,7 +130,7 @@ export function reserveComposite(adapter: CompositeAdapter, record: PreparedWork
       if (!canDispatch() || controller.signal.aborted) throw new Error("composite dispatch unavailable");
       ledger.admit(runId, generation, {
         session, objectId, rootId, ownerEpoch, decisionId, expectedWorkflowState,
-        sessionCapacity: deps.getAdmissionContext?.()?.manager.getMaxConcurrent() ?? (deps.ledger && !deps.getLedger ? 3 : undefined), nextWorkflowState: JSON.stringify(batch),
+        sessionCapacity: deps.getAdmissionContext?.()?.manager.getConcurrency(workflowKind(batch), rootId).value, nextWorkflowState: JSON.stringify(batch),
         taskId: JSON.stringify([objectId, taskId]), workflowTaskId: taskId, taskDefinition: JSON.stringify({ stage, definition }),
         attemptId, attempt: 1, claims: [], definitionDigest: workflowDigest([stage, definition]), role: definition.agent, roleDigest,
       });

@@ -194,6 +194,14 @@ describe("preview summary and component", () => {
     expect(component.render(60)).toHaveLength(21);
   });
 
+  it("shrinks short docked content without blank padding before actions", () => {
+    const tui = makeTui(30, 80) as any; tui.forgeDock = true;
+    const component = new PreviewComponent(tui, makeModel({summaryLines: ["short"]}), () => {});
+    const lines = component.render(80);
+    expect(lines.length).toBeLessThan(24);
+    expect(lines[lines.length - 1]).toContain("Esc");
+  });
+
   it("blocks confirmation for invalid models and requires explicit u for unverified configuration", () => {
     const blockedResult: { value?: PreviewResult } = {};
     const blocked = new PreviewComponent(
@@ -282,6 +290,10 @@ describe("showRolePreview fallback", () => {
         action: "confirm",
         unverifiedConfirmed: true,
       });
+
+      const forged = createScriptedCtx({ env });
+      forged.answer("select", "Confirm save");
+      expect(await showRolePreview(forged as any, makeModel({ canSave: false, blockingErrors: ["bad"] }))).toBeUndefined();
 
       const ctxBlocked = createScriptedCtx({ env });
       ctxBlocked.answer("select", "Back to editor");

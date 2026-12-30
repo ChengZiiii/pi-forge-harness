@@ -32,6 +32,8 @@ export function workflowEntryActions(workflows: Workflows, actions: {
   main: (ctx: ExtensionContext) => void;
   decide: (ctx: ExtensionContext, action: Decision, ref: string, alive: Alive) => Promise<void>;
   control: (ctx: ExtensionContext, action: Control, object: string, alive: Alive) => Promise<void>;
+  runLimit?: (ctx: ExtensionContext, root: string, alive: Alive) => Promise<void>;
+  planProgress?: (ctx: ExtensionContext, object: string, alive: Alive) => Promise<void>;
 }) {
   // Only the original validated interpreter input can be saved as a template.
   // Proposal text is a display projection, not a reversible program encoding.
@@ -124,6 +126,12 @@ export function workflowEntryActions(workflows: Workflows, actions: {
           if (!alive()) return;
           actions.main(ctx);
           await showWorkflowProject(ctx, kind, workflows, alive);
+        },
+        async planProgress(object) {
+          if (alive()) await actions.planProgress?.(ctx, object, alive);
+        },
+        async runLimit(root) {
+          if (alive()) await actions.runLimit?.(ctx, root, alive);
         },
         async control(action, object) {
           if (!alive()) return;

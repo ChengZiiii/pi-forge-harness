@@ -1,3 +1,4 @@
+import { activePreferences } from "./forge/preference-binding.js";
 /**
  * output-handler.ts — Entry point for the /agents command.
  *
@@ -449,12 +450,10 @@ async function runRunsCategory(
       await showWorkflowInspector(ctx, baseline.readInspector, alive);
     } else if (action === "dashboard") {
       if (!supportsCustomUi(ctx)) {
-        notifyNativeTuiOnly(ctx, t("Full-screen dashboard", "全屏仪表盘"));
+        notifyNativeTuiOnly(ctx, t("Dashboard", "仪表盘"));
         continue;
       }
-      await launchAgentDashboard(ctx, deps);
-      // The dashboard owns its own re-entry; never race a select over it.
-      return "exit";
+      await launchAgentDashboard(ctx, deps, alive);
     } else if (action === "tree") {
       await runTreeMenu(ctx, deps);
     } else if (action === "permissions") {
@@ -680,7 +679,7 @@ async function runSettingsCategory(
     if (!alive()) return "exit";
     if (!action || action === "back") return "back";
     if (action === "settings") {
-      await showSettings(ctx, deps.manager, deps.pi, deps.scheduler, deps.settingsGetters, deps.settingsSetters, { isAlive: alive });
+      await showSettings(ctx, deps.manager, deps.pi, deps.scheduler, deps.settingsGetters, deps.settingsSetters, { isAlive: alive, concurrency: activePreferences()?.adapter });
     } else if (action === "schedules") {
       if (!deps.settingsGetters.isSchedulingEnabled()) {
         ctx.ui.notify(isSchedulingBlocked()
@@ -843,18 +842,15 @@ async function runOverviewAction(
 async function launchAgentDashboard(
   ctx: ExtensionCommandContext,
   deps: AgentsMenuDeps,
+  alive: () => boolean,
 ): Promise<void> {
   const { manager, agentActivity, scheduler } = deps;
 
-  // The dashboard entry manages its own re-entry (steer/swarm/view return here),
-  // so showAgentsMenu skips its menu recursion for this entry. Reopen through
-  // this helper rather than racing a menu select over the dashboard.
-  const reopen = () =>
-    showAgentDashboard(ctx, manager, agentActivity, scheduler, viewConv, onAbort, onSteer, onPerms, onSwarm);
-
+  const position = {};
+  let resume = false;
   const viewConv = async (rec: import("./types.js").AgentRecord) => {
     await viewAgentConversation(ctx, rec, agentActivity);
-    await reopen();
+    resume = true;
   };
 
   const onAbort = (id: string) => manager.abort(id);
@@ -863,12 +859,12 @@ async function launchAgentDashboard(
     const record = manager.getRecord(id);
     if (!record) {
       ctx.ui.notify(t("Agent not found.", "未找到代理。"), "warning");
-      await reopen();
+      resume = true;
       return;
     }
     if (record.status !== "running") {
       ctx.ui.notify(t(`Cannot steer — agent is ${record.status}.`, `无法干预 — 代理状态为 ${record.status}。`), "warning");
-      await reopen();
+      resume = true;
       return;
     }
     const message = await ctx.ui.editor(
@@ -876,18 +872,18 @@ async function launchAgentDashboard(
       "Continue working on X, but also do Y first. Be careful with Z.",
     );
     if (message?.trim()) await steerRecord(ctx, deps, record, message);
-    await reopen();
+    resume = true;
   };
 
   const onPerms = async (r: import("./types.js").AgentRecord) => {
     await showAgentPermissions(ctx, r);
-    await reopen();
+    resume = true;
   };
 
   const onSwarm = async (action: string, ids: string[]) => {
     if (ids.length === 0) {
       ctx.ui.notify(t("Select agents first (Space) then press w for swarm actions.", "请先选择代理（空格），再按 w 执行蜂群操作。"), "info");
-      await reopen();
+      resume = true;
       return;
     }
     if (action === "menu" || action === "create") {
@@ -898,10 +894,13 @@ async function launchAgentDashboard(
     } else {
       ctx.ui.notify(t(`Swarm action: ${action} on ${ids.length} agents`, `蜂群操作：${action}，涉及 ${ids.length} 个代理`), "info");
     }
-    await reopen();
+    resume = true;
   };
 
-  await reopen();
+  do {
+    resume = false;
+    await showAgentDashboard(ctx, manager, agentActivity, scheduler, viewConv, onAbort, onSteer, onPerms, onSwarm, position);
+  } while (resume && alive());
 }
 
 function buildExecutionTree(records: AgentRecord[], format: "text" | "mermaid" | "json"): string {
@@ -939,16 +938,21 @@ async function showAgentsMenuBody(
     return;
   }
 
+  let previous: OverviewActionId | undefined;
   for (;;) {
     const snapshot = readOverviewSnapshot(ctx, deps);
     if (!overviewStillCurrent(ctx, deps, snapshot)) return;
     const payload = buildOverviewSelect(snapshot, ctx.cwd);
-    const choice = await ctx.ui.select(payload.title, payload.options);
+    const initialChoice = previous && payload.options.find(option => payload.actions.get(option) === previous);
+    const choice = initialChoice && ctx.mode === "tui"
+      ? await ctx.ui.select(payload.title, payload.options, { initialChoice } as Parameters<typeof ctx.ui.select>[2])
+      : await ctx.ui.select(payload.title, payload.options);
     if (!overviewStillCurrent(ctx, deps, snapshot)) return;
     if (choice === undefined || choice === null) return;
     const action = payload.actions.get(choice);
     if (!action) return; // unknown/stale value: execute nothing, exit this layer
     const alive = () => overviewStillCurrent(ctx, deps, snapshot);
+    previous = action;
     const result = await runOverviewAction(ctx, deps, action, snapshot, alive);
     if (!alive()) return;
     if (result === "exit") return;

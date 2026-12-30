@@ -1,6 +1,7 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, visibleWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
 import { supportsCustomUi } from "./host-capability.js";
+import { workflowFrame } from "./workflow-panel.js";
 import { t } from "../i18n.js";
 import type { Inspection } from "../forge/workflows/inspector.js";
 
@@ -36,10 +37,8 @@ class InspectorComponent {
   }
   render(width: number) {
     if (!this.alive() || width < 1) return [];
-    const wrap = (s: string) => wrapTextWithAnsi(s, width);
-    const header = wrap(`${title()} · ${this.view.title}`).map(this.accent);
-    const help = wrap(t("↑↓ select/scroll · Enter details · Esc back", "↑↓ 选择/滚动 · Enter 详情 · Esc 返回"));
-    const height = Math.max(1, this.tui.terminal.rows - header.length - help.length - 1);
+    const { header, footer, height } = workflowFrame(title() + " · " + this.view.title,
+      t("↑↓ select/scroll · Enter details · Esc back", "↑↓ 选择/滚动 · Enter 详情 · Esc 返回"), this.tui.terminal.rows, width, this.accent);
     const narrow = width < 88;
     const side = !narrow && this.detail;
     const left = side ? Math.floor(width / 2) - 2 : width;
@@ -55,7 +54,7 @@ class InspectorComponent {
         return text + " ".repeat(Math.max(0, left - visibleWidth(text))) + " │ " + (right[i] ?? "");
       }) : right;
     }
-    return [...header, ...body, ...help.map(this.accent)];
+    return [...header, ...body, ...footer];
   }
 }
 
@@ -98,7 +97,7 @@ export async function showWorkflowInspector(ctx: ExtensionCommandContext, read: 
       await ctx.ui.custom<undefined>((tui, theme, _keys, done) => {
         close = () => done(undefined);
         return new InspectorComponent(tui, view, valid, s => theme.fg("accent", s), close);
-      }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
+      });
       close = undefined;
       return;
     }

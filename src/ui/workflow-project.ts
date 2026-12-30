@@ -13,6 +13,7 @@ import { workflowPath } from "../forge/workflows/workflow-files.js";
 import type { registerWorkflows } from "../forge/workflows/index.js";
 import { matchesKey, visibleWidth, wrapTextWithAnsi, type TUI } from "./tui-shim.js";
 import { supportsCustomUi } from "./host-capability.js";
+import { workflowFrame } from "./workflow-panel.js";
 
 export type WorkflowProjectKind = "plan" | "goal" | "crew" | "swarm" | "dynamic";
 type Workflows = ReturnType<typeof registerWorkflows>;
@@ -318,15 +319,16 @@ class WorkflowProjectComponent {
   }
   render(width: number): string[] {
     if (!this.alive() || width < 1) return [];
-    const header = wrapTextWithAnsi(`${t("Project workflow library · read only", "项目工作流库 · 只读")} · ${this.list.position}`, width).map(this.accent);
-    const help = wrapTextWithAnsi(this.search !== undefined ? `/ ${this.search} · Enter` : t("↑↓ PgUp/PgDn · / filter · r refresh · Enter details · Esc back", "↑↓ 翻页 PgUp/PgDn · / 筛选 · r 刷新 · Enter 详情 · Esc 返回"), width);
-    const height = Math.max(1, this.tui.terminal.rows - header.length - help.length - 1);
+    const hint = this.search !== undefined ? '/ ' + Array.from(this.search).slice(-Math.max(1, Math.floor((width - 20) / 2))).join('') + ' · Enter · Esc'
+      : this.detail ? t("↑↓ PgUp/PgDn scroll · Esc back", "↑↓ PgUp/PgDn 滚动 · Esc 返回")
+      : t("↑↓ PgUp/PgDn · / filter · r refresh · Enter details · Esc back", "↑↓ 翻页 PgUp/PgDn · / 筛选 · r 刷新 · Enter 详情 · Esc 返回");
+    const { header, footer, height } = workflowFrame(`${t("Project workflow library · read only", "项目工作流库 · 只读")} · ${this.list.position}`, hint, this.tui.terminal.rows, width, this.accent);
     const narrow = width < 88;
     const detailWidth = narrow ? width : Math.max(1, Math.floor(width / 2) - 2);
     const lines = this.list.page.map((entry, index) => wrapTextWithAnsi(`${index + this.list.start === this.list.selected ? "> " : "  "}${entry.title} · ${entry.summary}`, this.detail ? detailWidth : width));
     const start = lines.slice(0, this.list.selected - this.list.start).flat().length;
     const list = lines.flat().slice(start, start + height);
-    if (!this.detail) return [...header, ...list, ...help.map(this.accent)];
+    if (!this.detail) return [...header, ...list, ...footer];
     const entry = this.list.entries[this.list.selected]!;
     const detail = entry.detail.flatMap(line => wrapTextWithAnsi(line, detailWidth));
     this.maxOffset = Math.max(0, detail.length - height);
@@ -335,7 +337,7 @@ class WorkflowProjectComponent {
       const left = list[i] ?? "";
       return `${left}${" ".repeat(Math.max(0, detailWidth - visibleWidth(left)))} │ ${shown[i] ?? ""}`;
     });
-    return [...header, ...body, ...help.map(this.accent)];
+    return [...header, ...body, ...footer];
   }
 }
 
@@ -401,7 +403,7 @@ export async function showWorkflowProject(ctx: ExtensionContext, kind: WorkflowP
       await ctx.ui.custom<undefined>((tui, theme, _keys, done) => {
         close = () => done(undefined);
         return new WorkflowProjectComponent(tui, list, valid, text => theme.fg("accent", text), close);
-      }, { overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%" } });
+      });
       close = undefined;
       return;
     }

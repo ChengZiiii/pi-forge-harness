@@ -13,17 +13,13 @@ export async function viewAgentConversation(
     return;
   }
 
-  const { ConversationViewer, VIEWPORT_HEIGHT_PCT } = await import("./conversation-viewer.js");
+  const { ConversationViewer } = await import("./conversation-viewer.js");
   const session = record.session;
   const activity = agentActivity.get(record.id);
 
   await ctx.ui.custom<undefined>(
     (tui, theme, _keybindings, done) => {
       return new ConversationViewer(tui as any, session, record, activity, theme, done);
-    },
-    {
-      overlay: true,
-      overlayOptions: { anchor: "center", width: "90%", maxHeight: `${VIEWPORT_HEIGHT_PCT}%` },
     },
   );
 }

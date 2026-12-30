@@ -1,7 +1,6 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getAgentConfig } from "../agent-types.js";
-import { borderLine, framedRow, getBoxChars, getThemeColors } from "./theme.js";
-import { matchesKey } from "./tui-shim.js";
+import { matchesKey, wrapTextWithAnsi, truncateToWidth } from "./tui-shim.js";
 import {
   listRoleTargets,
   resolveRoleEnvironment,
@@ -19,45 +18,42 @@ export async function showAgentPermissions(ctx: ExtensionCommandContext, record:
   const validation = record.validated === false ? t("FAILED", "失败") : record.validated === true ? t("passed", "通过") : t("n/a", "不适用");
 
   await ctx.ui.custom((tui, _theme, _kb, done) => {
+    let offset = 0, page = 1;
+    const fields = [
+      t("Agent: ", "代理：") + (record.description || record.type) + " (" + record.id + ")",
+      t("Status: ", "状态：") + record.status,
+      t("Isolation: ", "隔离：") + isolation,
+      t("Tools: ", "工具：") + tools,
+      t("Validation: ", "校验：") + validation,
+    ];
+    if (record.outputFile) fields.push(t("Output file: ", "输出文件：") + record.outputFile);
     return {
-      render() {
-        const th = getThemeColors();
-        const box = getBoxChars();
-
-        // Use a default width if terminal is not accessible or too small
-        const terminalWidth = tui?.terminal?.columns;
-        const safeWidth = terminalWidth ? Math.min(terminalWidth, Math.max(20, Math.floor(terminalWidth * 0.7))) : 60;
-        const innerW = Math.max(1, safeWidth - 4);
-
-        const lines: string[] = [];
-        lines.push(borderLine(safeWidth, th, box, "top"));
-        lines.push(framedRow(`${th.title}${t("PERMISSIONS & SCOPE", "权限与范围")}${th.reset}`, innerW, th, box));
-        lines.push(borderLine(safeWidth, th, box, "mid"));
-
-        lines.push(framedRow(`${th.dim}${t("Agent:", "代理：")}${th.reset} ${record.description || record.type} (${record.id})`, innerW, th, box));
-        lines.push(framedRow(`${th.dim}${t("Status:", "状态：")}${th.reset} ${record.status}`, innerW, th, box));
-        lines.push(framedRow(`${th.dim}${t("Isolation:", "隔离：")}${th.reset} ${isolation}`, innerW, th, box));
-        lines.push(framedRow(`${th.dim}${t("Tools:", "工具：")}${th.reset} ${tools}`, innerW, th, box));
-        lines.push(framedRow(`${th.dim}${t("Validation:", "校验：")}${th.reset} ${record.validated === true ? th.success : record.validated === false ? th.error : th.dim}${validation}${th.reset}`, innerW, th, box));
-
-        if (record.outputFile) {
-          lines.push(framedRow(`${th.dim}${t("Output file:", "输出文件：")}${th.reset} ${record.outputFile}`, innerW, th, box));
-        }
-
-        lines.push(framedRow("", innerW, th, box));
-        lines.push(framedRow(`${th.dim}${t("Press [Esc] or [q] or [Enter] to close.", "按 [Esc]、[q] 或 [Enter] 关闭。")}${th.reset}`, innerW, th, box));
-        lines.push(borderLine(safeWidth, th, box, "bottom"));
-
-        return lines;
+      render(width: number) {
+        const body = fields.flatMap(field => field.split("\n").flatMap(line => wrapTextWithAnsi(line, width)));
+        page = Math.max(1, tui.terminal.rows - 3);
+        offset = Math.max(0, Math.min(offset, body.length - page));
+        return [
+          "── " + t("Permissions & scope", "权限与范围"),
+          ...body.slice(offset, offset + page),
+          "── " + (offset + 1) + "–" + Math.min(offset + page, body.length) + "/" + body.length,
+          t("↑↓ scroll · Esc/q/Enter close", "↑↓ 滚动 · Esc/q/Enter 关闭"),
+        ].map(line => truncateToWidth(line, width));
       },
       invalidate() {},
       handleInput(data: string) {
         if (matchesKey(data, "escape") || matchesKey(data, "q") || matchesKey(data, "enter") || matchesKey(data, "return")) {
           done(undefined);
+          return;
         }
+        if (matchesKey(data, "up")) offset--;
+        else if (matchesKey(data, "down")) offset++;
+        else if (matchesKey(data, "pageUp")) offset -= page;
+        else if (matchesKey(data, "pageDown")) offset += page;
+        else return;
+        tui.requestRender();
       },
     };
-  }, { overlay: true, overlayOptions: { width: "70%" } });
+  });
 }
 
 export async function showAgentDetail(

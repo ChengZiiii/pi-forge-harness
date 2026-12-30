@@ -113,7 +113,7 @@ try {
           if (event.type === 'response' && event.id === 'commands') {
             assert.equal(event.success, true, `get_commands failed: ${JSON.stringify(event)}`);
             const names = event.data.commands.filter(c => c.source === 'extension').map(c => c.name);
-            const expected = ['plan', 'goal', 'crew', 'swarm', 'agents', 'agent', 'hooks', 'forge', 'todos'];
+            const expected = ['plan', 'goal', 'crew', 'swarm', 'dynamic', 'workflow', 'agents', 'agent', 'hooks', 'forge', 'todos'];
             assert.deepEqual([...names].sort(), [...expected].sort(), `extension commands mismatch: ${JSON.stringify(names)}`);
             assert.equal(new Set(names).size, 9, `duplicate extension commands: ${JSON.stringify(names)}`);
             assert(!names.some(name => ['forge-pool','forge-desktop','swarm-accept'].includes(name) || name.startsWith('forge-pool:') || name.startsWith('todos:')), `removed/duplicate commands: ${JSON.stringify(names)}`);

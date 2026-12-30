@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 /**
  * schedule-menu.ts — `/agents → Scheduled jobs` submenu.
  *
@@ -258,7 +259,8 @@ export async function showSchedulesMenu(
   const separator = (uiStyle === "plain" ? "-" : "─").repeat(headers.length);
   const menuTitle = `${tr(`Scheduled subagents (${jobs.length})`, `定时子代理（${jobs.length}）`)}\n\n${headers}\n${separator}`;
 
-  const labels = jobs.map(j => formatJob(j, scheduler));
+  const plain = (text: string) => ctx.mode === "rpc" ? stripVTControlCharacters(text) : text;
+  const labels = jobs.map(j => plain(formatJob(j, scheduler)));
   const choice = await ctx.ui.select(menuTitle, labels);
   if (!choice) return;
 
@@ -266,8 +268,8 @@ export async function showSchedulesMenu(
   if (idx < 0) return;
   const job = jobs[idx];
 
-  const ok = await ctx.ui.confirm(tr(`Cancel "${job.name}"?`, `取消“${job.name}”？`), formatDetails(job, scheduler));
-  if (!ok) return;
+  const ok = await ctx.ui.confirm(tr(`Cancel "${job.name}"?`, `取消“${job.name}”？`), plain(formatDetails(job, scheduler)));
+  if (ok !== true) return;
 
   await scheduler.removeJob(job.id);
   ctx.ui.notify(tr(`Cancelled "${job.name}".`, `已取消“${job.name}”。`), "info");

@@ -20,6 +20,20 @@ function context(mode: "rpc" | "tui", ui: Record<string, unknown>) {
 }
 
 describe("workflow status projection", () => {
+  it("shows Crew wave and task receipts and Swarm dependencies in run details", () => {
+    const tasks = [
+      { id: "a", description: "first", dependencies: [], claims: [], acceptance: [], state: "reported" as const, attempts: [{ number: 1, callId: "call-a", status: "reported" as const, report: "receipt-a" }] },
+      { id: "b", description: "second", dependencies: ["a"], claims: [], acceptance: [], state: "ready" as const, waitReason: "dependency a", attempts: [] },
+    ];
+    const ledger = { version: 1 as const, runId: "r", owner: "s", objective: "test", revision: 1, seats: 2, state: "active" as const, tasks, ownedChildren: [] };
+    for (const kind of ["crew", "swarm"] as const) {
+      const details = projectWorkflowStatus(kind, "s", [state("run", { mode: kind, rootId: "r", swarm: ledger, wave: { a: 1, b: 2 } })]).rows[0]!.details.join("\n");
+      expect(details).toContain("receipt-a");
+      expect(details).toContain("dependency a");
+      expect(details).toContain("a");
+      if (kind === "crew") expect(details).toMatch(/wave|波/i);
+    }
+  });
   it("filters Dynamic root and stages out of Crew/Swarm but keeps independent same-named objects", () => {
     const dynamic = state("dyn", { mode: "swarm", rootId: "root-d", proposalKind: "composite", composite: {
       record: prep("dyn-ref", "dyn", "root-d", "dynamic.adapter"), stages: [{ objectId: "stage-one", taskId: "task", mode: "crew" }], modeEpoch: 0, project: "C:/project",
@@ -157,6 +171,21 @@ describe("workflow status UI", () => {
     expect(control).not.toHaveBeenCalled();
   });
 
+  it("does not open plan progress after the session changes during selection", async () => {
+    let session = "s", opened = false, details = false;
+    const planProgress = vi.fn();
+    const ctx = context("rpc", { setWidget: vi.fn(), notify: vi.fn(), select: async (title: string, options: string[]) => {
+      if (title.startsWith("Workflow details")) { details = true; session = "other"; return options.find(x => x.includes("Edit Plan progress")); }
+      if (!opened) { opened = true; return options[0]; }
+      return undefined;
+    } });
+    (ctx.sessionManager as any).getSessionId = () => session;
+    const workflows = { snapshot: () => [state("plan", { mode: "plan", plan: "# Plan\n\n- [ ] Task" })], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never;
+    await showWorkflowStatus(ctx, "plan", workflows, { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(), planProgress });
+    expect(details).toBe(true);
+    expect(planProgress).not.toHaveBeenCalled();
+  });
+
   it("closes cleanly when there is no UI and never starts project or workflow actions", async () => {
     const control = vi.fn();
     const ctx = { ...context("print", {}), hasUI: false } as unknown as ExtensionContext;
@@ -215,4 +244,14 @@ it("shows execution receipts without relying on a valid Plan or a live parent", 
   const row = projectWorkflowStatus("crew", "s", [run]).rows[0]!;
   expect(row.summary).toMatch(/document unverified.*1 in flight.*1 reported · pending review.*1 failed/);
   expect(row.details.join(" ")).not.toMatch(/already read|execution closed/i);
+});
+
+it("labels session Plan counts separately from project file edits", async () => {
+  const { renderPlan } = await import("../src/forge/workflows/plan-file.js");
+  const plan = renderPlan({ goal: "Review", context: "test", approach: "read", tasks: ["one", "two"], risks: "none", acceptance: ["ok"] }, "2026-01-01");
+  const source = state("pweb", { mode: "solo", plan });
+  const row = projectWorkflowStatus("plan", "s", [source]).rows[0]!;
+  expect(row.summary).toMatch(/session snapshot.*0\/2/);
+  expect(row.details.join("\n")).toContain("current project file");
+  expect(source.executionAuthorization).toBeUndefined();
 });

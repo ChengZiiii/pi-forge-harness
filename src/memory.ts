@@ -67,9 +67,10 @@ export function isSymlink(filePath: string): boolean {
  * Returns undefined if the file doesn't exist, is a symlink, or can't be read.
  */
 export function safeReadFile(filePath: string): string | undefined {
-  if (!existsSync(filePath)) return undefined;
-  if (isSymlink(filePath)) return undefined;
   try {
+    // One lookup for existence and file type; never follow a symlink on stat failure.
+    const stat = lstatSync(filePath, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) return undefined;
     return readFileSync(filePath, "utf-8");
   } catch {
     return undefined;

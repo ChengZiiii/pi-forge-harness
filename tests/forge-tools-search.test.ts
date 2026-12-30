@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -93,6 +93,7 @@ describe("Pi Forge search", () => {
   it("executes registered Pi tools and fails closed without a UI", async () => {
     const root = mkdtempSync(join(tmpdir(), "forge-search-"))
     const outside = mkdtempSync(join(tmpdir(), "forge-external-"))
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(root, ".isolated-pi"))
     try {
       writeFileSync(join(outside, "secret.txt"), "needle")
       symlinkSync(outside, join(root, "external"), "junction")
@@ -108,7 +109,7 @@ describe("Pi Forge search", () => {
       const result = await tools[0].execute("call", { pattern: "needle" }, undefined, undefined, ctx)
       expect(result.content[0].text).toContain("secret.txt")
       expect(prompts.some(p => p.includes("external"))).toBe(true)
-    } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) }
+    } finally { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) }
   })
   it("reports invalid patterns as errors in both engines", async () => {
     const root = mkdtempSync(join(tmpdir(), "forge-search-"))

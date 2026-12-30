@@ -205,7 +205,7 @@ function sessionArgs(sessionId) {
 }
 
 /** Command names the forge package itself registers (warmup asserts these). */
-const FORGE_COMMANDS = ['agent', 'agents', 'crew', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos'];
+const FORGE_COMMANDS = ['agent', 'agents', 'crew', 'dynamic', 'forge', 'goal', 'hooks', 'plan', 'swarm', 'todos', 'workflow'];
 
 function makeSession({ env, cwd, sessionId }) {
   const proc = spawnPiRpc({
