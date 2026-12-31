@@ -12,14 +12,14 @@ const lock = JSON.parse(read("package-lock.json"));
 describe("Forge distribution contract", () => {
   it("is the current local harness package, not a configured public release pipeline", () => {
     expect(pkg.name).toBe("pi-forge-harness");
-    expect(pkg.version).toBe("0.12.0");
     expect(pkg.publishConfig?.access).not.toBe("public");
     expect(pkg.scripts.prepublishOnly).toBeUndefined();
     expect(existsSync(resolve(root, ".github/workflows/release.yml"))).toBe(false);
   });
   describe("npm pack", () => {
     let result: import("node:child_process").SpawnSyncReturns<string>;
-    // Generate the real distribution fixture once, under Vitest's bounded setup budget.
+    // This checks package contents, not npm speed. Leave the hook time for cleanup.
+    const packTimeoutMs = 120_000;
     beforeAll(() => {
       // Direct Vitest on Windows has no npm_execpath. Invoke the bundled CLI
       // directly rather than paying for cmd.exe and npm.cmd's prefix discovery.
@@ -33,12 +33,12 @@ describe("Forge distribution contract", () => {
         npm_config_offline: "true", npm_config_update_notifier: "false" };
       try {
         result = npm
-        ? spawnSync(process.execPath, [npm, "pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, env, timeout: 9000, encoding: "utf8" })
-        : spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, env, timeout: 9000, encoding: "utf8", shell: process.platform === "win32" });
+        ? spawnSync(process.execPath, [npm, "pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, env, timeout: packTimeoutMs, encoding: "utf8" })
+        : spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, env, timeout: packTimeoutMs, encoding: "utf8", shell: process.platform === "win32" });
       } finally {
         rmSync(home, { recursive: true, force: true, maxRetries: 3 });
       }
-    });
+    }, packTimeoutMs + 30_000);
     it("packs the declared extension, skill and legal files without development sources", () => {
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
@@ -52,7 +52,7 @@ describe("Forge distribution contract", () => {
     });
   });
   it("pins package and lock metadata and the supported Node minimum", () => {
-    expect(pkg.version).toBe("0.12.0");
+    expect(pkg.version).toBe("0.13.0");
     expect(pkg.engines.node).toBe(">=22.22.3");
     expect(lock.name).toBe(pkg.name);
     expect(lock.version).toBe(pkg.version);
