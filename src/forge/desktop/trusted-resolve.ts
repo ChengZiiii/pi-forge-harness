@@ -7,7 +7,8 @@
  * explicit user confirmation. The resolved identity is re-checked before use.
  */
 
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -42,7 +43,7 @@ export interface TrustedResolveInput {
   exists?: (file: string) => boolean;
   stat?: (file: string) => { size: number; mtimeMs: number; ino: number; dev: number; isFile(): boolean };
   realpath?: (file: string) => string;
-  whichAll?: (cmd: string) => string[];
+  whichAll?: (cmd: string, signal: AbortSignal) => string[] | Promise<string[]>;
 }
 
 function pathImpl(platform: NodeJS.Platform) {
@@ -63,17 +64,17 @@ function isInside(child: string, parent: string, platform: NodeJS.Platform): boo
   return c === p || c.startsWith(`${p}/`);
 }
 
-function whichViaShellAll(cmd: string, platform: NodeJS.Platform): string[] {
-  const probe = spawnSync(platform === "win32" ? "where" : "which", [cmd], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 5000,
-  });
-  if (probe.status !== 0) return [];
-  return (probe.stdout ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+async function whichViaShellAll(cmd: string, platform: NodeJS.Platform, signal: AbortSignal): Promise<string[]> {
+  try {
+    const { stdout } = await promisify(execFile)(platform === "win32" ? "where" : "which", [cmd], { windowsHide: true, signal });
+    return stdout.split(/\r?\n/);
+  } catch (error) {
+    if ((error as { code?: number }).code === 1) return [];
+    throw error;
+  }
 }
 
-export function resolveTrustedDriver(input: TrustedResolveInput = {}): TrustedDriverResolution {
+export async function resolveTrustedDriver(input: TrustedResolveInput, signal: AbortSignal, timeoutMs = 5000): Promise<TrustedDriverResolution> {
   const env = input.env ?? process.env;
   const platform = input.platform ?? process.platform;
   const cwd = input.cwd ?? process.cwd();
@@ -83,7 +84,7 @@ export function resolveTrustedDriver(input: TrustedResolveInput = {}): TrustedDr
   const exists = input.exists ?? existsSync;
   const stat = input.stat ?? ((file: string) => statSync(file));
   const realpath = input.realpath ?? ((file: string) => realpathSync.native ? realpathSync.native(file) : realpathSync(file));
-  const whichAll = input.whichAll ?? ((cmd: string) => whichViaShellAll(cmd, platform));
+  const whichAll = input.whichAll ?? ((cmd: string, signal: AbortSignal) => whichViaShellAll(cmd, platform, signal));
   const canonicalRoots = canonicalCandidates(platform, home, localAppData).map(candidate => impl.dirname(candidate));
 
   const inspect = (
@@ -143,7 +144,16 @@ export function resolveTrustedDriver(input: TrustedResolveInput = {}): TrustedDr
     return result;
   }
 
-  const pathCandidates = whichAll("cua-driver")
+  const deadline = AbortSignal.timeout(timeoutMs);
+  let paths: string[];
+  try {
+    paths = await whichAll("cua-driver", AbortSignal.any([signal, deadline]));
+  } catch (error) {
+    if (signal.aborted) return { ok: false, reason: "desktop driver discovery cancelled" };
+    if (deadline.aborted) return { ok: false, reason: `desktop driver discovery timed out after ${timeoutMs}ms` };
+    return { ok: false, reason: `desktop driver discovery failed: ${String(error)}` };
+  }
+  const pathCandidates = paths
     .map(entry => entry.trim())
     .filter(Boolean)
     .filter(entry => impl.isAbsolute(entry))

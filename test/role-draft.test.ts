@@ -90,6 +90,21 @@ describe("RoleDraft pure transitions", () => {
     }
   });
 
+  it("clears legacy skill inheritance when explicitly restoring inherit", () => {
+    const t = makeRoleTestEnv();
+    try {
+      const raw = `---
+inherit_skills: false
+---
+
+body`;
+      const { draft } = editDraftFor(t, "project", "legacy-skill", raw);
+      const changed = setDraftField(draft, "skills", { mode: "inherit", names: [] }).draft;
+      const candidate = renderDraftCandidate(changed).content;
+      expect(candidate).not.toContain("inherit_skills");
+    } finally { t.cleanup(); }
+  });
+
   it("preserves unknown fields, comments and invalid-value protection on structured edits", () => {
     const t = makeRoleTestEnv();
     try {

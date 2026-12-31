@@ -73,7 +73,6 @@ export interface NativeSearchProcessHandle {
   isClosed(): boolean
   closeResult(): NativeProcessClose | undefined
   intentionallyStopped(): boolean
-  tracedFiles(): number
   binaries(): number
   stderr(): string
   failure(): Error | undefined
@@ -109,14 +108,13 @@ function launch(binary: string, args: string[], spawnFn: typeof spawn = spawn, c
   let closedState: NativeProcessClose | undefined
   // JSON omits end events for binary files without matches. Count rg's
   // binary diagnostics incrementally, without retaining paths or debug logs.
-  let traced = 0, binaries = 0, pending = ""
+  let binaries = 0, pending = ""
   const decoder = new StringDecoder("utf8")
   child.stderr.on("data", (chunk: Buffer) => {
     const lines = (pending + decoder.write(chunk)).split(/\r?\n/)
     pending = lines.pop()!.slice(-65536)
     for (const line of lines) {
       if (/^rg: DEBUG\|grep_printer::json\|.*: ignoring .*: found binary data at offset \d+$/.test(line)) binaries++
-      else if (line.startsWith("rg: TRACE|rg::search|") && line.includes(": binary detection: BinaryDetection(")) traced++
       else if (!line.startsWith("rg: TRACE|") && !line.startsWith("rg: DEBUG|") && stderr.length < 4096) stderr += line.slice(0, 4096) + "\n"
     }
   })
@@ -133,7 +131,6 @@ function launch(binary: string, args: string[], spawnFn: typeof spawn = spawn, c
     isClosed: () => closedState !== undefined,
     closeResult: () => closedState,
     intentionallyStopped: () => stopped,
-    tracedFiles: () => traced,
     binaries: () => binaries,
     stderr: () => stderr || pending,
     failure: () => failure,
@@ -389,9 +386,10 @@ export async function nativeGrep(deps: NativeGrepDeps): Promise<void> {
   results.visitedExact = false
   results.binaryExact = false
   const radius = input.context ?? 0
-  const args = ["--no-config", "--json", "--line-buffered", results.limit <= 10 ? "--trace" : "--debug", "--no-ignore-exclude",
+  const args = ["--no-config", "--json", "--line-buffered", "--debug", "--no-ignore-exclude",
     ...(!deps.globalRules ? ["--no-ignore-global", "--no-require-git"] : []),
     ...(deps.hidden ? ["--hidden"] : []), GIT_EXCLUSION_GLOB,
+    ...(!deps.singleFile && input.include && /^\*\.[A-Za-z0-9_-]+$/.test(input.include) ? ["--type-add", `forge:${input.include}`, "--type", "forge"] : []),
     ...(input.literal ? ["--fixed-strings"] : []), ...(input.caseSensitive === false ? ["--ignore-case"] : []),
     ...(radius ? ["--context", String(radius)] : []),
     ...(results.limit <= 10 ? ["--threads", "1"] : []), "-e", input.pattern, "--", root]
@@ -422,7 +420,13 @@ export async function nativeGrep(deps: NativeGrepDeps): Promise<void> {
         const rel = relative(root, abs)
         if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) throw new Error("ripgrep path outside search scope")
         if (deps.include && !deps.include.test(deps.singleFile ? basename(abs) : rel.split(sep).join("/"))) continue
-        const info = await deps.stat(abs)
+        let info: NativeInfo
+        try { info = await deps.stat(abs) } catch (error) {
+          check()
+          const code = (error as NodeJS.ErrnoException).code
+          if (code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "ENOTDIR") { results.skip(abs, code); continue }
+          throw error
+        }
         check()
         if (!info.isFile() || info.isSymbolicLink()) { results.skip(abs, "path changed"); continue }
         const key = info.ino && info.dev !== undefined ? `${info.dev}:${info.ino}` : abs
@@ -461,7 +465,6 @@ export async function nativeGrep(deps: NativeGrepDeps): Promise<void> {
     signal.removeEventListener("abort", abort)
     if (!sp.isClosed()) { sp.kill(); await closeBound(sp) }
     results.binary += sp.binaries()
-    if (sp.tracedFiles()) results.nativeSearchStarts = sp.tracedFiles()
   }
 }
 

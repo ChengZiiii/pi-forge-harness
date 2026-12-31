@@ -189,25 +189,25 @@ export class ComputerSession {
    * invalidates the sticky target (element refs minted by the dead transport
    * are worthless) and the next call lazily respawns.
    */
-  async call(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<CallResult> {
-    if (this.shared) return this.shared.call(this, tool, args, timeoutMs)
+  async call(tool: string, args: Record<string, unknown>, timeoutMs?: number, onDispatch?: () => void): Promise<CallResult> {
+    if (this.shared) return this.shared.call(this, tool, args, timeoutMs, onDispatch)
     // Single-flight: capture-then-act ordering and sticky-target integrity.
     // The work is created INSIDE the chain, so it starts only when the
     // previous call has settled.
     const run = this.queue.then(
-      () => this.doCall(tool, args, timeoutMs),
-      () => this.doCall(tool, args, timeoutMs),
+      () => this.doCall(tool, args, timeoutMs, onDispatch),
+      () => this.doCall(tool, args, timeoutMs, onDispatch),
     )
     this.queue = run.catch(() => {})
     return run
   }
 
-  private async doCall(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<CallResult> {
+  private async doCall(tool: string, args: Record<string, unknown>, timeoutMs?: number, onDispatch?: () => void): Promise<CallResult> {
     if (this.closed) throw new Error("plugin is closing")
     await this.ensureStarted()
     if (this.closed) throw new Error("plugin is closing")
     try {
-      const res = await this.client!.call(tool, args, timeoutMs)
+      const res = await this.client!.call(tool, args, timeoutMs, onDispatch)
       const ended = sessionEndedRefusal(res)
       if (ended === null) return res
       // The driver ended the lifecycle session while this child lives — no
@@ -215,7 +215,7 @@ export class ComputerSession {
       // was refused until the host restarted. Take the remedy the refusal
       // names: declare the session again, retry the SAME call once.
       // Everything the ended session minted is untrusted — clear it first.
-      this.deps.log?.(`driver session ended mid-call (${tool}): re-attaching and retrying once — ${ended}`)
+      this.deps.log?.(`driver session ended mid-call (${tool}): ${onDispatch ? "input not retried" : "re-attaching and retrying once"} — ${ended}`)
       this.invalidateTarget()
       // A public label does not select the transport's implicit session.
       // Revive the session the refused call actually addressed, not the
@@ -224,6 +224,7 @@ export class ComputerSession {
       await this.client!.call("start_session", reviveArgs, 10_000)
       this.restarted = true
       this.restartReason = "session-ended"
+      if (onDispatch) throw new Error("input result unknown after session ended; do not retry")
       const again = await this.client!.call(tool, args, timeoutMs)
       const second = sessionEndedRefusal(again)
       if (second !== null) throw new Error(`cua-driver refused again with session_ended after a re-attach (one retry per call — the driver keeps ending the session): ${second}`)

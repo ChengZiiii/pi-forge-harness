@@ -7,7 +7,7 @@ import { resolveDeliveryFacts, writeWorkflowDelivery, type DeliveryResult } from
 /** Adapter for the existing committed workflow facts. It never subscribes during read-only inspection. */
 export function attachDeliveryTrigger(options: {
   ledger: ForgeLedger; project: string; session: string;
-  snapshot: () => WorkflowState[];
+  snapshot: (object?: string) => WorkflowState[];
   dynamicStore: () => DynamicStore<Delivery>;
   writable: () => boolean;
   reportPath?: (state: WorkflowState) => string | undefined;
@@ -15,7 +15,9 @@ export function attachDeliveryTrigger(options: {
   onResult?: (state: WorkflowState, result: DeliveryResult) => void;
 }) {
   const { ledger, project, snapshot, session } = options;
-  let pending = false, disposed = false;
+  let disposed = false;
+  const pending = new Set<string>();
+  const roots = new Map<string, string>();
   function deliver(state: WorkflowState, trigger: "completion" | "handoff") {
     if (state.session !== session) return { status: "skipped", reason: "another session" } as const;
     const dynamic = state.composite?.record.proposal.adapterId?.startsWith("dynamic.");
@@ -27,6 +29,7 @@ export function attachDeliveryTrigger(options: {
   const completed = new Map<string, string>();
   const observe = (state: WorkflowState, initial: boolean) => {
     const dynamic = state.composite?.record.proposal.adapterId?.startsWith("dynamic.");
+    if (dynamic && state.rootId) roots.set(state.rootId, state.object);
     const facts = resolveDeliveryFacts(state, dynamic ? options.dynamicStore() : undefined);
     if (!facts.closed) { completed.delete(facts.chain); return; }
     const key = JSON.stringify([facts.root, facts.history.at(-1)?.seq, state.revision, state.goal?.completed, state.planCompletion?.digest]);
@@ -41,17 +44,22 @@ export function attachDeliveryTrigger(options: {
     }
   } catch { /* a damaged projection cannot prevent session startup */ }
   // Subscribe to subsequent actual commits, not initial state refresh or a report view.
-  const unsubscribe = ledger.onWorkflowCommit(() => {
-    if (pending || disposed) return;
-    pending = true;
+  const unsubscribe = ledger.onWorkflowCommit(change => {
+    const object = change.object ?? (change.root && roots.get(change.root));
+    if (!object || disposed || pending.has(object)) return;
+    pending.add(object);
     queueMicrotask(() => {
-      pending = false; if (disposed) return;
+      pending.delete(object);
+      if (disposed) return;
       let states: WorkflowState[];
-      try { states = snapshot(); } catch { return; }
+      try { states = snapshot(object); } catch { return; }
       for (const state of states) {
-        try {
-          observe(state, false);
-        } catch { /* non-delivery states lack a root or are superseded */ }
+        try { observe(state, false); }
+        catch (error) {
+          if (state.swarm?.state === "closed" && !state.composite) options.onResult?.(state, {
+            status: "failed", reason: String(error), recovery: "", required: !!options.required?.(state), delivered: false,
+          });
+        }
       }
     });
   });

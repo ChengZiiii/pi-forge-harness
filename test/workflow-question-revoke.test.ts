@@ -12,7 +12,7 @@ it.each(["parent trust", "child trust", "cancel"])("settles %s before a racing a
   const sendMessage = vi.fn();
   const record = { id: "worker", type: "general-purpose", status: "running", startedAt: Date.now() } as any;
   const manager = { getRecord: () => record, ownsAgent: () => true, spawn: vi.fn() };
-  service.attach({ ctx, manager, ledger: { reconcileMessages: vi.fn(), messagesForRun: () => [] }, projectRoot: canonicalClaimPath(ctx.cwd), sessionId: "parent", runId: "run", generation: 1,
+  service.attach({ ctx, manager, ledger: { reconcileMessages: vi.fn(), unresolvedMessagesForTarget: () => [] }, projectRoot: canonicalClaimPath(ctx.cwd), sessionId: "parent", runId: "run", generation: 1,
     trustedProject: true, epoch: 1, isCurrent: () => true, isReady: () => true, isDispatchAllowed: () => true, getMode: () => "normal",
     pi: { sendMessage, getActiveTools: () => active, setActiveTools: (tools: string[]) => { active = tools; } } } as any);
   service.registerSpawn(record, { origin: "agent", isBackground: true, attempt: 1 }, "task");

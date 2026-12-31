@@ -1,0 +1,85 @@
+{
+  "version": "0.13.0",
+  "status": "partial",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "runs": [
+    {
+      "sameKind": [
+        {
+          "type": "command",
+          "kind": "crew",
+          "ok": true
+        },
+        {
+          "type": "command",
+          "kind": "swarm",
+          "ok": true
+        },
+        {
+          "type": "command",
+          "kind": "dynamic",
+          "ok": true
+        }
+      ],
+      "error": "Error: workflow-entry-rpc: timeout waiting for settled /crew new fixture",
+      "lastEvents": [
+        {
+          "type": "agent_settled"
+        },
+        {
+          "type": "extension_ui_request",
+          "method": "select",
+          "title": "Dynamic workflow preview · not started"
+        },
+        {
+          "type": "extension_ui_request",
+          "method": "notify"
+        },
+        {
+          "type": "response",
+          "success": true
+        }
+      ]
+    },
+    {
+      "sameKind": [
+        {
+          "type": "command",
+          "kind": "crew",
+          "ok": true
+        },
+        {
+          "type": "command",
+          "kind": "swarm",
+          "ok": true
+        },
+        {
+          "type": "command",
+          "kind": "dynamic",
+          "ok": true
+        }
+      ],
+      "error": "Error: workflow-entry-rpc: timeout waiting for settled /crew new fixture",
+      "lastEvents": [
+        {
+          "type": "agent_settled"
+        },
+        {
+          "type": "extension_ui_request",
+          "method": "select",
+          "title": "Dynamic workflow preview · not started"
+        },
+        {
+          "type": "extension_ui_request",
+          "method": "notify"
+        },
+        {
+          "type": "response",
+          "success": true
+        }
+      ]
+    }
+  ],
+  "note": "Same-kind command drafts succeeded; cross-kind checks timed out after Dynamic preview was dismissed. Cannot claim cross-kind pass or product defect. Network not asserted on failure."
+}

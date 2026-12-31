@@ -41,6 +41,17 @@ describe("GroupJoinManager", () => {
     vi.useRealTimers();
   });
 
+  it("counts consumed members without redelivering them or waiting for timeout", () => {
+    const group = new GroupJoinManager(deliverCb);
+    group.registerGroup("g", ["a", "b"]);
+    expect(group.onAgentComplete(makeRecord({ id: "a", resultConsumed: true }))).toBe("held");
+    expect(group.getGroupInfo("g")).toMatchObject({ total: 2, completed: 1 });
+    expect(group.onAgentComplete(makeRecord({ id: "b" }))).toBe("delivered");
+    expect(deliverCb).toHaveBeenCalledOnce();
+    expect(deliverCb.mock.calls[0][2]).toMatchObject({ totalAgents: 2, completedAgents: 2, timedOut: false });
+    expect(deliverCb.mock.calls[0][0].map((r: AgentRecord) => r.id)).toEqual(["b"]);
+  });
+
   describe("registerGroup", () => {
     it("registers a group with string shorthand", () => {
       const gjm = new GroupJoinManager(deliverCb);

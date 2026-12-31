@@ -10,6 +10,7 @@ import type { EntryKind } from "./entry-syntax.js";
 import type { registerWorkflows, WorkflowState } from "./index.js";
 import type { PreparedWorkflow } from "./launch-control.js";
 import { WorkflowLaunchService } from "./launch-service.js";
+import { ordinaryReceipts } from "./work-context.js";
 
 // Pi's print UI drops notifications. Keep JSON and RPC protocol streams untouched.
 export function workflowDiagnostic(ctx: ExtensionContext, text: string, level: "info" | "warning" | "error") {
@@ -34,6 +35,9 @@ export function workflowEntryActions(workflows: Workflows, actions: {
   control: (ctx: ExtensionContext, action: Control, object: string, alive: Alive) => Promise<void>;
   runLimit?: (ctx: ExtensionContext, root: string, alive: Alive) => Promise<void>;
   planProgress?: (ctx: ExtensionContext, object: string, alive: Alive) => Promise<void>;
+  workers?: () => import("../../types.js").AgentRecord[];
+  workerSeatHeld?: (id: string, kind: "crew" | "swarm") => boolean;
+  stopWorker?: (ctx: ExtensionContext, id: string) => Promise<boolean>;
 }) {
   // Only the original validated interpreter input can be saved as a template.
   // Proposal text is a display projection, not a reversible program encoding.
@@ -111,6 +115,9 @@ export function workflowEntryActions(workflows: Workflows, actions: {
       actions.main(ctx);
       await showWorkflowStatus(ctx, kind, workflows, {
         alive,
+        workers: () => ordinaryReceipts(ctx, actions.workers?.()),
+        workerSeatHeld: actions.workerSeatHeld,
+        stopWorker: actions.stopWorker ? id => actions.stopWorker!(ctx, id) : undefined,
         async preview(ref) {
           if (!alive()) return;
           if (kind === "plan" || kind === "goal") return;

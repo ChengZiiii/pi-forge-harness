@@ -1,0 +1,46 @@
+{
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "skillsLoading": "explicit --skill files",
+  "attempts": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "trace": [
+    {
+      "type": "skill-discovered",
+      "name": "forge-crew"
+    },
+    {
+      "type": "skill-discovered",
+      "name": "forge-swarm"
+    },
+    {
+      "type": "skill-discovered",
+      "name": "dynamic-workflow"
+    },
+    {
+      "type": "skill-read",
+      "name": "forge-crew",
+      "ok": true
+    },
+    {
+      "type": "skill-read",
+      "name": "forge-swarm",
+      "ok": true
+    },
+    {
+      "type": "skill-read",
+      "name": "dynamic-workflow",
+      "ok": true
+    },
+    {
+      "type": "ordinary-entry-sections",
+      "count": 0
+    },
+    {
+      "type": "network",
+      "count": 0
+    }
+  ]
+}

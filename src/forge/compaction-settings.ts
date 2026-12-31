@@ -15,6 +15,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   closeSync,
   constants as fsConstants,
@@ -71,7 +72,6 @@ export * from "./compaction-policy.js";
 
 export const COMPACTION_SETTINGS_KEY = "compaction";
 const GLOBAL_FILE_NAME = "forgeharness.json";
-const MAX_SETTINGS_FILE_BYTES = 1_048_576;
 const THINKING_NONE_ALIAS = "none";
 
 // ---- Read side (fail-closed, global-only) ----
@@ -173,7 +173,7 @@ function readStoredCompaction(agentDir?: string): unknown {
   try {
     const file = globalSettingsPath(agentDir);
     const info = lstatSync(file);
-    if (!info.isFile() || info.nlink !== 1 || info.size > MAX_SETTINGS_FILE_BYTES) return {};
+    if (!info.isFile() || info.nlink !== 1) return {};
     const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
     if (!isPlainObject(parsed)) return {};
     return parsed[COMPACTION_SETTINGS_KEY];
@@ -757,7 +757,7 @@ function readWriteBase(): WriteBase {
     }
     return { ok: false };
   }
-  if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink() || info.size > MAX_SETTINGS_FILE_BYTES) {
+  if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink()) {
     return { ok: false };
   }
   try {
@@ -770,11 +770,28 @@ function readWriteBase(): WriteBase {
   }
 }
 
-function writeCompactionFile(settings: ForgeCompactionSettings): boolean {
+function writeCompactionFile(settings: ForgeCompactionSettings, patch?: CompactionSettingsPatch, baseline?: ForgeCompactionSettings): boolean {
   const base = readWriteBase();
   if (!base.ok) return false;
   const next = base.raw;
-  const cleaned = cleanSettings(settings);
+  let cleaned = cleanSettings(settings);
+  if (patch && baseline) {
+    const raw = isPlainObject(next[COMPACTION_SETTINGS_KEY]) ? next[COMPACTION_SETTINGS_KEY] as Record<string, unknown> : {};
+    const current = sanitizeStoredSettings(raw);
+    for (const key of Object.keys(patch)) {
+      if (isCompactionField(key) && !isDeepStrictEqual(current[key], baseline[key])) return false;
+    }
+    const merged = { ...raw };
+    for (const key of Object.keys(patch)) {
+      if (!isCompactionField(key)) continue;
+      if (Object.hasOwn(cleaned, key)) merged[key] = cleaned[key]; else delete merged[key];
+    }
+    cleaned = merged;
+  }
+  if (!patch && isPlainObject(next[COMPACTION_SETTINGS_KEY])) {
+    const raw = next[COMPACTION_SETTINGS_KEY] as Record<string, unknown>;
+    for (const key of Object.keys(raw)) if (!isCompactionField(key)) cleaned[key] = raw[key];
+  }
   const hadKey = Object.prototype.hasOwnProperty.call(next, COMPACTION_SETTINGS_KEY);
   if (Object.keys(cleaned).length === 0) {
     if (!hadKey) return true;
@@ -788,7 +805,6 @@ function writeCompactionFile(settings: ForgeCompactionSettings): boolean {
     const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
     const text = JSON.stringify(next, null, 2).replaceAll("\n", newline);
     const bytes = Buffer.from(bom + text + (source.endsWith("\n") ? newline : ""), "utf8");
-    if (bytes.length > MAX_SETTINGS_FILE_BYTES) return false;
     const current = readWriteBase();
     if (!current.ok || current.original !== base.original) return false;
     atomicReplace(globalSettingsPath(), bytes);
@@ -796,32 +812,6 @@ function writeCompactionFile(settings: ForgeCompactionSettings): boolean {
   } catch {
     return false;
   }
-}
-
-function settingsEqual(a: ForgeCompactionSettings, b: ForgeCompactionSettings): boolean {
-  const keys = new Set<string>([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) {
-    const av = (a as Record<string, unknown>)[key];
-    const bv = (b as Record<string, unknown>)[key];
-    if (key === "crossProviderConsent") {
-      const ac = av as CrossProviderConsent | undefined;
-      const bc = bv as CrossProviderConsent | undefined;
-      if (!ac || !bc) {
-        if (ac !== bc) return false;
-        continue;
-      }
-      if (
-        ac.provider !== bc.provider ||
-        ac.modelRef !== bc.modelRef ||
-        ac.endpointHash !== bc.endpointHash
-      ) {
-        return false;
-      }
-      continue;
-    }
-    if (av !== bv) return false;
-  }
-  return true;
 }
 
 export interface SaveCompactionResult extends CompactionValidationResult {
@@ -832,8 +822,17 @@ export interface SaveCompactionResult extends CompactionValidationResult {
 export async function saveCompactionSettings(
   settings: unknown,
   options: CompactionValidationOptions = {},
+  patch?: CompactionSettingsPatch,
+  baseline?: ForgeCompactionSettings,
 ): Promise<SaveCompactionResult> {
-  const validation = await validateCompactionSettingsAsync(settings, options);
+  const targetFields = ["summaryModel", "summaryEndpointHash", "thinking", "crossProviderConsent"];
+  const targetEdited = !patch || targetFields.some(key => Object.hasOwn(patch, key));
+  const validationInput = !targetEdited && isPlainObject(settings)
+    ? Object.fromEntries(Object.entries(settings).filter(([key]) => !targetFields.includes(key)))
+    : settings;
+  const before = baseline ?? readCompactionSettings();
+  const validation = await validateCompactionSettingsAsync(validationInput, options);
+  if (!targetEdited && isPlainObject(settings)) Object.assign(validation.settings, sanitizeStoredSettings(settings));
   if (!validation.ok) return { ...validation, persisted: false };
   if (options.isCurrent && !options.isCurrent()) {
     return {
@@ -847,7 +846,8 @@ export async function saveCompactionSettings(
       }],
     };
   }
-  if (!writeCompactionFile(validation.settings)) {
+  const changed = patch ?? Object.fromEntries(COMPACTION_FIELDS.filter(key => !isDeepStrictEqual(before[key], validation.settings[key])).map(key => [key, validation.settings[key]]));
+  if (!writeCompactionFile(validation.settings, changed, before)) {
     return {
       ...validation,
       ok: false,
@@ -863,7 +863,7 @@ export async function saveCompactionSettings(
     };
   }
   const readBack = readCompactionSettings();
-  if (!settingsEqual(validation.settings, readBack)) {
+  if (!Object.keys(changed).every(key => isCompactionField(key) && isDeepStrictEqual(validation.settings[key], readBack[key]))) {
     return {
       ...validation,
       ok: false,
@@ -878,7 +878,7 @@ export async function saveCompactionSettings(
       ],
     };
   }
-  return { ...validation, persisted: true };
+  return { ...validation, settings: readBack, persisted: true };
 }
 
 export type CompactionSettingsPatch = {
@@ -931,7 +931,12 @@ export async function updateCompactionSettings(
     if (value === undefined) delete merged[key];
     else merged[key] = value;
   }
-  return saveCompactionSettings(merged, options);
+  const actualPatch = { ...patch };
+  if (Object.hasOwn(patch, "summaryModel")) {
+    actualPatch.summaryEndpointHash = undefined;
+    if (!merged.summaryModel) { actualPatch.thinking = undefined; actualPatch.crossProviderConsent = undefined; }
+  }
+  return saveCompactionSettings(merged, options, actualPatch, current);
 }
 
 export type CompactionSettingField = keyof ForgeCompactionSettings;

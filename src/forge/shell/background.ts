@@ -26,6 +26,7 @@ import { isFullYolo, permissionEpoch, type ResolvedPermission } from "../permiss
 import { resolveOwnerPermission } from "../permission-gate.js";
 import { currentTrust } from "../../current-trust.js";
 import { hasUnconfirmedShell } from "./execution.js";
+import { classifyCommand } from "./policy.js";
 import { sanitizeProgressScope, sanitizeProgressWorker, startProgress } from "./progress.js";
 import { t } from "../../i18n.js";
 import type {
@@ -154,6 +155,7 @@ interface BackgroundTask {
   outputLines: string[];
   outputPartial: string;
   outputLineCount: number;
+  outputTruncated: boolean;
   exitCode?: number | null;
   reason?: string;
   stopReason?: string;
@@ -215,7 +217,6 @@ let boundPis = new WeakMap<object, BackgroundRuntime>();
 const MAX_TAIL_LINES = 20;
 const MAX_LINE_CHARS = 200;
 const MAX_PARTIAL_CHARS = 8192;
-const MAX_CHUNK_CHARS = 65536;
 let approvalTimeoutMs = 120_000;
 let shutdownGraceMs = 2000;
 const AUTHORIZATION_CHECK_MS = 1000;
@@ -413,11 +414,6 @@ export function bindBackground(
   runtime.detach.push(bindPiEvent(pi, "session_start", (_event: any, ctx: ExtensionContext) => {
     handleSessionStart(runtime, ctx);
   }));
-  runtime.detach.push(bindPiEvent(pi, "session_before_switch", () => {
-    // The owning session is going away: request termination and verify via
-    // each task's real completion; never replay or release unconfirmed seats.
-    stopAllRuntimeTasks(runtime, "session switched");
-  }));
   runtime.detach.push(bindPiEvent(pi, "session_shutdown", async () => {
     await shutdownRuntime(runtime, "session shutdown");
   }));
@@ -525,7 +521,7 @@ function viewOf(task: BackgroundTask): BackgroundTaskView {
     ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
     ...(task.reason !== undefined ? { reason: task.reason } : {}),
     outputTail: [...task.outputLines],
-    outputTruncated: task.outputLineCount > task.outputLines.length,
+    outputTruncated: task.outputTruncated || task.outputLineCount > task.outputLines.length,
     outputLineCount: task.outputLineCount,
     occupancyRetained: task.occupancyRetained && !task.seatReleased,
     ...(task.stopRequested ? { stopRequested: true } : {}),
@@ -751,38 +747,40 @@ function sanitizePrivateText(raw: string, max = 500): string {
   return cleaned.length > max ? `${cleaned.slice(0, max)}…` : cleaned;
 }
 
-function sanitizeLine(raw: string): string {
+function sanitizeLine(raw: string): { text: string; truncated: boolean } {
   const cleaned = raw
     .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "")
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .trimEnd();
   const trimmed = cleaned.trimStart();
-  if (!trimmed) return "";
-  return trimmed.length > MAX_LINE_CHARS ? `${trimmed.slice(0, MAX_LINE_CHARS)}…` : trimmed;
+  const truncated = trimmed.length > MAX_LINE_CHARS;
+  return { text: truncated ? `${trimmed.slice(0, MAX_LINE_CHARS)}…` : trimmed, truncated };
 }
 
 function pushLine(task: BackgroundTask, line: string): void {
   const clean = sanitizeLine(line.replace(/\r$/, ""));
-  if (!clean) return;
+  if (!clean.text) return;
+  if (clean.truncated) task.outputTruncated = true;
   task.outputLineCount++;
-  task.outputLines.push(clean);
+  task.outputLines.push(clean.text);
   if (task.outputLines.length > MAX_TAIL_LINES) task.outputLines.splice(0, task.outputLines.length - MAX_TAIL_LINES);
 }
 
 function handleOutputChunk(task: BackgroundTask, chunk: unknown): void {
   if (typeof chunk !== "string" || chunk.length === 0) return;
   try { task.progressHandle?.output(); } catch { /* ignore */ }
-  const text = chunk.length > MAX_CHUNK_CHARS ? chunk.slice(chunk.length - MAX_CHUNK_CHARS) : chunk;
-  task.outputPartial += text;
-  if (task.outputPartial.length > MAX_PARTIAL_CHARS) {
-    task.outputPartial = task.outputPartial.slice(task.outputPartial.length - MAX_PARTIAL_CHARS);
-  }
-  let index: number;
-  while ((index = task.outputPartial.indexOf("\n")) >= 0) {
-    const line = task.outputPartial.slice(0, index);
-    task.outputPartial = task.outputPartial.slice(index + 1);
-    pushLine(task, line);
+  let start = 0;
+  for (;;) {
+    const index = chunk.indexOf("\n", start);
+    const part = chunk.slice(start, index < 0 ? undefined : index);
+    const remaining = MAX_PARTIAL_CHARS - task.outputPartial.length;
+    task.outputPartial += part.slice(0, remaining);
+    if (part.length > remaining) task.outputTruncated = true;
+    if (index < 0) break;
+    pushLine(task, task.outputPartial);
+    task.outputPartial = "";
+    start = index + 1;
   }
 }
 
@@ -1358,6 +1356,7 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
       outputLines: [],
       outputPartial: "",
       outputLineCount: 0,
+      outputTruncated: false,
       timedOut: false,
       notified: false,
       lifecycleNotified: false,
@@ -1366,7 +1365,7 @@ export async function requestBackground(ctx: ExtensionContext, req: BackgroundRe
 
     const progressHandle = startProgress(ctx, {
       id: callId,
-      kind: "build",
+      kind: classifyCommand(command),
       seconds,
       ...(workerLabel ? { worker: workerLabel } : {}),
       scope: sanitizeProgressScope(cwd, ctx.cwd),
@@ -1568,6 +1567,7 @@ export async function adoptBackground(ctx: ExtensionContext, req: PromotedBackgr
     outputLines: [],
     outputPartial: "",
     outputLineCount: 0,
+    outputTruncated: false,
     timedOut: false,
     notified: false,
     lifecycleNotified: false,
@@ -1576,7 +1576,7 @@ export async function adoptBackground(ctx: ExtensionContext, req: PromotedBackgr
   };
   const progressHandle = startProgress(ctx, {
     id: callId,
-    kind: "build",
+    kind: classifyCommand(command),
     seconds,
     ...(workerLabel ? { worker: workerLabel } : {}),
     scope: sanitizeProgressScope(cwd, ctx.cwd),

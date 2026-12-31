@@ -34,6 +34,30 @@ const definition = {
 };
 
 describe("workflow project browser", () => {
+  it("shows evidence beside its Plan task without calling it acceptance", async () => {
+    const root = project();
+    const { workflows } = registry();
+    (workflows as any).projectOriginals = () => ({ items: [{ path: ".pi/forge/plans/proof.md", status: "open", item: { v: 1, kind: "plan", id: "proof", revision: 1, title: "Plan proof", definition: {}, pending: [], notes: { marks: [{ id: "task-1", text: "Inspect", done: true, source: "manual", evidence: ["output: receipt 42"] }] } } }], issues: [] });
+    const setWidget = vi.fn();
+    let calls = 0;
+    await showWorkflowProject(context(root, { setWidget, select: async (_title: string, options: string[]) => ++calls === 1 ? options.find(option => option.includes("Plan proof")) : undefined }), "plan", workflows, () => true);
+    const lines = setWidget.mock.calls.flatMap(call => call[1] ?? []).join("\n");
+    expect(lines).toContain("task-1");
+    expect(lines).toContain("output: receipt 42");
+    expect(lines).toContain("not verified");
+  });
+
+  it("shows a history failure alongside healthy project originals", async () => {
+    const root = project();
+    const { workflows } = registry();
+    (workflows as any).projectOriginals = () => ({ items: [{ path: ".pi/forge/crews/good.md", status: "open", item: { v: 1, kind: "crew", id: "good", revision: 1, title: "Healthy original", definition: {}, pending: [] } }], issues: [{ error: "Execution history unavailable: ledger closed" }] });
+    const setWidget = vi.fn();
+    await showWorkflowProject(context(root, { setWidget, select: async () => undefined }), "crew", workflows, () => true);
+    const lines = setWidget.mock.calls.flatMap(call => call[1] ?? []).join(" ");
+    expect(lines).toContain("Healthy original");
+    expect(lines).toContain("Execution history unavailable");
+  });
+
   it("browses project definitions, missing rebind items, last record and report without writes or controls", async () => {
     const root = project();
     const item: ProjectFile = { v: 1, kind: "crew", id: "crew-file", revision: 2, title: "File mirror",

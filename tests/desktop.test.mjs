@@ -1,3 +1,4 @@
+import { runToolCall } from "@earendil-works/pi-agent-core";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -83,10 +84,11 @@ class FakeDriver {
     else if (msg.method === "tools/call") {
       const {name,arguments:args}=msg.params; this.calls.push({name,args});
       let structuredContent={}; let content=[{type:"text",text:"ok"}];
+      if (name === "verify_state") structuredContent={status:"satisfied"};
       if (name === "list_windows") structuredContent={windows:[{pid:11,window_id:22,title:"Fake"}]};
       if (name === "get_window_state") { structuredContent={snapshot_id:"snap",elements:[{element_index:1,element_token:"token",label:"button"}],screenshot_width:100,screenshot_height:100,window_bounds:{w:200,h:200}}; content=[{type:"image",data:"YWJj",mimeType:"image/png"}]; }
       if (["click","double_click","right_click","drag","scroll","type_text","press_key","hotkey","set_value","invoke_menu","launch_app","bring_to_front"].includes(name)) structuredContent={ok:true,verified:true,effect:"changed",pid:11};
-      result={content,structuredContent};
+      result=this.reply?.(name,args) ?? {content,structuredContent};
     }
     queueMicrotask(()=>this.line(JSON.stringify({jsonrpc:"2.0",id:msg.id,result})));
   }
@@ -116,6 +118,8 @@ test("global computer-use setting gates requests before preparation and resumes 
  await invoke(pi,ctx,"capture",{pid:11,window_id:22});
  let confirms=0; ctx.ui.confirm=async()=>{confirms++;return true};
  setEnabled(false);
+ const before=fake.calls.length; const status=await statusOf(pi,ctx);
+ assert.equal(status.ready,false); assert.equal(status.state,"disabled"); assert.equal(fake.calls.length,before);
  const blocked=await invoke(pi,ctx,"click",{element_index:1});
  assert.match(blocked.content[0].text,/disabled in settings/i);
  assert.equal(fake.calls.filter(c=>c.name==="click").length,0);
@@ -210,6 +214,8 @@ test('protocol drift refuses before driver tool calls', async()=>fixture(async({
  const write=fake.write.bind(fake);
  fake.write=line=>{ const msg=JSON.parse(line); if(msg.method==='tools/list') queueMicrotask(()=>fake.line(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{tools:[]}}))); else write(line); };
  const result=await invoke(pi,ctx,'capture',{pid:11,window_id:22});
+ assert.equal(result.isError,true);
+ const status=await statusOf(pi,ctx); assert.equal(status.state,"failed"); assert.equal(status.ready,false);
  assert.match(result.content[0].text,/lacks required MCP tools/); assert.equal(fake.calls.length,0);
 }));
 
@@ -218,7 +224,7 @@ test('unknown input result is not repeated and retains claim', async()=>fixture(
  const write=fake.write.bind(fake);
  fake.write=line=>{ const msg=JSON.parse(line); if(msg.method==='tools/call' && msg.params.name==='click') {fake.calls.push({name:'click',args:msg.params.arguments}); queueMicrotask(()=>fake.line(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{content:[{type:'text',text:'ok'}],structuredContent:{ok:true,effect:'future_value'}}})));} else write(line); };
  const result=await invoke(pi,ctx,'click',{element_index:1});
- assert.match(result.content[0].text,/uncertain/); assert.equal(fake.calls.filter(c=>c.name==='click').length,1);
+ assert.equal(result.isError,true); assert.match(result.content[0].text,/uncertain/); assert.equal(fake.calls.filter(c=>c.name==='click').length,1);
  const again=await invoke(pi,ctx,'click',{element_index:1}); assert.match(again.content[0].text,/unresolved/);
  assert.equal(fake.calls.filter(c=>c.name==='click').length,1);
 }));
@@ -245,7 +251,7 @@ test('unverifiable input releases claim so fresh capture can verify', async()=>f
  const write=fake.write.bind(fake);
  fake.write=line=>{ const msg=JSON.parse(line); if(msg.method==='tools/call' && msg.params.name==='click') {fake.calls.push({name:'click',args:msg.params.arguments}); queueMicrotask(()=>fake.line(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{content:[{type:'text',text:'typed'}],structuredContent:{ok:true,effect:'unverifiable'}}})));} else write(line); };
  const result=await invoke(pi,ctx,'click',{element_index:1});
- assert.match(result.content[0].text,/"decision":"verify_fresh_state"/);
+ assert.notEqual(result.isError,true); assert.match(result.content[0].text,/"decision":"verify_fresh_state"/);
  const capture=await invoke(pi,ctx,'capture',{pid:11,window_id:22}); assert.doesNotMatch(capture.content[0].text,/unresolved/);
  assert.equal(fake.calls.filter(c=>c.name==='click').length,1);
 }));
@@ -273,6 +279,7 @@ test("capture from another session invalidates the earlier target", async()=>fix
  const other=context(); other.sessionManager.getSessionId=()=>"session-b";
  const captured=await invoke(pi,other,"capture",{pid:11,window_id:22});
  assert.ok(captured.content.some(c=>c.type==="image"));
+ await invoke(pi,ctx,"list_windows");
  const result=await invoke(pi,ctx,"click",{element_index:1});
  assert.match(result.content[0].text,/stale_target/); assert.equal(fake.calls.filter(c=>c.name==="click").length,0);
 }));
@@ -480,9 +487,10 @@ test("manifest invocation must bind to the verified driver file; replacement lat
    assert.equal(fake.calls.length, 0, name);
    await controller.shutdown();
   }
+  let spawns = 0;
   const controller = registerDesktop(pi, {
    contract: contractFor(driver), resolveInput, lockPath: join(dir, "lock.sqlite"),
-   sessionDeps: { spawnTransport: () => fake },
+   sessionDeps: { spawnTransport: () => spawns++ ? new FakeDriver() : fake },
   });
   try {
    const ready = await invoke(pi, context(), "list_windows", {});
@@ -553,22 +561,25 @@ test("session switch cancels preparation, late probe success is discarded, and r
  const dir = mkdtempSync(join(tmpdir(), "desktop-switch-"));
  const pi = fakePi(); const { driver, resolveInput } = trustedFixture(dir);
  const lockPath = join(dir, "lock.sqlite");
+ const started=Promise.withResolvers();
  let releaseProbe;
  try {
   const controller = registerDesktop(pi, {
    resolveInput, lockPath, sessionDeps: { spawnTransport: () => new FakeDriver() },
-   probe: () => new Promise((resolve) => { releaseProbe = () => resolve(contractFor(driver)); }),
+   probe: () => new Promise((resolve) => { releaseProbe = () => resolve(contractFor(driver)); started.resolve(); }),
   });
   const pending = invoke(pi, context(), "list_windows", {});
-  await new Promise((r) => setTimeout(r, 10));
+  await started.promise;
   assert.equal(controller.state(), "preparing");
-  await pi.events.get("session_before_switch")({}, context());
+  await pi.events.get("session_before_switch")?.({}, context());
+  assert.equal(controller.state(), "preparing");
+  await pi.events.get("session_shutdown")({reason:"resume"});
   const result = await pending;
-  assert.match(result.content[0].text, /cancelled/i);
-  assert.equal(controller.state(), "idle");
+  assert.match(result.content[0].text, /closed/i);
+  assert.equal(controller.state(), "closed");
   releaseProbe();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(controller.state(), "idle");
+  await Promise.resolve();
+  assert.equal(controller.state(), "closed");
   assert.equal(existsSync(lockPath), false);
   await pi.events.get("session_shutdown")({});
   await pi.events.get("session_shutdown")({});
@@ -578,3 +589,100 @@ test("session switch cancels preparation, late probe success is discarded, and r
  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 });
 
+
+
+test("local rejections release the claim; reads and cancelled switches preserve the capture", async()=>fixture(async({pi,ctx,fake})=>{
+ await invoke(pi,ctx,"capture",{pid:11,window_id:22});
+ for(const [action,args,error] of [["invoke_menu",{},/path required/],["click",{element_index:99},/snapshot/],["focus_app",{app:"absent"},/app_not_found/]]) {
+  const result=await invoke(pi,ctx,action,args);
+  assert.equal(result.isError,true); assert.match(result.content[0].text,error);
+ }
+ await pi.events.get("session_before_switch")?.({reason:"resume"},ctx);
+ await pi.events.get("session_before_tree")?.({},ctx);
+ await invoke(pi,ctx,"list_windows");
+ const computer=pi.tools.get("computer");
+ const call=args=>runToolCall({type:"toolCall",id:crypto.randomUUID(),name:"computer",arguments:args},{
+  context:{messages:[],tools:[{...computer,execute:(id,args,signal,update)=>computer.execute(id,args,signal,update,ctx)}]},
+ });
+ assert.equal((await call({action:"invoke_menu",path:[""]})).isError,true);
+ const menu=await call({action:"invoke_menu",path:["File","Open"]});
+ assert.equal(menu.isError,false,menu.result.content[0].text);
+ assert.deepEqual(fake.calls.find(c=>c.name==="invoke_menu").args.path,["File","Open"]);
+ await pi.events.get("session_shutdown")({reason:"resume"});
+ assert.equal((await statusOf(pi,ctx)).state,"closed");
+ assert.equal(fake.calls.filter(c=>c.name==="end_session").length,1);
+}));
+
+test("verify preserves absence and rejects unsupported indices before driver evaluation",async()=>fixture(async({pi,ctx,fake})=>{
+ await invoke(pi,ctx,"capture",{pid:11,window_id:22});
+ fake.reply=name=>name==="verify_state"?{structuredContent:{status:"unsatisfied"}}:undefined;
+ const absent=await invoke(pi,ctx,"verify",{predicates:[{label:"button",exists:false}]});
+ assert.equal(absent.isError,true);
+ assert.deepEqual(fake.calls.find(c=>c.name==="verify_state").args.expect,[{element:{selector:{label_contains:"button"},exists:false}}]);
+ const wrong=await invoke(pi,ctx,"verify",{predicates:[{element_index:99,enabled:true}]});
+ assert.equal(wrong.isError,true); assert.match(wrong.content[0].text,/element_index/);
+ assert.equal(fake.calls.filter(c=>c.name==="verify_state").length,1);
+}));
+
+test("driver list errors, truncation and failed follow-up capture are distinct from the input receipt",async()=>fixture(async({pi,ctx,fake})=>{
+ const failure={isError:true,content:[{type:"text",text:"fixture unavailable"}]};
+ fake.reply=name=>name==="list_apps"?failure:undefined;
+ const miss=await invoke(pi,ctx,"capture",{app:"Fake"});
+ assert.equal(miss.isError,true); assert.match(miss.content[0].text,/list_apps failed.*fixture unavailable/);
+ fake.reply=name=>name==="list_apps"?{content:[{type:"text",text:"a".repeat(6001)}]}:undefined;
+ const list=await invoke(pi,ctx,"list_apps"); assert.equal(JSON.parse(list.content[0].text).truncated,true);
+ await invoke(pi,ctx,"capture",{pid:11,window_id:22});
+ fake.reply=name=>name==="get_window_state"?failure:undefined;
+ const result=await invoke(pi,ctx,"click",{element_index:1,capture_after:true});
+ assert.notEqual(result.isError,true);
+ const body=JSON.parse(result.content[0].text); assert.equal(body.ok,true); assert.match(body.capture_error,/fixture unavailable/);
+ assert.equal(fake.calls.filter(c=>c.name==="click").length,1);
+ assert.notEqual((await invoke(pi,ctx,"list_windows")).isError,true);
+}));
+
+test("driver discovery is cancellable and timeout is not an installation miss",async()=>{
+ const pi=fakePi(), gate=Promise.withResolvers();
+ const controller=registerDesktop(pi,{timeoutMs:25,resolveInput:{env:{},whichAll:(_,signal)=>new Promise((_,reject)=>{
+  gate.resolve(signal); signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
+ })}});
+ const timer=setTimeout(()=>assert.fail("discovery did not terminate"),2000);
+ try {
+  const pending=invoke(pi,context(),"list_windows");
+  const signal=await gate.promise; assert.equal(signal.aborted,false);
+  const result=await pending; assert.equal(signal.aborted,true); assert.equal(result.isError,true);
+  assert.match(result.content[0].text,/discovery timed out/); assert.equal(controller.state(),"failed");
+  const cancel=new AbortController(); const second=invoke(pi,context(),"list_windows",{},cancel.signal);
+  cancel.abort(); assert.match((await second).content[0].text,/cancelled/);
+ } finally {clearTimeout(timer); await controller.shutdown();}
+});
+
+
+test("lost transport after input retains the claim, without replay",async()=>fixture(async({pi,ctx,fake})=>{
+ await invoke(pi,ctx,"capture",{pid:11,window_id:22});
+ fake.reply=name=>{if(name==="click") fake.exit(1);};
+ const result=await invoke(pi,ctx,"click",{element_index:1});
+ assert.equal(result.isError,true); assert.match(result.content[0].text,/claim retained.*Do not retry/);
+ assert.equal((await statusOf(pi,ctx)).ready,false);
+ assert.match((await invoke(pi,ctx,"capture",{pid:11,window_id:22})).content[0].text,/unresolved/);
+ assert.equal(fake.calls.filter(c=>c.name==="click").length,1);
+}));
+
+test("post-launch list failure cannot erase a completed launch",async()=>fixture(async({pi,ctx,fake})=>{
+ fake.reply=name=>name==="list_windows"?{isError:true,content:[{type:"text",text:"no list"}]}:undefined;
+ const launch=await invoke(pi,ctx,"launch_app",{app:"Fake",capture_after:true});
+ const payload=JSON.parse(launch.content[0].text);
+ assert.equal(payload.ok,true); assert.match(payload.window_note,/list_windows failed/); assert.ok(payload.capture_error);
+ assert.notEqual((await invoke(pi,ctx,"list_apps")).isError,true);
+ assert.equal(fake.calls.filter(c=>c.name==="launch_app").length,1);
+}));
+
+
+test("start_session refusal before a launch releases the claim and never sends the launch",async()=>fixture(async({pi,ctx,fake})=>{
+ fake.reply=name=>name==="start_session"?{isError:true,structuredContent:{message:"owner refused"}}:undefined;
+ const result=await invoke(pi,ctx,"launch_app",{app:"Fake"});
+ assert.equal(result.isError,true); assert.match(result.content[0].text,/start_session refused/);
+ fake.reply=undefined;
+ const capture=await invoke(pi,ctx,"capture",{pid:11,window_id:22});
+ assert.ok(capture.content.some(item=>item.type==="image"));
+ assert.equal(fake.calls.filter(c=>c.name==="launch_app").length,0);
+}));

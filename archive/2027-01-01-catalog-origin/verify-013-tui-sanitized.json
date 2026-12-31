@@ -1,0 +1,89 @@
+{
+  "status": "passed",
+  "host": "repository Pi 1.10.0",
+  "extension": "dist/index.js",
+  "matrix": [
+    {
+      "mask": 0,
+      "values": [
+        false,
+        false,
+        false
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 1,
+      "values": [
+        true,
+        false,
+        false
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 2,
+      "values": [
+        false,
+        true,
+        false
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 3,
+      "values": [
+        true,
+        true,
+        false
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 4,
+      "values": [
+        false,
+        false,
+        true
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 5,
+      "values": [
+        true,
+        false,
+        true
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 6,
+      "values": [
+        false,
+        true,
+        true
+      ],
+      "menu": true,
+      "networkEvents": 0
+    },
+    {
+      "mask": 7,
+      "values": [
+        true,
+        true,
+        true
+      ],
+      "menu": true,
+      "networkEvents": 0
+    }
+  ],
+  "version": "0.13.0",
+  "firstAttempt": "navigation missed an existing menu option; second run passed"
+}

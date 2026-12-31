@@ -300,6 +300,7 @@ it("falls back to a bounded stop when timeout promotion cannot adopt into a back
   const result = await pending;
   expect(result.isError).toBe(true);
   expect(result.structuredContent).toMatchObject({ status: "timeout", reason: "timeout", exit_code: 143 });
+  expect(JSON.stringify(result)).toContain("Background commands are unavailable: runtime is not bound");
 });
 
 it("withholds trusted foreground settlement when native execution throws without an exit code", async () => {

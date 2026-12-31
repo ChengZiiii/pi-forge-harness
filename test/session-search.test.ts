@@ -360,6 +360,19 @@ describe("session_search bounding, cancellation and timeout", () => {
 });
 
 describe("session_search standard tool definition", () => {
+  it("retains a long tail hit across invisible appends, but not edits", async () => {
+    const session = newSession();
+    const id = addUser(session, "前".repeat(40000) + "TailNEEDLE");
+    const tool = createSessionSearchTool({ yieldEvery: 1 });
+    const run = () => tool.execute("call", { query: "tailneedle" }, undefined, undefined, { sessionManager: session } as any);
+    const result = run();
+    session.appendCustomMessageEntry("hidden", "ignore", false);
+    expect((await result).content[0]!.text).toContain("TailNEEDLE");
+    const edited = run();
+    session.appendContextEdit(id, null);
+    expect((await edited).content[0]!.text).not.toContain("TailNEEDLE");
+  });
+
   it("exposes a read-only standard tool bounded to permitted tools on the context", async () => {
     const session = newSession();
     const user = addUser(session, "tool definition query alpha");

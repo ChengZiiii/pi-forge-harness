@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalClaimPath } from "../src/forge/ledger.js";
@@ -14,7 +15,6 @@ import { saveProjectWorkflowFile } from "../src/forge/workflows/project-workflow
 import { showWorkflowStatus, projectWorkflowStatus } from "../src/ui/workflow-status.js";
 import { showWorkflowProject } from "../src/ui/workflow-project.js";
 
-vi.mock("../src/current-trust.js",()=>({currentTrust:(ctx:any)=>ctx.isProjectTrusted()}));
 function goal(session = "B", turnsUsed = 1): WorkflowState {
   const state: WorkflowState = { session, object:"same", mode:"solo", generation:1, paused:false, stopped:false, consumed:[],
     goal:{ description:"same title", startedAt:1000, checks:[{kind:"contains",file:"out",text:"ok"}], elapsedMinutes:2, maxMinutes:30, turnsUsed,maxTurns:60,noProgress:0 } };
@@ -201,16 +201,19 @@ it.each(["selection","refresh"])("D1 drops late RPC %s on persistent revocation 
   vi.useFakeTimers();
   try {
     const {directory}=fixture();let revoked=false;let reads=0;const titles:string[]=[];
+    const agentDir = join(directory, "agent");
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     const {ctx,frames}=rpc(directory,async(title:string,opts:string[])=>{
       titles.push(title);if(revoked)return;
       revoked=true;
+      new ProjectTrustStore(agentDir).set(directory, false);
       if(trigger==="refresh")await vi.advanceTimersByTimeAsync(1100);
       return opts[0];
     });
-    const registry={...api(),trustedCheckRoot:()=>{if(revoked)throw Error("revoked");return directory;},snapshot:()=>{if(revoked)reads++;return [goal()];}};
+    const registry={...api(),snapshot:()=>{if(revoked)reads++;return [goal()];}};
     await showWorkflowStatus(ctx as any,"goal",registry as any,actions());
     expect(ctx.isProjectTrusted()).toBe(true);expect({reads,frames:frames.length,titles:titles.length}).toEqual({reads:0,frames:1,titles:1});
-  }finally{vi.useRealTimers();}
+  }finally{vi.useRealTimers();vi.unstubAllEnvs();}
 });
 it.each(["crew","swarm","dynamic"] as const)("D2 actual file derive exposes %s draft only, no control",async kind=>{
   const f=attached();let n=0;const options:string[][]=[];

@@ -73,6 +73,10 @@ export class SearchResults {
       if (this.lastPath === path && this.lastLine === match.line) { this.duplicates++; return }
       this.lastPath = path; this.lastLine = match.line
       const around = contextRows ?? (this.input.context && bytes ? context(bytes, match, this.input.context) : undefined)
+      const first = match.submatches[0]
+      if (first && first.start >= Buffer.byteLength(match.text.replace(/\.\.\.$/, ""))) {
+        match = { ...match, text: `${match.text.slice(0, 1800)} ... [match at byte ${first.start}: ${first.text.slice(0, 160)}]` }
+      }
       item = { entry, ...match, context: around }
       const display = [...(around ?? []), match].sort((a, b) => a.line - b.line)
       text = `${name}:\n` + display.map(row => `  ${row === match ? "Line" : "Context"} ${row.line}: ${row.text.replace(/\r?\n$/, "")}`).join("\n")

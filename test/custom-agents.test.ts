@@ -7,6 +7,22 @@ import { loadCustomAgents, parseBooleanOptional, parseBooleanWithDefault } from 
 import { onTelemetry } from "../src/telemetry.js";
 
 describe("loadCustomAgents", () => {
+  it("interprets explicit inherit before legacy disabled values", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "inherit-role-"));
+    try {
+      mkdirSync(join(dir, ".pi", "agents"), { recursive: true });
+      writeFileSync(join(dir, ".pi", "agents", "inherit.md"), `---
+skills: inherit
+inherit_skills: false
+extensions: inherit
+inherit_extensions: false
+---
+body`);
+      const role = (await loadCustomAgents(dir, { projectTrusted: true, agentDir: join(dir, "agent") })).get("inherit");
+      expect(role).toMatchObject({ skills: true, extensions: true });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   let tmpDir: string;
   let originalHome: string | undefined;
   let originalAgentDir: string | undefined;

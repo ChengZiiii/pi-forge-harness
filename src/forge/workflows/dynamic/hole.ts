@@ -64,7 +64,8 @@ function parseFragment(preview: Preview, o: Overlay, s: Site, raw: string) {
   const { bindings, program } = preview;
   const groups = Object.fromEntries(hole.groups.map(k => [k, bindings.groups[k]]));
   // Reuse the full type and cost checker with a closed lexical environment.
-  const local = parseProgram(JSON.stringify({ ...program, body: f.body }), JSON.stringify({ ...bindings, groups, questions: {}, inputs }));
+  const { channels: _channels, ...fragmentProgram } = program;
+  const local = parseProgram(JSON.stringify({ ...fragmentProgram, body: f.body }), JSON.stringify({ ...bindings, groups, questions: {}, inputs }));
   const last = f.body.at(-1)!;
   need(last.id === f.return && isDeepStrictEqual(local.nodes[last.id].type, hole.returns), "$fill.return");
   need(local.bounds.steps - program.final.length <= hole.maxSteps && local.bounds.fills <= remaining(o, s), "$fill.budget");

@@ -107,6 +107,8 @@ function scopedIdFor(source: RoleSourceName, name: string): string {
  * do not match a fresh snapshot built with a different nonce.
  */
 export interface RoleTargetContext {
+  explicitModel?: string;
+  explicitThinking?: string;
   parentModel?: ModelEntry;
   parentThinking?: string;
   hostModelOverride?: string;
@@ -205,6 +207,7 @@ export function buildRoleTargetSnapshot(
           const snapshot = resolveRole({
             role: copy.name,
             sources: resolutionSources,
+            task: { model: context.explicitModel, reasoning: context.explicitThinking },
             projectTrusted: true,
             ...(parent ? { parent } : {}),
             ...(host ? { host } : {}),

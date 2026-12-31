@@ -1,0 +1,78 @@
+{
+  "pi": "<repo>/node_modules/.bin/pi.cmd",
+  "extension": "<repo>/dist/index.js",
+  "results": [
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=restart",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "restart",
+      "requests": 7,
+      "writes": [
+        "scan",
+        "inspect",
+        "review"
+      ],
+      "finalWrites": 1,
+      "localConnections": 4
+    },
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=revision",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "revision",
+      "requests": 6,
+      "writes": [
+        "inspect",
+        "scan",
+        "review"
+      ],
+      "finalWrites": 1,
+      "localConnections": 2
+    },
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=local-steps",
+      "exitCode": 0,
+      "signal": null,
+      "scenario": "local-steps"
+    },
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=w5",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "w5",
+      "requests": 12,
+      "writes": [
+        "first",
+        "second",
+        "third",
+        "scan",
+        "inspect"
+      ],
+      "finalWrites": 1,
+      "localConnections": 4
+    },
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=rebind",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "rebind",
+      "requests": 8,
+      "writes": [
+        "scan",
+        "inspect",
+        "review"
+      ],
+      "finalWrites": 1,
+      "localConnections": 3
+    }
+  ]
+}

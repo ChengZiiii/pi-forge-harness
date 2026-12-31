@@ -67,6 +67,20 @@ it.each(["crew", "swarm", "dynamic"])("routes %s without converting legacy error
   expect(h.workflows.snapshot(h.session)).toHaveLength(0);
 });
 
+it("both status entries recover current-branch receipts after in-memory cleanup", async () => {
+  const h = setup();
+  const record = { id: "done-worker", description: "review", status: "completed", result: "real receipt",
+    cooperation: { sessionId: h.session, workId: "work", method: "crew" } };
+  const entry = { id: "record", type: "custom", customType: "subagents:record", data: record };
+  Object.assign(h.ctx.sessionManager, { getLeafEntry: () => entry, getEntry: () => undefined });
+  ui.status.mockImplementation(async (_, __, ___, actions) => {
+    expect(actions.workers()).toEqual([record]);
+  });
+  await h.command("crew");
+  await h.handle.showStatus(h.ctx as never, "crew");
+  expect(ui.status).toHaveBeenCalledTimes(2);
+});
+
 it("binds edits to a live selected version, preserves retries and only saves validated programs", async () => {
   const h = setup();
   await h.command("dynamic", `prepare ${h.draft()}`);

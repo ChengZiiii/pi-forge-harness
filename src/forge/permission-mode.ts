@@ -30,7 +30,7 @@ import { parseSettingsJson } from "../settings-json.js";
 import { lstatSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { getAgentDir, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { getAgentDir, ProjectTrustStore, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { currentTrust } from '../current-trust.js';
 import { canonicalClaimPath } from './ledger.js';
 import { isProjectRootTrusted } from '../project-trust.js';
@@ -62,17 +62,20 @@ export function bindMainInvocation(id: string, project: string, mode: string | u
 }
 const sessionOverrides = new Map<string, PermissionMode>();
 const sessionMemoryToggles = new Map<string, boolean>();
-// Pi exposes only the final trust decision. A rewrite of its shared store
-// (including deny → restore between reads) conservatively expires pending
-// authorizations, even if the final contents are identical.
-function trustRevision(): string | symbol {
+// Unrelated trust edits keep the same nearest decision. A rewritten identical
+// store may have revoked and restored trust between checks; expire that epoch.
+function trustRevision(project?: string): { stamp: string; digest: string; scope: string } | symbol {
   try {
     const path = join(getAgentDir(), 'trust.json');
     const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    if (!stat) return `${path}:absent`;
+    if (!stat) return { stamp: `${path}:absent`, digest: 'absent', scope: 'null' };
     if (!stat.isFile()) return Symbol();
-    return `${path}:${stat.dev}:${stat.ino}:${stat.ctimeNs}:${stat.mtimeNs}:${stat.size}`;
-  } catch { return Symbol(); } // Unverifiable revisions never match.
+    const scope = project ? JSON.stringify(new ProjectTrustStore(getAgentDir()).getEntry(project)) : 'null';
+    const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
+    const after = lstatSync(path, { bigint: true });
+    if (stat.ino !== after.ino || stat.dev !== after.dev || stat.ctimeNs !== after.ctimeNs || stat.size !== after.size) return Symbol();
+    return { stamp: `${path}:${stat.dev}:${stat.ino}:${stat.ctimeNs}:${stat.mtimeNs}:${stat.size}`, digest, scope };
+  } catch { return Symbol(); }
 }
 
 /**
@@ -135,8 +138,7 @@ function globalPermissionRevision(): string | symbol {
   try {
     const snapshot = readPermissionFileSnapshot();
     if (typeof snapshot === 'symbol') return snapshot;
-    if ('absent' in snapshot) return `${snapshot.path}:global-absent`;
-    const raw = parsePermissionFile(snapshot);
+    const raw = 'absent' in snapshot ? {} : parsePermissionFile(snapshot);
     if (!raw) return Symbol();
     const v2 = parsePermissionSection(raw.permission);
     const relevant = v2
@@ -162,7 +164,7 @@ function permissionScopeRevision(
 }
 
 const sessionEpochs = new Map<string, {
-  epoch: symbol; project?: string; projectTrusted?: boolean; revision: string | symbol;
+  epoch: symbol; project?: string; projectTrusted?: boolean; revision: ReturnType<typeof trustRevision>;
   fileRevision: string | symbol; permissionRevision: string | symbol;
 }>();
 
@@ -176,15 +178,20 @@ export function permissionEpoch(sessionId: string, project?: string, projectTrus
   const previous = sessionEpochs.get(sessionId);
   const effectiveProject = project || previous?.project;
   const effectiveTrusted = projectTrusted ?? previous?.projectTrusted;
-  const revision = trustRevision();
+  const revision = trustRevision(effectiveProject);
+  const trustChanged = !previous || typeof previous.revision === 'symbol' || typeof revision === 'symbol' ||
+    previous.revision.scope !== revision.scope ||
+    (previous.revision.stamp !== revision.stamp && previous.revision.digest === revision.digest);
   const fileRevision = permissionFileRevision();
   const permissionRevision = permissionScopeRevision(sessionId, effectiveProject, effectiveTrusted);
   const moved = project && previous?.project && projectKey(project) !== projectKey(previous.project);
   const persistedScopeChanged = !sessionOverrides.has(sessionId) && previous &&
     !(previous.project && previous.projectTrusted === true &&
       resolvePermission({ sessionId, project: previous.project, projectTrusted: true }).source === 'project') &&
-    previous.fileRevision !== fileRevision;
-  if (!previous || moved || previous.revision !== revision || persistedScopeChanged ||
+    previous.fileRevision !== fileRevision &&
+    (typeof previous.fileRevision !== "string" || typeof fileRevision !== "string" ||
+      previous.fileRevision.split(":").at(-1) === fileRevision.split(":").at(-1));
+  if (!previous || moved || trustChanged || persistedScopeChanged ||
       previous.permissionRevision !== permissionRevision ||
       (projectTrusted !== undefined && projectTrusted !== previous.projectTrusted)) {
     const epoch = Symbol();
@@ -196,6 +203,7 @@ export function permissionEpoch(sessionId: string, project?: string, projectTrus
   if (project && !previous.project) previous.project = project;
   // Track observed file versions even when the effective value is in-memory
   // session-pinned, so a later local writer cannot hide an intervening rewrite.
+  previous.revision = revision;
   previous.fileRevision = fileRevision;
   return previous.epoch;
 }

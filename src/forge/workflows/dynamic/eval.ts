@@ -44,6 +44,7 @@ export function dynamicEval(raw: string, project: string, trustedRoot: string | 
   const large = Buffer.byteLength(encoded) > 8192;
   const omitted = Buffer.byteLength(JSON.stringify(transition.result)) > 4096;
   return { bounds: preview.bounds, limits: preview.program.limits, result: omitted ? undefined : transition.result,
-    results: large ? {} : results, truncated: large || omitted || Object.values(results).some(v => (v as { truncated?: boolean })?.truncated),
+    results: large ? {} : results, ...(large && { excerpt: encoded.slice(0, 1024) }),
+    truncated: large || omitted || Object.values(results).some(v => (v as { truncated?: boolean })?.truncated),
     notice: "Read-only trial; sample exits are not check evidence or execution authorization." };
 }

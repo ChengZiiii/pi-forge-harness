@@ -735,15 +735,20 @@ export function resolveConcurrencyPreference(input: {
   cwd: string; kind: ConcurrencyKind; defaultValue: ConcurrencyLimit;
   session?: ConcurrencyLimit; run?: ConcurrencyLimit; projectTrusted?: boolean;
 }) {
-  const trusted = input.projectTrusted ?? isProjectRootTrusted(input.cwd);
+  return concurrencyResolver(input.cwd, input.projectTrusted)(input);
+}
+
+function concurrencyResolver(cwd: string, projectTrusted?: boolean) {
+  const trusted = projectTrusted ?? isProjectRootTrusted(cwd);
   const global = loadGlobalScope();
-  const project = trusted ? loadProjectScope(input.cwd) : undefined;
+  const project = trusted ? loadProjectScope(cwd) : undefined;
   const section = objectRecord(global.raw.concurrency);
   const globalLayer = objectRecord(section?.global);
-  const key = trusted ? canonicalClaimPath(input.cwd) : undefined;
+  const key = trusted ? canonicalClaimPath(cwd) : undefined;
   const projects = objectRecord(section?.projects);
   const projectLayer = key ? objectRecord(projects?.[key]) : undefined;
   const retired = key ? objectRecord(objectRecord(section?.projectMigrations)?.[key]) : undefined;
+  return (input: { kind: ConcurrencyKind; defaultValue: ConcurrencyLimit; session?: ConcurrencyLimit; run?: ConcurrencyLimit }) => {
   const makeLayer = (raw: ConcurrencyRecord | undefined, legacy: unknown): PreferenceLayer<ConcurrencyLimit> => ({
     value: isConcurrencyLimit(raw?.[input.kind]) ? raw[input.kind] as ConcurrencyLimit : undefined,
     legacy: isConcurrencyLimit(legacy) ? legacy : undefined,
@@ -756,6 +761,17 @@ export function resolveConcurrencyPreference(input: {
     } } : projectLayer, project?.settings.maxConcurrent) : undefined,
     session: { value: input.session }, run: { value: input.run },
   } });
+  };
+}
+
+export function resolveConcurrencyPreferences(input: {
+  cwd: string; projectTrusted?: boolean; defaultValue: ConcurrencyLimit;
+  session?: Partial<Record<ConcurrencyKind, ConcurrencyLimit>>;
+}) {
+  const resolve = concurrencyResolver(input.cwd, input.projectTrusted);
+  return Object.fromEntries((["agent", "crew", "swarm", "dynamic"] as const).map(kind => [
+    kind, resolve({ kind, defaultValue: input.defaultValue, session: input.session?.[kind] }),
+  ])) as Record<ConcurrencyKind, ReturnType<typeof resolve>>;
 }
 
 /** Persist only one concurrency choice in the user file; undefined explicitly clears it. */
@@ -960,7 +976,11 @@ function saveScopePatch(
   try {
     mkdirSync(dirname(paths.canonical), { recursive: true });
     mkdirSync(lockPath, { mode: 0o700 });
-  } catch (error) { return { ok: false, reason: `settings writer unavailable: ${errorMessage(error)}` }; }
+  } catch (error) {
+    const recovery = (error as NodeJS.ErrnoException).code === "EEXIST"
+      ? " If no settings writer is active, remove the stale .writer directory and retry." : "";
+    return { ok: false, reason: `settings writer unavailable at ${lockPath}: ${errorMessage(error)}.${recovery}` };
+  }
   try {
   for (let attempt = 0; attempt < 3; attempt++) {
     const baseResult = readWriteBase(scope, cwd, !!options.permissionEdit);
@@ -1321,7 +1341,7 @@ export function saveAndEmitChanged(
   emit: SettingsEmit,
   cwd: string = process.cwd(),
   options: SaveAndEmitOptions = {},
-): { message: string; level: "info" | "warning" } {
+): { message: string; level: "info" | "warning"; error?: string } {
   // Legacy flat permissionMode is never written by new code. Reject this id
   // explicitly (no legacy key, and no fall-through to project files) while
   // keeping the permission menu's v2 section writer separate.
@@ -1363,12 +1383,17 @@ export function saveAndEmitChanged(
       }
     }
     let persisted = false;
+    let error: string | undefined;
     if (Object.keys(patch).length > 0) {
       const result = saveScopePatch("global", cwd, patch, { replaceEditable: false });
       persisted = result.ok;
+      if (!result.ok) error = result.reason;
     }
     emit("subagents:settings_changed", { settings: persisted ? { ...patch } : {}, persisted });
-    return persistToastFor(successMessage, persisted);
+    if (!persisted && options.globalPatch) {
+      return { message: t("Not saved; current preference unchanged.", "未保存，当前偏好未变。"), level: "warning", ...(error ? { error } : {}) };
+    }
+    return { ...persistToastFor(successMessage, persisted), ...(error ? { error } : {}) };
   }
 
   const narrowPatch = options.projectPatch

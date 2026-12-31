@@ -330,6 +330,7 @@ export function aggregateProbe(events) {
   winRead.files = winRead.files.size;
 
   return {
+    nativeSearchStarts: events.filter(event => event.kind === 'rg-starts').reduce((total, event) => total + event.starts, 0) || null,
     spawns: spawns.map(event => ({ command: event.command, args: event.args || [], cwd: event.cwd, sync: event.sync === true })),
     allSpawnCount: spawns.length + workerProbe.spawnCount,
     searchProcessCount: searchSpawns.length,
@@ -1025,6 +1026,7 @@ export function compactResult(result) {
 export function compactProbe(probe) {
   if (!probe) return probe;
   return {
+    nativeSearchStarts: probe.nativeSearchStarts,
     spawns: (probe.spawns || []).slice(0, 6),
     allSpawnCount: probe.allSpawnCount,
     searchProcessCount: probe.searchProcessCount,

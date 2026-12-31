@@ -260,12 +260,12 @@ export function listRoleTargets(env: RoleEnvironment): RoleTarget[] {
 function scanRoleDir(env: RoleEnvironment, scope: "project" | "global"): RoleTarget[] {
   if (scope === "project" && !env.projectTrusted) return [];
   const dir = roleRootForScope(env, scope);
-  if (!existsSync(dir)) return [];
   let entries: Dirent[];
   try {
     entries = readdirSync(dir, { withFileTypes: true }) as unknown as Dirent[];
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
   const out: RoleTarget[] = [];
   for (const entry of entries) {

@@ -1,0 +1,15 @@
+{
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "attempts": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "trace": [
+    {
+      "type": "search",
+      "blocked": true,
+      "network": 0
+    }
+  ]
+}

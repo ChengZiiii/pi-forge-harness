@@ -516,6 +516,30 @@ describe("compaction settings persistence and validation", () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
+  it("merges concurrent edits, rejects collisions and leaves offline targets alone", async () => {
+    const write = (percent: number, keepRecentTokens: number) => writeFileSync(globalCanonical(), JSON.stringify({ compaction: { percent, keepRecentTokens, extra: true } }));
+    write(76, 20);
+    const first = updateCompactionSettings({ percent: 80 });
+    write(76, 30);
+    expect((await first).persisted).toBe(true);
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8")).compaction).toEqual({ percent: 80, keepRecentTokens: 30, extra: true });
+    const second = updateCompactionSettings({ percent: 81 });
+    write(88, 30);
+    expect((await second).persisted).toBe(false);
+    expect(readCompactionSettings().percent).toBe(88);
+    writeFileSync(globalCanonical(), JSON.stringify({ compaction: { summaryModel: "missing/offline" } }));
+    expect((await updateCompactionSettings({ percent: 82 })).persisted).toBe(true);
+    expect(readCompactionSettings()).toMatchObject({ percent: 82, summaryModel: "missing/offline" });
+  });
+
+  it("reads and saves compaction settings in a file larger than 1 MiB", async () => {
+    const padding = "x".repeat(1_048_576);
+    writeFileSync(globalCanonical(), JSON.stringify({ padding, compaction: { percent: 75 } }));
+    expect(readCompactionSettings().percent).toBe(75);
+    expect((await updateCompactionSettings({ percent: 80 })).persisted).toBe(true);
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8"))).toMatchObject({ padding, compaction: { percent: 80 } });
+  });
+
   it("reloads trigger precedence and diagnoses invalid overrides without writing", () => {
     for (const [compaction, criticalTokens, status] of [
       [{ percent: 75 }, 75000, "ready"], [{ reserveTokens: 0, percent: 75 }, 100000, "ready"],
@@ -766,16 +790,9 @@ describe("compaction settings persistence and validation", () => {
       { percent: 50 },
       { modelRegistry: changedRegistry, sessionModel: SESSION_ACME },
     );
-    expect(changed.ok).toBe(false);
-    expect(changed.persisted).toBe(false);
-    const changedHash = hashOf(OTHER_BIG, "https://new.other.test/v2");
-    expect(changed.requiresConsent).toEqual({
-      provider: "other",
-      modelRef: "other/big",
-      endpointHash: changedHash,
-    });
-    expect(changed.requiresConsent?.endpointHash).not.toBe(expectedHash);
-    expect(readCompactionSettings().percent).toBeUndefined();
+    expect(changed.ok).toBe(true);
+    expect(changed.persisted).toBe(true);
+    expect(readCompactionSettings().percent).toBe(50);
     expect(readCompactionSettings().summaryEndpointHash).toBe(expectedHash);
   });
 

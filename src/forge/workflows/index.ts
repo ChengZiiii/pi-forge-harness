@@ -1,10 +1,10 @@
 import { inspectScope } from "./goal-scope.js";
-import { resolveWorkRecord } from "./work-record.js";
+import { documentSourceIssues, resolveWorkRecord } from "./work-record.js";
 import { queryProject, original, archivePlans, patchOriginal, verifyOriginalScope, type WorkRef } from "./project-work.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { canonicalClaimPath, type DecisionInput, type ForgeLedger } from "../ledger.js";
-import { missingBindings, portableWorkflowState, verifiedTemplateValue } from "./project-workflow-files.js";
+import { missingBindings, portableWorkflowState, saveProjectWorkflowFile, verifiedTemplateValue } from "./project-workflow-files.js";
 import { atomicWorkflowFile, readWorkflowFile, workflowPath } from "./workflow-files.js";
 import { readdirSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
@@ -47,6 +47,7 @@ export type WorkflowDependencies = {
   /** Resolve live project trust against the attached workflow owner, not a worker cwd. */
   isProjectTrusted?: (owner: ExtensionContext, project: string) => boolean;
   now?: () => number;
+  viewAvailability?: () => boolean;
   launch?: Omit<WorkflowLaunchDependencies, "workflows" | "ledger" | "runId" | "ownerGeneration" | "currentSession" | "now">;
 };
 export function digestPlan(plan: string): string { return createHash("sha256").update(plan).digest("hex"); }
@@ -133,6 +134,10 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     try {
       const session = ctx.sessionManager?.getSessionId?.();
       if (session) {
+        if (attached && attached.session !== session) {
+          ownerContexts.delete(attached.session);
+          attached.owner = undefined;
+        }
         ownerContexts.set(session, ctx);
         focus.delete(session);
         const entry = ctx.sessionManager.getBranch?.().slice().reverse().find(e => e.type === "custom" && e.customType === "forge:work-focus");
@@ -144,14 +149,12 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       }
     } catch { /* missing owner fails closed at the check boundary */ }
   });
-  pi.on("session_before_switch", (_event, ctx) => {
-    try {
-      const session = ctx.sessionManager?.getSessionId?.();
-      if (session) {
-        ownerContexts.delete(session);
-        if (attached?.session === session) attached.owner = undefined;
-      }
-    } catch { /* keep any prior owner only until the session is replaced */ }
+  pi.on("session_shutdown", (_event, ctx) => {
+    const session = ctx.sessionManager?.getSessionId?.();
+    if (session) {
+      ownerContexts.delete(session);
+      if (attached?.session === session) attached.owner = undefined;
+    }
   });
   const readMode = (session: string): PlanModeState => {
     if (attached) {
@@ -197,6 +200,13 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (error instanceof Error && error.message.startsWith("frozen shell check refused:")) throw error;
       throw new Error("frozen shell check refused: attached workflow owner or trust could not be verified");
     }
+  };
+  const requireProjectReader = (session: string, context?: ExtensionContext) => {
+    const owner = context ?? ownerContexts.get(session);
+    if (!owner || owner.sessionManager?.getSessionId?.() !== session || dynamicHost?.isWorker()) throw Error("Trusted main session required");
+    const project = canonicalClaimPath(owner.cwd);
+    if (!(dependencies.isProjectTrusted?.(owner, project) ?? currentTrust(owner))) throw Error("trusted project required");
+    return project;
   };
   const checkPlan = async (before: WorkflowState, checks: PlanCheck[], signal?: AbortSignal) => {
     if (!checks.length) return [];
@@ -299,7 +309,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
   };
   const key = (session: string, object: string) => JSON.stringify([session, object]);
   const get = (session: string, object: string) => {
-    const state = attached ? attached.ledger.workflowSnapshot(attached.runId, attached.generation, session).map(text => JSON.parse(text) as WorkflowState).find(s => s.object === object) : states.get(key(session, object));
+    const state = attached ? attached.ledger.workflowSnapshot(attached.runId, attached.generation, session, object).map(text => JSON.parse(text) as WorkflowState).find(s => s.object === object) : states.get(key(session, object));
     if (!state || (attached && session !== attached.session)) throw new Error("workflow not bound to session"); return structuredClone(state);
   };
   const snapshot = (state: WorkflowState) => structuredClone(state);
@@ -418,7 +428,7 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
     },
     focusedWork(session: string, prompt?: string) {
       const target = focus.get(session);
-      if (!target || attached?.session !== session) return;
+      if (!target) return;
       // A settled selection is a reference, not a session-wide default. Only
       // resolve a complete object phrase or an explicit reference to the selection.
       if (target.settled) {
@@ -434,9 +444,12 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         const boundary = String.raw`(?=\s*(?:$|\.(?=\s|$)|[,;:!?，。；：！？]|并(?:且)?|然后|同时|接着|以及)|\s+(?:at|from|and|then)\s+)`;
         if (!new RegExp(String.raw`^(?:please\s+|请\s*)?${action}\s*${reference}${boundary}`, "iu").test(prompt.trim())) return;
       }
-      const project = requireTrustedOwner();
-      if (target.object) return { state: get(session, target.object) };
+      if (target.object) {
+        requireTrustedOwner();
+        return { state: get(session, target.object) };
+      }
       if (target.ref) {
+        const project = requireProjectReader(session);
         const item = original(project, target.ref);
         if (item.notes?.work?.sources?.length) resolveWorkRecord(project, (item.definition as any).tasks ?? [], item.notes.work);
         return { item, path: target.ref.path };
@@ -540,12 +553,27 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       } else states.set(key(state.session, state.object), snapshot(state));
     },
     getState(session: string, object: string) { return snapshot(get(session, object)); },
-    snapshot(session: string) {
+    snapshotView(session: string): { states: WorkflowState[]; errors: string[] } {
+      if (dependencies.viewAvailability?.() === false) return { states: [], errors: ["Workflow history unavailable: ledger is not open"] };
+      if (!attached) return { states: [...states.values()].filter(s => s.session === session).map(snapshot), errors: [] };
+      if (session !== attached.session) return { states: [], errors: [] };
+      const rows = attached.ledger.workflowSnapshot(attached.runId, attached.generation, session);
+      const result: { states: WorkflowState[]; errors: string[] } = { states: [], errors: [] };
+      rows.forEach((text, index) => {
+        try {
+          const state = JSON.parse(text) as WorkflowState;
+          if (!state || typeof state !== "object" || state.session !== session || typeof state.object !== "string") throw Error("invalid workflow identity");
+          result.states.push(state);
+        } catch (error) { result.errors.push(`Workflow row ${index + 1} unreadable: ${String(error)}`); }
+      });
+      return result;
+    },
+    snapshot(session: string, object?: string) {
       if (attached) {
         if (session !== attached.session) return [];
-        return attached.ledger.workflowSnapshot(attached.runId, attached.generation, session).map(text => JSON.parse(text) as WorkflowState);
+        return attached.ledger.workflowSnapshot(attached.runId, attached.generation, session, object).map(text => JSON.parse(text) as WorkflowState);
       }
-      return [...states.values()].filter(s => s.session === session).map(snapshot);
+      return [...states.values()].filter(s => s.session === session && (object === undefined || s.object === object)).map(snapshot);
     },
     goalDecision: selectGoal,
     decisionDigest(session: string, object: string) { return digest(get(session, object)); },
@@ -996,14 +1024,11 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       // A queue position cannot substitute for a pre-send model veto.
       if ((s.goal || s.goalHistory?.length) && !hasIndependentExecutionAuthorization(s)) return [];
       if (!s.swarm) return [];
-      // A stale source must not consume a seat ahead of an unrelated eligible task.
-      if (s.mappedPlans && launchService?.checkSourceForResume) {
-        for (const task of s.swarm.tasks) if (task.state === "ready") {
-          try { launchService.checkSourceForResume(s, task.id); }
-          catch { task.state = "failed"; }
-        }
-      }
-      return selectModeReady({ swarm: s.swarm, mode: s.mode, wave: s.wave });
+      return selectModeReady({ swarm: s.swarm, mode: s.mode, wave: s.wave }, task => {
+        if (!s.mappedPlans || !launchService?.checkSourceForResume) return true;
+        try { launchService.checkSourceForResume(s, task.id); return true; }
+        catch { return false; }
+      });
     },
     configureDynamic(host: import("./dynamic/entry.js").DynamicHost) { dynamicHost = host; },
     getDynamicHost() { return dynamicHost; },
@@ -1033,13 +1058,31 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         } catch { return { scope: "personal", error: true, revision }; }
       });
     },
-    projectOriginals(session: string, query: import("./project-work.js").ProjectQuery, fullView = false) {
-      if (!attached || attached.session !== session || dynamicHost?.isWorker()) throw Error("Trusted main session required");
-      const root = requireTrustedOwner();
-      const result = queryProject(root, attached.ledger, query, fullView);
-      for (const row of result.items) if (row.item?.notes?.work?.sources?.length) {
-        try { resolveWorkRecord(root, (row.item.definition as any).tasks ?? [], row.item.notes.work); }
-        catch (error) { result.issues.push({ path: row.path, error: `${error}; source not confirmed; reread and rebind before execution` }); }
+    projectWriter(session: string, context: ExtensionContext) {
+      const project = requireProjectReader(session, context);
+      if (readMode(session).mode !== "normal" || resolvePermission({ sessionId: session, project, projectTrusted: true }).mode === "readOnly") throw Error("Project write permission unavailable");
+      const index = attached?.session === session && attached.project === project ? attached.ledger.workflowFileIndex(project) : undefined;
+      return { project, index };
+    },
+    rememberDocument(session: string, project: string, receipt: WorkRef & { id: string; kind: string }) {
+      const slot = JSON.stringify([session, project]);
+      const ref = { path: receipt.path, digest: receipt.digest };
+      if (selections.get(slot)?.path === receipt.path) selections.set(slot, ref);
+      remember(session, { ref, originalId: receipt.id, originalKind: receipt.kind });
+    },
+    createProjectPlan(session: string, object: string, plan: string, context: ExtensionContext) {
+      const { project } = api.projectWriter(session, context);
+      const item = portableWorkflowState({ object, plan })[0]!;
+      if (queryProject(project, undefined, { kind: "plan", status: "all", search: item.id }, true).items.some(row => row.id === item.id)) throw Error("Plan identity already exists; select its original to edit");
+      return saveProjectWorkflowFile(project, item, undefined);
+    },
+    hasCurrentOwner(session: string) { return attached?.session === session; },
+    projectOriginals(session: string, query: import("./project-work.js").ProjectQuery, fullView = false, context?: ExtensionContext) {
+      const root = requireProjectReader(session, context);
+      const ledger = attached?.session === session && attached.project === root ? attached.ledger : undefined;
+      const result = queryProject(root, ledger, query, fullView);
+      for (const row of result.items) if (row.item && row.sources?.length) {
+        for (const error of documentSourceIssues(root, row.sources)) result.issues.push({ path: row.path, error });
       }
       return result;
     },
@@ -1049,21 +1092,23 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
       if (!state.plan) throw Error("No plan");
       const id = attached.ledger.workflowIdentity(attached.runId, session, object)?.workflow_id;
       const plan = id && portableWorkflowState({ ...state, goal: undefined }, id)[0];
-      const entry = plan && attached.ledger.workflowFileIndex(project).get("plan", plan.id);
-      if (!entry) throw Error("Plan original unavailable");
-      const rows = queryProject(project, attached.ledger, { kind: "plan", path: entry.relative, status: "all", detail: true }).items;
+      const index = attached.ledger.workflowFileIndex(project);
+      const entry = plan && index.get("plan", plan.id);
+      if (!entry || !plan) throw Error("Plan original unavailable");
+      const resolved = verifyOriginalScope(project, index, plan, { readOnly: true });
+      if (!resolved) throw Error("Plan original unavailable");
+      const rows = queryProject(project, attached.ledger, { kind: "plan", path: resolved, status: "all", detail: true }).items;
       if (rows.length !== 1 || !rows[0]!.path || !rows[0]!.digest || rows[0]!.id !== plan.id) throw Error("Plan original changed or unavailable");
       return rows[0]!;
     },
-    projectFileAction(session: string, args: string): unknown {
-      if (!attached || attached.session !== session) throw new Error("current owner required");
-      const project = requireTrustedOwner();
+    projectFileAction(session: string, args: string, context?: ExtensionContext): unknown {
       const [action = "list", kind, id, next] = args.trim() ? args.trim().split(/\s+/) : [];
-      const ledger = attached.ledger;
       const input = () => JSON.parse(args.trim().slice(action.length).trim() || "{}");
+      const documentAction = ["query", "select", "archive", "patch", "reindex"].includes(action);
+      const project = documentAction ? requireProjectReader(session, context) : requireTrustedOwner();
       const slot = JSON.stringify([session, project]);
       if (action === "query") {
-        const result = api.projectOriginals(session, input());
+        const result = api.projectOriginals(session, input(), false, context);
         return { ...result, selected: selections.get(slot) };
       }
       if (action === "select") {
@@ -1071,19 +1116,20 @@ export function registerWorkflows(pi: ExtensionAPI, dependencies: WorkflowDepend
         const item = original(project, { path, digest });
         if (item.notes?.work?.sources?.length) resolveWorkRecord(project, (item.definition as any).tasks ?? [], item.notes.work);
         selections.set(slot, { path, digest });
-        remember(session, { ref: { path, digest }, originalId: item.id, originalKind: item.kind });
+        pi.appendEntry?.("forge:original-selected", { session, kind: item.kind, id: item.id, path });
+        focus.set(session, { ref: { path, digest }, originalId: item.id, originalKind: item.kind });
         return { path, digest, item, missing: missingBindings(item), dispatched: false };
       }
       if (["archive", "patch", "reindex"].includes(action)) {
         if (readMode(session).mode !== "normal" || resolvePermission({ sessionId: session, project, projectTrusted: true }).mode === "readOnly") throw Error("Project write permission unavailable");
-        const index = ledger.workflowFileIndex(project);
+        const index = attached?.session === session && attached.project === project ? attached.ledger.workflowFileIndex(project) : undefined;
         if (action === "archive") return archivePlans(project, index, input());
         const receipt = patchOriginal(project, index, input(), action === "reindex");
-        if (selections.get(slot)?.path === receipt.path) selections.set(slot, { path: receipt.path, digest: receipt.digest });
-        const item = original(project, receipt);
-        remember(session, { ref: { path: receipt.path, digest: receipt.digest }, originalId: item.id, originalKind: item.kind });
+        api.rememberDocument(session, project, receipt);
         return receipt;
       }
+      if (!attached || attached.session !== session) throw new Error("current owner required");
+      const ledger = attached.ledger;
       const root = ledger.templateRoot();
       if (["personal", "use", "derive", "export"].includes(action) && resolvePermission({ sessionId: session, project, projectTrusted: true }).mode === "readOnly") throw new Error("read-only project");
       if (action === "preview" || action === "export") return ledger.exportProjectDefinitions(project, action === "export");

@@ -239,12 +239,12 @@ export class GroupJoinManager {
     }
     group.delivered = !partial;
 
-    const records = [...group.completedRecords.values()];
+    const records = [...group.completedRecords.values()].filter(record => !record.resultConsumed);
     const duration = group.firstCompletionAt ? Date.now() - group.firstCompletionAt : 0;
 
     const meta: GroupDeliveryMeta = {
       groupId: group.config.groupId,
-      totalAgents: group.agentIds.size + group.completedRecords.size,
+      totalAgents: group.agentIds.size,
       completedAgents: group.completedRecords.size,
       timedOut: partial,
       durationMs: duration,
@@ -255,7 +255,7 @@ export class GroupJoinManager {
     this.emit(group, { type: "delivery:attempt", records, partial, attempt: group.retryCount + 1, timestamp: Date.now() });
 
     try {
-      this.deliverCb(records, partial, meta);
+      if (records.length || group.missingMembers) this.deliverCb(records, partial, meta);
       this.emit(group, { type: "delivery:success", records, partial, timestamp: Date.now() });
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
@@ -317,7 +317,7 @@ export class GroupJoinManager {
     const group = this.groups.get(groupId);
     if (!group) return undefined;
     return {
-      total: group.agentIds.size + group.completedRecords.size,
+      total: group.agentIds.size,
       completed: group.completedRecords.size,
       delivered: group.delivered,
       isStraggler: group.isStraggler,

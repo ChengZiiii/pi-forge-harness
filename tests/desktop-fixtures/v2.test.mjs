@@ -318,7 +318,7 @@ test("3.3 verify maps the three driver outcomes; unknown is never success", asyn
       },
     })
     await t.execute({ action: "capture", app: "Notepad" }, ctx)
-    const r = JSON.parse(await t.execute({ action: "verify", predicates: [{ element_index: 3, enabled: true }] }, ctx))
+    const r = JSON.parse(await t.execute({ action: "verify", predicates: [{ label: "Button", enabled: true }] }, ctx))
     assert.equal(verifyArgs.expect.length, 1, "predicates map to the driver's expect field")
     if (key === "satisfied") assert.equal(r.verdict.decision, "done")
     else if (key === "unsatisfied") assert.equal(r.verdict.decision, "escalate")

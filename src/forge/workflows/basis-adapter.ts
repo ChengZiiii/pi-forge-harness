@@ -35,14 +35,14 @@ function readTrustedFile(root: string, target: string): Buffer {
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== before.dev || opened.ino !== before.ino) throw new Error("source changed during open");
-    const buffer = Buffer.alloc(MAX_SOURCE_FILE_BYTES + 1);
+    const buffer = Buffer.alloc(Number(before.size) + 1);
     let length = 0;
     while (length < buffer.length) {
       const count = readSync(fd, buffer, length, buffer.length - length, null);
       if (count <= 0) break;
       length += count;
     }
-    if (length > MAX_SOURCE_FILE_BYTES) throw new Error("source grew beyond the verification limit");
+    if (length !== Number(before.size)) throw new Error("source changed during verification");
     const after = fstatSync(fd, { bigint: true });
     const current = lstatSync(resolved, { bigint: true });
     if (opened.mtimeNs !== before.mtimeNs || opened.ctimeNs !== before.ctimeNs || after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs || current.isSymbolicLink() || current.dev !== opened.dev || current.ino !== opened.ino || current.mtimeNs !== opened.mtimeNs || current.ctimeNs !== opened.ctimeNs || realpathSync.native(resolved) !== canonical) {

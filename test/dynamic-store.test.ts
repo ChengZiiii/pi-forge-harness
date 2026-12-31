@@ -76,6 +76,29 @@ it("isolates corrupt checkpoints, never infers roots from a legacy session", () 
   expect(() => new DynamicStore(ledger, "run", generation, "other", project)).toThrow(/scope/);
 });
 
+it("avoids projecting a clock-only checkpoint", () => {
+  const { store, create, ledger, project } = fixture();
+  ledger.attachFiles("run", () => project);
+  const save = vi.spyOn(ledger, "saveWorkflowFiles");
+  create();
+  expect(save).toHaveBeenCalledTimes(1);
+  store.commit("a", 1, "clock", { now: 1 }, () => {});
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("checks response operation directly and ignores unrelated corrupt roots", () => {
+  const { store, file, create, ledger } = fixture();
+  create(); create("b");
+  const value = 'true';
+  store.commit("a", 1, "answer:question", { id: "question", digest: digest(value) }, () => {});
+  const db = new DatabaseSync(file);
+  try { db.exec("UPDATE dynamic_roots SET checkpoint='invalid' WHERE root='b'"); } finally { db.close(); }
+  const history = vi.spyOn(ledger, "dynamicHistory");
+  expect(store.event("a", "answer:question").change.id).toBe("question");
+  expect(store.successor("a")).toBeUndefined();
+  expect(history).not.toHaveBeenCalled();
+});
+
 it("stores project-only immutable candidates, rebinds values without transferring history", () => {
   const { store, preview, bindings, create, ledger, project } = fixture();
   const saved = store.save("draft", preview);

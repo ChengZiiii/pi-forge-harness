@@ -144,3 +144,62 @@ it("discovers portable scoped revisions without the original ledger and never im
     expect(ledger.attemptsForRun(f.runId)).toEqual([]);
   } finally { db.close(); }
 });
+
+it("checks Dynamic template creation at model save/derive, not reads, revisions or direct commands", async ({ onTestFinished }) => {
+  const f = setup();
+  vi.stubEnv("PI_CODING_AGENT_DIR", f.directory);
+  onTestFinished(() => vi.unstubAllEnvs());
+  const project = canonicalClaimPath(f.directory);
+  f.ledger.createRun({ runId: "owned", project, parentSession: f.session });
+  f.workflows.attach(f.ledger, "owned", f.ledger.acquireControl("owned", "a"), f.session);
+  const tools = new Map<string, any>(), commands = new Map<string, any>();
+  const notify = vi.fn(), confirm = vi.fn();
+  const ctx = { cwd: f.directory, sessionManager: { getSessionId: () => f.session }, ui: { notify, confirm } };
+  f.handlers.get("session_start")!({}, ctx);
+  registerWorkflowCommands({ on() {}, registerTool(tool: any) { tools.set(tool.name, tool); },
+    registerCommand(name: string, command: any) { commands.set(name, command); } } as never, f.workflows);
+  const model = async (request: string) => {
+    const result = await tools.get("dynamic_template").execute("id", { request }, undefined, undefined, ctx);
+    expect(result.isError).not.toBe(true);
+    return JSON.parse(result.content[0].text);
+  };
+  const direct = async (request: string) => {
+    await commands.get("dynamic").handler(`template ${request}`, ctx);
+    return JSON.parse(notify.mock.lastCall![0]);
+  };
+  const raw = JSON.stringify(draft);
+  const saved = await model(`save allowed ${raw}`);
+  const revision = saved.result.revision;
+  expect(saved.files).toHaveLength(3);
+  expect((await model(`derive ${revision} ${raw}`)).files).toHaveLength(3);
+  writeFileSync(join(f.directory, "forgeharness.json"), JSON.stringify({ allowDynamicFromChat: false }));
+  const before = f.ledger.listProjectWorkflowFiles(project);
+  const changed = JSON.stringify({ ...draft, program: program.replace('"seconds":60', '"seconds":70') });
+  const save = `save restricted ${raw}`, derive = `derive ${revision} ${changed}`;
+  await expect(model(save)).rejects.toThrow(/\/dynamic/);
+  await expect(model(derive)).rejects.toThrow(/\/dynamic/);
+  const revise = vi.fn((_sid: string, predecessor: string) => {
+    if (predecessor !== f.prepared.rootId) throw Error("unknown predecessor");
+    return { predecessor };
+  });
+  f.host.revise = revise;
+  const revisionRequest = (predecessor: string) => tools.get("dynamic_prepare").execute("id", {
+    predecessor, draft: JSON.stringify({ program, bindings }),
+  }, undefined, undefined, ctx);
+  await revisionRequest(f.prepared.rootId);
+  await expect(revisionRequest("forged")).rejects.toThrow(/unknown predecessor/);
+  expect(revise).toHaveBeenCalledTimes(2);
+  expect(await model(`view ${revision}`)).toMatchObject({ name: "allowed" });
+  expect(await model("list")).toHaveLength(2);
+  expect(f.ledger.listProjectWorkflowFiles(project)).toEqual(before);
+  expect(f.workflows.dynamicStore(f.session).templates()).toHaveLength(2);
+  for (const request of [save, derive]) {
+    const response = await direct(request);
+    expect(response.files).toHaveLength(3);
+    expect(response.files.every((file: any) => !file.error)).toBe(true);
+  }
+  await expect(model(`save next ${raw}`)).rejects.toThrow(/\/dynamic/);
+  expect(f.ledger.listProjectWorkflowFiles(project)).toHaveLength(before.length + 4);
+  expect(f.ledger.attemptsForRun("owned")).toEqual([]);
+  expect(confirm).not.toHaveBeenCalled();
+});

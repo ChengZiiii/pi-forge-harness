@@ -114,7 +114,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   if (!invocation.sessionID || !invocation.agent || !invocation.messageID || !invocation.id) throw new Error("Search invocation context unavailable")
   const signal = seams.signal
   const checkStopped = seams.check
-  const path = kind === "glob" && (input.path === "undefined" || input.path === "null") ? undefined : input.path
+  const path = input.path
   if (path && ambiguousSearchPath(path)) throw new Error("Search path cannot be resolved in the local environment")
   if ((kind === "grep" && !input.pattern) || (input.limit !== undefined && (!Number.isSafeInteger(input.limit) || input.limit < 1))) throw new Error("Invalid search input")
   if (input.context !== undefined && (!Number.isSafeInteger(input.context) || input.context < 0)) throw new Error("Invalid search context")
@@ -161,7 +161,9 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
   }
   const hidden = input.hidden !== false
   const follow = input.follow !== false
-  const equal = (a: string,b: string) => normalize(a) === normalize(b)
+  const equal = (a: string,b: string) => process.platform === "win32"
+    ? normalize(a).toLowerCase() === normalize(b).toLowerCase()
+    : normalize(a) === normalize(b)
   type IgnoreRule = { global?: boolean; base: string; src: string; flags: string; negate: boolean; directory: boolean }
   // Async with periodic yields (review round 3): a huge ignore file must not
   // monopolize the server loop while compiling its rules; semantics
@@ -231,7 +233,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       const p = join(real, name)
       const info = await optionalStat(p)
       if (!info || info.isSymbolicLink()) continue
-      if (!info.isFile() || await seams.realpath(p) !== p || (info.size ?? 0) > MAX_FILE_BYTES) throw new Error("Ignore source unavailable")
+      if (!info.isFile() || !equal(await seams.realpath(p), p) || (info.size ?? 0) > MAX_FILE_BYTES) throw new Error("Ignore source unavailable")
       const bytes = await read(p, info, true)
       if (bytes.length > MAX_FILE_BYTES) throw new Error("Ignore source changed")
       await parseIgnoreRules(bytes, logical, rules)
@@ -273,7 +275,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     await authorize(real, info)
     checkStopped()
     const now = await seams.stat(real)
-    if (await seams.realpath(logical) !== real || now.ino !== info.ino || now.dev !== info.dev || now.isDirectory() !== info.isDirectory()) {
+    if (!equal(await seams.realpath(logical), real) || now.ino !== info.ino || now.dev !== info.dev || now.isDirectory() !== info.isDirectory()) {
       results.skip(logical, "identity changed"); return false
     }
     return true
@@ -289,7 +291,14 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     for (const [i, read] of reads.entries()) {
       checkStopped()
       const t = batch[i]!
-      if (read.status === "rejected") throw read.reason
+      if (read.status === "rejected") {
+        checkAccess()
+        const code = (read.reason as NodeJS.ErrnoException)?.code
+        if (code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "EISDIR" || code === "ENOTDIR") {
+          results.skip(t.logical, code); continue
+        }
+        throw read.reason
+      }
       const raw = read.value
       // Normalize each file before calculating offsets.
       const bytes = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf ? raw.subarray(3) : raw
@@ -321,7 +330,8 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
       checkStopped()
       const { logical, real, info } = t
       if (excluded[i]) continue
-      if (linksOnly && logical === real) {
+      if (!info.isDirectory() && matches && !matches[i]) continue
+      if (linksOnly && equal(logical, real)) {
         if (info.isDirectory()) await links(t, rules, anyGit)
         continue
       }
@@ -329,7 +339,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         results.fallbackReason = "linked targets require separate authorized traversal"
         results.notice(results.fallbackReason)
       }
-      if (kind === "glob" || info.isDirectory() || !internal(real) || logical !== real) {
+      if (kind === "glob" || info.isDirectory() || !internal(real) || !equal(logical, real)) {
         if (pending.length) { await scan(pending); pendingBytes = 0 }
         if (!await verify(t)) continue
       }
@@ -447,7 +457,7 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     const parents: string[] = []
     for (let p = dirname(root); p !== dirname(p) && internal(p); p = dirname(p)) parents.unshift(p)
     for (const p of parents) {
-      if ((await seams.realpath(p)) === p) await loadIgnoreRules(p, p, inherited)
+      if (equal(await seams.realpath(p), p)) await loadIgnoreRules(p, p, inherited)
     }
   }
   if (!await verify(target)) return
@@ -469,11 +479,13 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
         gitHere ||= entries.some(e => e.name === ".git")
         if (entries.some(e => [".gitignore", ".ignore", ".rgignore"].includes(e.name))) await loadIgnoreRules(logical, real, rules)
       }
-      for (const entry of relevant) {
+      for (let i = 0; i < relevant.length; i += 32) {
         checkAccess()
-        const path = join(real, entry.name)
-        const sub = await inspect(path, path)
-        if (sub) await processBatch([sub], rules, gitHere, true)
+        const candidates = await Promise.all(relevant.slice(i, i + 32).map(entry => {
+          const path = join(real, entry.name)
+          return inspect(path, path)
+        }))
+        await processBatch(candidates.filter((t): t is Target => !!t), rules, gitHere, true)
       }
     } finally { ancestors.delete(real) }
   }
@@ -486,7 +498,10 @@ export async function authorizedSearch(kind: SearchKind, input: SearchInput, inv
     }
     const globalRules = inherited.some(rule => rule.global)
     results.nativeUsed = true
-    const args = { process: native.process, root: target.real, logicalRoot: root, rootIdentity: target.info, hidden, input, results, check: checkAccess, signal, seen }
+    // Native traversal is confined to the internal root. No external reads
+    // occur between launch and delivery; retain cancellation on every event.
+    checkAccess()
+    const args = { process: native.process, root: target.real, logicalRoot: root, rootIdentity: target.info, hidden, input, results, check: checkStopped, signal, seen }
     if (kind === "grep") await native.grep({ ...args, include: filter, globalRules, singleFile: !rootDir })
     else await native.files({ ...args, filter })
     if (rootDir && follow) await links(target, inherited, anyGit)

@@ -1,0 +1,30 @@
+{
+  "source": "dist",
+  "report": [
+    {
+      "name": "cancel",
+      "blocked": true,
+      "attempt": false
+    },
+    {
+      "name": "negative",
+      "blocked": true,
+      "attempt": false
+    },
+    {
+      "name": "quoted",
+      "blocked": true,
+      "attempt": false
+    }
+  ],
+  "receipts": [
+    {
+      "id": "8c3c6fa7-9cb5-494",
+      "method": "crew",
+      "originalWork": true,
+      "status": "completed"
+    }
+  ],
+  "workerCalls": 1,
+  "extraRequests": 0
+}

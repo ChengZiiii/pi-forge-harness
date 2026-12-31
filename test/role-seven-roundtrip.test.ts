@@ -291,45 +291,43 @@ describe("seven-tool role UI round-trip (unify-tools-and-permission-modes 2.2)",
     expect(new Set(BUILTIN_TOOL_NAMES).size).toBe(7);
   });
 
-  it("selects, saves, and reopens each of the seven tools individually", async () => {
+  it.each(SEVEN)("selects, saves, and reopens %s individually", async (tool) => {
     const t = makeRoleTestEnv();
     const previousLanguage = getLanguage();
     try {
       setLanguage("en");
-      for (const tool of SEVEN) {
-        const roleName = `single-${tool}`;
-        const path = writeRole(t.env, "global", roleName, roleFixture(roleName, undefined));
+      const roleName = `single-${tool}`;
+      const path = writeRole(t.env, "global", roleName, roleFixture(roleName, undefined));
 
-        let pickerAfterToggle: string[] = [];
-        await saveRoleThroughUi({
-          env: t.env,
-          roleName,
-          tools: selectToolScript(tool, (lines) => {
-            pickerAfterToggle = lines;
-          }),
-        });
-        expect(pickerAfterToggle.some((line) => line.includes("[x] " + tool))).toBe(true);
-        expectToolChecks(pickerAfterToggle, [tool]);
+      let pickerAfterToggle: string[] = [];
+      await saveRoleThroughUi({
+        env: t.env,
+        roleName,
+        tools: selectToolScript(tool, (lines) => {
+          pickerAfterToggle = lines;
+        }),
+      });
+      expect(pickerAfterToggle.some((line) => line.includes("[x] " + tool))).toBe(true);
+      expectToolChecks(pickerAfterToggle, [tool]);
 
-        const stored = await readStoredRole(t.env, roleName);
-        expect(stored.path).toBe(path);
-        expect(stored.doc.data.tools).toBe(tool);
-        expect(stored.draft.fields.tools).toEqual({ mode: "selected", names: [tool] });
-        expect(stored.evaluation.permissions?.declaredTools).toBe("list");
-        expect(stored.evaluation.permissions?.effectiveTools).toEqual([tool]);
+      const stored = await readStoredRole(t.env, roleName);
+      expect(stored.path).toBe(path);
+      expect(stored.doc.data.tools).toBe(tool);
+      expect(stored.draft.fields.tools).toEqual({ mode: "selected", names: [tool] });
+      expect(stored.evaluation.permissions?.declaredTools).toBe("list");
+      expect(stored.evaluation.permissions?.effectiveTools).toEqual([tool]);
 
-        const reopened = await reopenAndCapture({
-          env: t.env,
-          roleName,
-          lang: "en",
-          selectedTools: [tool],
-        });
-        expect(reopened.configTitle).toContain(`Role configuration — ${roleName}`);
-        expect(reopened.configTitle).toMatch(/Modified: no/);
-        expect(reopened.configOptions).toContain(`${CONFIG_OPTION.tools}: ${tool}`);
-        expectToolChecks(reopened.pickerLines, [tool]);
-        expect(reopened.pickerLines.some((line) => line.includes("Esc cancel (draft unchanged)"))).toBe(true);
-      }
+      const reopened = await reopenAndCapture({
+        env: t.env,
+        roleName,
+        lang: "en",
+        selectedTools: [tool],
+      });
+      expect(reopened.configTitle).toContain(`Role configuration — ${roleName}`);
+      expect(reopened.configTitle).toMatch(/Modified: no/);
+      expect(reopened.configOptions).toContain(`${CONFIG_OPTION.tools}: ${tool}`);
+      expectToolChecks(reopened.pickerLines, [tool]);
+      expect(reopened.pickerLines.some((line) => line.includes("Esc cancel (draft unchanged)"))).toBe(true);
     } finally {
       setLanguage(previousLanguage);
       t.cleanup();

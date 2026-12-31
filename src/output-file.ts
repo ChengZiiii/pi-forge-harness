@@ -99,6 +99,7 @@ export function streamToOutputFile(
   path: string,
   agentId: string,
   cwd: string,
+  onError?: (error: unknown) => void,
 ): () => void {
   let writtenCount = 1; // initial user prompt already written
 
@@ -116,13 +117,14 @@ export function streamToOutputFile(
       };
       try {
         appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf-8");
-      } catch { /* ignore write errors */ }
+      } catch (error) { onError?.(error); }
       writtenCount++;
     }
   };
 
   const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
     if (event.type === "turn_end") flush();
+    if (event.type === "compaction_end" && !event.aborted && event.result) writtenCount = session.messages.length;
   });
 
   return () => {

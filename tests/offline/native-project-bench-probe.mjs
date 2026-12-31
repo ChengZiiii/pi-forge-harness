@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
 import dc from 'node:diagnostics_channel';
+import { DENSE_TOKEN } from './native-project-bench-fixtures.mjs';
 import { isMainThread, parentPort, threadId } from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -362,6 +363,9 @@ if (!isMainThread) {
 
   const originalSpawn = cp.spawn;
   cp.spawn = function probedSpawn(command, args, options) {
+    // Count actual search starts only for the dense early-stop benchmark.
+    const trace = Array.isArray(args) && args.includes(DENSE_TOKEN) && args.includes('--json') && /^rg(?:\.exe)?$/i.test(path.basename(command));
+    if (trace) args = ['--trace', ...args.filter(arg => arg !== '--debug' && arg !== '--trace')];
     writeLog({
       kind: 'spawn',
       sync: false,
@@ -369,7 +373,16 @@ if (!isMainThread) {
       args: Array.isArray(args) ? args.map(String) : [],
       cwd: options && typeof options === 'object' && typeof options.cwd === 'string' ? options.cwd : undefined,
     });
-    return originalSpawn.apply(this, arguments);
+    if (!trace) return originalSpawn.apply(this, arguments);
+    const child = originalSpawn.call(this, command, args, options);
+    let pending = '', starts = 0;
+    child.stderr.on('data', chunk => {
+      const lines = (pending + chunk.toString()).split(/\r?\n/);
+      pending = lines.pop();
+      for (const line of lines) if (line.startsWith('rg: TRACE|rg::search|') && line.includes(': binary detection: BinaryDetection(')) starts++;
+    });
+    child.once('close', () => writeLog({ kind: 'rg-starts', starts }));
+    return child;
   };
 
   const originalSpawnSync = cp.spawnSync;

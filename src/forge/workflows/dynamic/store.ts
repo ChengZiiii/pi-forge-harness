@@ -129,6 +129,14 @@ export class DynamicStore<T> {
     if (snapshot.definition.preview.program.channels) checkChannels(snapshot.definition.preview, (snapshot.state as { engine: EngineState }).engine);
     return freeze(snapshot);
   }
+  event(root: string, operation: string) {
+    this.read(root);
+    const row = this.ledger.dynamicEvent(this.runId, root, operation);
+    if (!row) return undefined;
+    const event = JSON.parse(row.event);
+    need(event.v === 1 && event.operation === operation && row.seq > 0, "dynamic", "corrupt event");
+    return event;
+  }
   history(root: string) {
     const snapshot = this.read(root);
     const events = this.ledger.dynamicHistory(this.runId, root);
@@ -141,12 +149,9 @@ export class DynamicStore<T> {
   }
   // Only call inside the unified owner's launch transaction. Never issue authority here.
   successor(predecessor: string) {
-    const matches = this.list().filter(item => {
-      need(item.snapshot, "dynamic history");
-      return item.snapshot.definition.succession?.predecessor === predecessor;
-    });
-    need(matches.length <= 1, "ambiguous successor");
-    return matches[0]?.snapshot;
+    const roots = this.ledger.dynamicSuccessors(this.runId, predecessor);
+    need(roots.length <= 1, "ambiguous successor");
+    return roots.length ? this.read(roots[0]) : undefined;
   }
   create(root: string, definition: Definition, state: T) {
     for (const key of ["source", "version", "decisionId", "revision"] as const) text(definition[key], key);

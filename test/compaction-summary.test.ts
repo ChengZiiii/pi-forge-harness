@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { SessionManager, type ExtensionAPI, type SessionBeforeCompactEvent } from '@earendil-works/pi-coding-agent'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { buildSummary, summaryHistory, summaryInstructions } from '../src/forge/compaction-summary.js'
+import { requestSummary } from '../src/forge/compaction-request.js'
 import { HarnessRuntime } from '../src/forge/harness-runtime.js'
 
 function fixture() {
@@ -63,4 +64,18 @@ it('prevents stale or rejected asynchronous handlers from falling through to a s
   fail = true
   expect(await hook(event)).toEqual({ cancel: true })
   runtime.dispose('test')
+})
+
+
+it('estimates real summary input with the host token estimator and reserves output', async () => {
+  const { event, response } = fixture()
+  event.preparation.messagesToSummarize = [{ role: 'user', content: '测'.repeat(12000), timestamp: 1 }]
+  const model = { provider: 'p', id: 'm', api: 'openai-completions', baseUrl: 'https://test.invalid', contextWindow: 9000, maxTokens: 4096 }
+  let calls = 0
+  const ctx: any = { model, modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true }), streamSimple: () => { calls++; return { result: async () => ({ ...response, provider: 'p', model: 'm' }) } } }, sessionManager: { getSessionId: () => 's' } }
+  expect(await requestSummary(event, ctx, {}, new AbortController().signal, undefined, [], () => {})).toBeDefined()
+  expect(calls).toBe(1)
+  model.contextWindow = 5000
+  expect(await requestSummary(event, ctx, {}, new AbortController().signal, undefined, [], () => {})).toBeUndefined()
+  expect(calls).toBe(1)
 })

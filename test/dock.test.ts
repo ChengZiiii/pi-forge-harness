@@ -67,6 +67,12 @@ describe('Forge dock',()=>{
   ui.setWidget('todo',undefined);ui.setWidget('goal',undefined);
   expect(f.render()).toHaveLength(16);f.send('\x1b');expect(await result).toBe(false);
  });
+ it('keeps custom content interactive with seven usable rows',async()=>{
+  const f=fixture();f.tui.terminal.rows=16;const ui=f.dock.context(f.ctx).ui;
+  ui.setWidget('monitor',['one']);let keys=0;
+  const result=ui.custom((tui:any,_theme:any,_keys:any,done:any)=>({render:()=>[`height ${tui.terminal.rows}`,'content','Esc'],handleInput:(s:string)=>{keys++;if(s==='\x1b')done('closed');}}));
+  expect(f.render()).toContain('height 7');f.send('\x1b[B');expect(keys).toBe(1);f.send('\x1b');expect(await result).toBe('closed');
+ });
  it('selects original values and restores input; remounts after a widget refresh',async()=>{
   const f=fixture(); const ui=f.dock.context(f.ctx).ui;
   ui.setWidget('monitor',['old']); const result=ui.select('Test',['one','two']);

@@ -50,7 +50,8 @@ export function projectEffectiveRoles(copies: AgentSourceCopies, context: RoleTa
 
 export { currentTrust };
 
-export function readEffectiveRoles(pi: ExtensionAPI, ctx: ExtensionContext) {
+type DispatchSelection = Pick<RoleTargetContext, "explicitModel" | "explicitThinking">;
+export function readEffectiveRoles(pi: ExtensionAPI, ctx: ExtensionContext, task?: DispatchSelection) {
   const agentDir = getAgentDir();
   const projectTrusted = currentTrust(ctx, agentDir);
   const copies = loadAgentSourceCopiesSync(ctx.cwd, { agentDir, projectTrusted, strict: true });
@@ -63,24 +64,37 @@ export function readEffectiveRoles(pi: ExtensionAPI, ctx: ExtensionContext) {
     getAll: () => ctx.modelRegistry.getAll(),
     find: (provider, id) => ctx.modelRegistry.find(provider, id),
   };
-  const roles = projectEffectiveRoles(copies, { parentModel: ctx.model, parentThinking, registry, hostModelOverride });
-  return { roles, copies, projectTrusted };
+  const context = { parentModel: ctx.model, parentThinking, registry, hostModelOverride };
+  const roles = projectEffectiveRoles(copies, { ...context, ...task });
+  return { roles, copies, projectTrusted, context };
 }
 
 /** Only execution updates the legacy manager's registry, using the very same parsed objects. */
-export function resolveDispatchRole<T extends ExtensionContext>(pi: ExtensionAPI, ctx: T, requested: string) {
-  const { roles, copies, projectTrusted } = readEffectiveRoles(pi, ctx);
+export function resolveDispatchRole<T extends ExtensionContext>(pi: ExtensionAPI, ctx: T, requested: string, task?: DispatchSelection) {
+  const { roles, copies, projectTrusted, context: roleContext } = readEffectiveRoles(pi, ctx, task);
   if (projectTrusted) setTrustedProjectRoot(ctx.cwd);
   else if (isProjectRootTrusted(ctx.cwd)) clearTrustedProjectRoot();
   registerAgents(new Map([...copies.global, ...copies.project].map(copy => [copy.name, copy.config])));
   const role = typeof requested === "string" && roles.find(r => r.name.toLowerCase() === requested.toLowerCase());
+  let error: string | undefined;
+  if (!role && task && typeof requested === "string") {
+    const base = projectEffectiveRoles(copies, roleContext).find(r => r.name.toLowerCase() === requested.toLowerCase());
+    const baseCopy = base && copies[base.source].find(c => c.name === base.name);
+    if (baseCopy) {
+      try {
+        resolveAgentInvocationConfig(baseCopy.config, { model: task.explicitModel, thinking: task.explicitThinking });
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+    }
+  }
   const config = role && getAgentConfig(role.name);
   const copy = role && copies[role.source].find(c => c.name === role.name);
   // Only preStartCheck binds the dispatch verdict. Keep the live host context:
   // AgentManager rechecks currentTrust on the root owner for every authorization.
   const context = ctx;
   if (!copy || !config || (copy.source === "builtin" ? !config.isDefault : copy.config !== config)) {
-    return { context, roles, name: undefined };
+    return { context, roles, name: undefined, error };
   }
   const { name, source, contentHash } = copy;
   const cwd = ctx.cwd;
@@ -91,7 +105,7 @@ export function resolveDispatchRole<T extends ExtensionContext>(pi: ExtensionAPI
     try {
       if (ctx.cwd !== cwd || getAgentDir() !== agentDir || ctx.sessionManager.getSessionId() !== session ||
           currentTrust(ctx, agentDir) !== projectTrusted) return "Session, workspace or trust changed before Agent start";
-      const fresh = readEffectiveRoles(pi, ctx);
+      const fresh = readEffectiveRoles(pi, ctx, task);
       if (fresh.projectTrusted !== projectTrusted || !fresh.roles.some(r => r.name === name && r.source === source) ||
           !fresh.copies[source].some(c => c.name === name && c.contentHash === contentHash) ||
           JSON.stringify(getAgentConfig(name)) !== registered) return "Agent role changed or became unavailable before start";

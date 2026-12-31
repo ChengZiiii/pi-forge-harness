@@ -69,6 +69,9 @@ export class SessionPreferencesStore {
     } catch { return undefined; }
   }
   read(token: SessionBinding): SessionPreferences | undefined {
+    return this.readPreferences(token, false);
+  }
+  private readPreferences(token: SessionBinding, strict: boolean): SessionPreferences | undefined {
     const identity = this.identity(token);
     if (!identity) return undefined;
     const row = this.db.prepare('SELECT preferences FROM session_preferences_v2 WHERE project=? AND session_file=? AND session_id=? AND file_identity=?').get(identity.project, identity.file, identity.id, identity.fileIdentity) as { preferences: string } | undefined;
@@ -79,9 +82,17 @@ export class SessionPreferencesStore {
       const p = value as Record<string, unknown>;
       if (p.permission !== undefined && !['standard', 'readOnly', 'yolo'].includes(String(p.permission))) return undefined;
       if (p.concurrency !== undefined) {
-        if (!p.concurrency || typeof p.concurrency !== 'object' || Array.isArray(p.concurrency)) return undefined;
-        for (const [kind, limit] of Object.entries(p.concurrency)) {
-          if (!['agent', 'crew', 'swarm', 'dynamic'].includes(kind) || !(limit === 'unlimited' || (typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0))) return undefined;
+        if (!p.concurrency || typeof p.concurrency !== 'object' || Array.isArray(p.concurrency)) {
+          if (strict) return undefined;
+          delete p.concurrency;
+        } else {
+          const valid: Record<string, unknown> = {};
+          for (const [kind, limit] of Object.entries(p.concurrency)) {
+            if (!['agent', 'crew', 'swarm', 'dynamic'].includes(kind) || !(limit === 'unlimited' || (typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0))) {
+              if (strict) return undefined;
+            } else valid[kind] = limit;
+          }
+          p.concurrency = valid;
         }
       }
       return p as SessionPreferences;
@@ -90,7 +101,7 @@ export class SessionPreferencesStore {
   update(token: SessionBinding, change: (prefs: SessionPreferences) => void): boolean {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const prefs = this.read(token);
+      const prefs = this.readPreferences(token, true);
       if (!prefs) return false;
       change(prefs);
       if (!this.write(token, prefs)) return false;

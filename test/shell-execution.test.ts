@@ -32,18 +32,27 @@ describe("owned shell processes", () => {
   });
   it("isolates silent and noisy concurrent calls; first stop wins", async () => {
     const cancel = new AbortController();
-    const timer = setTimeout(() => cancel.abort(), 500);
-    try {
-      const [silent, noisy, normal] = await Promise.all([
-        run("sleep 5", 700, cancel.signal), run("while true; do printf 'working\\n'; done", 700), run("sleep 0.8; printf okay"),
-      ]);
-      expect(silent).toMatchObject({ reason: "cancelled", unknown: false });
-      expect(noisy).toMatchObject({ reason: "timeout", unknown: false });
-      expect(noisy.text).toContain("working");
-      expect(normal).toMatchObject({ exitCode: 0, text: "okay" });
-      expect(Math.max(noisy.elapsed, silent.elapsed)).toBeLessThan(2500);
-    } finally { clearTimeout(timer); }
-  });
+    let silentText = "", noisyText = "";
+    let noisyReady!: () => void;
+    const ready = new Promise<void>(resolve => { noisyReady = resolve; });
+    const [silent, noisy, normal] = await Promise.all([
+      launchShell({ command: "sleep 10", cwd: process.cwd(), env: process.env, deadline: performance.now() + 10000, signal: cancel.signal, requireTree: true, onData(data) { silentText += data.toString(); } }),
+      launchShell({ command: "while true; do printf 'working\\n'; done", cwd: process.cwd(), env: process.env, deadline: performance.now() + 10000, requireTree: true, onData(data) { noisyText = (noisyText + data.toString()).slice(-2048); noisyReady(); } }),
+      run("printf okay", 10000),
+    ]);
+    await ready;
+    const stopping = performance.now();
+    cancel.abort();
+    silent.stop("timeout");
+    noisy.stop("timeout");
+    const [silentResult, noisyResult] = await Promise.all([silent.done, noisy.done]);
+    expect(performance.now() - stopping).toBeLessThan(2500);
+    expect(silentResult).toMatchObject({ reason: "cancelled", unknown: false });
+    expect(noisyResult).toMatchObject({ reason: "timeout", unknown: false });
+    expect(silentText).toBe("");
+    expect(noisyText).toContain("working");
+    expect(normal).toMatchObject({ exitCode: 0, text: "okay" });
+  }, 20000);
   it("settles observed root exit promptly even while a detached writer continues, without claiming whole-tree stop", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "forge shell "));
     let childPid: number | undefined;
@@ -55,9 +64,13 @@ describe("owned shell processes", () => {
       const count = () => readFileSync(join(cwd, "marker")).length;
       const start = performance.now();
       const textOut = { value: "" };
+      let parentExitedAt = 0;
       const { done } = await launchShell({
-        command, cwd, env: process.env, deadline: start + 2500, requireTree: true,
-        onData(data) { textOut.value = (textOut.value + data.toString()).slice(-2048); },
+        command, cwd, env: process.env, deadline: start + 10000, requireTree: true,
+        onData(data) {
+          textOut.value = (textOut.value + data.toString()).slice(-2048);
+          if (textOut.value === "parent-exited") parentExitedAt = performance.now();
+        },
       });
       const result = await done;
       expect(result).toMatchObject({
@@ -67,7 +80,7 @@ describe("owned shell processes", () => {
       expect(textOut.value).toBe("parent-exited");
       // Root exit settles the call; it must not wait for the detached writer's
       // inherited stdio or claim the writer stopped.
-      expect(performance.now() - start).toBeLessThan(2000);
+      expect(performance.now() - parentExitedAt).toBeLessThan(2000);
       expect(hasUnconfirmedShell(cwd)).toBe(false);
       for (let i = 0; i < 50; i++) {
         try {

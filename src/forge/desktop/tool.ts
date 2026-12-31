@@ -68,7 +68,7 @@ export type InputReceipt = { action: Action; ok: boolean; decision: "done" | "ve
 export type ToolDeps = {
   session: ComputerSession
   sessionFor?: (sessionID: string | undefined) => ComputerSession
-  operation?: <T>(session: ComputerSession, action: Action, work: () => Promise<T>, valid: () => boolean, receipt: () => InputReceipt | undefined) => Promise<T>
+  operation?: <T>(session: ComputerSession, action: Action, work: () => Promise<T>, valid: () => boolean, receipt: () => InputReceipt | undefined, dispatched: () => boolean) => Promise<T>
   driverVersion: () => string | null
   probeLine?: (text: string) => void
   /** Policy: automatic post-input capture ("off" | "som" | "ax"). */
@@ -171,6 +171,7 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
 
   try {
     let receipt: InputReceipt | undefined
+    let dispatched = false
     const execute = async () => {
     if (signal?.aborted) throw new Error("cancelled before dispatch")
     if (s.shared && !FREE_ACTIONS.has(action) && action !== "focus_app" && action !== "launch_app") {
@@ -196,7 +197,7 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
     else if (action === "list_apps" || action === "list_windows") {
       const res = await s.call(action, {}, timeoutFor(action))
       result = listResult(action, res)
-    } else result = await inputFlow(deps, action, args, value => { receipt = value })
+    } else result = await inputFlow(deps, action, args, value => { receipt = value }, () => { dispatched = true })
     // Restart disclosure: read AFTER the call — a crash-triggered respawn
     // flips the flag inside this very call, and the first post-restart
     // result is the one that must carry it.
@@ -217,7 +218,7 @@ async function driverCall(deps: ToolDeps, ctx: ToolContext, action: Action, args
     return result
     }
     const run = () => s.shared ? s.shared.operation(s, ctx.messageID, signal, execute) : execute()
-    return deps.operation ? await deps.operation(s, action, run, () => !signal?.aborted && (!(ctx as ToolContext & { valid?: () => boolean }).valid || (ctx as ToolContext & { valid: () => boolean }).valid()), () => receipt) : await run()
+    return deps.operation ? await deps.operation(s, action, run, () => !signal?.aborted && (!(ctx as ToolContext & { valid?: () => boolean }).valid || (ctx as ToolContext & { valid: () => boolean }).valid()), () => receipt, () => dispatched) : await run()
   } catch (err) {
     if (s.restarted) {
       s.restarted = false
@@ -242,6 +243,7 @@ type WindowRow = { pid?: number; window_id?: number; title?: string; z_index?: n
 
 /** Resolve windows from list_windows output: structured rows first, human-text fallback. */
 function windowsFromList(listed: CallResult): WindowRow[] {
+  if (listed.isError) throw new Error(`list_windows failed: ${extractText(listed.content)}`)
   const arr = (listed.structured as { windows?: WindowRow[] } | undefined)?.windows
   if (Array.isArray(arr)) return arr
   const text = extractText(listed.content)
@@ -264,6 +266,7 @@ function appsFromList(listed: CallResult): AppRow[] {
  */
 export async function resolveApp(s: ComputerSession, name: string): Promise<{ pid: number; app: string } | { candidates: string[] } | { miss: string; running: string[] }> {
   const listed = await s.call("list_apps", {}, timeoutFor("list_apps"))
+  if (listed.isError) throw new Error(`list_apps failed: ${extractText(listed.content)}`)
   // list_apps mixes installed-not-running entries (pid 0) into its text form —
   // only RUNNING apps (pid > 0) participate in resolution.
   const rows = appsFromList(listed).filter((r) => typeof r.pid === "number" && r.pid > 0)
@@ -280,7 +283,7 @@ export async function resolveApp(s: ComputerSession, name: string): Promise<{ pi
   const wins = windowsFromList(winListed)
   const byTitle = wins.find((w) => (w.title ?? "").toLowerCase().includes(want) && typeof w.pid === "number")
   if (byTitle) return { pid: byTitle.pid!, app: name }
-  return { miss: name, running: rows.map((r) => label(r)).filter(Boolean).slice(0, 30) }
+  return { miss: name, running: rows.map((r) => label(r)).filter(Boolean) }
 }
 
 async function captureFlow(deps: ToolDeps, args: Record<string, unknown>): Promise<string | { output: string; attachments?: Attachment[] }> {
@@ -297,12 +300,13 @@ async function captureFlow(deps: ToolDeps, args: Record<string, unknown>): Promi
     else if ("candidates" in resolved) {
       return JSON.stringify({ ok: false, action: "capture", code: "app_ambiguous", error: `multiple running apps match "${args.app}" — pass pid= for one of: ${resolved.candidates.join("; ")}` })
     } else {
-      return JSON.stringify({ ok: false, action: "capture", code: "app_not_found", error: `no running app matches "${args.app}". Running apps: ${resolved.running.slice(0, 20).join(", ") || "(none listed)"}` })
+      return JSON.stringify({ ok: false, action: "capture", code: "app_not_found", error: `no running app matches "${args.app}". Running apps: ${resolved.running.slice(0, 20).join(", ") || "(none listed)"}${resolved.running.length > 20 ? " (truncated)" : ""}` })
     }
   }
   // Desktop scope only when no window target at all.
   if (mode === "vision" && effectivePid === undefined && windowId === undefined && !s.sticky) {
     const res = await s.call("get_desktop_state", {}, timeoutFor("get_desktop_state"))
+    if (res.isError) throw new Error(`capture failed: ${extractText(res.content)}`)
     return buildCaptureResult({ mode, call: res })
   }
   // Window scope: get_window_state REQUIRES window_id (driver never picks a
@@ -329,7 +333,7 @@ async function captureFlow(deps: ToolDeps, args: Record<string, unknown>): Promi
         error: `get_window_state needs a window_id belonging to pid ${effectivePid ?? "?"}; none was found. Windows now: ${rows
           .map((r) => `pid ${r.pid} [window_id: ${r.window_id}] ${JSON.stringify(r.title ?? "")}`)
           .slice(0, 12)
-          .join("; ")}`,
+          .join("; ")}${rows.length > 12 ? " (truncated)" : ""}`,
       })
     }
   }
@@ -341,11 +345,10 @@ async function captureFlow(deps: ToolDeps, args: Record<string, unknown>): Promi
   callArgs.max_dimension = 1568
   callArgs.max_elements = Math.max(50, Math.min(1000, deps.maxElements ?? 200))
   const res = await s.call("get_window_state", callArgs, timeoutFor("get_window_state"))
-  if (!res.isError) {
-    const structured = (res.structured ?? {}) as { snapshot_id?: unknown; elements?: Array<{ element_index?: number; element_token?: string }> }
-    s.recordSnapshot(effectiveWindow, structured.snapshot_id, structured.elements)
-    s.sticky = { app: typeof args.app === "string" ? args.app : s.sticky?.app ?? "", pid: effectivePid ?? s.sticky?.pid, windowId: effectiveWindow }
-  }
+  if (res.isError) throw new Error(`capture failed: ${extractText(res.content)}`)
+  const structured = (res.structured ?? {}) as { snapshot_id?: unknown; elements?: Array<{ element_index?: number; element_token?: string }> }
+  s.recordSnapshot(effectiveWindow, structured.snapshot_id, structured.elements)
+  s.sticky = { app: typeof args.app === "string" ? args.app : s.sticky?.app ?? "", pid: effectivePid ?? s.sticky?.pid, windowId: effectiveWindow }
   const built = buildCaptureResult({ mode, call: res })
   return attachWithDedup(s, effectiveWindow, built)
 }
@@ -366,7 +369,8 @@ async function zoomFlow(deps: ToolDeps, args: Record<string, unknown>): Promise<
   }
   // Driver contract: corner coordinates in resized-image pixels.
   const res = await s.call("zoom", { pid, window_id: windowId, x1: region.x, y1: region.y, x2: region.x + region.w, y2: region.y + region.h }, timeoutFor("zoom"))
-  if (!res.isError) s.recordZoom(windowId, region)
+  if (res.isError) throw new Error(`zoom failed: ${extractText(res.content)}`)
+  s.recordZoom(windowId, region)
   const built = buildCaptureResult({ mode: "vision", call: res })
   const output = [
     `zoom(${region.x},${region.y},${region.w},${region.h}) — native-resolution crop of window ${windowId}.`,
@@ -392,17 +396,21 @@ async function verifyFlow(deps: ToolDeps, args: Record<string, unknown>): Promis
   // model, native shapes pass through untouched.
   const expect = predicates.map((raw) => {
     const p = raw as Record<string, unknown>
-    if (p.element || p.window) return p
+    if ("element_index" in p) throw new Error("verify by element_index is not supported; use a selector or native predicate")
+    if (p.element || p.window) {
+      if (Object.keys(p).some(key => key !== "element" && key !== "window")) throw new Error("cannot mix native and shorthand verify predicates")
+      return p
+    }
     const el: Record<string, unknown> = {}
     const selector: Record<string, unknown> = {}
     if (typeof p.label === "string" && p.label) selector.label_contains = p.label
     if (typeof p.role === "string" && p.role) selector.role = p.role
     if (Object.keys(selector).length) el.selector = selector
-    if (p.exists === true) el.exists = true
+    if (typeof p.exists === "boolean") el.exists = p.exists
     if (typeof p.enabled === "boolean") el.enabled = p.enabled
     if (typeof p.selected === "boolean") el.selected = p.selected
     if (typeof p.value === "string") el.value_equals = p.value
-    if (!Object.keys(el).length) return { window: { exists: true } }
+    if (!Object.keys(el).length) throw new Error("unsupported or empty verify predicate")
     return { element: el }
   })
   const res = await s.call("verify_state", { pid, window_id: windowId, expect }, timeoutFor("verify_state"))
@@ -410,7 +418,7 @@ async function verifyFlow(deps: ToolDeps, args: Record<string, unknown>): Promis
   const textOut = extractText(res.content)
   // Three-state mapping: unknown is NEVER success (spec). The driver reports
   // the aggregate in structured.status: satisfied | unsatisfied | unknown.
-  const status = String(structured.status ?? "").toLowerCase()
+  const status = res.isError ? "unknown" : String(structured.status ?? "").toLowerCase()
   const verdict =
     status === "satisfied"
       ? { decision: "done" as const, hint: "Verification passed against the current window state." }
@@ -418,7 +426,7 @@ async function verifyFlow(deps: ToolDeps, args: Record<string, unknown>): Promis
         ? { decision: "escalate" as const, hint: "Verification FAILED — the expected state is not present. Re-capture before any retry; do not re-issue input blind." }
         : { decision: "verify_fresh_state" as const, hint: "Verification was indeterminate (unknown) — the predicate could not be evaluated against a valid snapshot. Treat as NOT verified." }
   return JSON.stringify({
-    ok: !res.isError,
+    ok: status === "satisfied",
     action: "verify",
     ...(structured.predicates ? { results: structured.predicates } : {}),
     ...(typeof structured.samples === "number" ? { samples: structured.samples, stable: structured.stable } : {}),
@@ -430,10 +438,10 @@ async function verifyFlow(deps: ToolDeps, args: Record<string, unknown>): Promis
 
 function listResult(action: string, res: CallResult): string {
   const text = extractText(res.content)
-  return JSON.stringify({ ok: !res.isError, action, ...(text ? { items: text.slice(0, 6000) } : {}), ...(res.isError ? { error: "driver reported an error" } : {}) })
+  return JSON.stringify({ ok: !res.isError, action, ...(text ? { items: text.slice(0, 6000), ...(text.length > 6000 ? { truncated: true } : {}) } : {}), ...(res.isError ? { error: "driver reported an error" } : {}) })
 }
 
-async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, unknown>, record: (receipt: InputReceipt) => void): Promise<string | { output: string; attachments?: Attachment[] }> {
+async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, unknown>, record: (receipt: InputReceipt) => void, onDispatch: () => void): Promise<string | { output: string; attachments?: Attachment[] }> {
   const s = deps.session
   // focus_app and launch_app ESTABLISH the target (ladder resolution /
   // fresh pid); every other input needs an existing sticky target.
@@ -520,8 +528,8 @@ async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, un
       break
     case "invoke_menu": {
       toolName = "invoke_menu"
-      const rawPath = Array.isArray(args.path) ? args.path.map(String) : String(args.path ?? "").split(/\s*>\s*/).filter(Boolean)
-      if (!rawPath.length) {
+      const rawPath = Array.isArray(args.path) ? args.path : String(args.path ?? "").split(/\s*>\s*/)
+      if (!rawPath.length || rawPath.some(level => typeof level !== "string" || !level.trim())) {
         return JSON.stringify({ ok: false, action, error: "path required: the menu path level by level, e.g. [\"File\", \"Open\"] or \"File > Open\"." })
       }
       callArgs.path = rawPath
@@ -563,7 +571,7 @@ async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, un
       if ("candidates" in resolved) {
         return JSON.stringify({ ok: false, action: "focus_app", code: "app_ambiguous", error: `multiple running apps match "${args.app}" — pass pid= for one of: ${resolved.candidates.join("; ")}` })
       }
-      return JSON.stringify({ ok: false, action: "focus_app", code: "app_not_found", error: `no running app matches "${args.app}". Running apps: ${resolved.running.slice(0, 20).join(", ") || "(none listed)"}` })
+      return JSON.stringify({ ok: false, action: "focus_app", code: "app_not_found", error: `no running app matches "${args.app}". Running apps: ${resolved.running.slice(0, 20).join(", ") || "(none listed)"}${resolved.running.length > 20 ? " (truncated)" : ""}` })
     }
     if (typeof args.pid === "number") {
       const listed = await s.call("list_windows", {}, timeoutFor("list_windows"))
@@ -575,7 +583,7 @@ async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, un
     return JSON.stringify({ ok: false, action: "focus_app", error: "focus_app needs app= or pid=." })
   }
 
-  const res = await s.call(toolName, callArgs, timeoutFor(toolName))
+  const res = await s.call(toolName, callArgs, timeoutFor(toolName), onDispatch)
   const structured = (res.structured ?? {}) as DriverVerdictFields & { message?: string; pid?: number }
   // Some driver builds ride the verdict fields in the text JSON instead of
   // structuredContent — merge them so the ladder never misses evidence.
@@ -600,10 +608,15 @@ async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, un
   let launchWindowNote: string | undefined
   if (action === "launch_app" && !res.isError && typeof structured.pid === "number") {
     // Fresh pid: bind the sticky target to the launched app's first window.
-    const listed = await s.call("list_windows", {}, timeoutFor("list_windows"))
-    const win = windowsFromList(listed).find((r) => r.pid === structured.pid && r.window_id !== undefined)
+    let win: WindowRow | undefined
+    try {
+      const listed = await s.call("list_windows", {}, timeoutFor("list_windows"))
+      win = windowsFromList(listed).find((r) => r.pid === structured.pid && r.window_id !== undefined)
+    } catch (error) {
+      launchWindowNote = `Post-launch list_windows failed: ${String(error)}. Verify with capture; do not repeat launch.`
+    }
     s.sticky = { app: String(args.app ?? args.launch_path ?? ""), pid: structured.pid, ...(win ? { windowId: win.window_id } : {}) }
-    launchWindowNote = !win
+    launchWindowNote ??= !win
       ? "no top-level window found for the new pid yet — it may still be starting, or (UWP) be suspended/cloaked: verify with capture before any input."
       : win.minimized === true || win.is_on_screen === false
         ? `bound window ${win.window_id} is ${win.minimized ? "minimized" : "off-screen"} (launch defaults to hidden); a UWP window in this state may be suspended and click-through — raise it (focus_app with raise) and confirm it took effect before input.`
@@ -645,20 +658,23 @@ async function inputFlow(deps: ToolDeps, action: Action, args: Record<string, un
   // Post-action capture: explicit request OR the captureAfter policy.
   const policy = deps.captureAfter ?? "off"
   const wantsCapture = args.capture_after === true || (policy !== "off" && !res.isError)
-  if (wantsCapture && !res.isError && pid !== undefined) {
+  const capturePid = action === "launch_app" ? structured.pid : pid
+  const captureWindow = action === "launch_app" ? s.sticky?.windowId : windowId
+  if (wantsCapture && !res.isError) {
+    if (capturePid === undefined || captureWindow === undefined) return JSON.stringify({ ...payload, capture_error: "no window target for capture" })
     try {
       const mode: CaptureMode = policy === "ax" && args.capture_after !== true ? "ax" : "som"
-      const cArgs: Record<string, unknown> = { pid, max_dimension: 1568, max_elements: Math.max(50, Math.min(1000, deps.maxElements ?? 200)) }
-      if (windowId !== undefined) cArgs.window_id = windowId
+      const cArgs: Record<string, unknown> = { pid: capturePid, window_id: captureWindow, max_dimension: 1568, max_elements: Math.max(50, Math.min(1000, deps.maxElements ?? 200)) }
       const follow = await s.call("get_window_state", cArgs, timeoutFor("get_window_state"))
+      if (follow.isError) throw new Error(extractText(follow.content) || "driver reported capture error")
       const fstructured = (follow.structured ?? {}) as { snapshot_id?: unknown; elements?: Array<{ element_index?: number; element_token?: string }> }
-      if (windowId !== undefined) s.recordSnapshot(windowId, fstructured.snapshot_id, fstructured.elements)
+      s.recordSnapshot(captureWindow, fstructured.snapshot_id, fstructured.elements)
       const built = buildCaptureResult({ mode, call: follow })
-      const withDedup = attachWithDedup(deps.session, windowId, built)
+      if (mode !== "ax" && !built.attachments?.length) return JSON.stringify({ ...payload, capture_error: "driver returned no screenshot" })
+      const withDedup = attachWithDedup(s, captureWindow, built)
       return typeof withDedup === "string" ? JSON.stringify(payload) + "\n" + withDedup : { ...withDedup, output: JSON.stringify(payload) + "\n" + withDedup.output }
-    } catch {
-      // The capture is a convenience; its failure must not mask the verdict.
-      return JSON.stringify(payload)
+    } catch (error) {
+      return JSON.stringify({ ...payload, capture_error: String(error) })
     }
   }
   return JSON.stringify(payload)
@@ -709,10 +725,10 @@ export function computerToolArgs() {
       text: z.string().optional().describe("text to type (action=type)"),
       keys: z.string().optional().describe("key or combo, e.g. 'enter' or 'ctrl+s' (action=key)"),
       value: z.string().optional().describe("value to set (action=set_value)"),
-      path: z.string().optional().describe("invoke_menu: menu path, 'File > Open' or [\"File\",\"Open\"]"),
+      path: z.union([z.string(), z.array(z.string())]).optional().describe("invoke_menu: menu path, 'File > Open' or [\"File\",\"Open\"]"),
       launch_path: z.string().optional().describe("launch_app: executable path to start"),
       start_minimized: z.boolean().optional().describe("launch_app: default true (minimized, never steals the foreground — a plain driver launch can activate the window); pass false for a normal start"),
-      predicates: z.array(z.record(z.string(), z.unknown())).optional().describe("verify: [{ element_index?, label?, exists?, enabled?, selected?, value? }] — deterministic checks against the current window"),
+      predicates: z.array(z.record(z.string(), z.unknown())).optional().describe("verify: [{ label?, role?, exists?, enabled?, selected?, value? }] — deterministic checks against the current window"),
       waitMs: z.number().optional().describe("wait duration ms, max 10000 (action=wait)"),
       capture_after: z.boolean().optional().describe("attach a fresh som capture after a successful input action"),
   }

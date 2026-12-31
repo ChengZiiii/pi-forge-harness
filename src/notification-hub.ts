@@ -26,12 +26,15 @@ export interface NotificationHubDeps {
   agentActivity: Map<string, AgentActivity>;
   /** Accessor because LiveWidgets is constructed after the hub in index.ts. */
   getWidgets: () => NotificationWidgets | undefined;
+  /** A streaming followUp cannot be withdrawn once submitted to Pi. */
+  cooperationDelivery?: (record: AgentRecord) => "hold" | "wake" | "display";
   /** Dynamic leaf receipts are consumed by the runtime, not an owner follow-up. */
   isDynamicLeaf?: (record: AgentRecord) => boolean;
 }
 
 export class NotificationHub {
   private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly held = new Map<string, AgentRecord>();
   private static readonly NUDGE_HOLD_MS = 200;
 
   constructor(private readonly deps: NotificationHubDeps) {}
@@ -53,6 +56,7 @@ export class NotificationHub {
   }
 
   cancel(key: string): void {
+    this.held.delete(key);
     const timer = this.pending.get(key);
     if (timer != null) {
       clearTimeout(timer);
@@ -60,9 +64,20 @@ export class NotificationHub {
     }
   }
 
-  emitIndividual(record: AgentRecord): void {
+  settle(aborted: boolean): void {
+    const pending = [...this.held.values()];
+    this.held.clear();
+    for (const record of pending) this.emitIndividual(record, aborted);
+  }
+
+  emitIndividual(record: AgentRecord, aborted = false): void {
     if (record.resultConsumed || this.deps.isDynamicLeaf?.(record)) return; // re-check at send time
 
+    const delivery = record.cooperation && !aborted ? this.deps.cooperationDelivery?.(record) : undefined;
+    if (delivery === "hold") {
+      this.held.set(record.id, record);
+      return;
+    }
     const notification = formatTaskNotification(record, 500);
     const footer = record.outputFile ? `\nFull transcript available at: ${record.outputFile}` : "";
 
@@ -71,7 +86,7 @@ export class NotificationHub {
       content: notification + footer,
       display: true,
       details: buildNotificationDetails(record, 500, this.deps.agentActivity.get(record.id)),
-    }, { deliverAs: "followUp" });
+    }, record.cooperation ? { triggerTurn: delivery === "wake" } : { deliverAs: "followUp" });
   }
 
   sendIndividual(record: AgentRecord): void {
@@ -111,5 +126,6 @@ export class NotificationHub {
   dispose(): void {
     for (const timer of this.pending.values()) clearTimeout(timer);
     this.pending.clear();
+    this.held.clear();
   }
 }

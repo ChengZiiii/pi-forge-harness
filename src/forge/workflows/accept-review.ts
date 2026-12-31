@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { currentTrust } from "../../current-trust.js";
 import { confirmWorkflowScope } from "../../ui/workflow-preview.js";
@@ -6,6 +7,7 @@ export interface AcceptReviewWorkflows {
   getState(sessionId: string, object: string): {
     mode: string;
     generation: number;
+    ownerEpoch?: number; executionAuthorization?: unknown; paused?: boolean; stopped?: boolean;
     swarm?: { tasks: Array<{ id: string; acceptance: string[]; state: string; attempts: Array<{ report?: string; checkFailure?: string }> }> };
   };
 }
@@ -48,7 +50,9 @@ export function createAcceptReviewer(options: AcceptReviewOptions) {
     if (!approved) throw new Error("Acceptance cancelled by reviewer");
     requireTrusted();
     const current = options.workflows.getState(sid, object);
-    if (current.generation !== state.generation || current.mode !== state.mode) throw new Error("Workflow changed during review; review again");
+    if (current.mode !== state.mode || current.ownerEpoch !== state.ownerEpoch || current.paused !== state.paused || current.stopped !== state.stopped ||
+        !isDeepStrictEqual(current.executionAuthorization, state.executionAuthorization) ||
+        !isDeepStrictEqual(current.swarm?.tasks.find(t => t.id === taskId), task)) throw new Error("Workflow changed during review; review again");
     requireTrusted();
     reconciler.accept(object, taskId, evidence, { trustedDecision: true });
     if (options.autoWakeEnabled()) options.queueGoalWake(sid);

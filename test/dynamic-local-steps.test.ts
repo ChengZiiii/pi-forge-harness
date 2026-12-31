@@ -42,6 +42,19 @@ it("keeps trial scoped to the trusted root and respects read access in each perm
   }
 });
 
+it("keeps a visible bounded result when a trial result is large", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dynamic-eval-large-"));
+  try {
+    mkdirSync(join(dir, "docs"));
+    writeFileSync(join(dir, "docs", "a.txt"), '"'.repeat(7000));
+    const draft = JSON.stringify({ program: fragment([{ ...read, bytes: 7000 }]), bindings });
+    const result = dynamicEval(draft, dir, dir, true);
+    expect(result.truncated).toBe(true);
+    expect(result.excerpt).toContain('\\"'.repeat(100));
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(14000);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it("preflights the entire local grammar and budgets without opening files", () => {
   expect(parseProgram(program([read]), bindings).bounds).toEqual({ steps: 2, attempts: 2, fills: 0 });
   for (const invalid of [{ path: "../x" }, { path: "C:/x" }, { path: "other" }, { bytes: 8193 }, { lines: 129 },

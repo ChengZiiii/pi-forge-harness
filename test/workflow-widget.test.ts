@@ -28,6 +28,16 @@ function active(object = "alpha", turnsUsed = 7): WorkflowState {
 const text = (s: WorkflowState) => project([s], "s", now, "en").lines.join(" ");
 
 describe("workflow projection", () => {
+  it("groups only explicitly associated same-session workers without inventing totals", () => {
+    const workers = [
+      { status: "running", cooperation: { sessionId: "s", workId: "one", method: "crew" } },
+      { status: "completed", cooperation: { sessionId: "s", workId: "one", method: "crew" } },
+      { status: "running", cooperation: { sessionId: "other", workId: "one", method: "crew" } },
+      { status: "running" },
+    ];
+    const lines = project([], "s", now, "en", undefined, workers as never).lines;
+    expect(lines).toEqual(["Crew · 1 in flight · 1 returned · total unknown"]);
+  });
   it("projects the same ledger snapshot without writes across inspect, Goal and Widget", () => {
     const f = fixture({ session: "s", now: () => now });
     const service = launchFixture(f, { now: () => now });

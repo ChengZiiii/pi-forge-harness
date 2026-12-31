@@ -1,0 +1,377 @@
+{
+  "results": [
+    {
+      "phase": "after1",
+      "crew": true,
+      "objective": true,
+      "worker": true,
+      "noDuplicateCalls": true
+    },
+    {
+      "phase": "after2",
+      "crew": true,
+      "objective": true,
+      "worker": true,
+      "noDuplicateCalls": true
+    },
+    {
+      "phase": "after3",
+      "crew": true,
+      "objective": true,
+      "worker": true,
+      "noDuplicateCalls": true
+    },
+    {
+      "phase": "restart",
+      "crew": true,
+      "objective": true,
+      "worker": true
+    },
+    {
+      "phase": "other",
+      "crewReminder": false
+    },
+    {
+      "phase": "return",
+      "crew": true,
+      "worker": true
+    },
+    {
+      "phase": "change",
+      "swarm": true,
+      "oldCrew": false
+    },
+    {
+      "phase": "end",
+      "crew": false,
+      "swarm": false
+    },
+    {
+      "phase": "new",
+      "crew": false,
+      "swarm": false,
+      "worker": false
+    }
+  ],
+  "workerCalls": [
+    {
+      "phase": "start",
+      "tools": [
+        "read",
+        "grep"
+      ]
+    }
+  ],
+  "network": [
+    {
+      "kind": "allowed-loopback",
+      "port": 62900
+    }
+  ],
+  "requests": [
+    {
+      "phase": "start",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew."
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "start",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "user",
+        "assistant",
+        "toolResult"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/201d5436a51b3c24522c36e1-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: 0221a78d-5644-429 A1 synthetic review: completed executed"
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "precompact1",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "toolResult",
+        "assistant",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "compact1",
+      "summary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "compact1",
+      "summary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "after1",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/201d5436a51b3c24522c36e1-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: 0221a78d-5644-429 A1 synthetic review: completed executed"
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "precompact2",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "compact2",
+      "summary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "compact2",
+      "summary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "after2",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/201d5436a51b3c24522c36e1-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: 0221a78d-5644-429 A1 synthetic review: completed executed"
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "precompact3",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "compact3",
+      "summary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "compact3",
+      "summary": true,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "after3",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/201d5436a51b3c24522c36e1-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: 0221a78d-5644-429 A1 synthetic review: completed executed"
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "restart",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/201d5436a51b3c24522c36e1-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: 0221a78d-5644-429 A1 synthetic review: completed "
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "other",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "return",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/201d5436a51b3c24522c36e1-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: 0221a78d-5644-429 A1 synthetic review: completed "
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "change",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "user"
+      ],
+      "reminders": [
+        [
+          {
+            "type": "text",
+            "text": "swarm: Refill ready independent tasks without waiting for unrelated slow work. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-swarm."
+          }
+        ]
+      ]
+    },
+    {
+      "phase": "end",
+      "summary": false,
+      "roles": [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user"
+      ],
+      "reminders": []
+    },
+    {
+      "phase": "new",
+      "summary": false,
+      "roles": [
+        "system",
+        "user"
+      ],
+      "reminders": []
+    }
+  ]
+}

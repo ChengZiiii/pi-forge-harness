@@ -1,0 +1,45 @@
+{
+  "version": "0.13.0",
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "attempts": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "trace": [
+    {
+      "type": "preference-state",
+      "phase": "absent",
+      "allowed": true
+    },
+    {
+      "type": "preference-state",
+      "phase": "missing-keys",
+      "allowed": true
+    },
+    {
+      "type": "preference-state",
+      "phase": "explicit-default",
+      "allowed": true
+    },
+    {
+      "type": "preference-state",
+      "phase": "reverse-project-false",
+      "allowed": true
+    },
+    {
+      "type": "preference-state",
+      "phase": "reverse-project-true",
+      "allowed": false
+    },
+    {
+      "type": "preference-state",
+      "phase": "cleared",
+      "allowed": true
+    },
+    {
+      "type": "network",
+      "count": 0
+    }
+  ]
+}

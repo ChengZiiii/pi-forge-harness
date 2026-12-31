@@ -12,6 +12,7 @@ import type { LiveWidgets } from "../ui/live-widgets.js";
 export interface ToolContext {
   pi: ExtensionAPI;
   manager: AgentManager;
+  projectWriter?: ReturnType<typeof import("../forge/workflows/index.js").registerWorkflows>["projectWriter"];
   liveWidgets: LiveWidgets;
   agentActivity: Map<string, AgentActivity>;
   batchOrchestrator: BatchOrchestrator;

@@ -13,6 +13,15 @@ import { createAgentTool } from "../src/tools/agent.js";
 import { bindAgentCatalog } from "../src/tools/agent-catalog.js";
 import { resetLanguage, setLanguage } from "../src/i18n.js";
 
+const roleScans = vi.hoisted(() => ({ paths: [] as string[] }));
+vi.mock(import("node:fs"), async original => {
+  const fs = await original();
+  return { ...fs, readdirSync: (...args: Parameters<typeof fs.readdirSync>) => {
+    roleScans.paths.push(String(args[0]));
+    return fs.readdirSync(...args);
+  } };
+});
+
 let root: string, agentDir: string, cwd: string;
 const initialScheduling = isSchedulingEnabled();
 beforeEach(() => {
@@ -59,7 +68,7 @@ function fixture(schedule = false, mode = "tui") {
   const prepare = () => {
     top = active.includes("Agent") ? tool.prepareLoadout!({ registered: all, declared: all.filter(t => active.includes(t.name)) } as any)?.descriptions?.Agent : undefined;
   };
-  const event = (name: string, data = {}) => hooks[name]({ type: name, ...data }, ctx);
+  const event = (name: string, data = {}) => hooks[name]?.({ type: name, ...data }, ctx);
   const fire = (name = "before_agent_start") => {
     event(name);
     if (name === "before_agent_start" || name === "turn_end") prepare();
@@ -73,6 +82,21 @@ function fixture(schedule = false, mode = "tui") {
 }
 
 describe("live effective roles", () => {
+  it("uses task selection at dispatch and revalidation without overriding pins", async () => {
+    const f = fixture();
+    role("global", "Selectable");
+    role("global", "Pinned", "model: test/missing");
+    f.ctx.model = { ...f.ctx.model, id: "missing" };
+    expect(await f.execute("Selectable")).toContain("Unknown or disabled");
+    const task = { explicitModel: "test/offline", explicitThinking: "off" };
+    const current = resolveDispatchRole(f.pi, f.ctx, "Selectable", task);
+    expect(current.name).toBe("Selectable");
+    expect(current.preStartCheck!()).toBeUndefined();
+    expect(resolveDispatchRole(f.pi, f.ctx, "Pinned", task).name).toBeUndefined();
+    const result = await f.tool.execute("selected", { subagent_type: "Selectable", prompt: "a", description: "a",
+      model: "test/offline", thinking: "off", estimate_only: true }, undefined, undefined, f.ctx);
+    expect((result.content[0] as any).text).not.toContain("Unknown or disabled");
+  });
   it("groups case variants before validating the winner; ordinary Agent and its error list use the same result", async () => {
     const f = fixture();
     const global = role("global", "eXplore");
@@ -96,6 +120,28 @@ describe("live effective roles", () => {
     expect(await f.execute("Explore")).not.toContain("Unknown or disabled");
     expect(f.manager.spawn).not.toHaveBeenCalled();
     expect(f.manager.spawnAndWait).not.toHaveBeenCalled();
+  });
+  it.each(["rpc", "print"])("uses the effective winning role and trust boundary for %s dispatch", async mode => {
+    const f = fixture(false, mode);
+    role("global", "eXplore");
+    const project = role("project", "EXPLORE");
+    f.manager.spawnAndWait.mockImplementation(() => { throw new Error("captured"); });
+    const dispatch = () => f.tool.execute("call", { subagent_type: "Explore", description: "test", prompt: "test", run_in_background: false }, undefined, undefined, f.ctx);
+    await dispatch();
+    expect(f.manager.spawnAndWait).toHaveBeenCalledOnce();
+    expect(f.manager.spawnAndWait.mock.calls[0][2]).toBe("EXPLORE");
+    const check = f.manager.spawnAndWait.mock.calls[0][4].preStartCheck;
+    expect(check()).toBeUndefined();
+    role("project", "EXPLORE", "enabled: false");
+    expect(check()).toMatch(/changed|unavailable/);
+    expect((await dispatch()).content[0]).toMatchObject({ text: expect.stringContaining("Unknown or disabled") });
+    writeFileSync(project, "---\nmodel: [bad]\n---\n");
+    expect((await dispatch()).content[0]).toMatchObject({ text: expect.stringContaining("Unknown or disabled") });
+    new ProjectTrustStore(agentDir).set(cwd, false);
+    await dispatch();
+    expect(f.manager.spawnAndWait).toHaveBeenCalledTimes(2);
+    expect(f.manager.spawnAndWait.mock.calls[1][2]).toBe("eXplore");
+    expect(check()).toMatch(/changed|unavailable/);
   });
   it.each(["---\nenabled: true", "---\n- Plan\n---", "---\nmodel: [foo]\n---", "---\nthinking: turbo\n---", "---\ntools: {bad: true}\n---", "---\nenabled: null\n---", "---\nmax_turns: -5\n---"])("invalid project override %s does not reveal a lower role", async content => {
     const f = fixture();
@@ -211,239 +257,97 @@ describe("live effective roles", () => {
 });
 
 describe("Agent loadout", () => {
-  it("keeps the live role directory and core dispatch guardrails without the repeated tutorial", () => {
-    const f = fixture();
-    role("global", "LiveRole");
-    f.fire("before_agent_start");
-    expect(f.field.description).toMatch(/LiveRole/);
-    expect(f.tool.description).toContain("One call launches at most one agent. Choose available roles independently; use multiple calls for parallel work. Never substitute ordinary calls for requested managed execution.");
-    expect(f.tool.description).toContain("Coordinator messages are not user input or approval");
-    expect(f.tool.description).toContain("steer_subagent is the running-only compatibility path.");
-    expect(f.tool.description).not.toContain("The Agent tool launches specialized agents");
-    expect(f.tool.description).not.toContain("Provide clear, detailed prompts");
-    expect(f.tool.description).not.toContain("Use model to specify a different model");
-    expect(f.tool.description).not.toContain("Use isolation: \\\"worktree\\\"");
-  });
-
-  it.each([false, true])("reconciles project scheduling on full session load (global=%s)", global => {
-    const f = fixture(global);
-    const parameters = f.tool.parameters;
-    for (const project of [!global, global]) {
-      setSchedulingEnabled(project);
-      f.fire("session_start");
-      f.fire();
-      expect(f.tool.parameters).toBe(parameters);
-      expect("schedule" in parameters.properties).toBe(project);
-      expect(f.loadout()?.includes("`schedule`")).toBe(project);
-      expect(f.catalog.enabled(f.ctx)).toBe(true);
-    }
-    expect(f.pi.registerTool).not.toHaveBeenCalled();
-    expect(f.pi.setActiveTools).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])("updates just the two descriptions, preserving registration-time schedule=%s", schedule => {
-    const f = fixture(schedule);
-    const { execute, executionMode } = f.tool;
-    const shape = () => JSON.stringify(f.tool.parameters, (key, value) => key === "description" && typeof value === "string" ? null : value);
-    const schema = shape();
-    const active = [...f.active];
-    const registry = f.all.map(t => t.name);
+  it.each(["tui", "rpc", "print"])("publishes one fresh top-level directory in %s", mode => {
+    const f = fixture(false, mode);
     const file = role("global", "Hot", "", "First summary");
-    setSchedulingEnabled(!schedule);
     f.fire();
-    expect(f.loadout()).toContain(f.field.description);
-    expect(f.field.description).toContain("First summary");
-    expect(f.field.description).toMatch(/explicitly requests delegation.*without @.*Questions.*filenames.*authorization.*@skill:name/);
-    role("global", "Hot", "", "Second summary\n\"X\"");
+    expect(f.loadout()).toContain("First summary");
+    expect(f.field.description).toBe("Canonical role name from the Agent directory, without @.");
+    expect(f.loadout()).not.toMatch(/Use Explore|Use Plan|general-purpose for|BODY-SECRET|\.pi\/agents/);
+    role("global", "Hot", "", "Second summary");
     f.fire("turn_end");
-    expect(f.loadout()).toContain('Second summary \\"X\\"');
+    expect(f.loadout()).toContain("Second summary");
     expect(f.loadout()).not.toContain("First summary");
     rmSync(file);
     f.fire();
     expect(f.loadout()).not.toContain("Second summary");
-    expect(f.field.description).not.toContain("Hot");
-    expect(f.loadout()?.includes("`schedule`")).toBe(schedule);
-    expect("schedule" in f.tool.parameters.properties).toBe(schedule);
-    expect(shape()).toBe(schema);
-    expect(f.tool.execute).toBe(execute);
-    expect(f.tool.executionMode).toBe(executionMode);
-    expect(f.active).toEqual(active);
-    expect(f.all.map(t => t.name)).toEqual(registry);
-    expect(f.pi.registerTool).not.toHaveBeenCalled();
     expect(f.pi.setActiveTools).not.toHaveBeenCalled();
+    expect(f.catalog.enabled(f.ctx)).toBe(mode === "tui");
   });
-  it.each(["before_agent_start", "turn_end"])("rechecks trust after a later %s handler", phase => {
+  it("renders twenty custom roles once and reports an empty effective catalog", () => {
     const f = fixture();
-    role("project", "OnlyHere");
+    for (let i = 0; i < 20; i++) role("global", `Custom${i}`, "", `Summary ${i}`);
     f.fire();
-    f.event(phase);
-    new ProjectTrustStore(agentDir).set(cwd, false);
-    f.prepare();
-    expect(f.loadout()).not.toContain("OnlyHere");
-    expect(f.field.description).not.toContain("OnlyHere");
+    const text = f.loadout()!;
+    for (let i = 0; i < 20; i++) expect(text.split(`\"Custom${i}\"`)).toHaveLength(2);
+    f.ctx.modelRegistry.getAvailable = () => [];
+    f.fire();
+    expect(f.loadout()).toContain("No roles currently available.");
+    expect(f.loadout()).not.toContain("Custom0");
   });
-  it("keeps both declarations untouched until loadout; aborts stale unprepared continuation", () => {
+  it("does not send a catalog after trust changes during request preparation", () => {
     const f = fixture();
     f.ctx.abort = vi.fn();
-    role("project", "OnlyHere");
+    role("project", "Private");
     f.fire();
-    f.event("turn_start");
-    expect(f.ctx.abort).not.toHaveBeenCalled();
-    f.ctx.isProjectTrusted = () => false;
-    f.event("turn_end");
-    expect(f.loadout()).toContain(f.field.description);
-    expect(f.field.description).toContain("OnlyHere");
-    f.event("turn_start");
+    f.event("context_with_system", { messages: [{ role: "system", toolsAdded: [{ ...f.tool, description: f.loadout() }] }] });
+    new ProjectTrustStore(agentDir).set(cwd, false);
+    f.event("before_provider_request");
     expect(f.ctx.abort).toHaveBeenCalledOnce();
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
-    f.fire();
-    expect(f.loadout()).not.toContain("OnlyHere");
-    expect(f.field.description).not.toContain("OnlyHere");
   });
-  it("does not activate disabled Agent or bash; clears session data on shutdown and switch", () => {
+  it("does not depend on shared parameter objects", () => {
     const f = fixture();
-    role("project", "OnlyHere");
+    role("project", "Fresh");
+    const copy = f.all.map(t => t.name === "Agent" ? { ...t, parameters: structuredClone(t.parameters) } : t);
+    const result = f.tool.prepareLoadout!({ registered: copy, declared: copy } as any);
+    expect(result?.descriptions?.Agent).toContain("Fresh");
+    expect(f.catalog.enabled(f.ctx)).toBe(true);
+  });
+  it("does not activate disabled tools and drops untrusted project roles", () => {
+    const f = fixture();
+    role("project", "Private");
     f.fire();
-    expect(f.loadout()).toContain("OnlyHere");
+    expect(f.loadout()).toContain("Private");
+    new ProjectTrustStore(agentDir).set(cwd, false);
+    f.fire("turn_end");
+    expect(f.loadout()).not.toContain("Private");
     f.active.splice(1, 1);
     f.fire();
+    expect(f.loadout()).toBeUndefined();
     expect(f.active).toEqual(["read", "edit"]);
+    expect(f.pi.setActiveTools).not.toHaveBeenCalled();
+  });
+  it("does not claim a foreign Agent declaration", () => {
+    const f = fixture();
+    f.all[2] = { name: "Agent", description: "foreign" };
     expect(f.catalog.roles(f.ctx)).toEqual([]);
+    expect(f.catalog.enabled(f.ctx)).toBe(false);
+    expect(f.all[2].description).toBe("foreign");
+  });
+  it("checks editor eligibility without scanning roles per key", () => {
+    const f = fixture();
+    f.fire();
+    roleScans.paths = [];
+    for (let i = 0; i < 20; i++) expect(f.catalog.enabled(f.ctx)).toBe(true);
+    expect(roleScans.paths).toEqual([]);
+    f.catalog.roles(f.ctx);
+    expect(roleScans.paths).toContain(join(cwd, ".pi", "agents"));
+  });
+  it("returns a non-stale declaration and recovers when role discovery succeeds", () => {
+    const f = fixture();
+    const path = join(cwd, ".pi", "agents");
+    rmSync(path, { recursive: true });
+    writeFileSync(path, "not a directory");
+    f.fire();
+    expect(f.loadout()).toContain("directory unavailable");
+    expect(f.ctx.ui.notify).toHaveBeenCalled();
+    expect(f.catalog.enabled(f.ctx)).toBe(false);
+    rmSync(path);
+    mkdirSync(path);
+    role("project", "Recovered");
+    f.fire();
+    expect(f.loadout()).toContain("Recovered");
     expect(f.catalog.enabled(f.ctx)).toBe(true);
-    expect(f.field.description).not.toContain("OnlyHere");
-    f.active.push("Agent");
-    f.fire();
-    f.fire("session_shutdown");
-    expect(f.field.description).not.toContain("OnlyHere");
-    f.ctx.cwd = join(root, "elsewhere");
-    f.fire("session_start");
-    f.fire();
-    expect(f.loadout()).not.toContain("OnlyHere");
-    expect(f.pi.setActiveTools).not.toHaveBeenCalled();
-  });
-  it.each(["clone", "conflict", "readback", "shape", "readonly", "loadout"])("closes once on %s and withdraws both own descriptions until reload", fault => {
-    const f = fixture();
-    setLanguage("zh");
-    role("project", "OldPrivate");
-    if (fault !== "readonly") f.fire();
-    const original = f.pi.getAllTools;
-    let reads = 0;
-    const foreign = { name: "Agent", description: "not ours" };
-    f.pi.getAllTools = () => {
-      const tools = original();
-      if (fault === "clone") tools[2].parameters = structuredClone(tools[2].parameters);
-      if (fault === "readback" && ++reads === 2) tools[2].description = "not updated";
-      if (fault === "conflict") tools.push(foreign);
-      return tools;
-    };
-    if (fault === "shape") f.tool.parameters.required.push("model");
-    if (fault === "readonly") Object.freeze(f.field);
-    if (fault === "loadout") f.tool.prepareLoadout!({ registered: [{ name: "Agent", parameters: {} }], declared: f.all } as any);
-    f.fire();
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
-    expect(f.catalog.roles(f.ctx)).toEqual([]);
-    expect(`${f.loadout()} ${f.field.description}`).not.toMatch(/OldPrivate|Explore|\.pi\/agents/);
-    expect(foreign.description).toBe("not ours");
-    f.pi.getAllTools = original;
-    f.fire("turn_end");
-    expect(f.ctx.ui.notify).toHaveBeenCalledTimes(1);
-    expect(f.ctx.ui.notify.mock.calls[0][0]).toContain("Forge：");
-    expect(f.field.description).not.toContain("OldPrivate");
-    if (fault === "clone") {
-      f.fire("session_shutdown");
-      f.fire("session_start");
-      f.fire();
-      expect(f.loadout()).toContain("OldPrivate");
-    }
-  });
-  it.each(["frozen", "detached"])('pauses on unrecoverable %s stale parameters rather than repairing a foreign schema', fault => {
-    const f = fixture();
-    f.ctx.abort = vi.fn();
-    role("project", "OldPrivate");
-    f.fire();
-    const stale = structuredClone(f.tool.parameters);
-    if (fault === "frozen") Object.freeze(f.field);
-    else {
-      const read = f.pi.getAllTools;
-      f.pi.getAllTools = () => read().map((t: any) => t.name === "Agent" ? { ...t, parameters: stale } : t);
-    }
-    f.ctx.isProjectTrusted = () => false;
-    f.fire();
-    expect(f.ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Pause"), "error");
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
-    expect(f.loadout()).not.toContain("OldPrivate");
-    expect(stale.properties.subagent_type.description).toContain("OldPrivate");
-    f.fire();
-    expect(f.ctx.abort).toHaveBeenCalledTimes(2);
-  });
-  it("leaves the first request alone when another extension owns the only active Agent", () => {
-    const f = fixture();
-    f.ctx.abort = vi.fn();
-    const foreign = { name: "Agent", description: "another extension", parameters: { type: "object", properties: {} } };
-    f.all[2] = foreign;
-    f.event("before_agent_start");
-    // Only the winning extension's loadout callback runs.
-    f.event("turn_start");
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
-    expect(f.catalog.roles(f.ctx)).toEqual([]);
-    expect(f.ctx.abort).not.toHaveBeenCalled();
-    expect(f.ctx.ui.notify).toHaveBeenCalledOnce();
-    expect(foreign.description).toBe("another extension");
-    expect(f.pi.registerTool).not.toHaveBeenCalled();
-    expect(f.pi.setActiveTools).not.toHaveBeenCalled();
-  });
-  it("disables dynamic declarations in codemode only before a directory can be copied into system sections", () => {
-    const f = fixture();
-    f.active.push("codemode");
-    f.all.push({ name: "codemode" });
-    f.pi.getSettings = () => ({ codemode: { mode: "only" } });
-    role("project", "Private");
-    f.fire();
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
-    expect(f.ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("codemode only"), "warning");
-    expect(`${f.loadout()} ${f.field.description}`).not.toMatch(/Private|Explore|\.pi\/agents/);
-    expect(f.active).toEqual(["read", "Agent", "edit", "codemode"]);
-  });
-  it("escalates a prior warning to abort if the executable loadout still carries a detached stale catalog", () => {
-    const f = fixture();
-    f.ctx.abort = vi.fn();
-    role("project", "Private");
-    f.fire();
-    const stale = structuredClone(f.tool.parameters);
-    const original = f.pi.getAllTools;
-    f.pi.getAllTools = () => original().map((t: any) => t.name === "Agent" ? { ...t, parameters: structuredClone(t.parameters) } : t);
-    f.fire();
-    expect(f.ctx.ui.notify.mock.calls[0][1]).toBe("warning");
-    f.tool.prepareLoadout!({ registered: [{ name: "Agent", parameters: stale }], declared: f.all } as any);
-    expect(f.ctx.ui.notify.mock.calls[1][1]).toBe("error");
-    expect(f.ctx.abort).toHaveBeenCalledOnce();
-  });
-  it("rechecks roles without inspecting payloads or controlling cache warming", () => {
-    const f = fixture();
-    role("project", "OnlyHere");
-    f.ctx.abort = vi.fn();
-    f.fire();
-    f.event("context_with_system", { messages: [{ role: "system", toolsAdded: [f.tool] }] });
-    expect(f.hooks.cache_warming_decision).toBeUndefined();
-    const read = vi.fn();
-    const event = Object.defineProperty({}, "payload", { get: read });
-    expect(f.hooks.before_provider_request(event, f.ctx)).toBeUndefined();
-    expect(f.ctx.abort).not.toHaveBeenCalled();
-    new ProjectTrustStore(agentDir).set(cwd, false);
-    f.hooks.before_provider_request(event, f.ctx);
-    expect(read).not.toHaveBeenCalled();
-    expect(f.ctx.abort).toHaveBeenCalledOnce();
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
-  });
-  it("does not install a directory in RPC mode", () => {
-    const f = fixture(false, "rpc");
-    const original = f.field.description;
-    role("project", "Private");
-    f.fire();
-    expect(f.loadout()).toBe(f.tool.description);
-    expect(f.loadout()).not.toContain("@skill:name");
-    expect(f.hooks.cache_warming_decision).toBeUndefined();
-    expect(f.field.description).toBe(original);
-    expect(f.catalog.enabled(f.ctx)).toBe(false);
+    expect(f.catalog.roles(f.ctx).map(r => r.name)).toContain("Recovered");
   });
 });

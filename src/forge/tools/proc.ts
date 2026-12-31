@@ -50,7 +50,7 @@ export function shellSpawn(spawnFn: SpawnFn, cmd: string, opts: ShellSpawnOption
   const shell = opts.shell ?? resolveShell()
   const argv: string[] =
     shell.family === "ps"
-      ? ["-NoProfile", "-Command", `${cmd}\nexit $LASTEXITCODE`]
+      ? ["-NoProfile", "-Command", `${cmd}\n$__forgeSucceeded = $?\nif ($LASTEXITCODE) { exit $LASTEXITCODE } elseif ($__forgeSucceeded) { exit 0 } else { exit 1 }`]
       : shell.family === "cmd"
         ? ["/c", cmd]
         : shell.login

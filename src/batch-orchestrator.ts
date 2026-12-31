@@ -189,7 +189,7 @@ export class BatchOrchestrator {
           const record = this.deps.manager.getRecord(id);
           if (!record) continue;
           record.groupId = groupId;
-          if (record.completedAt != null && !record.resultConsumed) {
+          if (record.completedAt != null) {
             this.deps.groupJoin.onAgentComplete(record);
           }
         }
@@ -206,13 +206,13 @@ export class BatchOrchestrator {
         });
         swarmCount++;
 
+        for (const { id } of swarmAgents) this.deps.swarmJoin.addAgentToSwarm(swarmId, id);
         for (const { id } of swarmAgents) {
-          this.deps.swarmJoin.addAgentToSwarm(swarmId, id);
           // If agent already completed before batch finalization, process it
           const record = this.deps.manager.getRecord(id);
           if (!record) continue;
           record.swarmId = swarmId;
-          if (record.completedAt != null && !record.resultConsumed) {
+          if (record.completedAt != null) {
             this.deps.swarmJoin.onAgentComplete(record);
           }
         }

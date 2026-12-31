@@ -125,7 +125,7 @@ it.each(["plan", "goal"] as const)("triggers standalone %s completion and retrie
   const project = mkdtempSync(join(tmpdir(), "delivery-trigger-"));
   const ledger = new ForgeLedger(join(project, "ledger.sqlite"));
   try {
-    let listener: (() => void) | undefined;
+    let listener: ((change: { object: string }) => void) | undefined;
     const original = ledger.onWorkflowCommit.bind(ledger);
     ledger.onWorkflowCommit = callback => { listener = callback; return original(callback); };
     const base = { session: "session", object: kind, generation: 1, mode: "solo", paused: false, stopped: false, consumed: [] };
@@ -135,9 +135,35 @@ it.each(["plan", "goal"] as const)("triggers standalone %s completion and retrie
       dynamicStore: () => { throw Error("standalone must not access dynamic store"); }, writable: () => writable, required: () => true,
       onResult: (_state, result) => { results.push(result.status); if (result.status === "failed") expect(result).toMatchObject({ required: true, delivered: false }); } });
     state = { ...state, ...(kind === "plan" ? { planCompletion: { digest: "done", evidence: [], checks: [] } } : { goal: { ...state.goal!, completed: true } }) };
-    listener!(); await Promise.resolve(); expect(results).toEqual(["failed"]);
-    writable = true; listener!(); await Promise.resolve(); expect(results).toEqual(["failed", "written"]);
-    listener!(); await Promise.resolve(); expect(results).toEqual(["failed", "written"]);
+    listener!({ object: kind }); await Promise.resolve(); expect(results).toEqual(["failed"]);
+    writable = true; listener!({ object: kind }); await Promise.resolve(); expect(results).toEqual(["failed", "written"]);
+    listener!({ object: kind }); await Promise.resolve(); expect(results).toEqual(["failed", "written"]);
+    trigger.dispose();
+  } finally { ledger.close(); rmSync(project, { recursive: true, force: true }); }
+});
+
+it.each(["crew", "swarm"] as const)("delivers a standalone %s by run id without rescanning unrelated rows", async mode => {
+  const project = mkdtempSync(join(tmpdir(), "delivery-standalone-"));
+  const ledger = new ForgeLedger(join(project, "ledger.sqlite"));
+  try {
+    ledger.createRun({ runId: "r", project, parentSession: "s" });
+    const generation = ledger.acquireControl("r", "owner");
+    const queries: Array<string | undefined> = [], results: string[] = [];
+    const trigger = attachDeliveryTrigger({ ledger, session: "s", project, writable: () => true,
+      snapshot: object => {
+        queries.push(object);
+        return ledger.workflowSnapshot("r", generation, "s", object).map(row => JSON.parse(row));
+      }, dynamicStore: () => { throw Error("standalone"); }, onResult: (_, result) => results.push(result.status) });
+    const state = { session: "s", object: mode, mode, generation: 1, swarm: { runId: "standalone-run", state: "closed", tasks: [] } };
+    ledger.workflowBind("r", generation, "s", mode, JSON.stringify(state));
+    await Promise.resolve();
+    expect(results).toEqual(["written"]);
+    const report = join(project, ".pi", "forge", "reports", "standalone-run.md");
+    expect(readFileSync(report, "utf8")).toContain("root:standalone-run");
+    ledger.workflowBind("r", generation, "s", "other", JSON.stringify({ session: "s", object: "other" }));
+    await Promise.resolve();
+    expect(queries).toEqual([undefined, mode, "other"]);
+    expect(results).toEqual(["written"]);
     trigger.dispose();
   } finally { ledger.close(); rmSync(project, { recursive: true, force: true }); }
 });

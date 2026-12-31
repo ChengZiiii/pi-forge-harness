@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context, Message } from '@earendil-works/pi-ai'
-import { convertToLlm, type ExtensionContext, type SessionBeforeCompactEvent } from '@earendil-works/pi-coding-agent'
+import { convertToLlm, estimateTokens, type ExtensionContext, type SessionBeforeCompactEvent } from '@earendil-works/pi-coding-agent'
 import { hostSupportedThinkingLevels } from './pool/model-capability.js'
 import { resolveSummaryModelTarget, type ForgeCompactionSettings } from './compaction-policy.js'
 import { buildSummary, summaryHistory, summaryInstructions } from './compaction-summary.js'
@@ -62,7 +62,7 @@ export async function requestSummary(event: SessionBeforeCompactEvent, ctx: Exte
   }
   const maxTokens = Math.min(4096, model.maxTokens)
   const fits = (messages: Message[]) => Number.isSafeInteger(model.contextWindow) && maxTokens >= 256 &&
-    Buffer.byteLength(JSON.stringify(messages)) + maxTokens + 512 <= model.contextWindow
+    messages.reduce((total, message) => total + estimateTokens(message), 0) + maxTokens + 512 <= model.contextWindow
   const instruction = summaryInstructions(event)
   const user = (content: string): Message => ({ role: 'user', content, timestamp: Date.now() })
   let context: Context | undefined

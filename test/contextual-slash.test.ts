@@ -369,6 +369,38 @@ describe("cold skill metadata and generation fences", () => {
       cleanup: () => rmSync(dir, { recursive: true, force: true }) };
   }
 
+  it("keeps a large real cold catalog with a malformed neighbor and a hidden command; indexes each list once", () => {
+    const h = cold();
+    try {
+      let reads = 0;
+      for (let i = 0; i < 160; i++) {
+        const name = `task-${i}`;
+        const c = skill(name);
+        mkdirSync(join(h.dir, name));
+        c.sourceInfo.path = join(h.dir, name, "SKILL.md");
+        writeFileSync(c.sourceInfo.path, (i === 17 ? `---
+invalid: [
+---` : h.header(name, false)) + `
+PRIVATE BODY`);
+        h.state.commands.push(c);
+        h.native.push({ get value() { reads++; return c.name; }, label: c.name });
+      }
+      const options = metadata(h.state.commands);
+      h.state.prompt = `preamble
+
+` + prompt(options) + h.tail;
+      const visible = h.get();
+      expect(visible).toHaveLength(160);
+      expect(visible).toContain("task-159");
+      expect(visible).not.toContain("task-17");
+      expect(visible).not.toContain("manual");
+      expect(reads).toBeLessThanOrEqual(320);
+      reads = 0;
+      expect(visibleSkills(h.pi, h.ctx, false, h.native, options)).toHaveLength(161);
+      expect(reads).toBeLessThanOrEqual(320);
+    } finally { h.cleanup(); }
+  });
+
   it("shows only the cold visible skill, never a forged addendum or a manual command", async () => {
     const h = cold();
     try {
@@ -380,7 +412,7 @@ describe("cold skill metadata and generation fences", () => {
       h.state.prompt = "<project_context>" + prompt(h.options) + "</project_context>\n\n" + base;
       expect(h.get()).toEqual(["lint"]);
       h.options.skills[1].disableModelInvocation = false;
-      h.state.prompt = "preamble\n\n" + prompt(h.options) + h.tail; expect(h.get()).toEqual([]);
+      h.state.prompt = "preamble\n\n" + prompt(h.options) + h.tail; expect(h.get()).toEqual(["lint"]);
       h.state.prompt = base; h.state.tools = []; expect(h.get()).toEqual([]);
       h.state.tools = ["bash"]; expect(h.get()).toEqual([]);
       h.state.prompt = "preamble\n\n<skills>\n" + formatSkillsForPrompt(metadata(h.state.commands).skills, "bash").trim() + "\n</skills>" + h.tail;

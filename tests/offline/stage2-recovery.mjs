@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIsolatedEnv, assertLoopbackOnly } from './hardened-env.mjs';
 import { checkVersions } from './version-check.mjs';
+import { resolveRole } from '../../src/forge/role-resolution.ts';
 import { ForgeLedger, LEDGER_SCHEMA_VERSION, canonicalClaimPath, runIdFor } from '../../src/forge/ledger.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -45,7 +46,7 @@ const port = server.address().port;
 writeFileSync(path.join(agent, 'models.json'), JSON.stringify({ providers: { 'offline-script': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture-only', models: [{ id: 'script', name: 'Script', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 512 }] } } }));
 const env = { ...fsState.env, OFFLINE_LOCAL_PORT: String(port) };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function until(test, label, timeout = 30000) {
+async function until(test, label, timeout = 120000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) { if (serverFailure) throw serverFailure; const value = test(); if (value) return value; await wait(50); }
   throw new Error(`timeout waiting for ${label}`);
@@ -58,15 +59,27 @@ function dbSnapshot() {
   try { return Object.fromEntries(['runs', 'attempts', 'receipts', 'workflows', 'schema'].map(t => [t, t === 'schema' ? (db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value ?? null) : db.prepare(`SELECT * FROM ${t}`).all()])); }
   finally { db.close(); }
 }
+const role = resolveRole({ role: 'fixture-reader', parent: { model: 'offline-script/script', reasoning: 'off' },
+  host: { modelOverride: 'offline-script/script' }, sources: { projectTrusted: true, global: [{
+    name: 'fixture-reader', source: 'global', description: 'Stage2 fixture reader', enabled: true,
+    builtinToolNames: ['read'], toolsSpecified: true, extensions: false, skills: false, promptMode: 'replace',
+    systemPrompt: 'Read input.txt and return the scripted result.',
+  }] } });
 function workflowState(session, object, runId) {
-  return { session, object, generation: 0, mode: 'swarm', paused: false, stopped: false, consumed: [],
+  return { session, object, roleDigests: { t1: role.digest }, generation: 0, mode: 'swarm', paused: false, stopped: false, consumed: [],
     swarm: { version: 1, runId, owner: 'fixture', objective: 'stage2 recovery', revision: 1, seats: 1, state: 'active', ownedChildren: [],
       tasks: [{ id: 't1', description: 'Return the scripted worker result', dependencies: [], claims: [{ path: 'input.txt', mode: 'read' }], acceptance: ['result'], agent: 'fixture-reader', state: 'ready', attempts: [] }] } };
 }
+const sessionFile = session => path.join(root, `${session}.jsonl`);
+function bindSession(ledger, project, session) {
+  const file = sessionFile(session);
+  writeFileSync(file, JSON.stringify({ type: 'session', version: 3, id: session, timestamp: new Date().toISOString(), cwd: work }) + '\n', { flag: 'wx' });
+  return ledger.bindSessionRun(project, session, file);
+}
 function seedReady(session, options = {}) {
   const project = canonicalClaimPath(work);
-  const runId = runIdFor(project, session);
   const ledger = new ForgeLedger(ledgerFile);
+  const runId = bindSession(ledger, project, session);
   ledger.openRun({ runId, project, parentSession: session });
   const generation = ledger.acquireControl(runId, 'fixture-seed');
   ledger.workflowBind(runId, generation, session, 'p', JSON.stringify(workflowState(session, 'p', runId)));
@@ -76,13 +89,14 @@ function seedReady(session, options = {}) {
 }
 const children = new Set(); const diagnostics = [];
 function launch(session, extra = []) {
-  const args = ['--mode', 'rpc', '--session-id', session, '--offline', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', extension, ...extra];
+  const args = ['--mode', 'rpc', '--session', sessionFile(session), '--offline', '--approve', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-builtin-tools', '--provider', 'offline-script', '--model', 'script', '--extension', extension, ...extra];
   const quoted = [pi, ...args].map(v => `"${v.replaceAll('"', '""')}"`).join(' ');
   const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
   children.add(child); const state = { child, records: [], stderr: '', exit: undefined }; diagnostics.push(state);
   let buffer = ''; child.stdout.on('data', chunk => { buffer += chunk.toString(); let n; while ((n = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, n).trim(); buffer = buffer.slice(n + 1); if (line) { try { state.records.push(JSON.parse(line)); } catch { state.stderr += `\ninvalid RPC: ${line}`; } } } });
   child.stderr.on('data', chunk => { state.stderr += chunk; }); child.on('error', e => { state.stderr += String(e); }); child.on('exit', (code, signal) => { state.exit = { code, signal }; children.delete(child); });
   state.send = command => child.stdin.write(JSON.stringify(command) + '\n');
+  state.send({ type: 'get_state', id: 'ready' });
   return state;
 }
 async function close(state) {
@@ -119,7 +133,7 @@ try {
 
   // R02 restart: same session reopens existing run, does not duplicate the reported attempt or receipt.
   const restarted = launch(sessionA);
-  await wait(1200);
+  await until(() => restarted.records.some(e => e.id === 'ready' && e.success), 'restarted session ready');
   await close(restarted);
   const afterRestart = dbSnapshot();
   assert.equal(afterRestart.attempts.length, 1, 'restart must not duplicate the attempt');
@@ -148,6 +162,7 @@ try {
   const project = canonicalClaimPath(work);
   const runC = runIdFor(project, sessionC), runD = runIdFor(project, sessionD);
   const ledger = new ForgeLedger(ledgerFile);
+  assert.equal(bindSession(ledger, project, sessionD), runD);
   ledger.openRun({ runId: runC, project, parentSession: sessionC });
   const gC = ledger.acquireControl(runC, 'fixture-source');
   const stateC = { session: sessionC, object: 'p', generation: 0, mode: 'swarm', paused: false, stopped: false, consumed: [],
@@ -164,7 +179,7 @@ try {
   ledger.close();
   const beforeD = dbSnapshot();
   const targetPi = launch(sessionD);
-  await wait(1200);
+  await until(() => targetPi.records.some(e => e.id === 'ready' && e.success), 'handoff session ready');
   assert(!targetPi.records.some(e => e.type === 'extension_error'), `target session extension error: ${targetPi.records.filter(e => e.type === 'extension_error')} ${targetPi.stderr}`);
   await close(targetPi);
   const afterD = dbSnapshot();

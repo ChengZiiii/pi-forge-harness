@@ -50,18 +50,19 @@ export interface NewJobInput {
   model?: string;
   thinking?: ThinkingLevel;
   max_turns?: number;
+  max_tokens?: number;
   isolated?: boolean;
   isolation?: IsolationMode;
 }
 
 export class SubagentScheduler {
   private jobs = new Map<string, Cron>();
-  private intervals = new Map<string, NodeJS.Timeout>();
+  private intervals = new Map<string, { timer: NodeJS.Timeout; next: number }>();
   /** Job ids currently executing — prevents overlap stacking under short cadences. */
   private inflight = new Set<string>();
   /** Most recent agent id fired per job, used to cancel queued/running work when a job is disabled or removed. */
   private jobAgents = new Map<string, string>();
-  /** Last successful fire start (ms) per job — enforces MIN_INTERVAL for cron too. */
+  /** Last admitted schedule slot, independent of callback jitter. */
   private lastFireAt = new Map<string, number>();
   /**
    * Monotonic scheduler generation, bumped on every stop(). An in-flight
@@ -94,7 +95,7 @@ export class SubagentScheduler {
     this.generation++;
     for (const cron of this.jobs.values()) cron.stop();
     this.jobs.clear();
-    for (const t of this.intervals.values()) clearTimeout(t);
+    for (const { timer } of this.intervals.values()) clearInterval(timer);
     this.intervals.clear();
     this.inflight.clear();
     this.lastFireAt.clear();
@@ -195,6 +196,7 @@ export class SubagentScheduler {
       model: input.model,
       thinking: input.thinking,
       max_turns: input.max_turns,
+      max_tokens: input.max_tokens,
       isolated: input.isolated,
       isolation: input.isolation,
       enabled: true,
@@ -285,13 +287,8 @@ export class SubagentScheduler {
     const job = this.store?.get(jobId);
     if (!job?.enabled) return undefined;
     if (job.scheduleType === "once") return job.schedule;
-    if (job.scheduleType === "interval" && job.intervalMs) {
-      // Before the first fire there's no `lastRun`, so fall back to "now" —
-      // accurate at create time (setInterval was just armed) and within
-      // intervalMs of correct in any pre-first-fire view.
-      const base = job.lastRun ? new Date(job.lastRun).getTime() : Date.now();
-      return new Date(base + job.intervalMs).toISOString();
-    }
+    const interval = this.intervals.get(jobId);
+    if (interval) return new Date(interval.next).toISOString();
     return undefined;
   }
 
@@ -307,8 +304,13 @@ export class SubagentScheduler {
           logger.warn(`Interval ${job.intervalMs}ms exceeds max ${MAX_INTERVAL}ms; capping to ${MAX_INTERVAL}ms`);
         }
         const interval = Math.min(job.intervalMs, MAX_INTERVAL);
-        const t = setInterval(() => this.executeJob(job.id), interval);
-        this.intervals.set(job.id, t);
+        const timer = setInterval(() => {
+          const slot = armed.next + Math.floor(Math.max(0, Date.now() - armed.next) / interval) * interval;
+          armed.next = slot + interval;
+          return this.executeJob(job.id, slot);
+        }, interval);
+        const armed = { timer, next: Date.now() + interval };
+        this.intervals.set(job.id, armed);
       } else if (job.scheduleType === "once") {
         const target = new Date(job.schedule);
         if (target.getTime() > Date.now()) {
@@ -326,7 +328,7 @@ export class SubagentScheduler {
           this.emit({ type: "error", jobId: job.id, error: `Scheduled time ${job.schedule} is in the past` });
         }
       } else {
-        const cron = new Cron(job.schedule, () => this.executeJob(job.id));
+        const cron = new Cron(job.schedule, current => this.executeJob(job.id, current.currentRun()?.getTime()));
         this.jobs.set(job.id, cron);
       }
     } catch (err) {
@@ -342,8 +344,7 @@ export class SubagentScheduler {
     }
     const t = this.intervals.get(id);
     if (t) {
-      clearTimeout(t);
-      clearInterval(t);
+      clearInterval(t.timer);
       this.intervals.delete(id);
     }
   }
@@ -352,7 +353,7 @@ export class SubagentScheduler {
    * Fire a job: persist running state, enqueue a background Agent, persist completion. Fire-and-forget: the timer tick returns
    * immediately so other jobs keep firing.
    */
-  private async executeJob(id: string): Promise<void> {
+  private async executeJob(id: string, slot = Math.floor(Date.now() / MIN_INTERVAL) * MIN_INTERVAL): Promise<void> {
     const store = this.store;
     const pi = this.pi;
     const ctx = this.ctx;
@@ -364,16 +365,17 @@ export class SubagentScheduler {
     // Skip overlapping fires for the same job (short interval/cron cadences).
     if (this.inflight.has(id)) return;
     const last = this.lastFireAt.get(id);
-    if (last !== undefined && Date.now() - last < MIN_INTERVAL) return;
+    if (last !== undefined && slot <= last) return;
 
     // Capture the generation this run belongs to; used below so a run whose
     // scheduler was stop()ed mid-flight does not evict a newer run's marker.
     const generation = this.generation;
     this.inflight.add(id);
-    this.lastFireAt.set(id, Date.now());
+    this.lastFireAt.set(id, slot);
 
     try {
       await store.update(id, { lastStatus: "running" });
+      if (generation !== this.generation) return;
       const rechecked = store.get(id);
       if (!rechecked?.enabled) {
         await store.update(id, { lastStatus: "error" });
@@ -385,7 +387,7 @@ export class SubagentScheduler {
     // blocks this fire explicitly; it must never silently fall back to another
     // model or drop the configured reference.
     let resolvedModel: any | undefined;
-    if (job.model) {
+    if (job.model && job.model !== "inherit") {
       const r = resolveModel(job.model, ctx.modelRegistry);
       if (typeof r === "string") {
         this.emit({ type: "error", jobId: id, error: r });
@@ -402,6 +404,7 @@ export class SubagentScheduler {
         isBackground: true,
         model: resolvedModel,
         maxTurns: job.max_turns,
+        maxSpendTokens: job.max_tokens,
         isolated: job.isolated,
         thinkingLevel: job.thinking,
         isolation: job.isolation,
@@ -443,20 +446,15 @@ export class SubagentScheduler {
     // This ensures runCount/lastStatus are reflected before the Cron callback or
     // interval tick resolves, preventing races with scheduler.stop() cleanup.
     if (record?.promise) {
-      try {
-        await record.promise;
-        const r = manager.getRecord(agentId);
-        const failed = r?.status === "error" || r?.status === "aborted" || r?.status === "stopped";
-        if (this.jobAgents.get(id) === agentId) this.jobAgents.delete(id);
-        await finalize(failed ? "error" : "success");
-      } catch {
-        // record.promise rejected (defensive — the real AgentManager's .catch
-        // returns "" so this should never fire, but handle it for safety).
-        await finalize("error").catch(() => {});
-      }
+      let rejected = false;
+      try { await record.promise; } catch { rejected = true; }
+      const r = manager.getRecord(agentId);
+      const failed = rejected || r?.status === "error" || r?.status === "aborted" || r?.status === "stopped";
+      if (this.jobAgents.get(id) === agentId) this.jobAgents.delete(id);
+      await finalize(failed ? "error" : "success");
     } else {
       // Spawn returned without a promise (defensive — ordinary queue also sets one).
-      await finalize("success").catch(() => {});
+      await finalize("success");
     }
     } catch (err) {
       this.emit({ type: "error", jobId: id, error: err instanceof Error ? err.message : String(err) });
@@ -522,7 +520,7 @@ export class SubagentScheduler {
     }
     try {
       // Croner validates by construction.
-      new Cron(expr, () => {});
+      new Cron(expr);
       return { valid: true };
     } catch (e) {
       return { valid: false, error: e instanceof Error ? e.message : "Invalid cron expression" };

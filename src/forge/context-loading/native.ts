@@ -7,6 +7,13 @@ const SEARCH = "tool_search";
 const namespaces = new Map(Object.entries(WORKFLOW_TOOL_GROUPS).flatMap(([group, names]) =>
   names.map(name => [name as string, { name: `forge_${group}`, description: `Forge ${group} workflow` }] as const)));
 
+for (const [group, names] of Object.entries({
+  workflow: ["workflow_create", "workflow_list", "workflow_show", "workflow_update", "workflow_validate", "workflow_archive"],
+  plan: ["plan_mode", "plan_decide"],
+  goal: ["goal_start", "goal_status", "goal_control"],
+  run: ["run_control", "run_start", "run_update", "work_update", "run_verify"],
+})) for (const name of names) namespaces.set(name, { name: `forge_${group}`, description: `Forge ${group} workflow` });
+
 /** Pi merges defaultTools layers before exposing them. CLI modifiers apply last, in order.
  * A plain CLI allowlist and --exclude-tools are also enforced by Pi's filtered registry.
  */

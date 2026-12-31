@@ -81,6 +81,7 @@ describe("runAdversarialValidation", () => {
       passDeps({ runAgent, resumeAgent }),
     );
     expect(out.validated).toBe(true);
+    expect(runAgent.mock.calls[0][3]).toMatchObject({ levelLimit: 1, skipValidators: true, isolated: true });
     expect(out.responseText).toBe("original");
     expect(resumeAgent).not.toHaveBeenCalled();
     expect(out.validationResults?.every((r) => r.passed)).toBe(true);
@@ -143,7 +144,7 @@ describe("runAdversarialValidation", () => {
     expect(out.responseText).toBe("attempt output");
   });
 
-  it("treats a validator error as a failure and keeps retrying", async () => {
+  it("reports a validator error without asking the author to revise", async () => {
     const runAgent = vi.fn<RunAgentFn>(async () => {
       throw new Error("validator crashed");
     });
@@ -157,7 +158,8 @@ describe("runAdversarialValidation", () => {
       passDeps({ runAgent, resumeAgent }),
     );
     expect(out.validated).toBe(false);
-    expect(resumeAgent).toHaveBeenCalledTimes(2);
+    expect(out.validationResults?.[0].summary).toContain("validator crashed");
+    expect(resumeAgent).not.toHaveBeenCalled();
   });
 
   it("stops the retry loop if resumeAgent throws", async () => {

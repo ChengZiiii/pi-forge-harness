@@ -1,22 +1,22 @@
 import type { Model, TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type AgentToolResult, defineTool, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
 import type { AgentManager } from "../agent-manager.js";
-import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingBlocked, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
+import { getDefaultJoinMode, getOrchestrationMode, isSchedulingBlocked, isSchedulingEnabled } from "../agent-registry.js";
 import { resolveDispatchRole } from "../effective-roles.js";
-import { loadAgentSourceCopiesSync } from "../custom-agents.js";
 import { isFullYolo, permissionEpoch, resolvePermission } from "../forge/permission-mode.js";
 import { currentTrust } from "../current-trust.js";
 import { t } from "../i18n.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
-import { getAgentConfig, getAvailableTypes, isValidType, resolveType } from "../agent-types.js";
+import { getAgentConfig } from "../agent-types.js";
 import type { BatchOrchestrator } from "../batch-orchestrator.js";
 import { recordDispatchDecision } from "../dispatch-history.js";
 import { buildAgentEstimate } from "../estimate.js";
 import { resolveAgentInvocationConfig, resolveJoinMode } from "../invocation-config.js";
 import { logger } from "../logger.js";
+import { checkDispatchAssociation, dispatchAssociation } from "../forge/workflows/work-context.js";
 import { loadSettings } from "../settings.js";
 import { modelRefOf, resolveModel } from "../model-resolver.js";
 import { formatMidFanoutFailureReport, type OrchestrationDecision, resolveOrchestrationMode } from "../orchestration-dispatch.js";
@@ -477,6 +477,8 @@ export function setupSessionCallbacks(
  * present in the LLM schema when scheduling is enabled, but remains optional here).
  */
 export type AgentToolParams = {
+  cooperation?: "crew" | "swarm";
+  work_basis?: string;
   prompt: string;
   description: string;
   subagent_type: string;
@@ -508,7 +510,7 @@ export function createAgentTool(ctx: ToolContext) {
     schedule: Type.Optional(
       Type.String({
         description:
-          'Opt-in only — fire later instead of now. Omit to run immediately (the default, almost always correct). ' +
+          'Use only when the user explicitly requests scheduled, recurring or delayed execution. Omit to run immediately. ' +
           'Formats: 6-field cron ("0 0 9 * * 1" = 9am Mon), interval ("5m"/"1h"), one-shot ("+10m" or ISO). ' +
           'Forces run_in_background; incompatible with inherit_context and resume. Returns job ID.',
       }),
@@ -518,24 +520,13 @@ export function createAgentTool(ctx: ToolContext) {
     isSchedulingEnabled() ? scheduleParamShape : {};
 
   let scheduleEnabled = isSchedulingEnabled();
-  const scheduleGuideline = () => scheduleEnabled
-    ? `\n- Use \`schedule\` only when the user explicitly asked for scheduled / recurring / delayed execution (e.g. "every Monday", "in an hour"). Don't auto-schedule from vague intent like "monitor X" — run once now or ask.`
-    : "";
-
-  const typeListText = buildTypeListText();
-
-  const description = (directory: string, suggestions = "") => `Launch one specialized agent for complex work; use the live role directory below to choose a role.
+  const description = (directory: string) => `Launch one specialized agent for complex work; choose an available role independently.
 
 ${directory}
 
-One call launches at most one agent. Choose available roles independently; use multiple calls for parallel work. Never substitute ordinary calls for requested managed execution. Parallel calls need run_in_background; foreground calls are sequential. Scope and review each result; resume only with its Agent ID. Coordinator messages are not user input or approval; use send_subagent_message and get_subagent_result. steer_subagent is the running-only compatibility path.${scheduleGuideline()}
+One call launches at most one agent. Use multiple calls for parallel work; parallel calls need run_in_background, while foreground calls are sequential. Never substitute ordinary calls for requested managed execution. Scope and review each result; resume only with its Agent ID. Coordinator messages are not user input or approval; use send_subagent_message and get_subagent_result. steer_subagent is the running-only compatibility path.`;
 
-${suggestions}`;
-
-  const originalDescription = () => description(`Available agent types:\n${typeListText}`, `
-- Use Explore for codebase searches and code understanding.
-- Use Plan for architecture and implementation planning.
-- Use general-purpose for complex tasks that need file editing.`);
+  const originalDescription = () => description("Agent directory unavailable until the session is ready.");
 
   const tool = defineTool({
     name: "Agent",
@@ -545,6 +536,10 @@ ${suggestions}`;
     executionMode: "sequential",
     description: originalDescription(),
     parameters: Type.Object({
+      cooperation: Type.Optional(Type.Union([Type.Literal("crew"), Type.Literal("swarm")], {
+        description: "For explicitly requested Crew/Swarm execution only. Omit for self-organized delegation. Not authorization; drafts and approvals alone do not dispatch.",
+      })),
+      work_basis: Type.Optional(Type.String({ description: "Short readable agreement (goal, scope and stop point); reuse for the same work, not an internal ID." })),
       prompt: Type.String({
         description: "The task for the agent to perform.",
       }),
@@ -552,7 +547,7 @@ ${suggestions}`;
         description: "A short (3-5 word) description of the task (shown in UI).",
       }),
       subagent_type: Type.String({
-        description: `The type of specialized agent to use. Available types: ${getAvailableTypes().join(", ")}. Custom agents from .pi/agents/*.md (project) or ${getAgentDir()}/agents/*.md (global) are also available.`,
+        description: "Canonical role name from the Agent directory, without @.",
       }),
       model: Type.Optional(
         Type.String({
@@ -616,7 +611,7 @@ ${suggestions}`;
       ),
       isolation: Type.Optional(
         Type.Literal("worktree", {
-          description: 'Set to "worktree" to run the agent in a temporary git worktree (isolated copy of the repo). Changes are saved to a branch on completion.',
+          description: 'Set to "worktree" to run the agent in a detached temporary git worktree. Changes are preserved for review; no branch, commit, or merge is created automatically.',
         }),
       ),
       ...scheduleParam,
@@ -645,35 +640,22 @@ ${suggestions}`;
         liveWidgets.setUICtx(uiCtx);
       }
 
+      // Resolve a task alias before comparing it with a role pin. Keep params
+      // untouched for display, but never re-search the alias at dequeue.
+      const query = typeof params.model === "string" ? params.model.trim() : undefined;
+      const taskModel = query && query !== "inherit" ? resolveModel(query, piCtx.modelRegistry) : undefined;
+      if (typeof taskModel === "string") return textResult(taskModel);
       const rawType = params.subagent_type as SubagentType;
-      let subagentType: string;
-      let preStartCheck: (() => string | void) | undefined;
-      let canResume: ((record: AgentRecord) => boolean) | undefined;
-      const interactive = piCtx.mode === "tui" && piCtx.hasUI;
-      if (interactive) {
-        const current = resolveDispatchRole(pi, piCtx, rawType);
-        if (!current.name) {
-          return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${current.roles.map(r => r.name).join(", ")}`);
-        }
-        piCtx = current.context;
-        subagentType = current.name;
-        preStartCheck = current.preStartCheck;
-        canResume = current.canResume;
-      } else {
-        // Preserve the existing RPC, print and worker dispatch path.
-        const cwd = piCtx.cwd;
-        const trusted = currentTrust(piCtx);
-        await reloadCustomAgents(cwd, { projectTrusted: trusted });
-        preStartCheck = () => {
-          if (piCtx.cwd !== cwd || currentTrust(piCtx) !== trusted) return "Workspace or trust changed before Agent start.";
-        };
-        const blocked = preStartCheck();
-        if (blocked) return textResult(blocked);
-        if (typeof rawType !== "string" || !rawType.trim() || !isValidType(rawType)) {
-          return textResult(`Unknown or disabled agent role: "${String(rawType)}". Available roles: ${getAvailableTypes().join(", ")}`);
-        }
-        subagentType = resolveType(rawType)!;
+      const current = resolveDispatchRole(pi, piCtx, rawType, {
+        explicitModel: taskModel ? modelRefOf(taskModel) : undefined, explicitThinking: params.thinking,
+      });
+      if (!current.name) {
+        return textResult(current.error ?? `Unknown or disabled agent role: "${String(rawType)}". Available roles: ${current.roles.map(r => r.name).join(", ")}`);
       }
+      piCtx = current.context;
+      const subagentType = current.name;
+      let preStartCheck = current.preStartCheck;
+      const canResume = current.canResume;
       const fellBack = false;
 
       const displayName = getDisplayName(subagentType);
@@ -681,11 +663,6 @@ ${suggestions}`;
       // Get agent config (if any)
       const customConfig = getAgentConfig(subagentType);
 
-      // Resolve a task alias before comparing it with a role pin. Keep params
-      // untouched for display, but never re-search the alias at dequeue.
-      const query = typeof params.model === "string" ? params.model.trim() : undefined;
-      const taskModel = query && query !== "inherit" ? resolveModel(query, piCtx.modelRegistry) : undefined;
-      if (typeof taskModel === "string") return textResult(taskModel);
       let resolvedConfig: ReturnType<typeof resolveAgentInvocationConfig>;
       try {
         resolvedConfig = resolveAgentInvocationConfig(customConfig, taskModel ? { ...params, model: modelRefOf(taskModel) } : params);
@@ -770,15 +747,17 @@ ${suggestions}`;
           return textResult("Scheduler is not active in this session yet. Try again after the session has fully started.");
         }
         try {
+          if (!manager.getActiveAgentId?.()) checkDispatchAssociation(piCtx, params.cooperation, params.work_basis, toolCallId);
           const job = await scheduler.addJob({
             name: params.description as string,
             description: params.description as string,
             schedule: params.schedule as string,
             subagent_type: subagentType,
             prompt: params.prompt as string,
-            model: params.model as string | undefined,
+            model: model ? modelRefOf(model) : query === "inherit" ? "inherit" : undefined,
             thinking: thinking,
             max_turns: effectiveMaxTurns,
+            max_tokens: params.max_spend_tokens,
             isolated: isolated,
             isolation: isolation,
           });
@@ -804,6 +783,12 @@ ${suggestions}`;
         }
         let record;
         try {
+          if (!manager.getActiveAgentId?.()) {
+            const target = checkDispatchAssociation(piCtx, params.cooperation, params.work_basis, toolCallId, existing.cooperation)?.work;
+            if (target && (target.workId !== existing.cooperation?.workId || target.method !== existing.cooperation.method)) {
+              return textResult("This worker belongs to a different work item. Dispatch a new Agent for this assignment.");
+            }
+          }
           if (canResume && !canResume(existing)) return textResult("Cannot safely resume: agent role or source changed.");
           record = await manager.resume(params.resume, params.prompt, signal);
         } catch (error) {
@@ -851,17 +836,14 @@ ${suggestions}`;
             if (approvedModel && backgroundModel() !== approvedModel.ref) {
               return "Background Agent model changed; submit the task again.";
             }
-            const blocked = roleCheck();
-            if (blocked || interactive) return blocked;
-            // RPC/print use the legacy registry. Reload a read-only view without
-            // mutating that registry or accepting a replacement role on dequeue.
-            const copies = loadAgentSourceCopiesSync(project, { projectTrusted });
-            const latest = [...copies.project, ...copies.global].find(copy => copy.name === subagentType);
-            if (latest ? JSON.stringify(latest.config) !== JSON.stringify(customConfig) : !customConfig?.isDefault) {
-              return "Background Agent role changed before dispatch.";
-            }
+            return roleCheck();
           };
           if (!isFullYolo(permission)) {
+            try {
+              if (!manager.getActiveAgentId?.()) checkDispatchAssociation(piCtx, params.cooperation, params.work_basis, toolCallId);
+            } catch (error) {
+              return textResult(error instanceof Error ? error.message : String(error));
+            }
             if (!piCtx.hasUI || !piCtx.ui?.confirm) return textResult("Background Agent requires interactive approval.");
             const deadline = AbortSignal.timeout(60_000);
             const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -881,6 +863,22 @@ ${suggestions}`;
           const blocked = preStartCheck();
           if (blocked) return textResult(blocked);
         }
+      }
+
+      let cooperation: AgentRecord["cooperation"];
+      let documentNote = "";
+      try {
+        if (!manager.getActiveAgentId?.()) {
+          const association = dispatchAssociation(pi, piCtx, params.cooperation, params.work_basis, toolCallId,
+            ctx.projectWriter);
+          if (association) {
+            const { document, ...identity } = association;
+            cooperation = identity;
+            if (document) documentNote = `${document}\n`;
+          }
+        }
+      } catch (error) {
+        return textResult(error instanceof Error ? error.message : String(error));
       }
 
       // Orchestration dispatch: single / swarm / crew fan-out
@@ -943,7 +941,7 @@ ${suggestions}`;
         // Build spawn options upfront so we can mutate the same object after
         // spawn returns — the manager stores this reference internally.
         const spawnOptions = {
-          preStartCheck,
+          cooperation, preStartCheck,
           ...buildSpawnOptions({
             description: params.description as string,
             model,
@@ -975,19 +973,28 @@ ${suggestions}`;
         setupSessionCallbacks(spawnOptions, (session) => {
           const rec = manager.getRecord(id);
           if (rec?.outputFile) {
-            rec.outputCleanup = streamToOutputFile(session, rec.outputFile, id, piCtx.cwd);
+            rec.outputCleanup = streamToOutputFile(session, rec.outputFile, id, piCtx.cwd, error => {
+              rec.outputError = error instanceof Error ? error.message : String(error);
+            });
           }
         });
 
         // Set output file + join mode synchronously after spawn, before the
         // event loop yields — onSessionCreated is async so this is safe.
-        const joinMode = resolveJoinMode(getDefaultJoinMode(), true);
+        const joinMode = cooperation ? "async" : resolveJoinMode(getDefaultJoinMode(), true);
         const record = manager.getRecord(id);
+        let outputError: string | undefined;
         if (record && joinMode) {
           record.joinMode = joinMode;
           record.toolCallId = toolCallId;
-          record.outputFile = createOutputFilePath(piCtx.cwd, id, piCtx.sessionManager.getSessionId());
-          writeInitialEntry(record.outputFile, id, params.prompt, piCtx.cwd);
+          try {
+            const outputFile = createOutputFilePath(piCtx.cwd, id, piCtx.sessionManager.getSessionId());
+            writeInitialEntry(outputFile, id, params.prompt, piCtx.cwd);
+            record.outputFile = outputFile;
+          } catch (err) {
+            outputError = err instanceof Error ? err.message : String(err);
+            record.outputError = outputError;
+          }
         }
 
         if (joinMode == null || joinMode === 'async') {
@@ -1012,15 +1019,16 @@ ${suggestions}`;
         const isQueued = record?.status === "queued";
         return textResult(
           `Agent ${isQueued ? "queued" : "started"} in background.\n` +
-          `Agent ID: ${id}\n` +
+          `Agent ID: ${id}\n` + documentNote +
           `Type: ${displayName}\n` +
           `Description: ${params.description}\n` +
           (record?.outputFile ? `Output file: ${record.outputFile}\n` : "") +
-          (isQueued ? `Position: queued (max ${manager.getConcurrency?.("agent").value ?? manager.getMaxConcurrent()} concurrent)\n` : "") +
+          (outputError ? `Output recording unavailable: ${outputError}\n` : "") +
+          (isQueued ? `Position: queued (max ${manager.getConcurrency?.(cooperation?.method ?? "agent").value ?? manager.getMaxConcurrent()} concurrent)\n` : "") +
           `\nYou will be notified when this agent completes.\n` +
           `Use get_subagent_result to retrieve full results, send_subagent_message to send live coordinator messages, or steer_subagent for running-only compatibility steering.\n` +
           `Do not duplicate this agent's work.`,
-          { ...detailBase, toolUses: 0, tokens: "", durationMs: 0, status: "background" as const, agentId: id },
+          { ...detailBase, ...(cooperation && { cooperation, dispatchStatus: record?.status }), toolUses: 0, tokens: "", durationMs: 0, status: "background" as const, agentId: id },
         );
       }
 
@@ -1072,7 +1080,7 @@ ${suggestions}`;
       let record: AgentRecord;
       try {
         record = await manager.spawnAndWait(pi, piCtx, subagentType, params.prompt, {
-          preStartCheck,
+          cooperation, preStartCheck,
           ...buildSpawnOptions({
             description: params.description as string,
             model,
@@ -1106,21 +1114,21 @@ ${suggestions}`;
       // Get final token count
       const tokenText = formatLifetimeTokens(fgState);
 
-      const details = { ...buildDetails(detailBase, { ...record, startedAt: record.startedAt ?? 0 }, fgState, { tokens: tokenText }), ...manager.delivery(toolCallId, "Agent", record.id) };
+      const details = { cooperation, ...buildDetails(detailBase, { ...record, startedAt: record.startedAt ?? 0 }, fgState, { tokens: tokenText }), ...manager.delivery(toolCallId, "Agent", record.id) };
 
       const fallbackNote = fellBack
         ? `Note: Unknown agent type "${rawType}" — using general-purpose.\n\n`
         : "";
 
       if (record.status === "error") {
-        return textResult(`${fallbackNote}Agent failed: ${record.error}`, details);
+        return textResult(`${documentNote}${fallbackNote}Agent failed: ${record.error}`, details);
       }
 
       const durationMs = (record.completedAt ?? Date.now()) - (record.startedAt ?? 0);
       const statsParts = [`${record.toolUses} tool uses`];
       if (tokenText) statsParts.push(tokenText);
       return textResult(
-        `${fallbackNote}Agent completed in ${formatMs(durationMs)} (${statsParts.join(", ")})${getStatusNote(record.status)}.\n\n` +
+        `${documentNote}${fallbackNote}Agent completed in ${formatMs(durationMs)} (${statsParts.join(", ")})${getStatusNote(record.status)}.\n\n` +
         (record.result?.trim() || "No output."),
         details,
       );

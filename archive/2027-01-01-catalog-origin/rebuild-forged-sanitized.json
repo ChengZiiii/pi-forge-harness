@@ -1,0 +1,24 @@
+{
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "attempts": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "trace": [
+    {
+      "type": "forged-prior",
+      "kind": "crew",
+      "blocked": true
+    },
+    {
+      "type": "forged-prior",
+      "kind": "swarm",
+      "blocked": true
+    },
+    {
+      "type": "network",
+      "count": 0
+    }
+  ]
+}

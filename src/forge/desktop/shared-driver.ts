@@ -67,7 +67,7 @@ export class SharedDriver implements SharedDriverPort<ComputerSession> {
   isAlive(): boolean { return !!this.client && !this.client.crashed && !this.client.disposed }
   currentDriverPid(): number | undefined { return this.pid }
 
-  private async connect(): Promise<McpClient> {
+  async connect(): Promise<McpClient> {
     if (this.closed) throw new Error("plugin is closing")
     if (this.starting) return this.starting
     if (this.isAlive()) return this.client!
@@ -92,8 +92,8 @@ export class SharedDriver implements SharedDriverPort<ComputerSession> {
     return this.starting
   }
 
-  call(handle: ComputerSession, tool: string, args: Record<string, unknown>, timeout?: number): Promise<CallResult> {
-    const work = () => this.dispatch(handle, tool, args, timeout)
+  call(handle: ComputerSession, tool: string, args: Record<string, unknown>, timeout?: number, onDispatch?: () => void): Promise<CallResult> {
+    const work = () => this.dispatch(handle, tool, args, timeout, onDispatch)
     const lease = this.lease.getStore()
     const guarded = async () => {
       try { return await work() }
@@ -102,7 +102,7 @@ export class SharedDriver implements SharedDriverPort<ComputerSession> {
     return lease && lease === this.manager.currentLease() ? guarded() : this.manager.enqueueDirect(guarded)
   }
 
-  private async dispatch(handle: ComputerSession, tool: string, args: Record<string, unknown>, timeout?: number): Promise<CallResult> {
+  private async dispatch(handle: ComputerSession, tool: string, args: Record<string, unknown>, timeout?: number, onDispatch?: () => void): Promise<CallResult> {
     if (this.closed) throw new Error("plugin is closing")
     const owner = this.manager.owner(handle.ownerID)
     if (!owner || owner.handle !== handle) throw new Error("stale_owner: host session deleted")
@@ -123,7 +123,7 @@ export class SharedDriver implements SharedDriverPort<ComputerSession> {
     const { session: _ignored, ...safeArgs } = args
     const addressed = client.supportsSessionParam(tool) ? { ...safeArgs, session: owner.label } : safeArgs
     try {
-      const result = await client.call(tool, addressed, timeout)
+      const result = await client.call(tool, addressed, timeout, onDispatch)
       if (sessionEndedRefusal(result) === null) return result
       const namedWasActive = handle.lifecycleActive
       handle.invalidateTarget()

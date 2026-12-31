@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ForgeLedger } from "../src/forge/ledger.js";
 
 const dirs: string[] = [];
@@ -36,6 +37,15 @@ function create(ledger: ForgeLedger, generation: number, input: Partial<Paramete
 }
 
 describe("message audit ledger", () => {
+  it("isolates unavailable inventory counts", () => {
+    const { dir, ledger } = setup();
+    try {
+      const db = new DatabaseSync(path.join(dir, "ledger.sqlite"));
+      try { db.exec("DROP TABLE messages"); } finally { db.close(); }
+      expect(ledger.stats()).toMatchObject({ messages: null, runs: 1, attempts: 0 });
+    } finally { ledger.close(); }
+  });
+
   it("dedupes calls, rejects payload conflicts, and allocates directional sequences", () => {
     const { ledger, generation } = setup();
     try {

@@ -1,0 +1,27 @@
+{
+  "sessions": [
+    [
+      {
+        "user": "隔离测试，仅起草。只调用一次 workflow_create，kind plan，title 和 goal 均为 TrustChe"
+      },
+      {
+        "tool": "workflow_create",
+        "error": true,
+        "reason": "trusted project required"
+      },
+      {
+        "user": "补测旧入口：先调 run_control({action:\"managed\"}) 仅展示受管工具，不启动。然后用显示出的 plan"
+      },
+      {
+        "tool": "run_control",
+        "error": false
+      },
+      {
+        "tool": "plan_write",
+        "error": true,
+        "reason": "{\n  \"error\": \"Original not saved or unconfirmed: .pi/forge/plans/452f204cece35d4831e4fd16-trustlegacy.md: Ledger saved; preserve edits, repair the path and retry the same revision: Error: frozen shell check refused: attached workflow project is not currently trusted\",\n  \"session\": \"01"
+      }
+    ]
+  ],
+  "originals": []
+}

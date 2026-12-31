@@ -8,7 +8,7 @@
 
 import { spawn } from "node:child_process"
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs"
-import { join, resolve, sep } from "node:path"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { killTree, shellSpawn } from "./proc.js"
 export const DEFAULT_TIMEOUT_SEC = 120
 export const MAX_TIMEOUT_SEC = 600
@@ -102,7 +102,8 @@ function truncateOutput(output: string): string {
 function insideWorktree(worktree: string, file: string): boolean {
   const root = resolve(worktree)
   const abs = resolve(root, file)
-  return abs === root || abs.startsWith(root + sep)
+  const rel = relative(root, abs)
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel))
 }
 
 async function runShellItem(item: Extract<CheckItem, { kind: "shell" }>, index: number, worktree: string, signal?: AbortSignal, beforeShell?: () => void): Promise<CheckOutcome> {
@@ -141,15 +142,15 @@ function runContainsItem(item: Extract<CheckItem, { kind: "contains" }>, index: 
   if (!insideWorktree(worktree, item.file)) {
     return { index, kind: "contains", label, ok: false, detail: "path escapes the workspace boundary", durationMs: Date.now() - started }
   }
-  const abs = join(worktree, item.file)
+  const abs = resolve(worktree, item.file)
   let content: string
   try {
     // File checks follow the same bounded, single-link regular-file rules as
     // scoped worker files: no symlink traversal, no hard-link aliasing, max 4 MiB.
     const normalizedRoot = realpathSync(worktree)
-    const relative = item.file.replace(/\\/g, "/").split("/").filter(Boolean)
+    const parts = relative(resolve(worktree), abs).split(sep).filter(Boolean)
     let current = normalizedRoot
-    for (const part of relative) {
+    for (const part of parts) {
       if (part === "." ) continue
       if (part === "..") throw new Error("path escapes the workspace boundary")
       current = join(current, part)
@@ -165,10 +166,11 @@ function runContainsItem(item: Extract<CheckItem, { kind: "contains" }>, index: 
     const fd = openSync(current, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
     try {
       const opened = fstatSync(fd, { bigint: true })
-      const buffer = Buffer.alloc(4 * 1024 * 1024 + 1)
+      if (opened.size > 4n * 1024n * 1024n) throw new Error("check target exceeds 4 MiB")
+      const buffer = Buffer.alloc(Number(opened.size) + 1)
       let length = 0, count: number
       while (length < buffer.length && (count = readSync(fd, buffer, length, buffer.length - length, null)) > 0) length += count
-      if (length > 4 * 1024 * 1024) throw new Error("check target exceeds 4 MiB")
+      if (length === buffer.length) throw new Error("check target changed during read")
       const after = lstatSync(current, { bigint: true })
       if (opened.dev !== before.dev || opened.ino !== before.ino || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1n || after.isSymbolicLink()) throw new Error("check target changed during read")
       content = buffer.subarray(0, length).toString("utf8")

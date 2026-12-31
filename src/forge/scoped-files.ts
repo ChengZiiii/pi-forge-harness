@@ -1,5 +1,6 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync, ftruncateSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
 import path from "node:path";
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -85,7 +86,12 @@ function withFile<T>(cwd: string, prepared: Prepared, input: string, write: bool
         const now = fstatSync(fd, { bigint: true }), cur = lstatSync(target, { bigint: true });
         if (now.dev !== stat.dev || now.ino !== stat.ino || now.nlink !== 1n || cur.dev !== stat.dev || cur.ino !== stat.ino || cur.nlink !== 1n) throw new Error("Target changed during operation");
       };
-      return action(fd, confirm, true);
+      const value = action(fd, confirm, true);
+      confirm();
+      claim.dev = stat.dev;
+      claim.ino = stat.ino;
+      claim.missing = false;
+      return value;
     } finally { closeSync(fd); }
   }
   inspect(target);
@@ -105,12 +111,15 @@ function withFile<T>(cwd: string, prepared: Prepared, input: string, write: bool
   } finally { closeSync(fd); }
 }
 function readBounded(fd: number): string {
-  if (fstatSync(fd, { bigint: true }).size >= BigInt(MAX_BYTES)) throw new Error("File must be smaller than 4 MiB");
-  const buffer = Buffer.alloc(MAX_BYTES);
+  const size = fstatSync(fd, { bigint: true }).size;
+  if (size >= BigInt(MAX_BYTES)) throw new Error("File must be smaller than 4 MiB");
+  const buffer = Buffer.alloc(Number(size) + 1);
   let length = 0, count: number;
   while (length < buffer.length && (count = readSync(fd, buffer, length, buffer.length - length, length)) > 0) length += count;
-  if (length >= MAX_BYTES) throw new Error("File must be smaller than 4 MiB");
-  return buffer.subarray(0, length).toString("utf8");
+  if (length === buffer.length) throw new Error("File changed during read");
+  const bytes = buffer.subarray(0, length);
+  if (!isUtf8(bytes)) throw new Error("File is not valid UTF-8 text");
+  return bytes.toString("utf8");
 }
 function replace(fd: number, content: string): void {
   const data = Buffer.from(content);
@@ -131,12 +140,12 @@ export function scopedFileTools(cwd: string, prepared: Prepared, names: readonly
   const read: ToolDefinition<typeof readSchema> = {
     name: "read", label: "Read", description: "Read an authorized existing file.", parameters: readSchema,
     async execute(_id, args) {
+      if (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 1)) throw new Error("Invalid offset");
+      if (args.limit !== undefined && (!Number.isSafeInteger(args.limit) || args.limit < 1)) throw new Error("Invalid limit");
       return withFile(cwd, prepared, args.path, false, (fd, confirm) => {
         const text = readBounded(fd); confirm();
         const target = resolveInput(prepared.root, args.path);
         versions.set(key(target), hash(text));
-        if (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 1)) throw new Error("Invalid offset");
-        if (args.limit !== undefined && (!Number.isSafeInteger(args.limit) || args.limit < 1)) throw new Error("Invalid limit");
         return result(args.offset === undefined && args.limit === undefined ? text : text.split("\n").slice((args.offset ?? 1) - 1, args.limit === undefined ? undefined : (args.offset ?? 1) - 1 + args.limit).join("\n"));
       });
     },

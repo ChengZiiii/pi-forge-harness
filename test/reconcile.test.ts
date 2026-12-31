@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+vi.mock("node:fs", async importOriginal => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  return { ...original, openSync: vi.fn(original.openSync) };
+});
 vi.mock("../src/agent-runner.js", () => ({
   runAgent: vi.fn(() => new Promise(() => {})),
   resumeAgent: vi.fn(),
@@ -14,6 +18,7 @@ import { ForgeLedger } from "../src/forge/ledger.js";
 import { AgentManager } from "../src/agent-manager.js";
 import { registerAgents } from "../src/agent-types.js";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SwarmLedger, SwarmTask } from "../src/forge/workflows/swarm-scheduler.js";
@@ -99,8 +104,8 @@ describe("durable workflow manager bridge", () => {
     writeFileSync(path.join(dir, "result.txt"), "not yet");
     first.claims = [{ path: "result.txt", mode: "write" }];
     next.claims = [{ path: "result.txt", mode: "read" }];
-    first.acceptance = ["result has expected content"];
-    first.checks = [{ kind: "contains", file: "result.txt", text: "verified" }];
+    first.acceptance = ["result has expected content", "result has another marker"];
+    first.checks = [{ kind: "contains", file: "result.txt", text: "verified" }, { kind: "contains", file: "result.txt", text: "marker" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 2, state: "active", ownedChildren: [], tasks: [first, next] } });
     authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation); 
@@ -124,10 +129,14 @@ describe("durable workflow manager bridge", () => {
       writeFileSync(path.join(dir, "result.txt"), Buffer.alloc(4 * 1024 * 1024 + 1));
       bridge.reconcile();
       expect(workflows.getState("s", "o").swarm!.tasks[0].attempts[0].checkFailure).toContain("exceeds 4 MiB");
-      writeFileSync(path.join(dir, "result.txt"), "verified");
+      writeFileSync(path.join(dir, "result.txt"), "verified marker");
+      const open = vi.mocked(fs.openSync);
+      open.mockClear();
       bridge.reconcile();
+      expect(open.mock.calls.filter(([file]) => file === path.join(dir, "result.txt"))).toHaveLength(1);
       const tasks = workflows.getState("s", "o").swarm!.tasks;
       expect(tasks.map(t => t.state)).toEqual(["accepted", "running"]);
+      expect(tasks[0].attempts[0].evidence).toHaveLength(2);
       expect(tasks[0].attempts[0].evidence?.[0]).toContain("sha256=");
       expect(ledger.getAttempt(id).accepted).toBe(1);
       expect(tasks[1].attempts).toHaveLength(1);
@@ -239,7 +248,7 @@ describe("durable workflow manager bridge", () => {
     workflows.attach(ledger, "r", generation, "s");
     writeFileSync(path.join(dir, "result.txt"), "already verified");
     const t = task("t", "ready"); t.claims = [{ path: "result.txt", mode: "read" }];
-    t.acceptance = ["result is verified"]; t.checks = [{ kind: "contains", file: "result.txt", text: "verified" }];
+    t.acceptance = ["result is verified", "result exists"]; t.checks = [{ kind: "contains", file: "result.txt", text: "verified" }, { kind: "contains", file: "result.txt", text: "already" }];
     workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [t] } });
     authorizeFixture(workflows, api, dir);
     const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
@@ -256,16 +265,51 @@ describe("durable workflow manager bridge", () => {
       expect(current.state).toBe("reported");
       expect(current.attempts).toHaveLength(1);
       expect(current.attempts[0].checkFailure).toContain("Pre-existing content already satisfied check");
-      expect(() => bridge.accept("o", "t", ["independently confirmed no change needed"])).toThrow(/trusted no-modification/);
+      const evidence = ["independently confirmed no change needed", "independently confirmed existence"];
+      const open = vi.mocked(fs.openSync); open.mockClear();
+      expect(() => bridge.accept("o", "t", evidence)).toThrow(/trusted no-modification/);
+      expect(open.mock.calls.filter(([file]) => file === path.join(dir, "result.txt"))).toHaveLength(1);
       expect(ledger.getAttempt(id).accepted).toBe(0);
-      bridge.accept("o", "t", ["independently confirmed no change needed"], { trustedDecision: true });
+      open.mockClear();
+      bridge.accept("o", "t", evidence, { trustedDecision: true });
+      expect(open.mock.calls.filter(([file]) => file === path.join(dir, "result.txt"))).toHaveLength(1);
       current = workflows.getState("s", "o").swarm!.tasks[0];
       expect(current.state).toBe("accepted");
-      expect(current.attempts[0].noModification).toEqual({ reason: expect.stringContaining("Pre-existing content"), evidence: ["independently confirmed no change needed"], checks: ["result.txt"], trusted: true });
+      expect(current.attempts[0].noModification).toEqual({ reason: expect.stringContaining("Pre-existing content"), evidence, checks: ["result.txt", "result.txt"], trusted: true });
       expect(ledger.getAttempt(id).accepted).toBe(1);
-      bridge.accept("o", "t", ["independently confirmed no change needed"], { trustedDecision: true });
+      bridge.accept("o", "t", evidence, { trustedDecision: true });
       expect(() => bridge.accept("o", "t", ["different evidence"])).toThrow(/different evidence/);
       expect(workflows.getState("s", "o").swarm!.tasks[0].state).toBe("accepted");
+    } finally { manager.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("does not treat an unreadable baseline as an absent file", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "forge-unknown-baseline-"));
+    const ledger = new ForgeLedger(path.join(dir, "ledger.sqlite"));
+    ledger.createRun({ runId: "r", project: dir, parentSession: "s" });
+    const generation = ledger.acquireControl("r", "owner"), api = { on: vi.fn() } as any;
+    const workflows = registerWorkflows(api, { verifySnapshot: () => true, verifyDecision: decision => decision.id === "fixture-run" && decision.action === "run" });
+    workflows.attach(ledger, "r", generation, "s");
+    writeFileSync(path.join(dir, "result.txt"), "already verified");
+    linkSync(path.join(dir, "result.txt"), path.join(dir, "other.txt"));
+    const t = task("t", "ready"); t.claims = [];
+    t.acceptance = ["result is verified"]; t.checks = [{ kind: "contains", file: "result.txt", text: "verified" }];
+    workflows.bind({ session: "s", object: "o", generation: 0, mode: "swarm", paused: false, stopped: false, consumed: [], swarm: { version: 1, runId: "r", owner: "s", objective: "x", revision: 0, seats: 1, state: "active", ownedChildren: [], tasks: [t] } });
+    authorizeFixture(workflows, api, dir);
+    const manager = new AgentManager(); manager.setPersistence(ledger, "r", generation);
+    const bridge = new WorkflowReconciler(api, manager, workflows, ledger, "r", generation, "s", { cwd: dir } as any);
+    try {
+      bridge.reconcile();
+      const attempt = workflows.getState("s", "o").swarm!.tasks[0].attempts[0];
+      expect(attempt.baseline).toEqual({});
+      unlinkSync(path.join(dir, "other.txt"));
+      ledger.bind(attempt.callId, generation, "child"); ledger.start(attempt.callId, generation);
+      ledger.recordResult(attempt.callId, generation, "child", attempt.callId, JSON.stringify({ status: "completed", outcome: "executed", result: "report" }));
+      ledger.confirmStopped(attempt.callId, "confirmed"); bridge.reconcile();
+      expect(workflows.getState("s", "o").swarm!.tasks[0].attempts[0].checkFailure).toContain("Baseline unavailable");
+      expect(ledger.getAttempt(attempt.callId).accepted).toBe(0);
+      bridge.accept("o", "t", ["independent evidence"], { trustedDecision: true });
+      expect(ledger.getAttempt(attempt.callId).accepted).toBe(1);
     } finally { manager.dispose(); ledger.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 

@@ -3,7 +3,7 @@ import { renderPlan } from "../src/forge/workflows/plan-file.js";
 import { scopedRequirements } from "../src/forge/workflows/work-context.js";
 import { projectWorkflowWidget } from "../src/forge/workflows/workflow-widget.js";
 import { expect, it } from "vitest";
-import { fixture, proposal } from "./workflow-admission-fixture.js";
+import { fixture, launchFixture, proposal } from "./workflow-admission-fixture.js";
 import { reviseArrangement, type ArrangementUpdate } from "../src/forge/workflows/arrangement.js";
 import { selectModeReady } from "../src/forge/workflows/swarm-scheduler.js";
 import type { WorkflowState } from "../src/forge/workflows/workflow-types.js";
@@ -95,4 +95,19 @@ it("keeps the original mapped entry pending when later Crew work changes IDs", (
   const { workflows } = fixture();
   workflows.bind(next);
   expect(workflows.settleMapped(next.session, next.object)).toEqual(["A/1: pending later"]);
+});
+
+it("leaves a withdrawn Swarm mapping pending; stale unissued work does not retain a claim", () => {
+  const f = fixture(), state = initial("swarm");
+  launchFixture(f);
+  const task = state.swarm!.tasks[0]!;
+  task.claims = [{ path: "out", mode: "write" }];
+  state.swarm!.tasks.push({ ...task, id: "independent" });
+  state.mappedPlans = [{ kind: "plan", objectId: "missing", revision: 1, digest: "a".repeat(64), links: [{ task: job.id, entry: 1 }] }];
+  state.arrangement!.original.plans = state.mappedPlans;
+  f.workflows.bind(state);
+  expect(f.workflows.dispatch(state.session, state.object).map(t => t.id)).toEqual(["independent"]);
+  const next = reviseArrangement(state, { generation: 0, tasks: [{ ...job, id: "replacement" }], reason: "replace", remove: [job.id] }, () => "role");
+  expect(next.settlementGaps).toEqual([`missing/1: pending ${job.id}`]);
+  expect(next.swarm!.tasks.at(-1)?.attempts).toEqual([]);
 });

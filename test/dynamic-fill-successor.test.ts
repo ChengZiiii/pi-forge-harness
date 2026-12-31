@@ -37,6 +37,20 @@ it("restores nested fills alongside an independent ask and keeps final mandatory
   expect(advanceEngine(preview, final.state, { ...final.ready[0], kind: "check", exitCode: 0, stopped: true, evidence: "pass" }, { fills }).result).toEqual({ left: true, right: false });
 });
 
+it("accepts an independent fill in a program with a separate Channel", () => {
+  const b = JSON.parse(bindings);
+  b.inputs = { src: { type: "bool", value: true } };
+  b.groups.consumer = { ...b.groups.readers, inputs: { item: "bool" } };
+  const body = [hole, { id: "send", op: "emit", channel: "work", value: "src" },
+    { id: "consume", op: "consume", channel: "work", parallel: 1, max: 1, group: "consumer" }];
+  const preview = parseProgram(JSON.stringify({ v: 1, limits: { steps: 32, parallel: 1, attempts: 32, seconds: 600, fills: 3 }, channels: { work: { type: "bool", capacity: 1, maxItems: 1 } }, body, final: ["suite"] }), JSON.stringify(b));
+  const fills = { project: "p", session: "s", overlay: emptyOverlay() };
+  const started = advanceEngine(preview, state(), undefined, { fills });
+  const first = started.ready.find(i => i.site)!;
+  const req = requestFill(fills.overlay, first.site!, first.requestId, 10, () => {})!;
+  expect(() => installFill(preview, fills.overlay, first.site!, req, JSON.stringify({ body: [stage], return: "read" }), 1, () => true)).not.toThrow();
+});
+
 it("seeds only revalidated successor stages and refuses stale evidence", () => {
   const key = { instance: "body/read", task: "job", input: "in", permission: "read", artifacts: "a", checks: "c", dependencies: [] };
   const raw = program([stage, { ...stage, id: "retry" }]);

@@ -475,6 +475,8 @@ describe("worker external extensions: screening, audit, and conflicts", () => {
       { label: "remote default", source: `const factory = (pi) => {};\nexport default factory;`, code: "audit_failed" },
       { label: "non-literal tool name", source: `export default function (pi) { const name = "forge_echo_ext"; pi.registerTool({ name, label: "x", description: "x", parameters: { type: "object" }, execute() {} }); }`, code: "audit_failed" },
       { label: "core tool conflict", source: echoSource("read"), code: "registration_conflict" },
+      { label: "workflow write conflict", source: echoSource("workflow_update"), code: "registration_conflict" },
+      { label: "goal status conflict", source: echoSource("goal_status"), code: "registration_conflict" },
       { label: "forged extra export", source: `export * from "node:fs";\n${echoSource("forge_echo_ext")}`, code: "audit_failed" },
     ];
 

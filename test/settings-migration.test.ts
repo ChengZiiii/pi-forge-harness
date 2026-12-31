@@ -465,6 +465,18 @@ describe("D1 settings file rename and migration", () => {
     expect(existsSync(join(otherDir, ".pi"))).toBe(false);
   });
 
+  it("reports an occupied global writer without touching the lock", () => {
+    writeJson(globalCanonical(), { progressiveToolDisclosure: false });
+    const lock = globalCanonical() + ".writer";
+    mkdirSync(lock);
+    const result = saveAndEmitChanged({}, "saved", vi.fn(), projectDir, { settingId: "progressiveToolDisclosure", globalPatch: { progressiveToolDisclosure: true } });
+    expect(result.level).toBe("warning");
+    expect(result.error).toContain(".writer");
+    expect(result.error).toContain("retry");
+    expect(existsSync(lock)).toBe(true);
+    expect(JSON.parse(readFileSync(globalCanonical(), "utf8")).progressiveToolDisclosure).toBe(false);
+  });
+
   it("rejects a competing writer without removing its lock, then saves after release", () => {
     writeProject(projectCanonical(), { maxConcurrent: 1, unrelated: "keep" });
     const lock = projectCanonical() + ".writer";
@@ -589,6 +601,7 @@ describe("D1 settings file rename and migration", () => {
         { settingId: "language" },
       );
       expect(failToast).toEqual({
+        error: expect.any(String),
         message: "语言已设为 中文（仅本会话生效；持久化失败）",
         level: "warning",
       });

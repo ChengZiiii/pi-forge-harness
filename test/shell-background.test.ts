@@ -637,6 +637,18 @@ describe("background admission and launch (5.2)", () => {
     expect(launch).toHaveBeenCalledTimes(1);
   });
 
+  it("retains tail lines and marks a large output chunk truncated", async () => {
+    ctxA.ui.confirm.mockResolvedValue(true);
+    const launch = makeLaunch();
+    const receipt = await request({ id: "large-output", launch: launch.launch });
+    launch.output("x".repeat(70000) + "\nfirst\nlast\n");
+    launch.finish({ exitCode: 0 });
+    await Promise.all(backgroundCompletions(manager));
+    const view = getBackgroundTask(ctxA.ctx, manager, receipt)!;
+    expect(view.outputTail.slice(-2)).toEqual(["first", "last"]);
+    expect(view.outputTruncated).toBe(true);
+  });
+
   it("bounds and sanitizes output summaries", async () => {
     ctxA.ui.confirm.mockResolvedValue(true);
     const launch = makeLaunch();
@@ -807,6 +819,24 @@ describe("background termination, notifications and lifecycle (5.3)", () => {
     expect(ctxA.ui.notify).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["rg needle .", /Search|搜索/], ["npm test", /Build\/test|构建\/测试/], ["printf hello", /Command|命令/],
+  ] as const)("shows the actual category of promoted %s", async (command, label) => {
+    vi.useFakeTimers();
+    ctxA.ctx.mode = "rpc";
+    const done = deferred<any>();
+    await adoptBackground(ctxA.ctx, {
+      id: "category", command, cwd: dir, seconds: 120, env: {}, startedAt: Date.now(),
+      handle: { done: done.promise, stop() {} }, attachOutput() {},
+    });
+    vi.advanceTimersByTime(1000);
+    const lines = ctxA.ui.setWidget.mock.lastCall[1];
+    expect(lines[0]).toMatch(label);
+    expect(lines[1]).toMatch(/background|后台/);
+    done.resolve({ exitCode: 0, rootExited: true });
+    await Promise.all(backgroundCompletions(manager));
+  });
+
   it("adopts a foreground deadline handle as an owned task without a new approval or launch", async () => {
     const done = deferred<any>();
     let stopCause: string | undefined;
@@ -883,6 +913,10 @@ describe("background termination, notifications and lifecycle (5.3)", () => {
     ctxA.ui.confirm.mockResolvedValue(true);
     const launch = makeLaunch();
     const receipt = await request({ id: "reconnect-1", launch: launch.launch });
+    // A proposed switch may be cancelled before session_start.
+    pi.emit("session_before_switch", {}, ctxA.ctx);
+    expect(launch.stopSignal?.aborted).toBe(false);
+    expect(getBackgroundTask(ctxA.ctx, manager, receipt)?.status).toBe("running");
     // Reconnect/reload of the same session: no replay, task still queryable.
     pi.emit("session_start", {}, ctxA.ctx);
     expect(launch.count).toBe(1);

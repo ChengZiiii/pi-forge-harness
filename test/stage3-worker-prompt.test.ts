@@ -98,7 +98,13 @@ describe("stage3 bounded worker brief", () => {
       id: "t2", state: "ready", description: "D".repeat(3000), dependencies: ["t"], claims: [{ path: "f", mode: "write" }],
       acceptance: ["C".repeat(1000)], attempts: [],
     };
+    for (let i = 1; i <= 14; i++) {
+      swarm.tasks.push({ ...swarm.tasks[0]!, id: `dep-${i}` });
+      task.dependencies.push(`dep-${i}`);
+    }
     const prompt = buildWorkerPrompt(swarm as any, task as any);
+    expect(prompt).toContain("write: f");
+    expect(prompt).toContain("C".repeat(299));
     expect(prompt.length).toBeLessThanOrEqual(5000);
     expect(prompt).not.toContain("R".repeat(601));
     expect(prompt).not.toContain("D".repeat(1201));

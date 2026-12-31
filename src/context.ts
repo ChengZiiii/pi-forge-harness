@@ -35,30 +35,13 @@ export function extractText(content: unknown[]): string {
  * into what has been discussed/done so far.
  */
 export function buildParentContext(ctx: ExtensionContext): string {
-  const entries = ctx.sessionManager.getBranch();
-  if (!entries || entries.length === 0) return "";
-
   const parts: string[] = [];
-
-  for (const entry of entries) {
-    if (entry.type === "message") {
-      const msg = entry.message;
-      if (msg.role === "user") {
-        const text = (typeof msg.content === "string"
-          ? msg.content
-          : extractText(msg.content)
-        ).trim();
-        if (text) parts.push(`[User]: ${text}`);
-      } else if (msg.role === "assistant") {
-        const text = extractText(msg.content).trim();
-        if (text) parts.push(`[Assistant]: ${text}`);
-      }
-      // Skip toolResult messages — too verbose for context
-    } else if (entry.type === "compaction") {
-      // Include compaction summaries — they're already condensed
-      if (entry.summary) {
-        parts.push(`[Summary]: ${entry.summary}`);
-      }
+  for (const msg of ctx.sessionManager.buildSessionProjection().messages) {
+    if (msg.role === "user" || msg.role === "assistant") {
+      const text = (typeof msg.content === "string" ? msg.content : extractText(msg.content)).trim();
+      if (text) parts.push(`[${msg.role === "user" ? "User" : "Assistant"}]: ${text}`);
+    } else if (msg.role === "compactionSummary" && msg.summary) {
+      parts.push(`[Summary]: ${msg.summary}`);
     }
   }
 

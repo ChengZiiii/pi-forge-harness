@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { canonicalClaimPath } from "../forge/ledger.js";
 import { t } from "../i18n.js";
+import { currentTrust } from "../current-trust.js";
 import { readWorkflowDelivery } from "../forge/workflows/markdown-delivery.js";
 import { workNotesDigest, missingBindings, verifiedTemplateValue, portableProjectDefinition, listProjectWorkflowFiles, publicProjectFile, type ProjectFile, type ProjectFileKind } from "../forge/workflows/project-workflow-files.js";
 import { fileStatus } from "../forge/workflows/project-work.js";
@@ -79,7 +80,8 @@ function fileEntry(raw: ProjectFile, location?: string, note?: string): ProjectE
       const item = displayProjectFile(raw);
       return [...baseDetail(source, location), `${scope} · ${clean(item.id)} · ${t("Revision", "版本")}: ${clean(item.revision)}`,
         ...(item.kind === "plan" ? [
-          ...((item.notes?.marks ?? []).map(m => `${m.done ? "[x]" : "[ ]"} ${clean(m.id)} · ${clean(m.text)}`)),
+          ...((item.notes?.marks ?? []).flatMap(m => [ `${m.done ? "[x]" : "[ ]"} ${clean(m.id)} · ${clean(m.text)}`,
+            ...m.evidence.map(value => `${t("Task evidence", "任务证据")}: ${clean(value)}`) ])),
           `${t("Recorded acceptance", "文档验收记录")}: ${fileStatus(item) === "open" ? t("not verified", "未核实") : strings(item.notes?.results).map(clean).join("; ")}`,
           ...(location ? [t("Continue the original: ask to select this path and its current digest. For an independent draft use", "继续原件：请指定此路径并选用当前摘要。另作独立草稿用") + ` /workflow files derive plan ${clean(item.id)} <new-id>`] : []),
         ] : []),
@@ -112,7 +114,10 @@ function projectFileEntries(project: string, kind: WorkflowProjectKind, workflow
         entry.summary = [entry.summary, row.status, ...warnings].join(" · ");
         result.push(entry);
       }
-      for (const issue of page.issues) if (issue.path && folders.includes(issue.path.replaceAll("\\", "/").split("/")[2]) && issue.error.includes("unavailable for dependent work")) unavailablePaths.add(issue.path);
+      for (const issue of page.issues) {
+        if (!issue.path) unavailablePaths.add(issue.error);
+        else if (folders.includes(issue.path.replaceAll("\\", "/").split("/")[2]) && issue.error.includes("unavailable for dependent work")) unavailablePaths.add(`${issue.path} · ${issue.error}`);
+      }
       offset = page.nextOffset;
     } while (offset !== undefined);
     return [...result, ...Array.from(unavailablePaths, unavailable)];
@@ -230,13 +235,17 @@ function reportEntries(project: string): ProjectEntry[] {
     detail: [t("No report contents were exposed.", "未暴露报告内容。") ] }]; }
   for (const name of names) {
     const chain = name.slice(0, -3), relative = `${folder}/${name}`;
+    let detail: string[] | undefined;
     result.push({ id: `report:${chain}`, title: clean(`${t("Report", "报告")} · ${chain}`),
       summary: clean(`${t("Managed delivery report", "受管交付报告")} · ${relative}`),
       get detail() {
-        const report = readWorkflowDelivery(project, chain, relative);
-        return [...baseDetail(t("Project report", "项目报告"), relative), historical(),
-          ...(report.status === "available" ? clean(report.text).split(String.fromCharCode(10))
-            : [t("Missing item: valid managed delivery section.", "缺失项：有效的受管交付区块。")])];
+        if (!detail) {
+          const report = readWorkflowDelivery(project, chain, relative);
+          detail = [...baseDetail(t("Project report", "项目报告"), relative), historical(),
+            ...(report.status === "available" ? clean(report.text).split(String.fromCharCode(10))
+              : [t("Missing item: valid managed delivery section.", "缺失项：有效的受管交付区块。")])];
+        }
+        return detail;
       } });
   }
   return result;
@@ -375,9 +384,8 @@ export async function showWorkflowProject(ctx: ExtensionContext, kind: WorkflowP
   try { project = canonicalClaimPath(ctx.cwd); } catch { current = undefined; return; }
   const valid = () => {
     try {
-      return current === release && alive() && ctx.sessionManager.getSessionId() === session && ctx.isProjectTrusted()
-        && canonicalClaimPath(ctx.cwd) === project && !workflows.getDynamicHost()?.isWorker()
-        && (!workflows.trustedCheckRoot || canonicalClaimPath(workflows.trustedCheckRoot()) === project);
+      return current === release && alive() && ctx.sessionManager.getSessionId() === session && currentTrust(ctx)
+        && canonicalClaimPath(ctx.cwd) === project && !workflows.getDynamicHost()?.isWorker();
     } catch { return false; }
   };
   const watch = setInterval(() => { if (!valid()) release(); }, 500);

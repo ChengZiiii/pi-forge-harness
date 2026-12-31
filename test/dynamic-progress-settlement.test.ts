@@ -21,7 +21,9 @@ function pipeline(channel: boolean, attempts = 1, mapped = false) {
   const generation = ledger.acquireControl(runId, 'owner');
   workflows.attach(ledger, runId, generation, session);
   workflows.configureRoleResolver(session, role => `fixture:${role}`);
-  const service = launchFixture({ ...f, runId, session, ownerGeneration: generation });
+  const service = launchFixture({ ...f, runId, session, ownerGeneration: generation }, {
+    onStarted: (): string | undefined => runtime.wake(root, 'progress'),
+  });
   const ctx = { cwd: f.directory, sessionManager: { getSessionId: () => session }, isProjectTrusted: () => true } as any;
   f.handlers.get('session_start')!({}, ctx);
   writeFileSync(join(f.directory, 'check.mjs'), 'process.exitCode = 0;');
@@ -86,10 +88,11 @@ function pipeline(channel: boolean, attempts = 1, mapped = false) {
   const current = () => workflows.getState(session, 'progress');
   function control(action: 'cancel' | 'pause_dispatch' | 'resume_dispatch') {
     const ref = service.controlRef(session, 'progress')!;
-    expect(service.control(ref, action, trustedEvent(prep.prepared, Date.now(), { action, eventId: action, preparedRef: ref })).status).toBe('applied');
-    runtime.wake(root);
+    const result = service.control(ref, action, trustedEvent(prep.prepared, Date.now(), { action, eventId: action, preparedRef: ref }));
+    expect(result.status).toBe('applied');
+    return result;
   }
-  return { session, workflows, sent, read, current, control, errors, ledger, runId, generation, service, manager, restore: runtime.restore, dispose: runtime.dispose, wake: () => runtime.wake(root),
+  return { session, workflows, sent, read, current, control, errors, ledger, runId, generation, service, manager, progress: () => runtime.progress(session, root), restore: runtime.restore, dispose: runtime.dispose, wake: (target = root) => runtime.wake(target, 'progress'),
     async reply(raw = 'true', index = 0, error = false) { finish.get(sent[index])!(raw, error); await tick(); } };
 }
 
@@ -130,6 +133,84 @@ it.each(['cancel', 'invalid', 'expired', 'source', 'role'])('never revives a pau
     expect(p.ledger.getAttempt(p.sent[0]).accepted).toBe(0); expect(p.read().attempts[0].acceptance).toBeUndefined();
     expect(p.sent).toHaveLength(1); expect(p.read().budget.charged).toEqual(p.sent);
   } finally { vi.restoreAllMocks(); p.dispose(); }
+});
+
+it('does not restore a different root when the requested controller is missing', () => {
+  const p = pipeline(false);
+  try {
+    p.dispose();
+    p.wake('unrelated');
+    expect(p.progress()?.reason).toBe('controller inactive');
+  } finally { p.dispose(); }
+});
+
+it.each(['in flight', 'role drift'])('reports %s on resume without reverting the committed pause bit', async scenario => {
+  const p = pipeline(false);
+  try {
+    p.control('pause_dispatch');
+    if (scenario === 'role drift') {
+      await p.reply();
+      p.manager.workflowRoleDigest = () => 'changed';
+    }
+    p.dispose();
+    const result = p.control('resume_dispatch');
+    expect(p.current().paused).toBe(false);
+    const reason = scenario === 'role drift' ? 'role drift' : 'verify dispatch and stop: ' + p.sent[0];
+    expect(p.progress()?.reason).toBe(reason);
+    expect(result.reasons).toEqual([expect.stringContaining(reason)]);
+    expect(p.sent).toHaveLength(1);
+  } finally { p.dispose(); }
+});
+
+it('restores once after disposing the runtime in the same process', async () => {
+  const p = pipeline(false);
+  try {
+    p.control('pause_dispatch');
+    await p.reply();
+    p.dispose();
+    p.control('resume_dispatch');
+    p.wake();
+    expect(p.errors).toEqual([]);
+    expect(p.sent).toHaveLength(2);
+    expect(new Set(p.sent).size).toBe(2);
+    await p.reply('true', 1);
+    await vi.waitFor(() => expect(p.current().swarm?.state, p.read().error).toBe('closed'), { timeout: 5000 });
+    expect(p.sent).toHaveLength(2);
+    expect(p.read().attempts.every((a: any) => a.acceptance && a.stop)).toBe(true);
+  } finally { p.dispose(); }
+});
+
+it('restores a stopped retry after same-process runtime disposal without replaying it', async () => {
+  const p = pipeline(false, 2);
+  try {
+    p.control('pause_dispatch');
+    await p.reply('temporary', 0, true);
+    p.wake();
+    expect(p.read().attempts[0]).toMatchObject({ rejectedForRetry: true, stop: expect.anything() });
+    expect(p.sent).toHaveLength(1);
+    p.dispose();
+    p.control('resume_dispatch');
+    p.wake();
+    expect(p.sent).toHaveLength(2);
+    expect(new Set(p.sent).size).toBe(2);
+    expect(p.read().budget.charged).toEqual(p.sent);
+    await p.reply('true', 1);
+    expect(p.sent).toHaveLength(3);
+    await p.reply('true', 2);
+    await vi.waitFor(() => expect(p.current().swarm?.state, p.read().error).toBe('closed'), { timeout: 5000 });
+    expect(p.read().budget.charged).toHaveLength(4);
+  } finally { p.dispose(); }
+});
+
+it('retries invalid executed output containing policy terms', async () => {
+  const p = pipeline(false, 2);
+  try {
+    await p.reply('policy 策略');
+    p.wake();
+    expect(p.read().error).toBeUndefined();
+    expect(p.read().attempts[0].rejectedForRetry).toBe(true);
+    expect(p.sent).toHaveLength(2);
+  } finally { p.dispose(); }
 });
 
 for (const paused of [false, true]) for (const lease of [false, true])

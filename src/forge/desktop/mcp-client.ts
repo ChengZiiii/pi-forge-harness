@@ -161,19 +161,21 @@ export class McpClient {
     this.pending.clear()
   }
 
-  private request(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+  private request(method: string, params: Record<string, unknown>, timeoutMs: number, onDispatch?: () => void): Promise<unknown> {
     if (this.disposed) return Promise.reject(new Error("MCP client disposed"))
     if (this.crashed) return Promise.reject(new Error("cua-driver process has exited; a new one starts on the next call"))
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`${method} timed out after ${timeoutMs}ms (the call failed, not the session; retry or re-capture)`))
+        reject(new Error(`${method} timed out after ${timeoutMs}ms`))
       }, timeoutMs)
       timer.unref?.()
       this.pending.set(id, { resolve, reject, timer })
       try {
-        this.transport.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
+        const line = JSON.stringify({ jsonrpc: "2.0", id, method, params })
+        onDispatch?.()
+        this.transport.write(line)
       } catch (error) {
         clearTimeout(timer)
         this.pending.delete(id)
@@ -231,11 +233,12 @@ export class McpClient {
     return required.filter((t) => !this.serverTools.includes(t))
   }
 
-  async call(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<CallResult> {
+  async call(tool: string, args: Record<string, unknown>, timeoutMs?: number, onDispatch?: () => void): Promise<CallResult> {
     const result = (await this.request(
       "tools/call",
       { name: tool, arguments: args },
       timeoutMs ?? this.opts.defaultTimeoutMs ?? 30000,
+      onDispatch,
     )) as { content?: CallContent[]; isError?: boolean; structuredContent?: Record<string, unknown> } | null
     return {
       content: Array.isArray(result?.content) ? result!.content! : [],

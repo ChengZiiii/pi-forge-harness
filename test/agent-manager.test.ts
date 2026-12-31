@@ -903,6 +903,36 @@ describe("AgentManager — session limits and usage accounting", () => {
     expect(manager.getSessionUsage()).toEqual({ spawnedAgents: 1, totalTurns: 0 });
   });
 
+  it("rejects an exhausted budget before a new model request", async () => {
+    manager = new AgentManager();
+    manager.setSessionLimits({ maxTotalTurnsPerSession: 1 });
+    (manager as any).sessionUsage.totalTurns = 1;
+    expect(() => manager.spawn(mockPi, mockCtx, "general-purpose", "task", { description: "task", isBackground: true })).toThrow(/Session turn limit reached/);
+    expect(runAgent).not.toHaveBeenCalled();
+  });
+
+  it("settles queued requests at the turn limit even while the previous attempt blocks dispatch", async () => {
+    manager = new AgentManager(undefined, 1);
+    manager.setSessionLimits({ maxTotalTurnsPerSession: 1 });
+    let finish!: () => void;
+    vi.mocked(runAgent).mockImplementationOnce(async (_ctx, _type, _prompt, opts: any) => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      opts.onTurnEnd(1);
+      return { responseText: "done", session: mockSession(), aborted: true, steered: false };
+    });
+    const options = { description: "budget", isBackground: true };
+    const first = manager.spawn(mockPi, mockCtx, "general-purpose", "a", options);
+    const second = manager.spawn(mockPi, mockCtx, "general-purpose", "b", options);
+    expect(manager.getRecord(second)?.status).toBe("queued");
+    manager.setDispatchGuard(() => false);
+    const settled = expect(manager.getRecord(second)!.promise).rejects.toThrow(/Session turn limit reached/);
+    finish();
+    await manager.getRecord(first)!.promise;
+    await settled;
+    expect(manager.getRecord(second)?.status).toBe("error");
+    expect(runAgent).toHaveBeenCalledTimes(1);
+  });
+
   it("aborts the run when maxTotalTurnsPerSession is reached and tracks totalTurns", async () => {
     manager = new AgentManager();
     manager.setSessionLimits({ maxTotalTurnsPerSession: 2 });
@@ -1186,6 +1216,23 @@ describe("AgentManager — stable spawn-time completion promises (#327)", () => 
 
   afterEach(() => {
     manager?.dispose();
+  });
+
+  it("reports an occupied seat after abort until the worker actually settles", async () => {
+    manager = new AgentManager();
+    let finish!: (value: any) => void;
+    vi.mocked(runAgent).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const id = manager.spawn(mockPi, mockCtx, "general-purpose", "run", {
+      description: "running", isBackground: true, cooperation: { sessionId: "s", workId: "w", method: "crew" },
+    });
+    const promise = manager.getRecord(id)!.promise!;
+    expect(manager.workerSeatHeld(id, "crew")).toBe(true);
+    expect(manager.abort(id)).toBe(true);
+    expect(manager.getRecord(id)?.status).toBe("stopped");
+    expect(manager.workerSeatHeld(id, "crew")).toBe(true);
+    finish({ responseText: "", session: mockSession(), aborted: true, steered: false });
+    await promise;
+    expect(manager.workerSeatHeld(id, "crew")).toBe(false);
   });
 
   it("exposes a completion promise immediately for queued background agents", async () => {

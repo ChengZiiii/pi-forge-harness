@@ -251,7 +251,14 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     if (!ctx || !project || this.deps.currentSession?.() !== session || !this.deps.isTrustedContext(ctx, project) ||
         workflows.getMode(session).mode !== "normal" || !workflows.executionAuthorized(session, object)) throw Error("Current authorized main session required");
     const state = workflows.getState(session, object);
-    if (!input.control || input.control.action === "correct") this.checkSourceForResume(state, input.control?.task);
+    if (!input.control || input.control.action === "correct") {
+      const affected = new Set(input.control ? [input.control.task] : input.tasks.map(task => task.id));
+      for (const id of affected) {
+        const task = input.tasks?.find(t => t.id === id) ?? state.swarm?.tasks.find(t => t.id === id);
+        for (const dependency of task?.dependencies ?? []) affected.add(dependency);
+      }
+      this.checkSourceForResume({ ...state, mappedPlans: state.mappedPlans?.filter(p => p.links.some(link => affected.has(link.task))) });
+    }
     const next = reviseArrangement(state, input, agent => this.deps.isRoleAvailable(agent) ? this.deps.roleDigest?.(agent, ctx) : undefined);
     if (approvalDigest(next) !== state.executionAuthorization?.digest) throw Error("Execution scope changed");
     const saved = workflows.replace(next, input.generation);
@@ -281,7 +288,7 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
   private planScope(session: string, plans: WorkflowProposal["plans"], preview = false) {
     const warnings: string[] = [];
     for (const p of plans ?? []) {
-      const current = this.deps.workflows.snapshot(session).find(s => s.object === p.objectId);
+      const current = this.deps.workflows.snapshot(session, p.objectId).find(s => s.object === p.objectId);
       if (!current?.plan || current.revision !== p.revision || approvalDigest(current) !== p.digest) throw Error(`Plan ${p.objectId} missing or changed: expected revision ${p.revision}, current ${current?.revision ?? "missing"}; review tasks ${JSON.stringify(p.links)}, inputs and acceptance checks before preparing again`);
       this.deps.workflows.verifyMirror?.(current);
       const doc = parsePlan(current.plan);
@@ -460,7 +467,8 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     if (receipt.basis.kind === "session") {
       if (receipt.basis.sessionId !== state.session) throw new Error("Session agreement unavailable; rebind");
       this.sessionAgreement(receipt.basis, this.deps.createContext(state.session));
-    } else directSourcePrompt(receipt.basis, project);
+    } else if (receipt.basis.kind === "plan" || receipt.basis.approvalRef !== undefined ||
+        (receipt.basis.kind === "openspec" && receipt.basis.revision !== `sha256:${source.digest}`)) throw Error("Invalid external source binding");
   }
 
   decide(ref: string, choice: DecisionChoice, trustedEvent: TrustedWorkflowEvent, goal?: GoalDecisionDefinition): DecisionResult {
@@ -766,8 +774,10 @@ export class WorkflowLaunchService implements WorkflowLaunchServiceContract {
     }
     const result = { status: "applied" as const, objectId, reasons: [] as string[] };
     this.controlEvents.set(trustedEvent.eventId, result);
-    try { this.deps.onStarted?.(sessionId, objectId); }
-    catch { result.reasons.push("control committed; reconciliation pending verification; do not replay"); }
+    try {
+      const reason = this.deps.onStarted?.(sessionId, objectId);
+      if (action === "resume_dispatch" && reason) result.reasons.push(`dispatch pause cleared; Dynamic not resumed: ${reason}`);
+    } catch { result.reasons.push("control committed; reconciliation pending verification; do not replay"); }
     return result;
   }
 

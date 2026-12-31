@@ -290,7 +290,7 @@ describe("read-only classification", () => {
     }
     for (const name of [
       "session_search", "computer_status",
-      "plan_help", "plan_list", "plan_show", "goal_check", "swarm_status", "swarm_update",
+      "workflow_list", "workflow_show", "workflow_validate", "goal_status", "plan_help", "plan_list", "plan_show", "goal_check", "swarm_status", "swarm_update",
     ]) {
       expect(isProvablyReadOnlyCall({ toolName: name, input: {} }, "forge")).toBe(true);
     }
@@ -349,6 +349,10 @@ describe("read-only classification", () => {
   });
 
   it("identifies existing explicit confirmation surfaces only for Forge provenance", () => {
+    for (const toolName of ["goal_start", "goal_approve"]) {
+      expect(needsExistingExplicitConfirmation({ toolName, input: {} }, "forge")).toBe(true);
+      expect(needsExistingExplicitConfirmation({ toolName, input: { draft: {} } }, "forge")).toBe(false);
+    }
     for (const name of WORKFLOW_CONFIRM_TOOLS) {
       expect(needsExistingExplicitConfirmation({ toolName: name, input: {} }, "forge")).toBe(true);
       expect(needsExistingExplicitConfirmation({ toolName: name, input: {} }, "other")).toBe(false);

@@ -1,0 +1,14 @@
+{
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "attempts": 1,
+  "ordinaryWorkerCompleted": true,
+  "network": {
+    "type": "network",
+    "loopback": 1,
+    "external": 0
+  },
+  "parentRealTokenUsage": 0,
+  "worker": "local loopback deterministic zero-token model"
+}

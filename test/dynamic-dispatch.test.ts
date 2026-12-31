@@ -9,6 +9,12 @@ const grant = { root: "root", child: "child", task: "a", epoch: 1, attempt: "one
 const approved = () => "original";
 const admit = vi.fn((_root: string, _owner: string, _task: string, attemptId: string) => ({ status: "admitted" as const, attemptId }));
 const budget = () => startBudget({ seconds: 10, attempts: 2 }, 0);
+it("deduplicates overlapping explicit and module resources", () => {
+  const g = { ...group, tasks: { a: { ...task("src/file.ts", 1), moduleArg: "module" } } };
+  const ledger = childLedger("root", "child", g, { files: ["src/file.ts", "src/other.ts"] }, { module: "files" }, 1);
+  expect(ledger.tasks[0].claims.map(c => c.path)).toEqual(["src/file.ts", "src/other.ts"]);
+});
+
 it("only the child can refill, and Crew waits for the entire wave", () => {
   const s = childLedger("root", "child", group, {}, {}, 2), b = budget();
   expect(admitChild(group, s, { ...grant, child: "root" }, 1, b, approved, admit)).toBeTruthy();

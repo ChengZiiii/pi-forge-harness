@@ -84,6 +84,7 @@ const FORGE_READ_ONLY_TOOLS = new Set([
   "plan_help",
   "plan_list",
   "plan_show",
+  "workflow_list", "workflow_show", "workflow_validate", "goal_status",
   "goal_check",
   "dynamic_status",
   "dynamic_eval",
@@ -91,7 +92,7 @@ const FORGE_READ_ONLY_TOOLS = new Set([
   "swarm_update",
 ]);
 const WORKFLOW_CONFIRM_TOOLS = new Set([
-  "plan_mode", "plan_decide", "run_start", "run_control", "goal_control",
+  "goal_start", "plan_mode", "plan_decide", "run_start", "run_control", "goal_control",
   "plan_new",
   "plan_enter",
   "plan_edit",
@@ -217,6 +218,7 @@ export function needsExistingExplicitConfirmation(
 ): boolean {
   if (provenance !== "forge") return false;
   if (["crew_begin", "swarm_begin"].includes(call.toolName) && (call.input?.recordOnly || call.input?.update)) return false;
+  if ((call.toolName === "goal_start" || call.toolName === "goal_approve") && call.input?.draft) return false;
   if (WORKFLOW_CONFIRM_TOOLS.has(call.toolName)) return true;
   const input = inputRecord(call.input);
   if (input.run_in_background !== true) return false;

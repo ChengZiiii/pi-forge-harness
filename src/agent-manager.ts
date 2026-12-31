@@ -194,6 +194,8 @@ export interface SpawnOptions {
   /** Internal resume context: fork persisted child transcript under a new execution identity. */
   resumeSessionFile?: string;
   resumeFromId?: string;
+  /** Ordinary cooperation association resolved from the current session branch. */
+  cooperation?: AgentRecord["cooperation"];
   /** Internal trusted entry classification; never accepted from RPC/model input. */
   origin?: SpawnOrigin;
   /** Set only by the workflow reconciler for already-authorized internal refill. */
@@ -363,6 +365,18 @@ export class AgentManager {
       else if (result && typeof result === "object" && !result.ok) return result.reason ?? "runtime gate rejected dispatch";
     }
     return undefined;
+  }
+
+  private turnBudgetError(): string | undefined {
+    const max = this.sessionLimits.maxTotalTurnsPerSession;
+    if (max !== undefined && this.sessionUsage.totalTurns >= max) {
+      return `${SESSION_TURN_LIMIT_PREFIX} (${this.sessionUsage.totalTurns}/${max})`;
+    }
+  }
+
+  private assertTurnBudget(): void {
+    const reason = this.turnBudgetError();
+    if (reason) throw new Error(reason);
   }
 
   private assertDispatchAllowed(): void {
@@ -663,6 +677,7 @@ export class AgentManager {
   private backgroundSeatReleased(kind: ConcurrencyKind = "agent") {
     this.drainQueue();
     if (!this.getConcurrency(kind).full) this.seatListener?.();
+    for (const notify of [...this.concurrencyListeners]) notify();
   }
 
   private resolver?: ConcurrencyResolver;
@@ -687,8 +702,12 @@ export class AgentManager {
 
   private category(options: SpawnOptions): ConcurrencyKind {
     const a = options.workflowAdmission;
-    if (!a) return "agent";
+    if (!a) return options.cooperation?.method ?? "agent";
     return a.dynamic ? "dynamic" : workflowKind(JSON.parse(a.expectedWorkflowState));
+  }
+
+  workerSeatHeld(id: string, kind: ConcurrencyKind): boolean {
+    return this.liveSeats.has(id) || Boolean(this.persistence?.ledger.activeSeats(this.persistence.runId, kind).some(row => row.id === id));
   }
 
   getConcurrency(kind: ConcurrencyKind, root?: string) {
@@ -2104,6 +2123,7 @@ export class AgentManager {
     batch?: WorkflowStartBatch,
   ): string {
     this.assertDispatchAllowed();
+    this.assertTurnBudget();
     if (options.workerLease && (!batch || !options.workflowAdmission?.dynamic || !options.dispatchId ||
         options.inheritContext || options.resumeSessionFile || options.isolation)) throw new Error("Invalid Worker lease admission");
     const staged = batch?.reserved ?? 0;
@@ -2159,9 +2179,9 @@ export class AgentManager {
       ...(parentRecord ? { parentRecord } : {}),
       verifiedReadOnly: this.verifiedReadOnlyCapability(type, options, roleSnapshot),
     });
-    const capacity = options.isBackground ? this.getConcurrency(this.category(options), options.workflowAdmission?.rootId) : undefined;
+    const capacity = options.isBackground || options.cooperation ? this.getConcurrency(this.category(options), options.workflowAdmission?.rootId) : undefined;
     const atCapacity = !!capacity?.full;
-    if (atCapacity && options.workflowAdmission) {
+    if (atCapacity && (options.workflowAdmission || !options.isBackground)) {
       const reason = capacity!.waitReason!;
       // No reservation has been committed. Leave this task ready for the next seat release.
       throw new Error(reason);
@@ -2195,6 +2215,7 @@ export class AgentManager {
       parentId,
       contextInputs: { inheritContext: options.inheritContext ?? false },
       correlationId,
+      ...(options.cooperation ? { cooperation: { ...options.cooperation } } : {}),
       ...(roleSnapshot ? { roleSnapshot } : {}),
     };
     const args: SpawnArgs = { pi, ctx, type, prompt, options, dispatchBudget: captureDispatchBudget() };
@@ -2217,7 +2238,7 @@ export class AgentManager {
     record.promise = this.createCompletionGate(id);
     this.agents.set(id, record);
     this.agentContexts.set(id, { pi, ctx, constraints: {
-      description: options.description, isolated: options.isolated, isolation: options.isolation,
+      description: options.description, isolated: options.isolated, isolation: options.isolation, cooperation: record.cooperation,
       claims: options.claims?.map(claim => ({ ...claim })), invocation: record.invocation,
       model: options.model, modelInput: options.modelInput, thinkingLevel: options.thinkingLevel,
       maxTurns: options.maxTurns, maxSpendTokens: options.maxSpendTokens,
@@ -2243,7 +2264,7 @@ export class AgentManager {
 
     if (willQueue) {
       record.status = "queued";
-      record.waitReason = this.getConcurrency("agent").waitReason;
+      record.waitReason = this.getConcurrency(this.category(options)).waitReason;
       this.queuedPermissions.set(id, this.permissionSnapshotFor(record, ctx));
       this.queue.push({ id, args });
       return;
@@ -2251,7 +2272,7 @@ export class AgentManager {
 
     // Reserve a capacity seat synchronously before any async worktree setup so
     // concurrent spawns can never over-admit past maxConcurrent.
-    const slot = { held: options.isBackground === true };
+    const slot = { held: options.isBackground === true || !!options.cooperation };
     if (slot.held) this.liveSeats.set(id, { kind: this.category(options), root: options.workflowAdmission?.rootId, running: false });
     // startAgent is async (worktree creation is non-blocking) — catch
     // late startup failures and clean up the record.
@@ -2264,6 +2285,7 @@ export class AgentManager {
       record.completedAt = Date.now();
       this.releaseQueuedRequest(id, "rejected", record.error);
       try { this.finishDurable(record); } catch { /* retain unresolved reservation for reconciliation */ }
+      try { this.messaging?.onFinalized(record.id, record); } catch { /* preserve startup failure */ }
       try { this.onComplete?.(record); } catch { /* preserve startup failure */ }
       this.rejectCompletion(id, err instanceof Error ? err : new Error(String(err)));
       this.removeRecord(id, record);
@@ -2412,7 +2434,7 @@ export class AgentManager {
           { runId: d.runId, taskId, attempt: options.attempt ?? 1, dispatchId: id, generation: d.generation, requestId: id, requestDigest: this.requestDigest(type, prompt, options) },
           ledgerClaims,
           { workspaceRoot: effectiveCwd, unknownWrite, autoTask,
-            ...(options.isBackground && { seat: { kind: "agent" as const, limit: this.getConcurrency("agent").value } }) },
+            ...((options.isBackground || options.cooperation) && { seat: { kind: this.category(options), limit: this.getConcurrency(this.category(options)).value } }) },
         );
       }
 
@@ -2441,6 +2463,7 @@ export class AgentManager {
     // Re-check the runtime gate at the actual start boundary: queued or
     // worktree-deferred agents must not slip past a degrade/control loss.
     this.assertDispatchAllowed();
+    this.assertTurnBudget();
     // Release a pre-reserved capacity seat if startup abandons before running.
     const releaseSlot = () => {
       if (slot?.held) { slot.held = false; this.liveSeats.delete(id); }
@@ -2545,7 +2568,7 @@ export class AgentManager {
     record.waitReason = undefined;
     record.startedAt = Date.now();
     this.syncAttemptHistory(record);
-    if (options.isBackground) {
+    if (options.isBackground || options.cooperation) {
       if (slot) slot.held = false;
       const seat = this.liveSeats.get(id);
       if (seat) seat.running = true;
@@ -2582,7 +2605,7 @@ export class AgentManager {
         roleSnapshot: record.roleSnapshot,
         maxTurns: options.maxTurns,
         dispatchBudget,
-        quotas: options.maxSpendTokens ? { maxTokens: options.maxSpendTokens } : undefined,
+        quotas: options.maxSpendTokens !== undefined ? { maxTokens: options.maxSpendTokens } : undefined,
         isolated: options.isolated,
         scopedFiles,
         permissionOwner: this.permissionOwnerFor(record, ctx),
@@ -2671,6 +2694,7 @@ export class AgentManager {
           }
           await this.messaging?.onBeforePrompt(id, session);
           this.assertDispatchAllowed();
+          this.assertTurnBudget();
           if (options.workflowAdmission && (!options.workflowAdmission.expectedRoleDigest || this.workflowRoleDigest(type, pi, ctx) !== options.workflowAdmission.expectedRoleDigest)) throw new Error("workflow role binding changed before prompt");
           const refusal = options.workflowAdmission?.validateBeforePrompt();
           if (refusal) throw new Error(refusal);
@@ -2828,12 +2852,15 @@ export class AgentManager {
       try {
         const wtResult = await cleanupWorktree(ctx.cwd, record.worktree, description);
         record.worktreeResult = wtResult;
-        if (wtResult.hasChanges) {
+        if (wtResult.hasChanges || wtResult.error) {
           record.result = (record.result ?? "") +
-            `\n\n---\nWorktree changes preserved at \`${wtResult.path ?? record.worktree.path}\` for explicit review; no automatic commit, branch, or merge was performed.` +
-            (wtResult.error ? ` (\${wtResult.error})` : "");
+            `\n\n---\nDetached worktree preserved at \`${wtResult.path ?? record.worktree.path}\` for explicit review; no automatic commit, branch, or merge was performed.` +
+            (wtResult.error ? ` (${wtResult.error})` : "");
         }
-      } catch { /* ignore cleanup errors */ }
+      } catch (error) {
+        record.result = (record.result ?? "") + `
+Worktree cleanup failed at ${record.worktree.path}: ${error instanceof Error ? error.message : String(error)}`;
+      }
     }
 
     // A durable receipt must commit before any completion observer is notified.
@@ -2850,25 +2877,35 @@ export class AgentManager {
     try { this.messaging?.onFinalized(record.id, record); } catch { /* messaging audit must not hide completion */ }
 
     // Background agent bookkeeping
-    if (isBackground) {
+    if (isBackground || record.cooperation) {
       this.liveSeats.delete(record.id);
-      try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
+      if (isBackground) try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
       this.drainQueue();
     }
   }
 
   /** Start queued agents up to the concurrency limit, revalidating each at dequeue. */
   private drainQueue() {
-    if (this.dispatchDeniedReason()) return;
-    // Use head-index instead of .shift() to avoid O(N²) on large queues (P5).
-    let head = 0;
+    // A cancelled worker can retain its durable seat pending observation.
+    // Reject exhausted requests without waiting for the seat to be released.
+    const budgetError = this.turnBudgetError();
+    if (!budgetError && this.dispatchDeniedReason()) return;
+    // Keep FIFO within each class without blocking unrelated classes.
+    let head = 0, waiting = 0;
     while (head < this.queue.length) {
-      if (this.getConcurrency("agent").full) break;
       const next = this.queue[head];
       const record = this.agents.get(next.id);
       if (record?.status !== "queued") { head++; continue; }
-      let dequeueError: string | undefined;
-      if (this.roleRegistryReady() && !this.roleAvailable(next.args.type)) {
+      const kind = this.category(next.args.options);
+      if (!budgetError && this.getConcurrency(kind).full) {
+        this.queue[waiting++] = next;
+        head++;
+        continue;
+      }
+      let dequeueError = budgetError;
+      if (budgetError) {
+        this.queuedPermissions.delete(next.id);
+      } else if (this.roleRegistryReady() && !this.roleAvailable(next.args.type)) {
         dequeueError = `role "${next.args.type}" is unavailable or disabled at dequeue`;
       } else {
         try {
@@ -2904,6 +2941,7 @@ export class AgentManager {
         this.releaseQueuedRequest(next.id, "rejected", dequeueError);
         this.sessionUsage.spawnedAgents--;
         try { this.finishDurable(record); } catch { /* unresolved */ }
+        try { this.messaging?.onFinalized(record.id, record); } catch { /* preserve startup failure */ }
         try { this.onComplete?.(record); } catch { /* ignore */ }
         this.rejectCompletion(next.id, new Error(dequeueError));
         continue;
@@ -2911,7 +2949,7 @@ export class AgentManager {
       this.queuedPermissions.delete(next.id);
       head++;
       const slot = { held: true };
-      this.liveSeats.set(next.id, { kind: "agent", running: false });
+      this.liveSeats.set(next.id, { kind, running: false });
       // startAgent is async — handle late failures via catch
       this.startAgent(next.id, record, next.args, slot).catch((err) => {
         this.liveSeats.delete(next.id);
@@ -2923,12 +2961,13 @@ export class AgentManager {
         record.completedAt = Date.now();
         this.releaseQueuedRequest(next.id, "rejected", record.error);
         try { this.finishDurable(record); } catch { /* leave unresolved for reconciliation */ }
+        try { this.messaging?.onFinalized(record.id, record); } catch { /* preserve startup failure */ }
         this.rejectCompletion(next.id, err instanceof Error ? err : new Error(String(err)));
         this.onComplete?.(record);
         this.drainQueue();
       });
     }
-    if (head > 0) this.queue = this.queue.slice(head);
+    this.queue.length = waiting;
   }
 
   /**
@@ -2948,17 +2987,8 @@ export class AgentManager {
     return record;
   }
 
-  /**
-   * Resume an existing agent session with a new prompt.
-   */
-  async resume(
-    id: string,
-    prompt: string,
-    signal?: AbortSignal,
-  ): Promise<AgentRecord | undefined> {
-    this.assertDispatchAllowed();
-    const record = this.agents.get(id);
-    if (!record?.session) return undefined;
+  assertResumable(record: AgentRecord): void {
+    const id = record.id;
     if (record.status === "running" || record.status === "queued") {
       throw new Error("Cannot safely resume: the previous attempt is still active");
     }
@@ -2977,6 +3007,24 @@ export class AgentManager {
       if (oldRow.stopped !== 1 || !["reported", "not-started", "accepted"].includes(String(oldRow.state))) {
         throw new Error(`Cannot safely resume: previous attempt is ${String(oldRow.state)} and its stop is not confirmed; reconcile or observe it first`);
       }
+    }
+  }
+
+  /**
+   * Resume an existing agent session with a new prompt.
+   */
+  async resume(
+    id: string,
+    prompt: string,
+    signal?: AbortSignal,
+  ): Promise<AgentRecord | undefined> {
+    this.assertDispatchAllowed();
+    this.assertTurnBudget();
+    const record = this.agents.get(id);
+    if (!record?.session) return undefined;
+    this.assertResumable(record);
+    const oldDurable = this.durable.get(id);
+    if (oldDurable) {
       const sessionFile = (record.session as AgentSession & { sessionFile?: string }).sessionFile;
       if (!sessionFile || !existsSync(sessionFile)) {
         throw new Error("Cannot safely resume: previous child transcript is unavailable (in-memory or missing session file)");

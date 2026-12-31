@@ -37,6 +37,7 @@ after(() => {
 });
 const { registerAgents } = await import('../src/agent-types.ts');
 
+const additions = ['workflow_create','workflow_list','workflow_show','workflow_update','workflow_validate','workflow_archive','goal_start','goal_status'];
 function fixture(options = {}) {
   const commands = new Map(), tools = new Map(), states = new Map(), notices = [];
   let activeTools = [];
@@ -45,6 +46,7 @@ function fixture(options = {}) {
   let activeSourcePath = '/fixture/forge-extension.js';
   let runtimeReady = false;
   const pi = {
+    getSettings: () => ({defaultTools:options.defaultTools}),
     registerCommand: (name, value) => commands.set(name, value),
     on: (name, handler) => { if (name === 'session_start') handlers.set(name, handler); },
     registerTool: value => {
@@ -71,6 +73,7 @@ function fixture(options = {}) {
   };
   const approvalDigest = state => createHash('sha256').update(JSON.stringify({ version: 1, plan: state.plan ? state.plan.replace(/^(status|created|updated):.*$/gm, '').replace(/<!-- ticked:[^>]*-->/g, '').trim() : null, execution: { mode: state.mode, ...(state.swarm ? { swarm: state.swarm } : {}), ...(state.wave ? { wave: state.wave } : {}) } })).digest('hex');
   const workflows = {
+    hasCurrentOwner: () => true,
     getDynamicHost: () => undefined,
     goalDecision: () => ({ action: 'stop', reason: 'no-goal', queue: [] }),
     reportIndex: () => ({ get: () => undefined }),
@@ -118,7 +121,8 @@ function fixture(options = {}) {
   };
   let hostTrusted = true;
   const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => 'session' }, hasUI: true, isProjectTrusted: () => hostTrusted, setHostTrusted: value => { hostTrusted = value; }, ui: { notify: (s, level) => notices.push([s, level]), confirm: async () => true } };
-  const preparation = registerWorkflowCommands(pi, workflows, undefined, options.executionChanged, undefined, options.manualAccept);
+  const preparation = registerWorkflowCommands(pi, workflows, undefined, options.executionChanged, undefined, options.manualAccept, undefined, options.progressive);
+  if (options.defaultTools) activeTools = activeTools.filter(name => options.defaultTools.includes(name));
   runtimeReady = true;
   return {
     commands, tools, states, notices, ctx, modes, workflows, loadoutCalls, preparation, handlers,
@@ -230,7 +234,7 @@ test('captures owned tool sources after runtime initialization and stays read-on
     .map(([, group, actions]) => [group, [...actions.matchAll(/"([^"]+)"/g)].map(([, action]) => action)]));
   assert.deepEqual(mappedActions, expectedSlashActions);
   assert.deepEqual(commands, ['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']);
-  const expectedTools = [...Object.values(WORKFLOW_TOOL_GROUPS).flat(), 'plan_mode','plan_decide','run_control','goal_control','run_start','run_update','work_update','run_verify'].sort();
+  const expectedTools = [...additions, ...Object.values(WORKFLOW_TOOL_GROUPS).flat(), 'plan_mode','plan_decide','run_control','goal_control','run_start','run_update','work_update','run_verify'].sort();
   assert.deepEqual([...registered].sort(), expectedTools, 'tool surface matches the 19/9/2/3/4 inventory');
   assert.equal(f.loadoutCalls.getAllTools, 0, 'registration must not query Pi before runtime binding');
   assert.deepEqual(f.preparation.prepareGroups(['plan'], 'internal'), {
@@ -275,7 +279,7 @@ test('captures owned tool sources after runtime initialization and stays read-on
 
 test('registers the complete governance tool surface without an unsupported preparation tool', () => {
   const f = fixture();
-  assert.deepEqual([...f.tools.keys()].sort(), ['plan_mode','plan_decide','run_control','goal_control','run_start','run_update','work_update','run_verify','plan_write','plan_tick','plan_approve','plan_approve_run','plan_close','plan_reopen','plan_discard','plan_handoff','plan_help','plan_list','plan_show','plan_new','plan_enter','plan_edit','plan_exit','plan_run','plan_pause','plan_resume','plan_stop','goal_write','goal_check','goal_approve','goal_complete','goal_pause','goal_resume','goal_discard','goal_attach','goal_detach','crew_begin','crew_close','swarm_begin','swarm_update','swarm_status','swarm_close','dynamic_prepare','dynamic_status','dynamic_template', 'dynamic_respond', 'dynamic_eval'].sort());
+  assert.deepEqual([...f.tools.keys()].sort(), [...additions,'plan_mode','plan_decide','run_control','goal_control','run_start','run_update','work_update','run_verify','plan_write','plan_tick','plan_approve','plan_approve_run','plan_close','plan_reopen','plan_discard','plan_handoff','plan_help','plan_list','plan_show','plan_new','plan_enter','plan_edit','plan_exit','plan_run','plan_pause','plan_resume','plan_stop','goal_write','goal_check','goal_approve','goal_complete','goal_pause','goal_resume','goal_discard','goal_attach','goal_detach','crew_begin','crew_close','swarm_begin','swarm_update','swarm_status','swarm_close','dynamic_prepare','dynamic_status','dynamic_template', 'dynamic_respond', 'dynamic_eval'].sort());
   assert.equal(f.tools.has('forge_prepare'), false);
   assert.deepEqual(new Set(f.commands.keys()), new Set(['plan', 'goal', 'crew', 'swarm', 'workflow', 'dynamic']));
 });
@@ -541,7 +545,7 @@ test('role-bound task graphs validate roles, criteria, dependencies, waves, clai
     await bad([baseTask('a', { isolation: 'sandbox' })], /Invalid isolation/);
     await bad([baseTask('a', { acceptance: ['one', 'two'], checks: [{ kind: 'contains', file: 'proof', text: 'x' }] })], /Checks must cover every acceptance criterion/);
     await bad([baseTask('a', { checks: [] })], /Checks must cover every acceptance criterion/);
-    await bad([baseTask('a')], /Invalid or duplicate task/, 'crew'); // Crew wave required.
+    await bad([baseTask('a')], /Crew task a: set wave to a positive integer/, 'crew'); // Crew wave required.
     await bad([baseTask('a', { wave: 2 }), baseTask('b', { wave: 1, dependencies: ['a'] })], /Invalid dependency/, 'crew'); // Reverse wave.
     const sw = fixture(); sw.states.set('x', base());
     await call(sw, 'swarm_begin', { object: 'x', objective: 'swarm defaults', tasks: [baseTask('a', { claims: [{ path: 'src/a.ts', mode: 'read' }], checks: [{ kind: 'contains', file: 'proof', text: 'x' }] })] });
@@ -843,9 +847,10 @@ test('restored controls display ledger state and reject a session change during 
   }
 });
 
-test('compact declarations validate original nested arguments before host execution', () => {
+test('Pi validates nested arguments against the visible declarations before execution', async () => {
+  const { validateToolArguments } = await import('@earendil-works/pi-ai');
   const f=fixture();
-  const check=(name,args)=>f.tools.get(name).prepareArguments(args);
+  const check=(name,args)=>validateToolArguments(f.tools.get(name), {type:'toolCall',id:'test',name,arguments:args});
   const valid={mode:'crew',object:'x',objective:'proof',tasks:[task('a')]};
   assert.deepEqual(check('run_start',valid),valid);
   assert.throws(()=>check('run_start',{...valid,tasks:[{id:'missing'}]}),/acceptance/);
@@ -861,7 +866,8 @@ test('explicit plan_show refocuses only a successfully resolved object, not list
   f.workflows.focusObject = (sid, object) => selected.push([sid, object]);
   await call(f,'plan_show',{object:'x'});
   await call(f,'plan_list',{});
-  await assert.rejects(call(f,'plan_show',{object:'missing'}), /not bound/);
+  f.workflows.projectOriginals = () => ({ items: [] });
+  await assert.rejects(call(f,'plan_show',{object:'missing'}), /Plan not found; locate it with plan_list.project/);
   assert.deepEqual(selected, [[f.ctx.sessionManager.getSessionId(), 'x']]);
 });
 
@@ -883,6 +889,12 @@ test('shared controls recheck both names, ownership, mode and Worker; allowed si
   f.modes.clear(); f.workflows.getDynamicHost=()=>({isWorker:()=>true});
   for(const name of ['plan_pause','run_control']) await assert.rejects(call(f,name,{object:'x',...(name==='run_control'?{action:'pause'}:{})}),/Main session/);
   f.tools.get('plan_pause').sourceInfo.path='foreign';
+  const declared = [...f.tools.values()];
+  const before = f.loadoutCalls.getAllTools;
+  const hidden = declared.flatMap(t => t.prepareLoadout?.({ declared })?.hiddenDeclarations ?? []);
+  assert.equal(f.loadoutCalls.getAllTools - before, 1);
+  assert(hidden.includes('run_control') && !hidden.includes('plan_resume') && !hidden.includes('plan_pause'));
+  assert(!hidden.includes('goal_control') && hidden.includes('goal_pause'));
   await assert.rejects(call(f,'run_control',{object:'x',action:'pause'}),/ambiguous/);
 });
 
@@ -911,4 +923,126 @@ test('plan_list defaults to session and forwards only a project query; plan_writ
   await call(f,'plan_write',{patch:{path:'example',digest:'abc',stopPoint:'note'}});
   assert.deepEqual(calls,['query {"search":"same","offset":20}','patch {"path":"example","digest":"abc","stopPoint":"note"}']);
   assert.equal(f.states.size,0);
+});
+
+function visible(f) {
+  const declared = [...f.tools.values()];
+  const hidden = new Set(declared.flatMap(t => t.prepareLoadout?.({declared})?.hiddenDeclarations ?? []));
+  return declared.filter(t => !hidden.has(t.name));
+}
+
+test('ordinary declarations omit managed-only operations until requested without enabling a tool', async () => {
+  const f=fixture();
+  const ordinary=visible(f);
+  assert.deepEqual(ordinary.map(t=>t.name).sort(), [...additions, 'goal_complete','goal_control','run_control','plan_mode',...WORKFLOW_TOOL_GROUPS.dynamic].sort());
+  const bytes=tools=>Buffer.byteLength(JSON.stringify(tools.map(({name,description,parameters})=>({name,description,parameters}))));
+  const previous=['plan_write','plan_help','plan_show','plan_list','plan_handoff','plan_tick','plan_close','plan_mode','plan_decide',
+    'goal_write','goal_approve','goal_check','goal_attach','goal_detach','goal_control','goal_complete','run_control','run_start','run_update','work_update','run_verify',
+    'swarm_status','swarm_update',...WORKFLOW_TOOL_GROUPS.dynamic];
+  assert.equal(previous.length,28);
+  console.log('ordinary workflow declaration bytes',bytes(ordinary),'vs old projection on current schemas',bytes(previous.map(n=>f.tools.get(n))));
+  assert(bytes(ordinary)<bytes(previous.map(n=>f.tools.get(n))));
+  f.removeActiveTool('plan_close');
+  const before=f.preparation.recallTools();
+  const result=await toolText(call(f,'run_control',{action:'managed'}));
+  assert.doesNotMatch(result,/plan_close/);
+  assert.deepEqual(f.preparation.recallTools(),before);
+  for(const name of ['plan_decide','plan_tick','run_start','run_update','work_update','run_verify','swarm_status','swarm_update','plan_write','goal_write','plan_handoff']) {
+    assert.match(result,new RegExp(name)); assert(visible(f).some(t=>t.name===name));
+  }
+  assert.equal(f.states.size,0);
+});
+
+test('Goal operations preserve trusted decisions, old result shapes and independent control grants',async()=>{
+  const f=fixture(); const object='x';
+  assert.deepEqual(await call(f,'plan_mode',{action:'help'}),await call(f,'plan_help',{}));
+  await call(f,'goal_write',{object,...proposal,maxTurns:5});
+  f.ctx.ui.confirm=async()=>false;
+  await call(f,'goal_start',{object}); assert(!f.states.get(object).goal.authorization);
+  f.ctx.ui.confirm=async()=>true;
+  await call(f,'goal_start',{object}); assert(f.states.get(object).goal.authorization);
+  assert.deepEqual(await call(f,'goal_status',{object}),await call(f,'goal_check',{object}));
+  f.removeActiveTool('goal_attach');
+  await assert.rejects(call(f,'goal_control',{object,action:'attach',...proposal,maxTurns:1}),/goal_attach unavailable/);
+  await call(f,'goal_control',{object,action:'pause'});
+  assert(f.states.get(object).goal.supervisionPaused); assert(!f.states.get(object).paused);
+  for (const [old,name,args] of [['goal_write','goal_start',{object,draft:{path:'x',digest:'d'}}],['plan_write','workflow_create',{kind:'plan'}],['plan_list','workflow_list',{}],['plan_show','workflow_show',{object}]]) {
+    f.removeActiveTool(old); await assert.rejects(call(f,name,args),new RegExp(old+' unavailable'));
+  }
+});
+
+// One row per pre-consolidation entry. Validate with Pi before invoking the real
+// registered handler, including old-only defaults and the Worker boundary.
+test('47 legacy entrypoints retain their arguments, results, grants and destinations',async()=>{
+  const {validateToolArguments}=await import('@earendil-works/pi-ai');
+  const {canonicalClaimPath}=await import('../src/forge/ledger.ts');
+  const x={object:'x'}, plan={goal:'proof',context:'c',approach:'a',tasks:['t'],risks:'r',acceptance:['done'],checks:proposal.checks};
+  const graph={...x,objective:'proof',tasks:[task('a')]};
+  const rows=[
+    ['plan_write',{...x,plan},'workflow_create',/proof/],['plan_help',{},'plan_mode',/Plan Mode/],
+    ['plan_list',{},'workflow_list',/"object": "x"/],['plan_show',x,'workflow_show',/"object": "x"/],
+    ['plan_handoff',{...x,targetSession:'other'},'workflow_show',/not-transferred/],
+    ...['new','enter','edit'].map(a=>['plan_'+a,a==='new'?{object:'new'}:x,'plan_mode',/cancelled/]),
+    ['plan_exit',{},'plan_mode',/Already normal/],
+    ...['approve','approve_run','run','reopen','discard'].map(a=>['plan_'+a,x,'plan_decide',/cancelled/]),
+    ...['pause','resume','stop'].map(a=>['plan_'+a,x,'run_control',/cancelled/]),
+    ['plan_tick',{...x,task:1,evidence:'proof'},'plan_tick',/progress/],['plan_close',{...x,evidence:[]},'plan_close',/settlement/],
+    ['goal_write',{...x,...proposal,maxTurns:5},'workflow_create',/draft saved only/],
+    ['goal_approve',x,'goal_start',/cancelled/],['goal_check',x,'goal_status',/supervision/],
+    ...['pause','resume','discard','detach'].map(a=>['goal_'+a,x,'goal_control',/cancelled/]),
+    ['goal_attach',{...x,...proposal,maxTurns:5},'goal_control',/cancelled/],['goal_complete',x,'goal_complete',/completion/],
+    ...['crew','swarm'].flatMap(mode=>[[mode+'_begin',graph,'run_start',/cancelled/],[mode+'_close',x,'run_verify',/unfinished/,true]]),
+    ['swarm_status',x,'swarm_status',/ready/],['swarm_update',x,'swarm_update',/No active swarm/,true],
+    ['dynamic_prepare',{draft:'{}'},'dynamic_prepare',/Trusted main session/,true],
+    ['dynamic_eval',{draft:'{}'},'dynamic_eval',/Trusted main session/,true],
+    ['dynamic_status',{},'dynamic_status',/Trusted main session/,true],
+    ['dynamic_template',{request:'list'},'dynamic_template',/Trusted main session/,true],
+    ['dynamic_respond',{action:'answer',runId:'x',requestId:'q',value:'v'},'dynamic_respond',/Trusted main session/,true],
+    ['plan_mode',{...x,action:'edit'},'plan_mode',/cancelled/],['plan_decide',{...x,action:'approve'},'plan_decide',/cancelled/],
+    ['run_control',{...x,action:'pause'},'run_control',/cancelled/],['goal_control',{...x,action:'pause'},'goal_control',/cancelled/],
+    ['run_start',{...graph,mode:'crew'},'run_start',/cancelled/],['run_verify',{...x,mode:'crew'},'run_verify',/unfinished/,true],
+    ['run_update',{...x,mode:'crew',update:{generation:0,reason:'adjust',tasks:[]}},'run_update',/authorized main session/,true],
+    ['work_update',{...x,mode:'crew',generation:0,record:{stopPoint:'hold'}},'work_update',/mode|generation|matching|execution/i,true],
+  ];
+  assert.equal(new Set(rows.map(([name])=>name)).size,47);
+  const old=Object.values(WORKFLOW_TOOL_GROUPS).flat();
+  for(const [name,input,destination,expected,rejected] of rows){
+    const f=fixture({defaultTools:old.includes(name)?[name]:[...old,name]});
+    assert(f.tools.has(destination),name);
+    f.ctx.ui.confirm=async()=>false;
+    f.workflows.getLaunchService=()=>undefined;
+    f.workflows.trustedCheckRoot=()=>canonicalClaimPath(process.cwd());
+    f.workflows.fileReceipts=()=>[{path:'proof'}];
+    f.workflows.tick=(_sid,object,task,evidence)=>({progress:{object,task,evidence}});
+    f.workflows.accept=(_sid,object,evidence)=>({settlement:{object,evidence}});
+    f.workflows.requestGoalCompletion=(_sid,object)=>({completion:object});
+    const state=base();
+    if(name.startsWith('plan_') || name==='run_control') state.plan=renderPlan(plan,'2026-01-01');
+    if(name==='plan_run') state.plan=transitionStatus(state.plan,'approved');
+    if(name.startsWith('goal_') && name!=='goal_attach')state.goal={...proposal,maxTurns:5,turnsUsed:0,elapsedMinutes:0,noProgress:0};
+    if(name!=='goal_write' && name!=='plan_write') f.states.set('x',state);
+    if(name==='plan_run')state.approvedDigest=f.workflows.decisionDigest('session','x');
+    if(name==='plan_handoff') f.modes.set('session',{mode:'plan',epoch:1,selectedObject:'x'});
+    const args=validateToolArguments(f.tools.get(name),{type:'toolCall',id:'legacy',name,arguments:input});
+    assert.deepEqual(args,input,name);
+    f.workflows.getDynamicHost=()=>({isWorker:()=>true});
+    await assert.rejects(call(f,name,args),/Main session required/,name);
+    f.workflows.getDynamicHost=()=>undefined;
+    if(rejected)await assert.rejects(call(f,name,args),expected,name);
+    else assert.match(await toolText(call(f,name,args)),expected,name);
+  }
+});
+
+test('session_search follows both directions of workflow revocation without hiding unrelated history',async()=>{
+  const {searchSession}=await import('../src/forge/session-search.ts');
+  for(const [name,revoked] of [['workflow_show','plan_show'],['plan_show','workflow_show'],['workflow_list','plan_list'],['plan_list','workflow_list'],
+    ['workflow_update','goal_write'],['workflow_archive','plan_write'],['workflow_create','goal_write'],['plan_write','workflow_update'],['goal_start','goal_write']]) {
+    const f=fixture();
+    const history={getBranch:()=>[name,'dynamic_status'].map(toolName=>({type:'message',id:toolName,message:{role:'toolResult',toolName,content:[{type:'text',text:'detail'}]}}))};
+    const search=async()=> (await searchSession({query:'detail'},history,{allowedTools:f.preparation.recallTools()})).items.map(item=>item.toolName);
+    assert.deepEqual(await search(),[name,'dynamic_status']);
+    f.removeActiveTool(revoked);
+    assert.deepEqual(await search(),['dynamic_status'],`${name} after revoking ${revoked}`);
+  }
+  for(const name of ['plan_show','workflow_show'])assert(fixture({defaultTools:[name]}).preparation.recallTools().includes(name));
 });

@@ -77,7 +77,7 @@ export function planVersion(digest: string): string { return `sha256:${digest}`;
 export type PlanModeState = { mode: "normal" | "plan" | "corrupt"; epoch: number; selectedObject?: string };
 
 const SAFE_READ_TOOLS = new Set(["read", "grep", "find", "ls", "get_subagent_result"]);
-const READONLY_STATUS_TOOLS = new Set(["goal_check", "swarm_status", "swarm_update"]);
+const READONLY_STATUS_TOOLS = new Set(["workflow_list", "workflow_show", "workflow_validate", "goal_status", "goal_check", "swarm_status", "swarm_update"]);
 const PLAN_CONTROL_TOOLS = new Set([
   "plan_mode", "plan_decide", "run_control",
   "plan_write", "plan_help", "plan_enter", "plan_edit", "plan_exit", "plan_new",
@@ -91,7 +91,7 @@ export function evaluatePlanTool(mode: PlanModeState, event: { toolName: string;
   const name = event.toolName;
   if (SAFE_READ_TOOLS.has(name)) return undefined;
   if (mode.mode === "corrupt") {
-    if (name === "plan_help") return undefined;
+    if (name === "plan_help" || (name === "plan_mode" && event.input?.action === "help")) return undefined;
     return "Explicit session mode record is corrupt or unreadable; only proven read-only operations are allowed until the trusted user explicitly chooses a mode.";
   }
   if (READONLY_STATUS_TOOLS.has(name)) return undefined;

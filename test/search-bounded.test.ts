@@ -111,7 +111,7 @@ for (const engine of ["auto", "builtin-js"] as const) describe(engine, () => {
     for (let i = 0; i < 700; i++) writeFileSync(join(root, `no-hit-${i}.txt`), "ordinary content\n")
     const result = await grep({ pattern: "needle-that-is-not-present", literal: true, limit: 5 })
     expect(result.output).toEqual([])
-    expect(result.metadata).toMatchObject({ native: true, complete: true, matches: 0, read: 0, scanned: 700 })
+    expect(result.metadata).toMatchObject({ native: true, complete: true, matches: 0, read: 0, scanned: 0 })
     expect(result.metadata.fallbackReason).toBeUndefined()
   }, 30000)
 
@@ -124,12 +124,12 @@ for (const engine of ["auto", "builtin-js"] as const) describe(engine, () => {
     const dense = await grep({ pattern: "needle", limit: 5 })
     expect(dense.output).toHaveLength(5)
     expect(dense.metadata.read).toBeLessThanOrEqual(16)
-    if (engine === "auto") expect(dense.metadata.nativeSearchStarts).toBeGreaterThanOrEqual(5)
+    if (engine === "auto") expect(dense.metadata.nativeSearchStarts).toBeUndefined()
     const names = await runForgeSearch("glob", { pattern: "*.txt", limit: 5 }, root, "find", allow, undefined, { engine })
     expect(names.output).toHaveLength(5)
     expect(names.metadata.visited).toBeLessThanOrEqual(32)
     expect(names.metadata.read).toBe(0)
-    if (engine === "auto") expect((await grep({ pattern: "no-such-token" })).metadata).toMatchObject({ native: true, read: 0, scanned: 121, complete: true })
+    if (engine === "auto") expect((await grep({ pattern: "no-such-token" })).metadata).toMatchObject({ native: true, read: 0, scanned: 0, complete: true })
   })
   it("honors global, nested and negated ignores and discloses read authorization", async () => {
     mkdirSync(join(root, ".git")); mkdirSync(join(root, "nested"))

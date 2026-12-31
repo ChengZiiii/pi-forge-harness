@@ -41,7 +41,7 @@ test("only scoped assignments reach workers; switched and ended work lose stale 
   expect(prompt).toContain("a.md");expect(prompt).toContain("no control authority");
   for(const text of ["b.md","tentative only","swarm_begin"]) expect(prompt).not.toContain(text);
   delete state.sourceReceipt;state.mode="crew";
-  expect(workReminder(pi,ctx,state)).toContain("wave’s feedback");
+  expect(workReminder(pi,ctx,state)).toContain("ALL current-wave receipts");
   expect(workReminder(pi,ctx,state)).not.toContain("two seats");
   state.stopped=true;expect(workReminder(pi,ctx,state)).toBeUndefined();
   const item={kind:"plan",title:"target",revision:3,definition:{requirements:["x".repeat(10000)],acceptance:["check"]}} as any;

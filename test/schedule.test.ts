@@ -218,16 +218,62 @@ describe("SubagentScheduler — lifecycle", () => {
     expect(t - before).toBeLessThanOrEqual(3_600_000 + 100);
   });
 
-  // Once a fire happens and `lastRun` is set, getNextRun should pivot to it.
-  it("getNextRun uses lastRun when present for interval jobs", async () => {
+  it("getNextRun follows the armed interval, not completion history", async () => {
     const job = await scheduler.addJob({
       name: "ran-once", description: "x", schedule: "1h",
       subagent_type: "general-purpose", prompt: "p",
     });
     const lastRun = new Date(Date.now() - 30 * 60_000).toISOString(); // 30m ago
+    const before = Date.now();
     await scheduler.updateJob(job.id, { lastRun });
     const next = scheduler.getNextRun(job.id);
-    expect(next).toBe(new Date(new Date(lastRun).getTime() + 3_600_000).toISOString());
+    expect(Date.parse(next!)).toBeGreaterThanOrEqual(before + 3_600_000);
+  });
+
+  it("keeps interval display stable and admits distinct adjacent slots without duplicate dispatch", async () => {
+    const job = await scheduler.addJob({ name: "slots", description: "x", schedule: "1m", subagent_type: "general-purpose", prompt: "p" });
+    const next = scheduler.getNextRun(job.id);
+    vi.setSystemTime(Date.now() + 1000);
+    expect(scheduler.getNextRun(job.id)).toBe(next);
+    const fire = (scheduler as any).executeJob.bind(scheduler);
+    await fire(job.id, 60_000);
+    await fire(job.id, 60_000);
+    await fire(job.id, 120_000);
+    expect(manager.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes explicit token and inherit settings to the scheduled worker", async () => {
+    const job = await scheduler.addJob({ name: "budget", description: "x", schedule: "1m", subagent_type: "general-purpose", prompt: "p", model: "inherit", max_tokens: 0 });
+    await (scheduler as any).executeJob(job.id, 60_000);
+    expect(manager.spawn.mock.calls[0][4]).toMatchObject({ model: undefined, maxSpendTokens: 0 });
+  });
+
+  it("does not dispatch after stop wins while running state is being saved", async () => {
+    const job = await scheduler.addJob({ name: "cancel-save", description: "x", schedule: "1m", subagent_type: "general-purpose", prompt: "p" });
+    let release!: () => void;
+    const original = store.update.bind(store);
+    const update = vi.spyOn(store, "update").mockImplementation(async (id, patch) => {
+      if (patch.lastStatus === "running") await new Promise<void>(resolve => { release = resolve; });
+      return original(id, patch);
+    });
+    const fire = (scheduler as any).executeJob(job.id, 60_000);
+    scheduler.stop();
+    release();
+    await fire;
+    expect(manager.spawn).not.toHaveBeenCalled();
+    update.mockRestore();
+  });
+
+  it("reports settlement write failure without dispatching again", async () => {
+    const job = await scheduler.addJob({ name: "save-error", description: "x", schedule: "1m", subagent_type: "general-purpose", prompt: "p" });
+    const original = store.update.bind(store);
+    vi.spyOn(store, "update").mockImplementation(async (id, patch) => {
+      if (patch.lastStatus === "success") throw new Error("settlement unavailable");
+      return original(id, patch);
+    });
+    await (scheduler as any).executeJob(job.id, 60_000);
+    expect(manager.spawn).toHaveBeenCalledTimes(1);
+    expect(pi.events.emit).toHaveBeenCalledWith("subagents:scheduled", expect.objectContaining({ type: "error", error: "settlement unavailable" }));
   });
 
   it("rejects past one-shot timestamps upfront — no record created", async () => {
@@ -262,23 +308,17 @@ describe("SubagentScheduler — lifecycle", () => {
     });
 
     it("enforces MAX_SCHEDULES concurrently (TOCTOU protection)", { timeout: 15000 }, async () => {
-      // Mock MAX_SCHEDULES to a smaller number just for this test implicitly by
-      // filling the store to just below the real limit (100).
-      // We will add 99 jobs, then concurrently add 10 jobs. Only 1 should succeed.
-
-      const promises = [];
-      for(let i = 0; i < 99; i++) {
-        promises.push(scheduler.addJob({
-          name: `filler-${i}`,
-          description: "x",
-          schedule: "+10m",
-          subagent_type: "general-purpose",
-          prompt: "x"
-        }));
-      }
-      vi.useRealTimers();
-      await Promise.all(promises);
-      vi.useFakeTimers();
+      // Seed the real store once; only the ten competing additions are under test.
+      scheduler.stop();
+      const jobs = Array.from({ length: 99 }, (_, i) => ({
+        ...scheduler.buildJob({ name: `filler-${i}`, description: "x", schedule: "+10m", subagent_type: "general-purpose", prompt: "x" }),
+        enabled: false,
+      }));
+      const path = join(tmp, "s.json");
+      await fs.writeFile(path, JSON.stringify({ version: 1, jobs }));
+      store = await ScheduleStore.create(path);
+      await scheduler.start(pi, ctx, manager, store);
+      expect(scheduler.list()).toHaveLength(99);
 
       // Now we have 99 jobs. MAX_SCHEDULES is 100.
       // Fire 10 concurrent requests.

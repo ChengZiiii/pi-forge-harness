@@ -6,7 +6,7 @@
  * message bodies stay in this process (and in the host's own session history).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { openSync, readSync, closeSync } from "node:fs";
 import { Type } from "@sinclair/typebox";
 import type { ExtensionAPI, ExtensionContext, AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ForgeLedger } from "../forge/ledger.js";
@@ -46,6 +46,7 @@ export const REPLY_TOOL_NAME = "respond_to_coordinator";
 export interface MessagingAgentManager {
   getRecord(id: string): AgentRecord | undefined;
   ownsAgent?(id: string, ctx: unknown): boolean;
+  assertResumable?(record: AgentRecord): void;
   spawn(pi: ExtensionAPI, ctx: ExtensionContext, type: any, prompt: string, options: any): string;
 }
 
@@ -204,7 +205,7 @@ export class CoordinatorMessaging {
     const host = this.host;
     if (!host) return;
     let rows: Row[] = [];
-    try { rows = [...host.ledger.messagesForRun(host.runId)]; } catch { return; }
+    try { rows = [...host.ledger.unresolvedMessagesForTarget(host.runId, binding.agentId)]; } catch { return; }
     for (const row of rows) {
       if (row.agent_id !== binding.agentId && row.successor_agent_id !== binding.agentId) continue;
       if (row.phase === "pending" || row.phase === "queued") {
@@ -594,7 +595,7 @@ export class CoordinatorMessaging {
       }
       try {
         h.ledger.transitionMessage(id, h.runId, h.generation, "submitting", { reason: null });
-      } catch { queue.shift(); continue; }
+      } catch { this.payloads.delete(id); queue.shift(); continue; }
       const delivery: MessageDelivery = binding.initialMessageId === id ? "resumed_background" : preStart ? "queued" : "steered";
       const custom = {
         customType: COORDINATOR_MESSAGE_TYPE,
@@ -613,11 +614,13 @@ export class CoordinatorMessaging {
         await (session as any).sendCustomMessage(custom, preStart ? { deliverAs: "nextTurn" } : { deliverAs: "steer" });
         const updated = h.ledger.transitionMessage(id, h.runId, h.generation, "submitted", { delivery, successorAgentId: row.successor_agent_id ?? undefined, reason: null });
         this.emit("subagents:message_delivery", redactMessageMetadata({ messageId: id, direction: "down", agentId: binding.agentId, phase: updated?.phase ?? "submitted", seq: updated?.seq ?? row.seq }));
+        this.payloads.delete(id);
         queue.shift();
       } catch (error) {
         try {
           h.ledger.transitionMessage(id, h.runId, h.generation, "unknown", { reason: `unknown: host did not confirm pre-start message acceptance (${safeError(error)})` });
         } catch { /* ignore */ }
+        this.payloads.delete(id);
         queue.shift();
       }
     }
@@ -639,9 +642,10 @@ export class CoordinatorMessaging {
           h.ledger.transitionMessage(messageId, h.runId, h.generation, "cancelled", { reason: "cancelled: target is stopping before message submission" });
         }
       } catch { /* ignore */ }
+      this.payloads.delete(messageId);
     }
     this.queues.delete(id);
-    for (const row of h.ledger.messagesForRun(h.runId)) {
+    for (const row of h.ledger.unresolvedMessagesForTarget(h.runId, id)) {
       if ((row.agent_id === id || row.successor_agent_id === id) && (row.phase === "submitting" || row.phase === "submitted")) {
         try { h.ledger.transitionMessage(row.message_id, h.runId, h.generation, "unknown", { reason: "unknown: target stopped before delivery could be proven" }); } catch { /* ignore */ }
       }
@@ -663,14 +667,15 @@ export class CoordinatorMessaging {
       const row = h.ledger.getMessage(h.runId, messageId);
       if (!row) continue;
       if (["pending", "queued"].includes(row.phase)) {
-        if (payload?.resumeIfEnded && record.status === "completed" && !binding.initialMessageId) {
+        if (messageId !== binding.initialMessageId && payload?.resumeIfEnded && (record.status === "completed" || record.status === "steered")) {
           void this.resumeExistingBindingMessage(binding, messageId, payload);
         } else {
           try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "cancelled", { reason: "cancelled: target ended before message submission" }); } catch { /* ignore */ }
+          this.payloads.delete(messageId);
         }
       }
     }
-    for (const row of h.ledger.messagesForRun(h.runId)) {
+    for (const row of h.ledger.unresolvedMessagesForTarget(h.runId, id)) {
       if ((row.agent_id === id || row.successor_agent_id === id) && (row.phase === "submitting" || row.phase === "submitted")) {
         try { h.ledger.transitionMessage(row.message_id, h.runId, h.generation, "unknown", { reason: "unknown: target ended before delivery could be proven" }); } catch { /* ignore */ }
       }
@@ -690,8 +695,12 @@ export class CoordinatorMessaging {
   }
 
   private rowToReceipt(row: Row): MessageReceipt {
+    // A failed transition can leave a stale ledger phase after the body was released.
+    if ((row.phase === "pending" || row.phase === "queued" || row.phase === "submitting") && !this.payloads.has(row.message_id)) {
+      row = { ...row, phase: "unknown", delivery: null, reason: "message body unavailable; delivery unconfirmed" };
+    }
     const phase = row.phase as MessagePhase;
-    const status = statusForPhase(row.phase);
+    const status = statusForPhase(phase);
     const delivery = (row.delivery as MessageDelivery | null) ?? (phase === "queued" ? "queued" : phase === "submitted" || phase === "observed" ? "steered" : undefined);
     return {
       status,
@@ -764,19 +773,21 @@ export class CoordinatorMessaging {
     if (!record || !binding) return this.reject(input.agent_id, "down", "Agent not found or unavailable");
     const ownership = this.assertBindingOwnership(binding, record);
     if (ownership) return this.reject(input.agent_id, "down", ownership);
+    const callKey = typeof toolCallId === "string" && toolCallId ? toolCallId : randomUUID();
+    const fingerprint = hashJson({ agentId: input.agent_id, direction: "down", attempt: binding.attempt, summary: input.summary, message: input.message, resumeIfEnded: input.resume_if_ended === true });
+    const existing = h.ledger.getMessageByCall(h.runId, "down", `coordinator:${h.sessionId}`, callKey);
+    if (existing) return existing.payload_hash === fingerprint ? this.rowToReceipt(existing) : this.reject(input.agent_id, "down", "call key already used with different payload or target");
     if (legacy && record.status !== "running") {
       return this.reject(input.agent_id, "down", `Agent is not running (status: ${record.status}). Cannot steer a non-running agent.`);
     }
-    if (["completed", "aborted", "stopped", "error"].includes(record.status)) {
+    if (["completed", "steered", "aborted", "stopped", "error"].includes(record.status)) {
       if (!input.resume_if_ended) {
-        return this.reject(input.agent_id, "down", record.status === "completed" || record.status === "stopped" || record.status === "aborted"
+        return this.reject(input.agent_id, "down", record.status === "completed" || record.status === "steered" || record.status === "stopped" || record.status === "aborted"
           ? `Agent is not running (status: ${record.status}); set resume_if_ended=true to request controlled background continuation`
           : `Agent is not running (status: ${record.status}); continuation is not allowed for failed attempts`);
       }
       return this.resumeFromMessage(input, toolCallId, hostCtx, binding, record);
     }
-    const callKey = typeof toolCallId === "string" && toolCallId ? toolCallId : randomUUID();
-    const fingerprint = hashJson({ agentId: input.agent_id, direction: "down", attempt: binding.attempt, summary: input.summary, message: input.message, resumeIfEnded: input.resume_if_ended === true });
     let row: Row;
     try {
       row = h.ledger.createMessage(h.runId, h.generation, {
@@ -817,7 +828,8 @@ export class CoordinatorMessaging {
       this.queues.set(binding.agentId, q);
       return this.rowToReceipt(updated ?? row);
     } catch (error) {
-      return this.rowToReceipt(h.ledger.getMessage(h.runId, messageId) ?? row);
+      this.payloads.delete(messageId);
+      return { ...this.rowToReceipt(h.ledger.getMessage(h.runId, messageId) ?? row), status: "unknown", phase: "unknown", reason: `queue persistence failed; message was not submitted (${safeError(error)})` };
     }
   }
 
@@ -828,8 +840,9 @@ export class CoordinatorMessaging {
       const current = h.ledger.getMessage(h.runId, messageId);
       if (!current) return {} as Row;
       if (!h.isCurrent() || binding.closed || binding.stopping || binding.finalized) {
+        this.payloads.delete(messageId);
         try { return h.ledger.transitionMessage(messageId, h.runId, h.generation, "cancelled", { reason: "cancelled: target is no longer available" }) as Row; }
-        catch { return current; }
+        catch (error) { return { ...current, phase: "unknown", reason: `cancellation persistence failed (${safeError(error)})` }; }
       }
       const payload = this.payloads.get(messageId);
       if (!payload) {
@@ -843,11 +856,17 @@ export class CoordinatorMessaging {
           if (!q.includes(messageId)) q.push(messageId);
           this.queues.set(binding.agentId, q);
           return updated ?? current;
-        } catch { return current; }
+        } catch (error) {
+          this.payloads.delete(messageId);
+          return { ...current, phase: "unknown", reason: `queue persistence failed; message was not submitted (${safeError(error)})` };
+        }
       }
       try {
         h.ledger.transitionMessage(messageId, h.runId, h.generation, "submitting", { reason: null });
-      } catch { return h.ledger.getMessage(h.runId, messageId) ?? current; }
+      } catch (error) {
+        this.payloads.delete(messageId);
+        return { ...current, phase: "unknown", reason: `submission persistence failed; message was not submitted (${safeError(error)})` };
+      }
       const custom = {
         customType: COORDINATOR_MESSAGE_TYPE,
         content: buildEnvelopeText({
@@ -865,11 +884,13 @@ export class CoordinatorMessaging {
         await (session as any).sendCustomMessage(custom, { deliverAs: "steer" });
         const updated = h.ledger.transitionMessage(messageId, h.runId, h.generation, "submitted", { delivery: "steered", reason: null });
         this.emit("subagents:message_delivery", redactMessageMetadata({ messageId, direction: "down", agentId: binding.agentId, phase: updated?.phase ?? "submitted", seq: updated?.seq ?? current.seq }));
+        this.payloads.delete(messageId);
         return updated ?? current;
       } catch (error) {
         try {
+          this.payloads.delete(messageId);
           return h.ledger.transitionMessage(messageId, h.runId, h.generation, "unknown", { reason: `unknown: host submission failed (${safeError(error)})` }) as Row;
-        } catch { return h.ledger.getMessage(h.runId, messageId) ?? current; }
+        } catch { return { ...current, phase: "unknown", reason: `host submission outcome uncertain (${safeError(error)})` }; }
       }
     });
     this.childChains.set(binding.agentId, run.then(() => undefined, () => undefined));
@@ -944,6 +965,7 @@ export class CoordinatorMessaging {
         }
         if (!h.isCurrent() || !h.isReady()) {
           try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "unknown", { reason: "unknown: coordinator session is no longer active" }); } catch { /* ignore */ }
+          this.payloads.delete(messageId);
           continue;
         }
         const custom = {
@@ -962,7 +984,7 @@ export class CoordinatorMessaging {
         };
         try {
           h.ledger.transitionMessage(messageId, h.runId, h.generation, "submitting", { reason: null });
-        } catch { continue; }
+        } catch { this.payloads.delete(messageId); continue; }
         const ctx: any = h.ctx;
         const isIdle = typeof ctx?.isIdle === "function" ? Boolean(ctx.isIdle()) : undefined;
         const compacting = Boolean(ctx?.isCompacting === true || (typeof ctx?.isCompacting === "function" && ctx.isCompacting()));
@@ -986,9 +1008,11 @@ export class CoordinatorMessaging {
             this.parentRoutes.set(messageId, "notice");
             h.ledger.transitionMessage(messageId, h.runId, h.generation, "notice", { delivery: "queued", reason: "queued: coordinator idle eligibility could not be proven; retained for next legal boundary" });
           }
+          this.payloads.delete(messageId);
           const routed = h.ledger.getMessage(h.runId, messageId);
           this.emit("subagents:message_delivery", redactMessageMetadata({ messageId, direction: "up", agentId: row.agent_id, phase: routed?.phase ?? "submitted", seq: routed?.seq }));
         } catch (error) {
+          this.payloads.delete(messageId);
           try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "unknown", { reason: `unknown: coordinator submission outcome uncertain (${safeError(error)})` }); } catch { /* ignore */ }
         }
       }
@@ -1045,16 +1069,22 @@ export class CoordinatorMessaging {
   }
 
   private sessionFileIntegrity(sessionFile: string): boolean {
+    let fd: number | undefined;
     try {
-      if (!existsSync(sessionFile)) return false;
-      const st = statSync(sessionFile);
-      if (!st.isFile() || st.size <= 0) return false;
-      // Session transcripts are JSONL. At least the first nonempty line must parse.
-      const firstLine = readFileSync(sessionFile, "utf8").split(/\r?\n/).find((l: string) => l.trim());
-      if (!firstLine) return false;
-      const parsed = JSON.parse(firstLine);
+      fd = openSync(sessionFile, "r");
+      const buffer = Buffer.alloc(4096);
+      let line = "";
+      while (true) {
+        const count = readSync(fd, buffer, 0, buffer.length, null);
+        if (!count) break;
+        line += buffer.toString("utf8", 0, count);
+        const end = line.indexOf("\n");
+        if (end >= 0) { line = line.slice(0, end); break; }
+      }
+      const parsed = JSON.parse(line);
       return Boolean(parsed && typeof parsed === "object");
     } catch { return false; }
+    finally { if (fd !== undefined) closeSync(fd); }
   }
 
   private async waitForBindingStart(binding: AgentBinding, timeoutMs = 1500): Promise<boolean> {
@@ -1074,6 +1104,12 @@ export class CoordinatorMessaging {
     const record = h.manager.getRecord(predecessor.agentId);
     if (!record) return;
     try {
+      if (!predecessor.background || predecessor.origin !== "agent" || predecessor.parentId || predecessor.taskId ||
+          (predecessor.dispatchId && !predecessor.continuationFrom) || record.groupId || record.swarmId || predecessor.spawnOptions.isolation === "worktree") {
+        h.ledger.transitionMessage(messageId, h.runId, h.generation, "rejected", { reason: "rejected: target is owned by its original scheduler" });
+        this.payloads.delete(messageId);
+        return;
+      }
       await this.resumeForExistingMessage(predecessor, record, messageId, payload);
     } catch (error) {
       try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "rejected", { reason: `rejected: ${safeError(error)}` }); } catch { /* ignore */ }
@@ -1089,7 +1125,7 @@ export class CoordinatorMessaging {
   ): Promise<MessageReceipt> {
     const h = this.host!;
     if (record.status === "error") return this.reject(input.agent_id, "down", "failed attempts cannot be resumed through messaging; use the original control flow");
-    if (record.status !== "completed" && record.status !== "stopped" && record.status !== "aborted") {
+    if (record.status !== "completed" && record.status !== "steered" && record.status !== "stopped" && record.status !== "aborted") {
       return this.reject(input.agent_id, "down", `Agent status ${record.status} is not resumable through messaging`);
     }
     if (record.status === "stopped" || record.status === "aborted") {
@@ -1100,11 +1136,8 @@ export class CoordinatorMessaging {
         return this.reject(input.agent_id, "down", "stopped background continuation requires independent trusted authorization after the stop; use the original control flow");
       }
     }
-    if (!binding.background || binding.origin !== "agent" || binding.parentId || binding.taskId || binding.dispatchId) {
+    if (!binding.background || binding.origin !== "agent" || binding.parentId || binding.taskId || (binding.dispatchId && !binding.continuationFrom)) {
       return this.reject(input.agent_id, "down", "only ordinary background Agent attempts may be continued through messaging");
-    }
-    if (record.joinMode && record.joinMode !== "async") {
-      return this.reject(input.agent_id, "down", `${record.joinMode} workflow terminal attempts are handled by their original scheduler`);
     }
     if ((record as any).swarmId || (record as any).groupId) {
       return this.reject(input.agent_id, "down", "workflow-owned attempts cannot be resumed by ordinary messaging");
@@ -1150,6 +1183,12 @@ export class CoordinatorMessaging {
     _hostCtx?: unknown,
   ): Promise<MessageReceipt> {
     const h = this.host!;
+    try { h.manager.assertResumable?.(record); } catch (error) {
+      const reason = `rejected: ${safeError(error)}`;
+      const row = h.ledger.transitionMessage(messageId, h.runId, h.generation, "rejected", { reason });
+      this.payloads.delete(messageId);
+      return this.rowToReceipt(row ?? { message_id: messageId, agent_id: predecessor.agentId, direction: "down", phase: "rejected", reason });
+    }
     const sessionFile = predecessor.sessionFile ?? (record.session as any)?.sessionFile;
     if (!sessionFile || !this.sessionFileIntegrity(sessionFile)) {
       try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "rejected", { reason: "rejected: previous child transcript is unavailable or invalid" }); } catch { /* ignore */ }
@@ -1161,6 +1200,7 @@ export class CoordinatorMessaging {
       h.ledger.claimContinuation(h.runId, h.generation, predecessor.agentId, newId, "message");
     } catch (error) {
       const conflict = errorCode(error) === "continuation_conflict";
+      this.payloads.delete(messageId);
       const reason = conflict
         ? "continuation conflict: another resume or message continuation already claimed this predecessor"
         : `continuation claim failed: ${safeError(error)}`;
@@ -1183,13 +1223,14 @@ export class CoordinatorMessaging {
       isolated: predecessor.spawnOptions.isolated,
       inheritContext: false,
       invocation: record.invocation,
-      ...(predecessor.spawnOptions.maxSpendTokens ? { maxSpendTokens: predecessor.spawnOptions.maxSpendTokens } : {}),
+      ...(predecessor.spawnOptions.maxSpendTokens !== undefined ? { maxSpendTokens: predecessor.spawnOptions.maxSpendTokens } : {}),
     };
     try {
       const spawnedId = h.manager.spawn(h.pi, h.ctx, record.type as any, fixedPrompt, options as any);
       if (spawnedId !== newId) throw new Error("continuation dispatch identity mismatch");
     } catch (error) {
       try { h.ledger.releaseContinuationClaim(h.runId, h.generation, predecessor.agentId, newId); } catch { /* ignore */ }
+      this.payloads.delete(messageId);
       const reason = `continuation dispatch failed: ${safeError(error)}`;
       try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "rejected", { reason: `rejected: ${reason}`, successorAgentId: null }); } catch { /* ignore */ }
       return this.rowToReceipt(h.ledger.getMessage(h.runId, messageId) ?? { message_id: messageId, agent_id: predecessor.agentId, direction: "down", phase: "rejected", reason });
@@ -1197,6 +1238,7 @@ export class CoordinatorMessaging {
     const successor = this.bindings.get(newId);
     const successorRecord = h.manager.getRecord(newId);
     if (!successor || !successorRecord) {
+      this.payloads.delete(messageId);
       try { h.ledger.releaseContinuationClaim(h.runId, h.generation, predecessor.agentId, newId); } catch { /* ignore */ }
       try { h.ledger.transitionMessage(messageId, h.runId, h.generation, "rejected", { reason: "rejected: continuation binding unavailable" }); } catch { /* ignore */ }
       return this.rowToReceipt(h.ledger.getMessage(h.runId, messageId) ?? { message_id: messageId, agent_id: predecessor.agentId, direction: "down", phase: "rejected" });
@@ -1205,7 +1247,10 @@ export class CoordinatorMessaging {
     successor.initialMessageId = messageId;
     try {
       h.ledger.transitionMessage(messageId, h.runId, h.generation, "queued", { delivery: undefined, successorAgentId: newId, reason: "queued: waiting for successor admission" });
-    } catch { /* keep pending */ }
+    } catch (error) {
+      this.payloads.delete(messageId);
+      return { ...this.rowToReceipt(h.ledger.getMessage(h.runId, messageId)!), status: "unknown", phase: "unknown", successorAgentId: newId, reason: `successor started but message queue persistence failed; do not resend (${safeError(error)})` };
+    }
     const q = this.queues.get(newId) ?? [];
     if (!q.includes(messageId)) q.push(messageId);
     this.queues.set(newId, q);

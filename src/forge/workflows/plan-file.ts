@@ -203,6 +203,10 @@ function frontmatterBlock(status: PlanStatus, created: string, updated: string, 
   ].join("\n")
 }
 
+function literalProse(text: string): string {
+  return text.trim().split(/\r?\n/).map(line => matchSectionHeader(line) ? line.replace("#", "\\#") : line).join("\n")
+}
+
 export function renderPlan(input: PlanInput, now: string, createdOverride?: string): string {
   const missing = validatePlanInput(input)
   if (missing.length > 0) {
@@ -222,23 +226,23 @@ export function renderPlan(input: PlanInput, now: string, createdOverride?: stri
     "",
     "## Context Findings",
     "",
-    input.context.trim(),
+    literalProse(input.context),
     "",
     "## Approach and Alternatives",
     "",
-    input.approach.trim(),
+    literalProse(input.approach),
     "",
     "## Task List",
     "",
-    input.tasks.map((t, i) => `- [ ] ${i + 1}. ${t.trim()}`).join("\n"),
+    input.tasks.map((t, i) => `- [ ] ${i + 1}. ${t.trim().replace(/\r?\n/g, "\n    ")}`).join("\n"),
     "",
     "## Risks",
     "",
-    input.risks.trim(),
+    literalProse(input.risks),
     "",
     "## Acceptance Criteria",
     "",
-    input.acceptance.map((a, i) => `${i + 1}. ${a.trim()}`).join("\n"),
+    input.acceptance.map((a, i) => `${i + 1}. ${a.trim().replace(/\r?\n/g, "\n    ")}`).join("\n"),
     "",
   ]
   const checks = input.checks ?? []
@@ -256,7 +260,7 @@ export function renderPlan(input: PlanInput, now: string, createdOverride?: stri
   }
   for (const [name, values] of Object.entries({ Requirements: input.requirements, "Check Purposes": input.checkPurposes,
     Revisions: input.revisions, "Stop Point": input.stopPoint ? [input.stopPoint] : undefined })) {
-    if (values?.length) parts.push(`## ${name}`, "", ...values.map(value => `- ${value.replace(/[\r\n]+/g, " ")}`), "")
+    if (values?.length) parts.push(`## ${name}`, "", ...values.map(value => `- ${value.replace(/\r?\n/g, "\n    ")}`), "")
   }
   return parts.join("\n")
 }
@@ -264,6 +268,7 @@ export function renderPlan(input: PlanInput, now: string, createdOverride?: stri
 // Local render/parse copies of the goal check-line format (the plan core
 // intentionally shares no module with the goal core — decoupling red line).
 function renderPlanCheck(item: PlanCheck): string {
+  if (item.kind === "shell" ? /[`\r\n]/.test(item.cmd) : /[`\r\n]/.test(item.file + item.text)) return `json ${JSON.stringify(item)}`
   if (item.kind === "shell") {
     const t = item.timeoutSec ?? 120
     return `shell \`${item.cmd}\` (timeout ${t}s)`
@@ -271,13 +276,21 @@ function renderPlanCheck(item: PlanCheck): string {
   return `contains \`${item.file}\` :: \`${item.text}\``
 }
 
-const PLAN_SHELL_LINE_RE = /^\s*(\d+)[.、)]\s*shell\s+`([^`]*)`(?:\s+\(timeout\s+(\d+)s?\))?$/i
+const PLAN_SHELL_LINE_RE = /^\s*(\d+)[.、)]\s*shell\s+`([^`]*)`(?:\s+\(timeout\s+(\d+(?:\.\d+)?)s?\))?$/i
 const PLAN_CONTAINS_LINE_RE = /^\s*(\d+)[.、)]\s*contains\s+`([^`]*)`\s*::\s*`([^`]*)`$/i
 
 function parseChecksSection(section: string): PlanCheck[] {
   const checks: PlanCheck[] = []
   const seen = new Set<number>()
   for (const line of section.split(/\r?\n/)) {
+    const json = line.match(/^\s*(\d+)[.、)]\s*json\s+(.+)$/i)
+    if (json) {
+      let item: PlanCheck
+      try { item = JSON.parse(json[2]) } catch { throw new PlanError(`Invalid verification check ${json[1]}`) }
+      if (!item || (item.kind === "shell" ? typeof item.cmd !== "string" : item.kind === "contains" ? typeof item.file !== "string" || typeof item.text !== "string" : true)) throw new PlanError(`Invalid verification check ${json[1]}`)
+      if (seen.has(Number(json[1]))) throw new PlanError(`Duplicate verification item number: ${json[1]}`)
+      seen.add(Number(json[1])); checks.push(item); continue
+    }
     const shell = line.match(PLAN_SHELL_LINE_RE)
     if (shell) {
       if (seen.has(Number(shell[1]))) throw new PlanError(`Duplicate verification item number: ${shell[1]}`)
@@ -290,7 +303,9 @@ function parseChecksSection(section: string): PlanCheck[] {
       if (seen.has(Number(contains[1]))) throw new PlanError(`Duplicate verification item number: ${contains[1]}`)
       seen.add(Number(contains[1]))
       checks.push({ kind: "contains", file: contains[2], text: contains[3] })
+      continue
     }
+    if (/^\s*\d+[.、)]/.test(line)) throw new PlanError(`Invalid verification check: ${line.trim()}`)
   }
   return checks
 }
@@ -307,6 +322,7 @@ function parseFrontmatter(text: string): { fm: Record<string, string>; body: str
 }
 
 function matchSectionHeader(line: string): string | null {
+  if (/^(?: {4}|\t)/.test(line)) return null
   const trimmed = line.trim()
   if (!trimmed.startsWith("#")) return null
   for (const key of Object.keys(SECTION_ALIASES)) {
@@ -364,7 +380,10 @@ export function parsePlan(text: string): PlanDoc {
   const seen = new Set<number>()
   for (const line of (sections.get("Task List") ?? "").split(/\r?\n/)) {
     const m = line.match(TASK_RE)
-    if (!m) continue
+    if (!m) {
+      if (/^    /.test(line) && tasks.length) tasks[tasks.length - 1].text += `\n${line.slice(4)}`
+      continue
+    }
     const n = Number(m[2])
     if (seen.has(n)) throw new PlanError(`Duplicate task number: ${n}`)
     seen.add(n)
@@ -379,6 +398,7 @@ export function parsePlan(text: string): PlanDoc {
   if (tasks.length === 0) throw new PlanError("Task list is empty or malformed")
   const acceptance: string[] = []
   for (const line of (sections.get("Acceptance Criteria") ?? "").split(/\r?\n/)) {
+    if (/^    /.test(line) && acceptance.length) { acceptance[acceptance.length - 1] += `\n${line.slice(4)}`; continue }
     const m = line.match(ACCEPT_RE)
     if (m) acceptance.push(m[2].trim())
   }

@@ -179,7 +179,7 @@ function buildCtx(parentContextSize = 0): any {
     model: { provider: "test", id: "test-model", name: "Test", reasoning: true },
     modelRegistry: { find: vi.fn(), getAll: vi.fn(() => []), getAvailable: vi.fn(() => [{ provider: "test", id: "test-model", name: "Test", reasoning: true }]) },
     getSystemPrompt: vi.fn(() => "parent system prompt"),
-    sessionManager: { getBranch: vi.fn(() => entries) },
+    sessionManager: { buildSessionProjection: vi.fn(() => ({ messages: entries.map(entry => entry.message) })) },
   };
 }
 

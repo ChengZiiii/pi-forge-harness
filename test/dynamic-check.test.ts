@@ -50,6 +50,31 @@ it("does not equate timeout or a later stop with successful exit", async () => {
   expect(() => checkValue(fixed, bindings, "one", { ...result, stopped: true }, true)).toThrow();
 });
 
+it.skipIf(process.platform !== "win32")("preserves PowerShell cmdlet and native exit failures", async () => {
+  const { shellSpawn } = await import("../src/forge/tools/proc.js");
+  const { spawn } = await import("node:child_process");
+  async function run(cmd: string) {
+    const child = shellSpawn(spawn, cmd, { cwd: root, shell: { bin: "powershell.exe", family: "ps" } });
+    return new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+  }
+  expect(await run("Write-Error 'failure'")).toBe(1);
+  expect(await run("cmd /c exit 7")).toBe(7);
+  expect(await run('cmd /c exit 7; Write-Output "checks finished"')).toBe(7);
+  expect(await run("cmd /c exit 0; Write-Error 'failure'")).toBe(1);
+  expect(await run("cmd /c exit 7; exit 0")).toBe(0);
+  expect(await run("Write-Output 'ok'")).toBe(0);
+}, 20000);
+
+it("accepts contained absolute check paths and rejects outside paths", async () => {
+  const { runCheck } = await import("../src/forge/tools/run-check.js");
+  expect((await runCheck({ kind: "contains", file: join(root, "a"), text: "pass" }, root)).ok).toBe(true);
+  if (process.platform === "win32") expect((await runCheck({ kind: "contains", file: join(root, "a"), text: "pass" }, root.toLowerCase())).ok).toBe(true);
+  expect((await runCheck({ kind: "contains", file: join(root, "..", "outside"), text: "pass" }, root)).ok).toBe(false);
+});
+
 it('rejects ordinary shell success as frozen evidence', async () => {
   const { runCheck } = await import('../src/forge/tools/run-check.js');
   const fixed = freezeCheck(root, bindings, 'suite');

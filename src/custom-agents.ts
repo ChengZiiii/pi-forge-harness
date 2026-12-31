@@ -2,7 +2,7 @@
  * custom-agents.ts — Load user-defined agents from project (.pi/agents/) and global ($PI_CODING_AGENT_DIR/agents/, default ~/.pi/agent/agents/) locations.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
@@ -263,34 +263,38 @@ function copyFromContent(name: string, content: string, source: "project" | "glo
   }
 }
 
+function unreadableCopy(name: string, source: "project" | "global", path: string, error: unknown): AgentSourceCopy {
+  return {
+    name, source, path, contentHash: "",
+    config: { name, description: name, systemPrompt: "", enabled: false, source, extensions: true, skills: true, promptMode: "replace" },
+    errors: [`Unable to read ${source} role ${name}: ${(error as NodeJS.ErrnoException).code ?? "read failed"}`],
+  };
+}
+
 function listRoleFiles(dir: string): string[] {
-  if (!existsSync(dir)) return [];
   try {
     return readdirSync(dir, { withFileTypes: true })
       .filter(f => !f.isDirectory() && !f.isSymbolicLink() && f.name.endsWith(".md"))
       .map(f => f.name)
       .sort();
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 }
 
 /** Scan one role directory without merging; returns copies in sorted filename order. */
 export async function scanAgentDir(dir: string, source: "project" | "global"): Promise<AgentSourceCopy[]> {
   const files = listRoleFiles(dir);
-  const fileContents = await Promise.all(files.map(async (file) => {
+  return Promise.all(files.map(async file => {
+    const path = join(dir, file);
+    const name = basename(file, ".md");
     try {
-      return { file, content: await readFile(join(dir, file), "utf-8") };
-    } catch {
-      return null;
+      return copyFromContent(name, await readFile(path, "utf-8"), source, path);
+    } catch (error) {
+      return unreadableCopy(name, source, path, error);
     }
   }));
-  const copies: AgentSourceCopy[] = [];
-  for (const result of fileContents) {
-    if (!result) continue;
-    copies.push(copyFromContent(basename(result.file, ".md"), result.content, source, join(dir, result.file)));
-  }
-  return copies;
 }
 
 /** Synchronous variant used at dispatch/dequeue boundaries for drift checks. */
@@ -301,9 +305,8 @@ export function scanAgentDirSync(dir: string, source: "project" | "global", stri
     try {
       const content = readFileSync(join(dir, file), "utf-8");
       copies.push(copyFromContent(basename(file, ".md"), content, source, join(dir, file), strict));
-    } catch {
-      // In the strict projection an unreadable override must still shadow lower copies.
-      if (strict) copies.push(copyFromContent(basename(file, ".md"), "---", source, join(dir, file), true));
+    } catch (error) {
+      copies.push(unreadableCopy(basename(file, ".md"), source, join(dir, file), error));
     }
   }
   return copies;
@@ -452,7 +455,7 @@ function parseValidators(
 }
 
 function parseInheritField(val: unknown): true | string[] | false {
-  if (val === undefined || val === null || val === true) return true;
+  if (val === undefined || val === null || val === true || val === "inherit") return true;
   if (val === false || val === "none") return false;
   const items = parseCsvList(val, []);
   return items.length > 0 ? items : false;

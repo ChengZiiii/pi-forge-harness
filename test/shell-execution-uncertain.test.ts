@@ -7,6 +7,26 @@ import { launchShell, hasUnconfirmedShell } from "../src/forge/shell/execution.j
 const { spawnShell } = vi.hoisted(() => ({ spawnShell: vi.fn() }));
 vi.mock("../src/forge/shell/process.js", () => ({ spawnShell, shellExitCode: (code: number) => code }));
 
+it("drains after root exit without triggering foreground promotion", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), unref() {} });
+    const terminate = vi.fn();
+    spawnShell.mockReturnValueOnce({ child, started: Promise.resolve(), empty: () => false, terminate, dispose: vi.fn(), degraded: false, treeProof: "none" });
+    const chunks: string[] = [];
+    const handle = await launchShell({ command: "test", cwd: join(process.cwd(), "workspace"), env: {}, deadline: performance.now() + 50, stopOnDeadline: false, onData: b => chunks.push(b.toString()) });
+    let promoted = false;
+    void handle.foregroundDeadline!.then(() => { promoted = true });
+    child.emit("exit", 0, null);
+    child.stdout.write("drained output");
+    await vi.advanceTimersByTimeAsync(101);
+    expect(await handle.done).toMatchObject({ exitCode: 0, rootExited: true });
+    expect(chunks).toContain("drained output");
+    expect(promoted).toBe(false);
+    expect(terminate).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
 it("settles an unobserved root exit as bounded unknown with no sticky workspace lock", async () => {
   vi.useFakeTimers();
   try {

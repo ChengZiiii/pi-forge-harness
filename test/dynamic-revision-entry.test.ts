@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { advanceEngine } from "../src/forge/workflows/dynamic/engine.js";
 import { reviseDynamic, type DynamicHost } from "../src/forge/workflows/dynamic/entry.js";
 import { parseProgram } from "../src/forge/workflows/dynamic/program.js";
@@ -35,6 +35,14 @@ it("revalidates W1–W4 and only emits W5, retaining mandatory final", () => {
   const final = advanceEngine(parseProgram(program, bindings("string")), next.state, { ...next.ready[0], kind: "stage", stopped: true, accepted: true, evidence: "fixed", raw: '"ok"' });
   expect(final.ready.map(i => i.path)).toEqual(["final/0"]);
 });
+it("revalidates authority once per revision boundary", () => {
+  const { facts, apply } = fixture();
+  const authorized = vi.fn(() => true);
+  facts.authorized = authorized;
+  apply();
+  expect(authorized).toHaveBeenCalledTimes(1);
+});
+
 it.each(["permission", "artifacts", "checks"] as const)("rejects stale %s on commit", field => {
   const { facts, apply } = fixture();
   facts[field] = "drift";

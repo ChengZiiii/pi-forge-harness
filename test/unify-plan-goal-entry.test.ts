@@ -6,6 +6,8 @@ import { canonicalClaimPath } from "../src/forge/ledger.js";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import { setSessionPermissionOverride, clearSessionPermissionState } from "../src/forge/permission-mode.js";
 import { fixture, launchFixture } from "./workflow-admission-fixture.js";
+import { portableWorkflowState, saveProjectWorkflowFile } from "../src/forge/workflows/project-workflow-files.js";
+import { renderPlan } from "../src/forge/workflows/plan-file.js";
 
 vi.mock("../src/current-trust.js", () => ({ currentTrust: () => true }));
 afterEach(() => vi.unstubAllEnvs());
@@ -33,7 +35,7 @@ async function setup() {
   };
   const names = ["Agent", ...ext.tools.keys()];
   const send = vi.fn();
-  Object.assign(runtime, { getActiveTools: () => names, getAllTools: () => names.map(name => ({ name, sourceInfo: ext.sourceInfo })), sendUserMessage: send, setActiveTools: vi.fn() });
+  Object.assign(runtime, { getSettings: () => ({}), getActiveTools: () => names, getAllTools: () => names.map(name => ({ name, sourceInfo: ext.sourceInfo })), sendUserMessage: send, setActiveTools: vi.fn() });
   f.handlers.get("session_start")!({}, ctx);
   await emit("session_start");
   const cmd = (kind: string) => ext.commands.get(kind)!;
@@ -134,7 +136,31 @@ it.each(kinds)("%s completion only edits; submit preserves newlines and disambig
   expect(help).toContain("起草");
 });
 
-it.each(kinds)("%s binds one draft to the original model, saves once, and never executes", async kind => {
+it.each(kinds)("%s submits a document-only draft with no managed state", async kind => {
+  const h = await setup();
+  let delivered!: Promise<void>;
+  h.send.mockImplementation(() => { delivered = (async () => {
+    await h.emit("input", { source: "extension" });
+    await h.emit("before_agent_start", { messageType: "user", systemPromptOptions: { sections: {} } });
+    await h.emit("agent_start");
+    await h.emit("message_start", { message: { role: "user" } });
+    const input = { kind, title: "Audit", goal: "inspect", ...(kind === "goal" && { maxTurns: 2 }) };
+    const toolName = "workflow_create";
+    expect(await h.emit("tool_call", { toolName, input: { ...input, kind: "crew" } })).toMatchObject({ block: true });
+    expect(await h.emit("tool_call", { toolName, input })).toBeUndefined();
+    const saved = await h.ext.tools.get(toolName)!.definition.execute("id", input, h.ctx.signal, undefined, h.ctx);
+    expect(saved.details).toMatchObject({ kind, path: expect.any(String) });
+    await h.emit("agent_end", { messages: [] });
+    await h.emit("agent_settled", { aborted: false });
+  })(); });
+  await h.run(kind, "Audit in two turns");
+  await delivered;
+  expect(h.workflows.snapshot(h.session)).toEqual([]);
+  expect(h.workflows.projectOriginals(h.session, { kind })).toMatchObject({ total: 1 });
+  expect(h.ledger.attemptsForRun(h.runId)).toHaveLength(0);
+});
+
+it.each(kinds)("%s still accepts a legacy draft once without executing", async kind => {
   const h = await setup();
   const model = h.ctx.model;
   const tool = `${kind}_write`;
@@ -145,7 +171,7 @@ it.each(kinds)("%s binds one draft to the original model, saves once, and never 
     await h.emit("input", {source:"extension"});
     const sections: any = {};
     await h.emit("before_agent_start", {messageType:"user", systemPromptOptions:{sections}});
-    expect(sections.forge_workflow_entry).toContain(tool);
+    expect(sections.forge_workflow_entry).toContain(`workflow_create (kind=${kind}`);
     if (kind === "goal") expect(sections.forge_workflow_entry).toContain("maxTurns");
     await h.emit("agent_start");
     await h.emit("message_start", {message:{role:"user"}});
@@ -223,6 +249,22 @@ it.each(kinds)("%s cancelled, switched and disabled submissions leave ordinary i
 });
 
 const demo = { object: "demo", plan: { goal: "Original", context: "Review", approach: "Read", tasks: ["inspect"], risks: "None", acceptance: ["checked"] } };
+
+it("plan_show locates one project original by exact source object and rejects ambiguous copies", async () => {
+  const h = await setup();
+  const plan = renderPlan(demo.plan, "now");
+  const [first] = portableWorkflowState({ object: "launch", plan }, "first");
+  const [other] = portableWorkflowState({ object: "launcher", plan }, "other");
+  const index = h.ledger.workflowFileIndex(h.directory);
+  saveProjectWorkflowFile(h.directory, first!, index);
+  saveProjectWorkflowFile(h.directory, other!, index);
+  const show = () => h.ext.tools.get("plan_show")!.definition.execute("call", { object: "launch" }, h.ctx.signal, undefined, h.ctx);
+  const result = await show();
+  expect(JSON.parse(result.content[0].text).item.id).toBe(first!.id);
+  const [duplicate] = portableWorkflowState({ object: "launch", plan }, "second");
+  saveProjectWorkflowFile(h.directory, duplicate!, index);
+  await expect(show()).rejects.toThrow(/ambiguous/);
+});
 
 it.each(kinds)("D1 %s retains draft scope across retry but releases it on an independent user message", async kind => {
   const h = await setup();

@@ -48,6 +48,13 @@ function renderActive() {
   return renderGoal(sampleInput(), { now: NOW, status: "active", session: "ses_a" })
 }
 
+test("goal preserves special verification checks and rejects a malformed row", () => {
+  const checks = [{ kind: "shell", cmd: "test", timeoutSec: 1.5 }, { kind: "contains", file: "a", text: "x`y" }]
+  const text = renderGoal(sampleInput({ checks }), { now: NOW, status: "active", session: "ses_a" })
+  assert.deepEqual(parseGoal(text).checks, checks)
+  assert.throws(() => parseGoal(text.replace("2. json ", "2. invalid ")), /Invalid verification check: 2/)
+})
+
 test("rendered goal file has the persistence layout", () => {
   const text = renderActive()
   assert.match(text, /^status: active$/m)

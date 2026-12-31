@@ -7,8 +7,8 @@ import { freeze, need, type Bindings } from "./data.js";
 
 export type CheckGate = { trustedCheckRoot(): string; getActiveTools(): string[]; remainingMs(): number };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-// Re-read every byte at each drift check, but avoid allocating a full Node
-// executable per snapshot. No digest or path identity is reused across checks.
+// Read every byte at each independent drift boundary. A single batch shares
+// the runtime digest between checks; no digest persists across boundaries.
 function runtimeHash(file: string) {
   const fd = openSync(file, "r");
   try {
@@ -33,7 +33,7 @@ function locate(root: string, relative: string, dir = false) {
   return { path, identity: `${s.dev}:${s.ino}:${s.birthtimeNs}`, digest: dir ? "" : hash(readFileSync(path)) };
 }
 // Only called from trusted approval. A draft or plain shell CheckItem cannot stand in for this snapshot.
-export function freezeCheck(project: string, bindings: Bindings, ref: string, scripts: string[] = []) {
+export function freezeCheck(project: string, bindings: Bindings, ref: string, scripts: string[] = [], runtimeDigests = new Map<string, string>()) {
   const root = realpathSync(project), def = structuredClone(bindings.checks[ref]);
   need(def && Number.isSafeInteger(def.timeout) && def.timeout > 0 && !def.args.some(a => a.includes("\0")), `$bindings.checks.${ref}`, "expected positive timeout and fixed arguments without NUL");
   const field = `$bindings.checks.${ref}`;
@@ -54,8 +54,13 @@ export function freezeCheck(project: string, bindings: Bindings, ref: string, sc
   const artifacts = def.artifacts.map(a => bindings.artifacts[a]);
   const declared = (def as typeof def & { scripts?: string[] }).scripts ?? [];
   const files = [...new Set([...declared, ...scripts])].map((path, i) => resolveFile(path, `scripts[${i}]`));
+  if (js && !runtimeDigests.has(executable)) runtimeDigests.set(executable, runtimeHash(executable));
   return freeze({ root, ref, def, executable, argv, artifacts, scripts: [...scripts], cwd, entry, files,
-    runtime: js ? runtimeHash(executable) : entry.digest });
+    runtime: js ? runtimeDigests.get(executable)! : entry.digest });
+}
+export function freezeChecks(project: string, bindings: Bindings, refs: string[]) {
+  const runtimeDigests = new Map<string, string>();
+  return Object.fromEntries(refs.map(ref => [ref, freezeCheck(project, bindings, ref, [], runtimeDigests)]));
 }
 type Fixed = ReturnType<typeof freezeCheck>;
 function evidence(fixed: Fixed, bindings: Bindings) {

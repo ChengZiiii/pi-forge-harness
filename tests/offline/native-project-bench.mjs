@@ -1244,7 +1244,7 @@ function evaluateThresholds({ queryDef, sources, mode }) {
     for (const [index, run] of measured.entries()) {
       if (run.errorCode) gateViolations.push(`round${index + 1}:${run.errorCode}`);
       if (!(run.durationMs <= TARGET_DENSE_MS)) gateViolations.push(`round${index + 1}:DENSE_GT_2S:${run.durationMs}`);
-      const reads = run.result?.native ? run.result.nativeSearchStarts : effectiveReads(run).readFiles;
+      const reads = run.result?.native ? run.probe.nativeSearchStarts : effectiveReads(run).readFiles;
       if (!Number.isFinite(reads) || !(reads <= TARGET_DENSE_READS)) gateViolations.push(`round${index + 1}:READS_OVER_100:${reads}`);
     }
   } else if (queryDef.threshold === 'find-10k') {

@@ -388,6 +388,14 @@ describe("planAccelerationSync / planAccelerationAsync", () => {
       expect(p.command).toBe("grep -raFqsU -- needle .");
     }
   });
+  it("rejects an unrelated command before looking for a backend", () => {
+    const prior = process.env.PATH;
+    try {
+      process.env.PATH = "C:\\missing-backend";
+      resetAccelerateBackendCache();
+      expect(planAccelerationSync("npm test", cleanCwd, { platform: "win32" }).refused).toBe("shape outside provable subset");
+    } finally { process.env.PATH = prior; resetAccelerateBackendCache(); }
+  });
   it("refuses a missing backend or missing pinned grep", () => {
     for (const b of [
       { missing: "rg not found on PATH" },

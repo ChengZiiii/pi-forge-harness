@@ -1,0 +1,22 @@
+{
+  "command": "node archive/2027-01-01-catalog-supervision/goal.mjs budget",
+  "pi": "<repo>/node_modules/.bin/pi.cmd",
+  "extension": "<repo>/dist/index.js",
+  "exitCode": 0,
+  "scenario": "budget",
+  "status": "Status: blocked: turn budget",
+  "turns": "Turns: 1 / 1 · 100%",
+  "calls": [
+    {
+      "name": "goal_start",
+      "error": false
+    },
+    {
+      "name": "goal_control",
+      "error": false
+    }
+  ],
+  "requests": 4,
+  "wakes": 1,
+  "network": 0
+}

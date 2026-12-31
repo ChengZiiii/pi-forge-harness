@@ -13,7 +13,7 @@
  * rounds when validation fails. Each validator runs with strict isolation:
  *   - `isolated: true` — no extension/MCP tools
  *   - `skipValidators: true` — no recursive validation
- *   - `levelLimit: 0` — no nested sub-agents
+ *   - `levelLimit: 1` — root only; skipValidators prevents recursive validation
  *   - Tight quotas (50k tokens, 120s, 10 tool calls)
  *
  * On failure, `resumeAgent` is called with structured feedback so the main
@@ -146,23 +146,27 @@ export async function runAdversarialValidation(
       validatorCount: validators.length,
     }).catch(() => {});
 
+    let validatorError = false;
     const validatorPromises = validators.map((v) =>
       deps.runAgent(ctx, v.agentId, buildValidatorPrompt(currentText, v.criteria, agentDescription), {
         pi: deps.pi,
         model: deps.model,
         isolated: true,
         skipValidators: true,
-        levelLimit: 0,
+        levelLimit: 1,
         signal: deps.signal,
         quotas: { maxTokens: 50_000, maxDurationMs: 120_000, maxToolCalls: 10 },
       })
         .then((result) => parseValidationResult(result.responseText, v.agentId))
-        .catch((err) => ({
-          agentId: v.agentId,
-          passed: false,
-          criteria: [],
-          summary: `Validator error: ${err instanceof Error ? err.message : String(err)}`,
-        })),
+        .catch((err) => {
+          validatorError = true;
+          return {
+            agentId: v.agentId,
+            passed: false,
+            criteria: [],
+            summary: `Validator error: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }),
     );
 
     validationResults = await Promise.all(validatorPromises);
@@ -173,7 +177,7 @@ export async function runAdversarialValidation(
       results: validationResults,
     }).catch(() => {});
 
-    if (validated || retries >= VALIDATION_MAX_RETRIES) {
+    if (validated || validatorError || retries >= VALIDATION_MAX_RETRIES) {
       deps.onValidationComplete?.(validationResults);
       break;
     }

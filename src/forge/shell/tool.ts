@@ -185,6 +185,7 @@ export function boundedBash(cwd: string, owner: BashOwner = {}): ToolDefinition<
       const progress = input.run_in_background ? undefined : startProgress(parent, { id, kind, seconds, worker, scope: "." });
       let receipt: string | undefined;
       let outcome: ShellOutcome | undefined;
+      let handoffFailure: string | undefined;
       let backend = "shell";
       const emitBackgroundTask = (event: TrustedBackgroundTaskEvent) => {
         if (!workerParent || !owner.trustedBash?.onBackgroundTask) return;
@@ -378,9 +379,8 @@ export function boundedBash(cwd: string, owner: BashOwner = {}): ToolDefinition<
                     // The command continues in the background; no terminal
                     // settlement is emitted for this foreground call.
                     return { exitCode: 0 };
-                  } catch {
-                    // No background runtime (standalone tool use): fall back to
-                    // the bounded stop path below.
+                  } catch (error) {
+                    handoffFailure = error instanceof Error ? error.message : String(error);
                     handle.stop("timeout");
                     outcome = await doneOutcome;
                   }
@@ -456,6 +456,7 @@ export function boundedBash(cwd: string, owner: BashOwner = {}): ToolDefinition<
           serialText +
           (outcome?.degraded ? " Degraded Windows supervision: descendants cannot be verified." : "") +
           failureText +
+          (handoffFailure ? ` Background handoff failed: ${handoffFailure}.` : "") +
           (guidance ? ` ${guidance}` : "") + "]";
         const serialInfo = serial ? { mode: serial.mode, queueWaitMs: serial.queueWaitMs } : undefined;
         const launchFailureInfo = launchFailure ? {
@@ -485,6 +486,7 @@ export function boundedBash(cwd: string, owner: BashOwner = {}): ToolDefinition<
               : commandPrefix || shellPath ? "unavailable" : "shell",
           ...(serialInfo ? { serial: serialInfo } : {}),
           ...(launchFailureInfo ? { launchFailure: launchFailureInfo } : {}),
+          ...(handoffFailure ? { handoffFailure } : {}),
         };
         const finalResult = {
           ...result,

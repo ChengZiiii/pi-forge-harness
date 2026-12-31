@@ -10,7 +10,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { currentTrust } from "../current-trust.js";
 import type { AgentManager } from "../agent-manager.js";
-import { reloadCustomAgents } from "../agent-registry.js";
+import { registerAgents } from "../agent-types.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { loadAgentSourceCopies, loadAgentSourceCopiesSync, type AgentSourceCopies } from "../custom-agents.js";
 import { resolveAgentInvocationConfig, resolveEffectiveModelSelection } from "../invocation-config.js";
@@ -45,7 +45,6 @@ export interface AgentCommandDeps {
   scheduler?: unknown;
   loadCopies?: (cwd: string, options: { projectTrusted: boolean }) => Promise<AgentSourceCopies>;
   loadCopiesSync?: (cwd: string, options: { projectTrusted: boolean }) => AgentSourceCopies;
-  reloadRoles?: (cwd: string, options: { projectTrusted: boolean }) => Promise<void>;
   getSessionMode?: (sessionId: string) => "normal" | "plan" | "corrupt";
   resolveModelFn?: typeof resolveModel;
   newSubmissionKey?: () => string;
@@ -116,7 +115,6 @@ function describeSlashTask(task: string): string {
 export function createAgentCommand(deps: AgentCommandDeps): AgentCommandController {
   const loader = deps.loadCopies ?? ((cwd, options) => loadAgentSourceCopies(cwd, { projectTrusted: options.projectTrusted }));
   const syncLoader = deps.loadCopiesSync ?? ((cwd, options) => loadAgentSourceCopiesSync(cwd, { projectTrusted: options.projectTrusted }));
-  const reloadRoles = deps.reloadRoles ?? ((cwd, options) => reloadCustomAgents(cwd, { projectTrusted: options.projectTrusted }));
   const resolveModelFn = deps.resolveModelFn ?? resolveModel;
   const getDefaultMaxTurnsFn = deps.getDefaultMaxTurnsFn ?? getDefaultMaxTurns;
   let binding: SessionBinding | undefined;
@@ -174,6 +172,7 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
 
   async function freshSnapshot(ctx: any, expected: SessionBinding): Promise<RoleTargetSnapshot> {
     const copies = await loader(expected.cwd, { projectTrusted: expected.projectTrusted });
+    registerAgents(new Map([...copies.global, ...copies.project].map(copy => [copy.name, copy.config])));
     return buildRoleTargetSnapshot(copies, expected.nonce, roleTargetContext(ctx, expected));
   }
 
@@ -340,11 +339,6 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
     selectedId: string,
     expectedDigest: string | undefined,
   ): Promise<{ ok: true; target: RoleTarget; snapshot: RoleTargetSnapshot; copy: AgentSourceCopy } | { ok: false; reason: string }> {
-    try {
-      await reloadRoles(expected.cwd, { projectTrusted: expected.projectTrusted });
-    } catch (error) {
-      return { ok: false, reason: `cannot reload roles: ${error instanceof Error ? error.message : String(error)}` };
-    }
     if (!stillBound(ctx, expected)) return { ok: false, reason: "session, workspace or trust changed during confirmation" };
     const snapshot = await loadSnapshotForOperation(ctx, expected);
     if (!snapshot) return { ok: false, reason: "roles could not be re-read" };
@@ -412,12 +406,6 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
       const selectionEpoch = permissionEpoch(expected.sessionId, expected.cwd, expected.projectTrusted);
       if (modeBlocked(ctx, expected)) return;
 
-      try {
-        await reloadRoles(expected.cwd, { projectTrusted: expected.projectTrusted });
-      } catch (error) {
-        ui.notify(`Cannot load agent roles: ${error instanceof Error ? error.message : String(error)}`, "error");
-        return;
-      }
       if (!stillBound(ctx, expected)) {
         ui.notify("Session, workspace or trust changed; run /agent again.", "warning");
         return;
@@ -507,12 +495,6 @@ export function createAgentCommand(deps: AgentCommandDeps): AgentCommandControll
       }
 
       // Revalidate role content/permissions and model before showing the preview.
-      try {
-        await reloadRoles(expected.cwd, { projectTrusted: expected.projectTrusted });
-      } catch (error) {
-        ui.notify(`Cannot reload agent roles: ${error instanceof Error ? error.message : String(error)}`, "error");
-        return;
-      }
       if (!stillBound(ctx, expected)) {
         ui.notify("Session, workspace or trust changed; run /agent again.", "warning");
         return;
@@ -651,9 +633,10 @@ export function registerAgentCommand(pi: ExtensionAPI, deps: AgentCommandDeps): 
     handler: (args: string, ctx: any) => controller.handler(args, ctx),
   });
   pi.on("session_start", (_event: unknown, ctx: any) => { controller.bindSession(ctx); });
-  pi.on("session_before_switch", () => { controller.invalidate("session switch"); });
-  pi.on("session_before_fork", () => { controller.invalidate("session fork"); });
-  pi.on("session_tree", () => { controller.invalidate("session tree navigation"); });
+  pi.on("session_tree", (_event: unknown, ctx: any) => {
+    controller.invalidate("session tree navigation");
+    controller.bindSession(ctx);
+  });
   pi.on("session_shutdown", () => { controller.invalidate("session shutdown"); });
   return controller;
 }

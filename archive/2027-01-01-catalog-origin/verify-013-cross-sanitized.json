@@ -1,0 +1,35 @@
+{
+  "version": "0.13.0",
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "sdkVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "attempts": 0,
+  "confirmations": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "trace": [
+    {
+      "type": "mismatched-command",
+      "command": "crew",
+      "kind": "swarm",
+      "blocked": true,
+      "confirmationCount": 0,
+      "ledgerUnchanged": true,
+      "filesUnchanged": true
+    },
+    {
+      "type": "mismatched-command",
+      "command": "swarm",
+      "kind": "crew",
+      "blocked": true,
+      "confirmationCount": 0,
+      "ledgerUnchanged": true,
+      "filesUnchanged": true
+    },
+    {
+      "type": "network",
+      "count": 0
+    }
+  ]
+}

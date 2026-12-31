@@ -247,6 +247,49 @@ describe("CoordinatorMessaging routing and receipts", () => {
     } finally { s.ledger.close(); }
   });
 
+  it("replays the same receipt after terminal completion and supports successive smart continuations", async () => {
+    const s = setup();
+    try {
+      const sessionFile = path.join(s.dir, "child.jsonl");
+      writeFileSync(sessionFile, '{"type":"session"}\n');
+      const rec = s.addAgent("a1", { joinMode: "smart", status: "completed", session: { sessionId: "child", sessionFile } });
+      const child = s.makeChildSession("child", sessionFile);
+      await s.messaging.onBeforePrompt("a1", child.session);
+      rec.status = "completed";
+      const params = { agent_id: "a1", summary: "s", message: "m", resume_if_ended: true };
+      const first = await s.messaging.sendTool(params, "call", s.hostCtx);
+      expect(first.status).toBe("accepted");
+      expect((await s.messaging.sendTool(params, "call", s.hostCtx)).messageId).toBe(first.messageId);
+      const next = s.records.get(first.successorAgentId!);
+      next.status = "steered";
+      next.joinMode = "smart";
+      next.session = { sessionId: "child2", sessionFile };
+      s.messaging.onSessionCreated(next.id, s.makeChildSession("child2", sessionFile).session);
+      s.messaging.onFinalized(next.id, next);
+      const second = await s.messaging.sendTool({ ...params, agent_id: next.id }, "call2", s.hostCtx);
+      expect(second, JSON.stringify(second)).toMatchObject({ status: "accepted" });
+      expect(second.successorAgentId).not.toBe(first.successorAgentId);
+    } finally { s.ledger.close(); }
+  });
+
+  it("reports a failed queue write without claiming acceptance or retaining the body", async () => {
+    const s = setup();
+    try {
+      const target = s.addAgent("a1", { status: "queued" });
+      s.ledger["db"].exec(`CREATE TRIGGER deny_queue BEFORE UPDATE ON messages
+        WHEN NEW.phase = 'queued' BEGIN SELECT RAISE(ABORT, 'disk unavailable'); END`);
+      const input = { agent_id: "a1", summary: "s", message: "private" };
+      const receipt = await s.messaging.sendTool(input, "q", s.hostCtx);
+      expect(receipt).toMatchObject({ status: "unknown", phase: "unknown", messageId: expect.any(String) });
+      expect((s.messaging as any).payloads.has(receipt.messageId)).toBe(false);
+      const expected = { status: "unknown", phase: "unknown", messageId: receipt.messageId };
+      expect(s.messaging.queryMessage("a1", receipt.messageId!, s.hostCtx)).toMatchObject(expected);
+      target.status = "completed";
+      expect(await s.messaging.sendTool(input, "q", s.hostCtx)).toMatchObject(expected);
+      expect(s.ledger.messagesForRun("r")).toHaveLength(1);
+    } finally { s.ledger.close(); }
+  });
+
   it("only resumes ordinary completed/stoppable background attempts once and links successor", async () => {
     const s = setup();
     try {

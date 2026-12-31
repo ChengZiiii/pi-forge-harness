@@ -109,6 +109,20 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true, maxRetries: 5 })
 })
 
+it("searches a directory literally named null", async () => {
+  mkdirSync(join(root, "null"))
+  writeFileSync(join(root, "null", "found.txt"), "needle")
+  writeFileSync(join(root, "outside.txt"), "outside")
+  const result = await search("glob", { path: "null", pattern: "*.txt" }, [], "builtin-js")
+  expect(paths(result)).toEqual(["found.txt"])
+})
+
+it.skipIf(process.platform !== "win32")("searches the same Windows directory with different casing", async () => {
+  writeFileSync(join(root, "found.txt"), "needle")
+  const result = await search("grep", { pattern: "needle", follow: false }, [], "builtin-js", root.toUpperCase())
+  expect(paths(result)).toEqual(["found.txt"])
+})
+
 function buildIgnoreTree() {
   mkdirSync(join(root, ".git"))
   mkdirSync(join(root, "nested", ".hiddendir"), { recursive: true })
@@ -453,6 +467,16 @@ describe("follow:false rejects linked roots and parent segments before access", 
 })
 
 describe("ordinary concurrent replacement", () => {
+  it("skips a disappearing candidate and keeps other results", async () => {
+    const gone = join(root, "gone.txt")
+    writeFileSync(gone, "needle gone")
+    writeFileSync(join(root, "kept.txt"), "needle kept")
+    fsSpy.beforeOpen.set(norm(gone), () => { fsSpy.beforeOpen.delete(norm(gone)); unlinkSync(gone) })
+    const result = await runForgeSearch("grep", { pattern: "needle" }, root, "walk", allow, undefined, { engine: "builtin-js", fastPath: false })
+    expect(paths(result)).toEqual(["kept.txt"])
+    expect(result.metadata).toMatchObject({ matches: 1, skipped: 1, complete: false })
+  })
+
   it("reports what rg actually reads without reopening the replacement in the host", async () => {
     const target = join(root, "target.txt")
     writeFileSync(target, "needle original\n")

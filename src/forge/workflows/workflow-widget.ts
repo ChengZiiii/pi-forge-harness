@@ -138,7 +138,8 @@ function executionRows(state: WidgetState, id: string, t: Translate): Row[] {
 }
 
 /** Pure projection of one bound session. A missing width selects plain RPC output. */
-export function projectWorkflowWidget(states: readonly WidgetState[], session: string, now: number, language: "zh" | "en", width?: number): { lines: string[]; ticking: boolean } {
+export function projectWorkflowWidget(states: readonly WidgetState[], session: string, now: number, language: "zh" | "en", width?: number,
+  workers: readonly import("../../types.js").AgentRecord[] = []): { lines: string[]; ticking: boolean } {
   const t: Translate = (en, zh) => language === "zh" ? zh : en;
   const current = new Map<string, WidgetState>();
   for (const state of states) {
@@ -185,7 +186,19 @@ export function projectWorkflowWidget(states: readonly WidgetState[], session: s
     } catch { /* No exception details in UI or chat. */ }
   }
   for (const object of replaced) objects.delete(object);
-  const rows = [...objects.values()].flat().sort((a, b) => a.priority - b.priority);
+  const groups = new Map<string, { method: "crew" | "swarm"; active: number; returned: number; failed: number }>();
+  for (const worker of workers) {
+    const association = worker.cooperation as (import("../../types.js").AgentRecord["cooperation"] & { sessionId?: string });
+    if (!association || association.sessionId !== session) continue;
+    const key = `${association.method}\0${association.workId}`;
+    const group = groups.get(key) ?? { method: association.method, active: 0, returned: 0, failed: 0 };
+    if (worker.status === "running" || worker.status === "queued") group.active++;
+    else if (worker.status === "completed") group.returned++;
+    else group.failed++;
+    groups.set(key, group);
+  }
+  const ordinary = [...groups.values()].map(group => ({ priority: 2, text: `${group.method === "crew" ? "Crew" : "Swarm"} · ${group.active} ${t("in flight", "在途")} · ${group.returned} ${t("returned", "已返回")}${group.failed ? ` · ${group.failed} ${t("failed or stopped", "失败或停止")}` : ""} · ${t("total unknown", "总量未知")}` }));
+  const rows = [...objects.values()].flat().concat(ordinary).sort((a, b) => a.priority - b.priority);
   const lines = rows.slice(0, rows.length > 4 ? 3 : 4).map(row => row.text);
   if (rows.length > 4) lines.push(`+${rows.length - 3} ${t("more", "更多")} /forge`);
   return {

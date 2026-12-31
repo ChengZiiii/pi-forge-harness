@@ -1192,7 +1192,7 @@ describe("ModelCircuitBreaker", () => {
     expect(globalCircuitBreaker.getState().failures).toBe(0);
   });
 
-  it("opens after repeated soft 401 prompt failures and blocks further spawns (CHE-17)", async () => {
+  it("does not block a healthy model after repeated failures", async () => {
     const errorMessage = '401: {"message":"User not found.","code":401}';
 
     for (let i = 0; i < 5; i++) {
@@ -1205,11 +1205,11 @@ describe("ModelCircuitBreaker", () => {
     expect(globalCircuitBreaker.getState().state).toBe("open");
     expect(globalCircuitBreaker.getState().failures).toBeGreaterThanOrEqual(5);
 
-    const { session } = createSessionWithError(errorMessage);
+    const { session } = createSession("healthy result");
     createAgentSession.mockResolvedValue({ session });
-    await expect(runAgent(ctx, "Explore", "do work", { pi })).rejects.toMatchObject({
-      code: "model_unavailable",
-    });
+    const result = await runAgent(ctx, "Explore", "do work", { pi });
+    expect(result.error).toBeUndefined();
+    expect(result.responseText).toBe("healthy result");
   });
 
   it("does not count AbortError from prompt toward the breaker (CHE-17)", async () => {

@@ -82,18 +82,22 @@ export function evaluateLocal(project: string, b: Bindings, s: LocalStep, args: 
     { cwd: root, env, encoding: "utf8", maxBuffer: 65536, timeout: 5000, windowsHide: true });
   const top = git(["rev-parse", "--show-toplevel"]);
   need(top.status === 0 && realpathSync.native(top.stdout.trimEnd()) === root, "local.git.root");
-  const filters = git(["config", "--get-regexp", "^filter[.].*[.](clean|process)$"]);
-  need(filters.status === 1, "local.git.filter", "external clean filters not allowed in read-only queries");
+  if (s.op !== "git.log") {
+    const filters = git(["config", "--get-regexp", "^filter[.].*[.](clean|process)$"]);
+    need(filters.status === 1, "local.git.filter", "external clean filters not allowed in read-only queries");
+  }
   const diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "-z"];
   const command = s.op === "git.status" ? ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"] :
     s.op === "git.diff" ? [...diff, "--numstat"] : s.op === "git.changedFiles" ? [...diff, "--name-only"] :
     ["log", "--no-show-signature", "--format=%h %s", "-n33"];
   // Only literal pathspecs from the trusted module table, never candidate text or results.
   const result = git([...command, "--", ...ranges.map(p => `:(literal)${p}`)]);
-  if (result.error && (result.error as NodeJS.ErrnoException).code === "ENOBUFS") return { items: [], truncated: true };
-  need(!result.error && result.status === 0, "local.git", "fixed query failed");
-  const rows = result.stdout.split(s.op === "git.log" ? "\n" : "\0").filter(Boolean);
-  const out = s.op === "git.log" ? { items: rows.slice(0, s.max), truncated: rows.length > s.max } : bounded(rows, s.max);
+  const overflow = (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS";
+  need(overflow || (!result.error && result.status === 0), "local.git", "fixed query failed");
+  const rows = result.stdout.split(s.op === "git.log" ? "\n" : "\0");
+  if (overflow) rows.pop();
+  const complete = rows.filter(Boolean);
+  const out = s.op === "git.log" ? { items: complete.slice(0, s.max), truncated: overflow || complete.length > s.max } : bounded(complete, s.max, overflow);
   while (Buffer.byteLength(JSON.stringify(out.items)) > 8192) { out.items.pop(); out.truncated = true; }
   return out;
 }

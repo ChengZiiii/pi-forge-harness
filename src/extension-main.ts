@@ -1,5 +1,5 @@
 import { ForgeDock, dockApi } from "./ui/dock.js";
-import { workReminder, originalReminder } from "./forge/workflows/work-context.js";
+import { currentCooperation, workReminder, originalReminder, ordinaryReminder } from "./forge/workflows/work-context.js";
 import { sessionSource } from "./forge/workflows/session-source.js";
 import { setLanguage, t } from "./i18n.js";
 import { logger } from "./logger.js";
@@ -83,6 +83,7 @@ import {
 } from "./agent-registry.js";
 import { getDefaultMaxTurns, globalCircuitBreaker, setDefaultMaxTurns, setGraceTurns, setMaxEndHookRevisions } from "./agent-runner.js";
 import { BatchOrchestrator } from "./batch-orchestrator.js";
+import { registerAgents } from "./agent-types.js";
 import { registerAgentsCommand } from "./commands/agents.js";
 import { isAgentsMenuBusy } from "./output-handler.js";
 import { registerAgentCommand } from "./commands/agent.js";
@@ -357,6 +358,7 @@ export default async function (pi: ExtensionAPI) {
   const runtime = new ForgeRuntime();
   const autoWakeEnabled = () => process.env.PI_FORGE_AUTO_WAKE_ENABLED !== "0";
   const workflows = registerWorkflows(pi, {
+    viewAvailability: () => runtime.status().ledgerOpen,
     verifyDecision: decision => typeof decision.id === "string" && decision.id.length > 0 &&
       decision.source === "trusted-ui" &&
       typeof decision.digest === "string" && decision.digest.length > 0 &&
@@ -427,13 +429,17 @@ export default async function (pi: ExtensionAPI) {
       const result = await messaging.legacySteer(id, `${action === "finish" ? "Wind down and stop" : "Correction within existing scope"}: ${reason}`, `workflow:${id}:${action}`, ctx);
       return `${result.status}:${result.phase ?? "unknown"}`;
     },
-    onStarted: (session, object) => { workflowReconciler?.admitReady(); dynamic.wake(workflows.getState(session, object).rootId ?? ""); },
+    onStarted: (session, object) => {
+      workflowReconciler?.admitReady();
+      const state = workflows.getState(session, object);
+      if (state.rootId && state.composite?.record.proposal.adapterId?.startsWith("dynamic.")) return dynamic.wake(state.rootId, object);
+    },
     currentModelBinding: () => {
       const model = currentCtx?.model;
       const sessionManager = currentCtx?.sessionManager;
       if (!model?.provider || !model.id || !sessionManager) return undefined;
       try {
-        const entries = sessionManager.getEntries();
+        const entries = sessionManager.getBranch();
         if (!Array.isArray(entries)) return undefined;
         const latestChange = [...entries].reverse().find(entry => entry.type === "model_change");
         if (latestChange && (latestChange.provider !== model.provider || latestChange.modelId !== model.id)) return undefined;
@@ -477,22 +483,19 @@ export default async function (pi: ExtensionAPI) {
   const workflowCommands = registerWorkflowCommands(pi, workflows, (session, resume) => { if (resume) wake?.resume(); queueGoalWake(session); }, session => onExecutionChanged(session), () => backgroundTaskIds(),
     (object, taskId, ctx) => reviewAccept(object, taskId, ctx), messaging,
     loadSettings(process.cwd(), { projectTrusted: false }).progressiveToolDisclosure === true,
-    () => isAgentsMenuBusy(), { getRunConcurrency: (sid, root) => manager.getRunConcurrency(sid, root), setRunConcurrency: (sid, root, value) => manager.setRunConcurrency(sid, root, value) });
+    () => isAgentsMenuBusy(), { getRunConcurrency: (sid, root) => manager.getRunConcurrency(sid, root), setRunConcurrency: (sid, root, value) => manager.setRunConcurrency(sid, root, value) },
+    { listAgents: () => manager.listAgents(), abort: id => manager.abort(id), workerSeatHeld: (id, kind) => manager.workerSeatHeld(id, kind) });
   const desktopOwners = new Map<string, { ctx: ExtensionContext; project: string }>();
   pi.on("session_start", (_event, ctx) => {
     dock.start();
     try {
       const sessionId = ctx.sessionManager?.getSessionId?.();
       if (!sessionId || !ctx.cwd) return;
+      desktopOwners.clear();
       desktopOwners.set(sessionId, { ctx, project: ctx.cwd });
     } catch { /* missing owner leaves path approval fail-closed */ }
   });
-  pi.on("session_before_switch", (_event, ctx) => {
-    try {
-      const sessionId = ctx.sessionManager?.getSessionId?.();
-      if (sessionId) desktopOwners.delete(sessionId);
-    } catch { /* owner map remains conservative */ }
-  });
+  pi.on("session_shutdown", () => { desktopOwners.clear(); });
   const desktop = registerDesktop(pi, {
     getSessionMode: sessionId => workflows.getMode(sessionId).mode,
     isEnabled: isComputerUseEnabled,
@@ -524,7 +527,8 @@ export default async function (pi: ExtensionAPI) {
 
   // Initial load: project trust is unknown until session_start; global-only
   // roles are safe to load here.
-  await reloadCustomAgents(process.cwd(), { projectTrusted: false });
+  try { await reloadCustomAgents(process.cwd(), { projectTrusted: false }); }
+  catch (error) { logger.warn("Agent directory unavailable", { error: String(error) }); }
 
   let wake: WakeCoordinator | undefined;
   let workflowReconciler: WorkflowReconciler | undefined;
@@ -538,6 +542,12 @@ export default async function (pi: ExtensionAPI) {
   // Extracted to notification-hub.ts: pending-nudge hold, individual nudge
   // emission, and lifetime usage → event payload mapping.
   const notifications = new NotificationHub({ pi, agentActivity, getWidgets: () => liveWidgets,
+    cooperationDelivery(record) {
+      const ctx = currentCtx, work = record.cooperation!;
+      if (!ctx || !autoWakeEnabled() || !runtime.canDispatch().ok || wake?.isPaused || !currentTrust(ctx) ||
+          ctx.sessionManager.getSessionId() !== work.sessionId || currentCooperation(ctx)?.workId !== work.workId) return "display";
+      return ctx.isIdle() ? "wake" : "hold";
+    },
     isDynamicLeaf: record => {
       try {
         const task = forgeLedger?.getAttempt(record.id).task_id;
@@ -640,6 +650,7 @@ export default async function (pi: ExtensionAPI) {
   const hookRegistry = new HookRegistry();
   messaging.setEventSink((event, payload) => pi.events.emit(event, payload));
   const manager = new AgentManager((record) => {
+    refreshGoalDelivery?.();
     try {
       // A paused wake is not a revocation of separately authorized execution.
       workflowReconciler?.completed(record);
@@ -662,6 +673,7 @@ export default async function (pi: ExtensionAPI) {
     // outcome/outcomeReason carry the R4 outcome contract so history readers
     // can tell a budget cut or a silent run from a successful completion.
     pi.appendEntry("subagents:record", {
+      cooperation: record.cooperation,
       id: record.id, type: record.type, description: record.description,
       status: record.status, result: record.result, error: record.error,
       outcome: record.outcome, outcomeReason: record.outcomeReason,
@@ -670,6 +682,8 @@ export default async function (pi: ExtensionAPI) {
 
     // Skip notification if result was already consumed via get_subagent_result
     if (record.resultConsumed) {
+      groupJoin.onAgentComplete(record);
+      swarmJoin.onAgentComplete(record);
       agentActivity.delete(record.id);
       liveWidgets.markFinished(record.id);
       liveWidgets.update();
@@ -692,6 +706,7 @@ export default async function (pi: ExtensionAPI) {
     // 'held' or 'delivered' for either → notification handled by the respective coordinator
     liveWidgets.update();
   }, undefined, (record) => {
+    refreshGoalDelivery?.();
     // Emit started event when agent transitions to running (including from queue)
     pi.events.emit("subagents:started", {
       id: record.id,
@@ -953,8 +968,14 @@ export default async function (pi: ExtensionAPI) {
   // receives a scoped turn; replayed custom messages cannot trim future input.
   let gapTurn: { session: string; token: string; object: string } | undefined;
   let focusPrompt: { session: string; text: string } | undefined;
+  let extensionInput: string | undefined;
   pi.on("before_agent_start", (event, ctx) => {
-    focusPrompt = { session: ctx.sessionManager.getSessionId(), text: event.messageType === "user" ? event.prompt : "" };
+    const session = ctx.sessionManager.getSessionId();
+    focusPrompt = { session, text: event.messageType === "user" ? event.prompt : "" };
+    if (event.messageType === "user" && extensionInput === session && !event.systemPromptOptions.sections.forge_workflow_entry) {
+      pi.appendEntry("forge-extension-input", { session, text: event.prompt });
+    }
+    extensionInput = undefined;
   });
   pi.on("context", (event, ctx) => {
     const sid = ctx.sessionManager.getSessionId();
@@ -964,8 +985,10 @@ export default async function (pi: ExtensionAPI) {
       try {
         const object = gap ? gapTurn?.object : goalDelivery?.observed && goalDelivery.session === sid ? goalDelivery.object : undefined;
         const target = object ? { state: workflows.getState(sid, object) } : workflows.focusedWork(sid, focusPrompt?.session === sid ? focusPrompt.text : undefined);
-        if (target?.state) reminder = workReminder(pi, ctx, target.state, id => workflows.getState(sid, id));
-        else if (target?.item) reminder = originalReminder(pi, ctx, target.path, target.item);
+        if (!object) reminder = ordinaryReminder(pi, ctx, manager.listAgents());
+        if (reminder && target?.item?.kind === "plan" && target.path) reminder = [reminder, originalReminder(pi, ctx, target.path, target.item)].join("\n");
+        if (!reminder && target?.state) reminder = workReminder(pi, ctx, target.state, id => workflows.getState(sid, id));
+        else if (!reminder && target?.item) reminder = originalReminder(pi, ctx, target.path, target.item);
       } catch { reminder = "Work reference changed or unavailable. Reread current scope before acting; no authorization inferred."; }
     }
     if (reminder) {
@@ -1138,7 +1161,7 @@ export default async function (pi: ExtensionAPI) {
       return true;
     } });
     delivery = attachDeliveryTrigger({ ledger, project: ctx.cwd, session: sessionId,
-      snapshot: () => [...workflows.snapshot(sessionId)], dynamicStore: () => workflows.dynamicStore(sessionId),
+      snapshot: object => workflows.snapshot(sessionId, object), dynamicStore: () => workflows.dynamicStore(sessionId),
       writable: () => !!current() && workflows.getMode(sessionId).mode === "normal" &&
         resolvePermission({ sessionId, project: ctx.cwd, projectTrusted: true }).mode !== "readOnly",
       onResult: (_, result) => {
@@ -1160,7 +1183,7 @@ export default async function (pi: ExtensionAPI) {
       refreshGoalDelivery = refresh;
       const unsubscribe = ledger.onWorkflowCommit(refresh);
       return () => { if (refreshGoalDelivery === refresh) refreshGoalDelivery = undefined; unsubscribe(); };
-    });
+    }, () => manager.listAgents());
   }
   // Capture ctx from session_start for RPC spawn handler + start the scheduler.
   let lastNotifyReason: string | undefined;
@@ -1192,7 +1215,11 @@ export default async function (pi: ExtensionAPI) {
     try {
       // Use global settings only when either the host or the trust store denies the project.
       applySettingsFor(ctx.cwd, trustedProject);
-      await reloadCustomAgents(ctx.cwd, { projectTrusted: trustedProject });
+      try { await reloadCustomAgents(ctx.cwd, { projectTrusted: trustedProject }); }
+      catch (error) {
+        registerAgents(new Map());
+        ctx.ui.notify(`Agent directory unavailable: ${String(error)}`, "warning");
+      }
       mkdirSync(dataRoot, { recursive: true });
       forgeLedger ??= new ForgeLedger(path.join(dataRoot, "ledger.sqlite"));
       startPreferences(ctx, manager, path.join(dataRoot, "ledger.sqlite"));
@@ -1242,8 +1269,9 @@ export default async function (pi: ExtensionAPI) {
           notifyDegraded(`worker observation failed: ${message}`, ctx);
           return;
         }
-        const busyWorkers = manager.listAgents().some(record => !["completed", "failed", "cancelled", "aborted"].includes(record.status));
-        for (const record of manager.listAgents()) pendingObservations.add(record.id);
+        const records = manager.listAgents();
+        const busyWorkers = records.some(record => record.status === "running" || record.status === "queued");
+        for (const record of records) if (record.status === "running" || record.status === "queued") pendingObservations.add(record.id);
         for (const id of pendingObservations) {
           if (!runtime.isCurrent(epoch)) return;
           try {
@@ -1252,7 +1280,7 @@ export default async function (pi: ExtensionAPI) {
             // observation failure. Drop terminal records and keep waiting ones
             // for the next tick instead of failing the whole runtime.
             const record = manager.getRecord(id);
-            if (["queued", "completed", "stopped", "aborted", "error"].includes(record?.status ?? "")) { if (record?.status !== "queued") pendingObservations.delete(id); continue; }
+            if (["queued", "completed", "stopped", "aborted", "error", "steered"].includes(record?.status ?? "")) { if (record?.status !== "queued") pendingObservations.delete(id); continue; }
             let attempt: Readonly<Record<string, unknown>>;
             try { attempt = ledger.getAttempt(id); }
             catch (missing) {
@@ -1503,6 +1531,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("input", (event, ctx) => {
     try {
       const session = ctx.sessionManager.getSessionId();
+      if (!event.streamingBehavior) extensionInput = event.source === "extension" ? session : undefined;
       if (runtime.isReady() && control && currentCtx && session === runtime.status().sessionId &&
           session === currentCtx.sessionManager.getSessionId() && currentTrust(ctx) && currentTrust(currentCtx) &&
           canonicalClaimPath(ctx.cwd) === canonicalClaimPath(currentCtx.cwd)) recordWorkflowInput(workflows, session, event);
@@ -1520,6 +1549,7 @@ export default async function (pi: ExtensionAPI) {
     wake?.request();
   });
   pi.on("agent_settled", async (event, ctx) => {
+    notifications.settle(event.aborted);
     workflows.settleFocus(ctx.sessionManager.getSessionId());
     focusPrompt = undefined;
     gapTurn = undefined;
@@ -1545,14 +1575,15 @@ export default async function (pi: ExtensionAPI) {
   // Manual compaction ends the turn without emitting agent_settled. Pending worker
   // receipts or workflow transitions still need one reconcile/wake pass; retried
   // compactions resume the turn themselves, so leave those to agent_settled.
-  const wakeAfterCompaction = (ctx: ExtensionContext) => {
+  const wakeAfterCompaction = (ctx: ExtensionContext, aborted = false) => {
     // session_compact fires before the host clears its manual-compaction state, so
     // ctx is not idle yet; submit on the next tick once the host is ready.
     const sessionId = ctx.sessionManager?.getSessionId?.();
     setImmediate(() => {
       try {
-        if (!autoWakeEnabled() || !runtime.isReady() || wake?.isPaused) return;
         if (!sessionId || runtime.status().sessionId !== sessionId) return;
+        notifications.settle(aborted);
+        if (aborted || !autoWakeEnabled() || !runtime.isReady() || wake?.isPaused) return;
         workflowReconciler?.reconcile();
         queueGoalWake(sessionId);
         wake?.request();
@@ -1565,7 +1596,7 @@ export default async function (pi: ExtensionAPI) {
     if (!event.willRetry) wakeAfterCompaction(ctx);
   });
   pi.on("session_compact_failed", (event, ctx) => {
-    if (!event.aborted && !event.willRetry) wakeAfterCompaction(ctx);
+    if (!event.willRetry) wakeAfterCompaction(ctx, event.aborted);
   });
   pi.on("message_end", (event, ctx) => {
     const message = event.message as { role: string; customType?: string; details?: { wakeId?: unknown } };
@@ -1665,6 +1696,7 @@ export default async function (pi: ExtensionAPI) {
   // ---- Tool context — shared dependency bag for extracted tool modules ----
   const toolCtx = {
     pi, manager, liveWidgets, agentActivity, batchOrchestrator, scheduler, swarmJoin, hookRegistry, messaging,
+    projectWriter: workflows.projectWriter,
     sendIndividualNudge: (r: AgentRecord) => notifications.sendIndividual(r),
     cancelNudge: (k: string) => notifications.cancel(k),
     scheduleNudge: (k: string, s: () => void, d?: number) => notifications.schedule(k, s, d),
@@ -1856,7 +1888,6 @@ export default async function (pi: ExtensionAPI) {
     liveWidgets,
     agentActivity,
     batchOrchestrator,
-    reloadRoles: (cwd, options) => reloadCustomAgents(cwd, options),
     getSessionMode: sessionId => workflows.getMode(sessionId).mode,
   });
   registerHooksCommand(pi, hookRegistry);

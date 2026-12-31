@@ -163,18 +163,16 @@ describe("ScheduleStore", () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
-  it("self-heals from a corrupt JSON file — load silently empties, next save rewrites", async () => {
+  it("rejects mutations and deletion of an unreadable store without changing bytes", async () => {
     const file = join(tmp, "s.json");
-    writeFileSync(file, "{ this is not valid JSON");
-    const store = await ScheduleStore.create(file);
-    expect(store.list()).toEqual([]);
-
-    // Next mutation overwrites the broken file with healthy JSON
-    await store.add(makeJob({ id: "fresh" }));
-    const data = JSON.parse(readFileSync(file, "utf-8"));
-    expect(data.version).toBe(1);
-    expect(data.jobs).toHaveLength(1);
-    expect(data.jobs[0].id).toBe("fresh");
+    for (const content of ["{ invalid JSON", "x".repeat(5 * 1024 * 1024 + 1)]) {
+      writeFileSync(file, content);
+      const store = await ScheduleStore.create(file);
+      expect(store.getLoadStatus().readable).toBe(false);
+      await expect(store.add(makeJob({ id: "fresh" }))).rejects.toThrow("not saved");
+      await expect(store.deleteFileIfEmpty()).rejects.toThrow("not deleted");
+      expect(readFileSync(file, "utf-8")).toBe(content);
+    }
   });
 
   it("clears stale in-memory jobs when the backing file becomes corrupt", async () => {
@@ -184,9 +182,9 @@ describe("ScheduleStore", () => {
     await store.add(job);
     writeFileSync(file, "not-json");
 
-    expect(await store.update(job.id, { name: "must-not-return" })).toBeUndefined();
+    await expect(store.update(job.id, { name: "must-not-return" })).rejects.toThrow("not saved");
     expect(store.list()).toEqual([]);
-    expect(JSON.parse(readFileSync(file, "utf-8")).jobs).toEqual([]);
+    expect(readFileSync(file, "utf-8")).toBe("not-json");
   });
 
   it("clears the cache on partial jobs-array corruption instead of persisting a truncated set", async () => {
@@ -200,9 +198,10 @@ describe("ScheduleStore", () => {
       JSON.stringify({ version: 1, jobs: [valid, { notid: "x" }] }),
     );
 
-    expect(await store.update(valid.id, { name: "must-not-return" })).toBeUndefined();
+    const original = readFileSync(file, "utf-8");
+    await expect(store.update(valid.id, { name: "must-not-return" })).rejects.toThrow("not saved");
     expect(store.list()).toEqual([]);
-    expect(JSON.parse(readFileSync(file, "utf-8")).jobs).toEqual([]);
+    expect(readFileSync(file, "utf-8")).toBe(original);
   });
 
   it("treats duplicate job ids in the backing file as corruption and clears state", async () => {
@@ -212,9 +211,10 @@ describe("ScheduleStore", () => {
     const second = makeJob({ id: "dup", name: "second" });
     writeFileSync(file, JSON.stringify({ version: 1, jobs: [first, second] }));
 
-    expect(await store.update("dup", { name: "must-not-return" })).toBeUndefined();
+    const original = readFileSync(file, "utf-8");
+    await expect(store.update("dup", { name: "must-not-return" })).rejects.toThrow("not saved");
     expect(store.list()).toEqual([]);
-    expect(JSON.parse(readFileSync(file, "utf-8")).jobs).toEqual([]);
+    expect(readFileSync(file, "utf-8")).toBe(original);
   });
 
   it("rejects a symlinked backing file instead of following it", async () => {

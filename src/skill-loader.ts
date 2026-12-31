@@ -109,7 +109,7 @@ export function preloadSkills(
   }));
 }
 
-function getSkillRoots(cwd: string, projectTrusted: boolean): string[] {
+export function getSkillRoots(cwd: string, projectTrusted: boolean, agentDir = getAgentDir()): string[] {
   const projectRoots = projectTrusted
     ? [
         join(cwd, ".pi", "skills"), // project — Pi standard
@@ -118,7 +118,7 @@ function getSkillRoots(cwd: string, projectTrusted: boolean): string[] {
     : [];
   return [
     ...projectRoots,
-    join(getAgentDir(), "skills"), // user — Pi standard
+    join(agentDir, "skills"), // user — Pi standard
     join(homedir(), ".agents", "skills"), // user — Agent Skills spec
     join(homedir(), ".pi", "skills"), // legacy global, pre-Pi
   ];

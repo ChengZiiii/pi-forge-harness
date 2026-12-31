@@ -46,8 +46,8 @@ export function reviseArrangement(before: WorkflowState, input: ArrangementUpdat
   const wave = crew ? Math.max(...Object.values(next.wave!)) + 1 : undefined;
   if (crew && input.tasks.some(t => t.wave !== undefined && t.wave !== wave)) throw Error("Submit only the next Crew wave");
   const proposal = validateWorkflowProposal({ ...scope.original, tentative: input.tentative,
-    // A mapped suggestion in a later Crew wave is not an issued task.
-    plans: crew ? undefined : scope.original.plans,
+    // Mappings belong to the original agreement, not the revised graph.
+    plans: undefined,
     tasks: [...retained.map(t => ({ ...t, wave: next.wave?.[t.id] })), ...input.tasks.map(t => ({ ...t, wave }))] });
   const added = proposal.tasks.slice(retained.length);
   for (const task of added) {

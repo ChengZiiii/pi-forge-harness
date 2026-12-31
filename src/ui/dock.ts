@@ -232,7 +232,7 @@ export class ForgeDock {
                 try {
                   const draft = String(host.getEditorText?.() ?? '').split('\n').reduce((n,line) => n + Math.max(1,Math.ceil(visibleWidth(line)/Math.max(1,width-4))),0);
                   height = screen.terminal.rows - 7 - Math.min(Math.max(5,Math.floor(screen.terminal.rows * 0.3)),Math.max(draft,editor.renderedVisibleLineCount ?? 1)) - (editor.renderedAutocompleteHeight ?? 0) - [...this.widgetRows.values()].reduce((sum, rows) => sum + rows, 0);
-                  tiny = width < 34 || height < (kind === 'custom' ? 8 : 5);
+                  tiny = width < 34 || height < (kind === 'custom' ? 7 : 5);
                   if (tiny) return [truncateToWidth(t('Esc · enlarge window','Esc · 请放大窗口'),width)];
                   const lines = page!.render(width).slice();
                   // Legacy full-height components reserve empty rows for non-dock hosts.

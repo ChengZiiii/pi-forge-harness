@@ -13,6 +13,7 @@ function wrap(schema: TSchema): Schema {
 const schema = {
   string: () => wrap(Type.String()), number: () => wrap(Type.Number()), boolean: () => wrap(Type.Boolean()), unknown: () => wrap(Type.Unknown()),
   enum: (values: readonly string[]) => wrap(Type.Union(values.map(v => Type.Literal(v)))),
+  union: (values: TSchema[]) => wrap(Type.Union(values)),
   array: (value: TSchema) => wrap(Type.Array(value)),
   record: (_key: TSchema, value: TSchema) => wrap(Type.Record(Type.String(), value)),
 };

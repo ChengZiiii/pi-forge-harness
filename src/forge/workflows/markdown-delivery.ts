@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { deliveryMarkdown, hashText, publicPath, type DeliveryFacts, type DeliveryRoot } from "./delivery-evidence.js";
 import type { DynamicStore } from "./dynamic/store.js";
@@ -27,7 +27,7 @@ export function resolveDeliveryFacts(state: WorkflowState, store?: DeliveryStore
   const dynamic = state.composite?.record.proposal.adapterId?.startsWith("dynamic.");
   // Standalone objects have no launch root. Keep the identity across progress commits and Plan revisions.
   const root = state.rootId ?? (!dynamic && !state.composite && (state.plan || state.goal)
-    ? `standalone-${hashText(JSON.stringify([state.session, state.object, state.plan ? "plan" : state.goal?.id]))}` : undefined);
+    ? `standalone-${hashText(JSON.stringify([state.session, state.object, state.plan ? "plan" : state.goal?.id]))}` : !state.composite ? state.swarm?.runId : undefined);
   if (!root || !validId(root)) throw Error("stable execution root unavailable");
   if (dynamic && !store) throw Error("Dynamic lineage store unavailable");
   if (!dynamic || !store) return { chain: root, root, state, history: [], closed: (!state.plan || !!state.planCompletion) && (!state.goal || !!state.goal.completed) && (!!state.planCompletion || state.swarm?.state === "closed" || !!state.goal?.completed) };
@@ -78,9 +78,10 @@ export function writeWorkflowDelivery(input: DeliveryRequest): DeliveryResult {
     const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
     if (locks.has(key)) throw Error("concurrent delivery update"); locks.add(key);
     try {
-      const original = existsSync(absolute) ? readFileSync(absolute, "utf8") : "", before = section(original), seq = facts.history.at(-1)?.seq ?? input.state.generation;
+      const observed = readWorkflowFile(input.project, rel);
+      const original = observed ?? "", before = section(original), seq = facts.history.at(-1)?.seq ?? input.state.generation;
       if (indexed && !before) throw Error("indexed report or managed block removed; restore and merge");
-      if (existsSync(absolute) && !before && !reportPath) throw Error("default report path already occupied");
+      if (observed !== undefined && !before && !reportPath) throw Error("default report path already occupied");
       if (before && before.chain !== facts.chain) throw Error("report belongs to another delivery chain");
       if (before && (facts.history.length ? !facts.history.some(r => r.root === before.root) : before.root !== facts.root)) throw Error("report lineage changed");
       if (before && before.root === facts.root && before.seq > seq) throw Error("stale delivery event");
@@ -92,12 +93,7 @@ export function writeWorkflowDelivery(input: DeliveryRequest): DeliveryResult {
       };
       if (updated === original) index();
       if (updated === original) return { status: "unchanged", path: reference.path, reference };
-      workflowPath(input.project, rel, true);
-      if ((existsSync(absolute) ? readFileSync(absolute, "utf8") : "") !== original) throw Error("report changed during update");
       writableWorkflowPath(input.project, rel);
-      workflowPath(input.project, rel);
-      const observed = readWorkflowFile(input.project, rel);
-      if ((observed ?? "") !== original) throw Error("report changed during update");
       atomicWorkflowFile(input.project, rel, updated, observed);
       index();
       return { status: "written", path: reference.path, reference };

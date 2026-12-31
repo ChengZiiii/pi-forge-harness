@@ -1,9 +1,11 @@
 import { confirmPlanVersion, editPlanProgress, showRunControls } from "../../ui/workflow-control.js";
 
+import { documentFields, documentSchemas, newDocument } from "./document-tools.js";
+import { archiveProjectDocuments, createProjectDocument, original, updateProjectDocument, validateProjectDocument } from "./project-work.js";
 import { conciseTool, registerOperations } from "./operation-tools.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { sessionSource } from "./session-source.js";
-import { resolveWorkRecord } from "./work-record.js";
+import { bindDocumentSources, resolveWorkRecord } from "./work-record.js";
 import { workflowBackend } from "./workflow-backend.js";
 import { dynamicRoots, inspectDynamic, prepareDynamic, readCandidate, reviseDynamic } from "./dynamic/entry.js";
 import { alreadyResponded, ownerInbox, ownerPermissionCurrent, type OwnerState } from "./dynamic/owner.js";
@@ -166,6 +168,7 @@ export function registerWorkflowCommands(
   progressiveDisclosure = false,
   isAgentsMenuBusy: () => boolean = () => false,
   concurrency?: Pick<import("../../agent-manager.js").AgentManager, "getRunConcurrency" | "setRunConcurrency">,
+  workers?: Pick<import("../../agent-manager.js").AgentManager, "listAgents" | "abort" | "workerSeatHeld">,
 ): WorkflowCommandPreparation & {
   recallTools(): string[];
   ensureModeTools(session: string): void;
@@ -394,23 +397,10 @@ export function registerWorkflowCommands(
       if (requestedMode === "solo" && !state.swarm) { /* already solo */ }
       else throw new Error(`Execution mode change to ${requestedMode} changes the approved scope; build the concrete proposal and obtain a separate approval decision.`);
     }
-    // Interactive direct selection of the execution proposal (stage 7.4):
-    // mode and Goal mount are picked explicitly instead of typed as JSON.
-    // Selections outside the approved scope are refused by the same scope
-    // checks — the menu proposes; only the displayed proposal is consumed.
     if (!requestedMode && typeof ctx?.ui?.select === "function") {
-      const modeChoice = await ctx.ui.select(`Execution mode for ${object}`, ["solo", "crew", "swarm"]);
-      if (!modeChoice) return { cancelled: true };
-      if (modeChoice !== state.mode) {
-        throw new Error(`Execution mode ${modeChoice} differs from approved scope (${state.mode}); build the concrete proposal (e.g. /${modeChoice} begin ${object} {json-proposal}) and obtain a matching approval decision first.`);
-      }
-      if (!state.goal) {
-        const goalChoice = await ctx.ui.select(`Attach Goal supervision to ${object}?`, ["no goal", "attach goal"]);
-        if (!goalChoice) return { cancelled: true };
-        if (goalChoice === "attach goal") {
-          throw new Error(`Attaching a Goal is a scope change to the approved proposal; use /goal attach ${object} <turns> [minutes] so the change is displayed and confirmed on its own decision.`);
-        }
-      }
+      const change = `Change scope first: /crew begin ${object}, /swarm begin ${object} or /goal attach ${object}; review and approve before running`;
+      const choice = await ctx.ui.select(`Execution mode for ${object}`, [state.mode, change]);
+      if (choice !== state.mode) return { cancelled: true, ...(choice && { notice: change }) };
     }
     const started = Date.now(), expiresAt = started + DECISION_TTL_MS;
     const body = [
@@ -501,10 +491,10 @@ export function registerWorkflowCommands(
       // --exclude-tools Agent removes the dispatch tool from the registry.
       // Use Forge's independent provenance anchors, never a write name alone.
       const forgeSource = tools.find(tool => tool.name === "Agent")?.sourceInfo?.path ??
-        tools.find(tool => (tool.name === "plan_write" || tool.name === "goal_write") &&
+        tools.find(tool => (tool.name === "plan_write" || tool.name === "goal_write" || tool.name === "workflow_create") &&
           toolProvenance(pi, tool.name) === "forge")?.sourceInfo?.path;
       if (!forgeSource) return;
-      for (const name of WORKFLOW_TOOL_NAMES) {
+      for (const name of [...WORKFLOW_TOOL_NAMES, "workflow_create"]) {
         if (tools.find(tool => tool.name === name)?.sourceInfo?.path === forgeSource) {
           ownedToolSources.set(name, forgeSource);
         }
@@ -544,6 +534,16 @@ export function registerWorkflowCommands(
   };
   const panels = workflowEntryActions(workflows, {
     main(ctx) { requireTrusted(ctx); dynamicContext(session(ctx), ctx); },
+    workers: workers ? () => workers.listAgents() : undefined,
+    workerSeatHeld: workers ? (id, kind) => workers.workerSeatHeld(id, kind) : undefined,
+    stopWorker: workers ? async (ctx, id) => {
+      requireTrusted(ctx);
+      const sid = session(ctx);
+      const record = workers.listAgents().find(item => item.id === id);
+      const association = record?.cooperation as (import("../../types.js").AgentRecord["cooperation"] & { sessionId?: string });
+      if (association?.sessionId !== sid || resolvePermission({ sessionId: sid, project: ctx.cwd, projectTrusted: true }).mode === "readOnly") return false;
+      return workers.abort(id);
+    } : undefined,
     planProgress,
     async runLimit(ctx, root, alive) {
       if (!concurrency) throw Error("Run concurrency unavailable");
@@ -578,7 +578,7 @@ export function registerWorkflowCommands(
       }
     },
   });
-  const turns = createEntryTurns(pi, { preview: panels.showPreview, busy: () => panels.busy() || isAgentsMenuBusy(),
+  const turns = createEntryTurns(pi, { planMode: ctx => getMode(ctx.sessionManager.getSessionId()).mode === "plan", preview: panels.showPreview, busy: () => panels.busy() || isAgentsMenuBusy(),
     valid(ctx, ref) {
       try { return panels.editable(ctx, ref).ref === ref; } catch { return false; }
     },
@@ -603,18 +603,19 @@ export function registerWorkflowCommands(
         break;
       case "draft": {
         if (kind === "plan" || kind === "goal") {
-          const name = `${kind}_write`;
           const mode = getMode(session(ctx));
+          const active = pi.getActiveTools();
+          const name = mode.mode === "normal" && active.includes("workflow_create") ? "workflow_create" : `${kind}_write`;
           if (kind === "plan" && mode.mode === "plan" && mode.selectedObject &&
               workflows.snapshot(session(ctx)).some(state => state.object === mode.selectedObject)) {
             throw new Error(t(`Plan Mode is bound to existing object ${mode.selectedObject}. Use /plan exit before drafting a new plan.`,
               `规划模式已绑定现有对象 ${mode.selectedObject}。请先用 /plan exit 退出再起草新计划。`));
           }
-          const call = { toolName: name, input: { object: mode.selectedObject } };
+          const call = { toolName: name, input: { object: mode.selectedObject, kind } };
           const permission = evaluatePermissionGate({ resolved: resolveOwnerPermission(permissionOwnerFromContext(ctx)), provenance: "forge", call });
           const blocked = evaluatePlanTool(mode, call) || (permission.block && permission.reason);
           if (blocked) throw new Error(blocked);
-          const active = pi.getActiveTools();
+          checkOperation?.(name, call.input);
           const matches = pi.getAllTools().filter(tool => tool.name === name);
           const available = matches.length === 1 && !!ownedToolSources.get(name) && matches[0].sourceInfo?.path === ownedToolSources.get(name) &&
             (active.includes(name) || (disclosure.effective() && matches[0].exposure === "deferred" && active.includes("tool_search")));
@@ -768,6 +769,13 @@ export function registerWorkflowCommands(
         if (action === "show" || action === "status" || action === "check") {
           const state = find(session(ctx), object);
           if ((name === "crew" || name === "swarm") && topLevelKind(state) === "dynamic") throw new Error("Use /dynamic to inspect a Dynamic run");
+          if (state.mappedPlans && state.proposalKind === "direct") {
+            const service = workflows.getLaunchService();
+            for (const task of state.swarm?.tasks ?? []) if (task.state === "ready") {
+              try { service?.checkSourceForResume?.(state, task.id); }
+              catch (error) { workflowDiagnostic(ctx, `${task.id}: ${String(error)}`, "warning"); }
+            }
+          }
           workflowDiagnostic(ctx, name === "goal" ? renderGoalDashboard(goalViewStates([state], getMode(session(ctx)).mode, workflows.goalDecision(session(ctx)).queue)) + (state.goal?.scope ? "\n" + JSON.stringify(state.goal.completed ? state.goal.scopeEvidence : workflows.scopeStatus(state.goal), null, 2) : "") : renderWorkflowPanel({ ...state, stopReceipts: workflows.stopReceipts?.(state) }), "info");
           notifyPreparationWarning();
           return;
@@ -842,8 +850,6 @@ export function registerWorkflowCommands(
       // Never normalize whitespace inside proposal descriptions or frozen checks.
       const jsonAfter = (count: number) => launchArgument([args.trim().replace(new RegExp(String.raw`^(?:\S+\s+){${count}}`), "")]);
       const service = workflows.getLaunchService();
-      if (!service) throw new Error("Unified workflow launch service is unavailable");
-      const backend = workflowBackend(service, sid);
       const notifyResult = (result: DecisionResult) => {
         const message = !panel ? JSON.stringify(result, null, 2) : result.status === "started"
           ? `${t("Started", "已启动")} · ${result.objectId}` : result.status === "deferred"
@@ -868,7 +874,7 @@ export function registerWorkflowCommands(
           workflowDiagnostic(ctx, JSON.stringify({ status: "configured", chain, ...value }), "info"); return;
         }
         const usingTemplate = action === "files" && rest[0] === "use";
-        const result = action === "files" ? workflows.projectFileAction(sid, args.trim().replace(/^files\s*/, "")) : readWorkflowDelivery(project, rest[0] ?? "", workflows.reportIndex(sid).get("report", rest[0])?.relative);
+        const result = action === "files" ? workflows.projectFileAction(sid, args.trim().replace(/^files\s*/, ""), ctx) : readWorkflowDelivery(project, rest[0] ?? "", workflows.reportIndex(sid).get("report", rest[0])?.relative);
         if (usingTemplate) {
           const { files } = result as { files?: import("../ledger.js").FileReceipt[] };
           if (files?.length !== 1 || files[0]?.id !== rest[2] || files[0]?.revision !== rest[2])
@@ -877,6 +883,8 @@ export function registerWorkflowCommands(
         }
         workflowDiagnostic(ctx, JSON.stringify(result, null, 2), "info"); return;
       }
+      if (!service) throw new Error("Unified workflow launch service is unavailable");
+      const backend = workflowBackend(service, sid);
       if (action === "questions" || action === "answer") {
         requireTrusted(ctx);
         if (!questions) throw new Error("Coordinator messaging unavailable");
@@ -1237,7 +1245,7 @@ Only remove this /workflow save entry from the project library. Independent file
     }
     return history;
   };
-  const dynamicTemplate = async (args: string, sid: string, ctx: any) => {
+  const dynamicTemplate = async (args: string, sid: string, ctx: ExtensionContext, fromModel = false) => {
     const { host } = dynamicContext(sid, ctx);
     const store = workflows.dynamicStore(sid);
     const [action, key, ...extra] = args.trim().split(/\s+/);
@@ -1250,6 +1258,8 @@ Only remove this /workflow save entry from the project library. Independent file
     }
     if (action === "view" && key && !extra.length) return store.view(key);
     if (!key || !["save", "derive"].includes(action) || getMode(sid).mode !== "normal") throw new Error(dynamicHelp);
+    // Both save and derive publish a new template-linked workflow.json, not a revision of a running root.
+    if (fromModel) turns.requireCreation(ctx, "dynamic", "template");
     const draft = args.trim().replace(/^\S+\s+\S+\s+/, "");
     const prepared = await prepareAuthoringEnvelope(draft);
     if (dynamicContext(sid, ctx).host !== host || getMode(sid).mode !== "normal") throw new Error("Dynamic owner changed");
@@ -1342,13 +1352,13 @@ Only remove this /workflow save entry from the project library. Independent file
     definitions.set(name, { name, label: name, description, parameters, execute: async (_id, args, signal, _update, ctx) => {
       const sid = session(ctx);
       if (workflows.getDynamicHost?.()?.isWorker()) throw Error("Main session required");
-      checkOperation?.(name, args);
+      if (name !== "workflow_update" && name !== "workflow_archive") checkOperation?.(name, args);
       const call = { toolName: name, input: args as Record<string, unknown> };
       const blocked = evaluatePlanTool(getMode(sid), call);
       if (blocked) throw Error(blocked);
       const permission = evaluatePermissionGate({ resolved: resolveOwnerPermission(permissionOwnerFromContext(ctx)), provenance: "forge", call });
       if (permission.block) throw Error(permission.reason);
-      if ((name === "plan_write" || name === "goal_write") && turns.draftKind(ctx)) {
+      if ((name === "plan_write" || name === "goal_write") && turns.draftKind(ctx) && !(args as { patch?: unknown }).patch && (name !== "plan_write" || workflows.hasCurrentOwner(sid))) {
         const { object } = args as { object: string };
         if (workflows.snapshot(sid).some(state => state.object === object)) {
           throw new Error(`Object ${object} already exists; choose a new draft ID.`);
@@ -1356,12 +1366,77 @@ Only remove this /workflow save entry from the project library. Independent file
       }
       const result = await execute(args, sid, ctx, signal);
       const object = (args as { object?: string }).object;
-      if (object && ["plan_show", "plan_write", "crew_begin", "swarm_begin", "swarm_update"].includes(name) && !(result as any)?.cancelled)
+      if (object && ["plan_show", "plan_write", "crew_begin", "swarm_begin", "swarm_update"].includes(name) && !(result as any)?.cancelled && !(result as any)?.item)
         workflows.focusObject?.(sid, object);
+      if (name === "workflow_create" || name === "workflow_show" || name === "workflow_update") {
+        const { id, kind, path, digest, revision, status } = result as Record<string, unknown>;
+        return { ...output(result), details: { id, kind, path, digest, revision, status } };
+      }
+      if ((name === "plan_write" || name === "goal_write" || name === "dynamic_template" || name === "crew_begin" || name === "swarm_begin") && (result as any)?.files) {
+        const files = (result as { files: import("../ledger.js").FileReceipt[] }).files;
+        const errors = files.filter(file => file.error);
+        if (errors.length || !files.length) {
+          const error = errors.map(file => `${file.path}: ${file.error}`).join("; ") || "No project file receipt; check the original before continuing";
+          const partial = { error: `Original not saved or unconfirmed: ${error}`, ...result as object,
+            effect: workflows.hasCurrentOwner(sid) ? "Ledger saved; see individual file receipts" : "Session draft only; no project original saved" };
+          return { ...output(partial), details: partial, isError: true };
+        }
+      }
       return output(result);
     } });
     disclosure.register(conciseTool(definitions.get(name)!));
   };
+  const documentGuide = "risks: string. Plan: top-level acceptance, tasks only {text,id?,done?,evidence?}; nonGoals/requirements/checkPurposes Plan only. Crew/Swarm tasks may add role/wave/dependsOn/acceptance. Goal only: stopConditions and budgets; no tasks.";
+  register("workflow_create", `Save a project draft only. ${documentGuide} To supervise use goal_start.`, documentSchemas.create, (args, sid, ctx) => {
+    if (args.kind === "crew" || args.kind === "swarm") turns.requireCreation(ctx, args.kind);
+    const { project, index } = workflows.projectWriter(sid, ctx);
+    const input = newDocument(args);
+    const issues = bindDocumentSources(project, input.notes?.work);
+    const receipt = createProjectDocument(project, index, input);
+    workflows.rememberDocument(sid, project, receipt);
+    return { ...receipt, issues, dispatched: false };
+  });
+  register("workflow_update", `Patch original only (not Dynamic). ${documentGuide} Tasks: id edits supplied fields, id+remove deletes, text without id adds. closed records completion, not settlement; Plan needs all done and results.`, documentSchemas.update, ({ path, digest, patch }, sid, ctx) => {
+    const { project, index } = workflows.projectWriter(sid, ctx);
+    const ref = { path, digest };
+    const { kind } = original(project, ref);
+    checkOperation?.("workflow_update", { kind });
+    const fields = documentFields(kind, patch);
+    const issues = bindDocumentSources(project, fields.notes?.work);
+    const receipt = updateProjectDocument(project, index, ref, fields);
+    workflows.rememberDocument(sid, project, receipt);
+    return { ...receipt, issues };
+  });
+  register("workflow_list", "Find open project originals by default. Session scope lists managed objects only (no project filters).", documentSchemas.list, ({ scope, ...query }, sid, ctx) => {
+    if (scope === "session") {
+      if (Object.keys(query).length) throw Error("Session scope takes no project filters");
+      return { scope, ...workflows.snapshotView(sid) };
+    }
+    return { scope: "project", ...workflows.projectOriginals(sid, query, false, ctx) };
+  });
+  const readDocument = (sid: string, ctx: ExtensionContext, path: string) => {
+    const { items, issues } = workflows.projectOriginals(sid, { path, status: "all", detail: true }, false, ctx);
+    const row = items[0];
+    if (!row?.digest) throw Error(`${path}: ${issues.find(issue => issue.path === path)?.error ?? "original not found; locate with workflow_list"}`);
+    return { ...row, path, digest: row.digest, issues };
+  };
+  register("workflow_show", "Read project path or managed session object. No execution or transfer of control.", documentSchemas.show, ({ path, object }, sid, ctx) => {
+    if (path) return { scope: "project", ...readDocument(sid, ctx, path), dispatched: false };
+    const state = find(sid, object);
+    return { scope: "session", state, ...(state.swarm && { stopReceipts: workflows.stopReceipts(state) }) };
+  });
+  register("workflow_validate", "Check original structure only, without running checks.", documentSchemas.validate, ({ path }, sid, ctx) => {
+    const row = readDocument(sid, ctx, path);
+    const validation = validateProjectDocument(canonicalClaimPath(ctx.cwd), row);
+    return { ...validation, issues: row.issues };
+  });
+  register("workflow_archive", "Archive one completed document, keeping history. Does not close runs.", documentSchemas.archive, (ref, sid, ctx) => {
+    const { project, index } = workflows.projectWriter(sid, ctx);
+    checkOperation?.("workflow_archive", { kind: original(project, ref).kind });
+    const [receipt] = archiveProjectDocuments(project, index, [ref]);
+    if ("error" in receipt) throw Error(`${ref.path}: ${receipt.error}`);
+    return { ...receipt, dispatched: false };
+  });
   register("dynamic_prepare", "Preview JSON {objectId,targetId,objective,source:{kind:session|plan|file + path|openspec + changeId},program,bindings} (last two JSON strings). program.final: existing bindings.checks keys; receipt for typed output only. Optional plans:[{kind:plan,objectId,revision,digest,links:[{task:stage ID,entry:number}]}]. Or template:{name,scope?,revision?}+values+bindings, ledger revision or candidate:{agentId,version,digest}. predecessor revises; see dynamic-workflow.", Type.Object({ draft: Type.String(), predecessor: Type.Optional(Type.String()) }, { additionalProperties: false }), (args, sid, ctx) => {
     if (args.predecessor === undefined) return dynamicPrepare(args.draft, sid, ctx, true);
     turns.revisionStarted(ctx);
@@ -1400,7 +1475,7 @@ Only remove this /workflow save entry from the project library. Independent file
     host.fill(sid, args.runId, args.requestId, args.value);
     return { status: "installed" };
   });
-  register("dynamic_template", "list [name/purpose], view <revision>, save <name> <draft JSON incl info:{purpose,descriptions,defaults}>, derive <revision> <draft JSON>, candidate <agentId> for Agent output. No launch.", Type.Object({ request: Type.String() }, { additionalProperties: false }), (args, sid, ctx) => dynamicTemplate(args.request, sid, ctx));
+  register("dynamic_template", "list [name/purpose], view <revision>, save <name> <draft JSON incl info:{purpose,descriptions,defaults}>, derive <revision> <draft JSON>, candidate <agentId> for Agent output. No launch.", Type.Object({ request: Type.String() }, { additionalProperties: false }), (args, sid, ctx) => dynamicTemplate(args.request, sid, ctx, true));
   const removeGoal = (state: WorkflowState) => {
     const goal = state.goal;
     if (!goal) throw new Error("No goal");
@@ -1525,7 +1600,8 @@ ${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: t
     const normalized: Array<{ task: any; claims: any[]; agent: string }> = [];
     for (const task of args.tasks) {
       validateId(task.id, "task id");
-      if (ids.has(task.id) || !task.description?.trim() || !Array.isArray(task.dependencies) || !Array.isArray(task.acceptance) || !task.acceptance.length || task.acceptance.some((criterion: any) => typeof criterion !== "string" || !criterion.trim()) || (mode === "crew" && (!Number.isSafeInteger(task.wave) || task.wave < 1))) throw new Error("Invalid or duplicate task");
+      if (mode === "crew" && (!Number.isSafeInteger(task.wave) || task.wave < 1)) throw new Error(`Crew task ${task.id}: set wave to a positive integer`);
+      if (ids.has(task.id) || !task.description?.trim() || !Array.isArray(task.dependencies) || !Array.isArray(task.acceptance) || !task.acceptance.length || task.acceptance.some((criterion: any) => typeof criterion !== "string" || !criterion.trim())) throw new Error("Invalid or duplicate task");
       const claims = task.claims ?? [];
       if (!Array.isArray(claims)) throw new Error("Invalid task claims");
       ids.add(task.id);
@@ -1583,24 +1659,36 @@ ${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: t
     workflows.bind(base);
     return save(proposed, base.generation);
   };
-  register("plan_write", "Draft object+plan (no authorization) OR patch original from plan_list.project by task ID. Progress is not acceptance. Suggest undecided changes; removal needs reason. OpenSpec stays external.", Type.Object({ object: Type.Optional(Type.String({ minLength: 1 })), plan: Type.Optional(Type.Object({ goal: Type.String(), context: Type.String(), approach: Type.String(), tasks: Type.Array(Type.String()), risks: Type.String(), acceptance: Type.Array(Type.String()), nonGoals: Type.Optional(Type.Array(Type.String())), requirements: Type.Optional(Type.Array(Type.String())), checkPurposes: Type.Optional(Type.Array(Type.String())), revisions: Type.Optional(Type.Array(Type.String())), stopPoint: Type.Optional(Type.String()), checks: Type.Optional(Type.Array(Type.Union([Type.Object({ kind: Type.Literal("shell"), cmd: Type.String(), timeoutSec: Type.Optional(Type.Number()) }), Type.Object({ kind: Type.Literal("contains"), file: Type.String(), text: Type.String() })]))) }, { additionalProperties: false })), patch: Type.Optional(Type.Object({ remove: Type.Optional(Type.Literal(true)), suggestion: Type.Optional(Type.String()), path: Type.String(), digest: Type.String(), task: Type.Optional(Type.String()),
+  register("plan_write", "Draft object+plan (no authorization) OR patch original using path+digest from plan_list.project. patch.task is the exact task ID (e.g. task-1), not its text; text replaces that task's wording, done records its checkbox, evidence appends a receipt, stopPoint updates the plan stop point. Progress is not acceptance; suggest undecided changes. OpenSpec stays external.", Type.Object({ object: Type.Optional(Type.String({ minLength: 1 })), plan: Type.Optional(Type.Object({ goal: Type.String(), context: Type.String(), approach: Type.String(), tasks: Type.Array(Type.String()), risks: Type.String(), acceptance: Type.Array(Type.String()), nonGoals: Type.Optional(Type.Array(Type.String())), requirements: Type.Optional(Type.Array(Type.String())), checkPurposes: Type.Optional(Type.Array(Type.String())), revisions: Type.Optional(Type.Array(Type.String())), stopPoint: Type.Optional(Type.String()), checks: Type.Optional(Type.Array(Type.Union([Type.Object({ kind: Type.Literal("shell"), cmd: Type.String(), timeoutSec: Type.Optional(Type.Number()) }), Type.Object({ kind: Type.Literal("contains"), file: Type.String(), text: Type.String() })]))) }, { additionalProperties: false })), patch: Type.Optional(Type.Object({ remove: Type.Optional(Type.Literal(true)), suggestion: Type.Optional(Type.String()), path: Type.String(), digest: Type.String(), task: Type.Optional(Type.String()),
     stopPoint: Type.Optional(Type.String()), text: Type.Optional(Type.String()), add: Type.Optional(Type.Array(Type.String())), check: Type.Optional(Type.String()),
     done: Type.Optional(Type.Boolean()), evidence: Type.Optional(Type.String()), reason: Type.Optional(Type.String()) }, { additionalProperties: false })) }, { additionalProperties: false, oneOf: [{ required: ["object", "plan"], not: { required: ["patch"] } }, { required: ["patch"], not: { anyOf: [{ required: ["object"] }, { required: ["plan"] }] } }] }),
-    (args, sid) => args.patch ? workflows.projectFileAction(sid, `patch ${JSON.stringify(args.patch)}`) : ({ ...create(sid, args.object, renderPlan(args.plan as PlanInput, new Date().toISOString())), files: workflows.fileReceipts() }));
+    (args, sid, ctx) => {
+      if (args.patch) return workflows.projectFileAction(sid, `patch ${JSON.stringify(args.patch)}`, ctx);
+      const plan = renderPlan(args.plan as PlanInput, new Date().toISOString());
+      if (!workflows.hasCurrentOwner(sid)) {
+        validateId(args.object, "object id");
+        return { item: workflows.createProjectPlan(sid, args.object, plan, ctx), dispatched: false };
+      }
+      return { ...create(sid, args.object, plan), files: workflows.fileReceipts() };
+    });
   register("plan_help", "Show Plan Mode controls and restrictions", Type.Object({}), () => ({ help: PLAN_HELP }));
   register("plan_list", "List session objects by default; project searches originals (status open/completed/archived/all; detail for notes and history)", Type.Object({
     project: Type.Optional(Type.Object({ search: Type.Optional(Type.String()), kind: Type.Optional(Type.String()), path: Type.Optional(Type.String()), status: Type.Optional(Type.String()),
       offset: Type.Optional(Type.Integer()), limit: Type.Optional(Type.Integer()), detail: Type.Optional(Type.Boolean()) }, { additionalProperties: false })),
-  }, { additionalProperties: false }), (args, sid) => args.project ? workflows.projectFileAction(sid, `query ${JSON.stringify(args.project)}`) : workflows.snapshot(sid));
+  }, { additionalProperties: false }), (args, sid, ctx) => args.project ? workflows.projectFileAction(sid, `query ${JSON.stringify(args.project)}`, ctx) : workflows.snapshot(sid));
   register("plan_show", "Refocus object or select original from plan_list.project this turn. No grants.", Type.Object({
     object: Type.Optional(Type.String({ minLength: 1 })), select: Type.Optional(Type.Object({ path: Type.String(), digest: Type.String() }, { additionalProperties: false })),
   }, { additionalProperties: false, oneOf: [{ required: ["object"] }, { required: ["select"] }] }), (args, sid, ctx) => {
     if (!args.select) {
-      const state = find(sid, args.object);
-      return state.swarm ? { ...state, stopReceipts: workflows.stopReceipts?.(state) } : state;
+      const state = workflows.snapshot(sid, args.object).find((candidate: WorkflowState) => candidate.object === args.object);
+      if (state) return state.swarm ? { ...state, stopReceipts: workflows.stopReceipts?.(state) } : state;
+      const result = workflows.projectOriginals(sid, { kind: "plan", status: "all", search: args.object, detail: true }, true, ctx);
+      const matches = result.items.filter((row: any) => row.path && row.digest && (row.id === args.object ||
+        (row.id.startsWith(`${args.object}:`) && /^[a-f0-9]{24}$/.test(row.id.slice(args.object.length + 1)))));
+      if (matches.length !== 1) throw Error(matches.length ? "Plan identity is ambiguous; select a path from plan_list.project" : "Plan not found; locate it with plan_list.project");
+      return workflows.projectFileAction(sid, `select ${JSON.stringify({ path: matches[0].path, digest: matches[0].digest })}`, ctx);
     }
-    if (!currentTrust(ctx) || workflows.getDynamicHost()?.isWorker() || workflows.trustedCheckRoot() !== canonicalClaimPath(ctx.cwd)) throw Error("Trusted main session required");
-    return workflows.projectFileAction(sid, `select ${JSON.stringify(args.select)}`);
+    return workflows.projectFileAction(sid, `select ${JSON.stringify(args.select)}`, ctx);
   });
   register("plan_new", "Enter Plan Mode bound to a new object after trusted confirmation", optionalObjectSchema, (args, _sid, ctx) => enterPlan("new", args.object, ctx));
   register("plan_enter", "Enter Plan Mode bound to an existing object after trusted confirmation", optionalObjectSchema, (args, _sid, ctx) => enterPlan("enter", args.object, ctx));
@@ -1611,7 +1699,7 @@ ${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: t
   register("plan_run", "Explicit trusted run of an approved matching version outside Plan Mode", Type.Object({ object: Type.String({ minLength: 1 }), mode: Type.Optional(Type.String()) }), (args, _sid, ctx) => explicitRun(args.object, ctx, args.mode));
   for (const action of ["pause", "resume", "stop"] as const) register(`plan_${action}`, `Request trusted ${action} for the specified execution`, objectSchema, (args, _sid, ctx) => controlDecision(action, args.object, ctx, { scope: action }));
   register("plan_handoff", "Explain how to continue without transferring a workflow or Goal", Type.Object({ object: Type.String({ minLength: 1 }), targetSession: Type.String({ minLength: 1 }) }), (args, sid, ctx) => confirmHandoff(sid, args.object, args.targetSession, ctx));
-  register("plan_tick", "Record task progress on an approved Plan; not acceptance, closure or archival", Type.Object({ object: Type.String(), task: Type.Integer({ minimum: 1 }), evidence: Type.Optional(Type.String()) }), (args, sid) => workflows.tick(sid, args.object, args.task, args.evidence));
+  register("plan_tick", "Record progress only on an approved managed session Plan. For project originals use plan_write.patch with path, digest, task ID and done. Progress is not acceptance, closure or archival.", Type.Object({ object: Type.String(), task: Type.Integer({ minimum: 1 }), evidence: Type.Optional(Type.String()) }), (args, sid) => workflows.tick(sid, args.object, args.task, args.evidence));
   register("plan_close", "Run frozen checks and validate acceptance evidence", Type.Object({ object: Type.String(), evidence: Type.Array(Type.Object({ criterion: Type.String(), pass: Type.Boolean(), evidence: Type.String() })) }), (args, sid, _ctx, signal) => workflows.accept(sid, args.object, args.evidence, signal));
   register("plan_reopen", "Reopen a quiescent workflow as an unauthorized new version", objectSchema, async (args, _sid, ctx) => {
     const sid = session(ctx), state = find(sid, args.object), snap = boundary(sid, args.object), mode = getMode(sid);
@@ -1638,7 +1726,31 @@ ${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: t
     workflows.bind(state); return { ...state, files: workflows.fileReceipts(), effect: "draft saved only", supervision: supervisionStatus(state) };
   });
   const revision = Type.Object({ version: Type.Integer({ minimum: 1 }), plans: goalPlans, reason: Type.String({ minLength: 1 }) }, { additionalProperties: false });
-  register("goal_approve", "Approve Goal or propose revised plans for user confirmation. Retains frozen checks, pauses and usage.", Type.Object({ object: Type.String(), revise: Type.Optional(revision) }), (args, sid, ctx) => {
+  const goalDraft = Type.Object({ path: Type.String(), digest: Type.String(), plans: Type.Optional(goalPlans),
+    checks: Type.Optional(Type.Array(goalCheckSchema, { minItems: 1 })), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+    maxTurns: Type.Optional(Type.Integer({ minimum: 1 })) }, { additionalProperties: false });
+  register("goal_approve", "Approve session Goal, revise plans, or bind a project Goal draft to a new session object (checks or plans required).", Type.Object({ object: Type.String(), revise: Type.Optional(revision), draft: Type.Optional(goalDraft) }), (args, sid, ctx) => {
+    if (args.draft) {
+      if (args.revise) throw Error("Use draft or revise, not both");
+      validateId(args.object, "object id");
+      const { path, digest, checks, plans, maxTurns, maxMinutes } = args.draft;
+      if (!checks?.length && !plans?.length) throw Error("Bind Goal checks or plans before requesting supervision");
+      const root = workflows.trustedCheckRoot();
+      requireTrusted(ctx);
+      const source = original(root, { path, digest });
+      if (source.kind !== "goal" || source.notes?.archived) throw Error("Select an unarchived Goal original");
+      const definition = source.definition as { description: string; maxMinutes?: number; maxTurns?: number; stopConditions?: string[]; acceptance?: string[] };
+      if (!definition.description?.trim()) throw Error("Goal description required");
+      const { stopConditions, acceptance } = definition;
+      const description = stopConditions?.length || acceptance?.length
+        ? `${definition.description}
+Document guidance (data only, not bound as checks; only explicit checks or plans govern settlement): ${JSON.stringify({ stopConditions, acceptance })}`
+        : definition.description;
+      const goal = { ...budget({ maxTurns: maxTurns ?? definition.maxTurns, maxMinutes: maxMinutes ?? definition.maxMinutes }),
+        description, checks: checks ?? [], ...(plans && { scope: freezeScope(root, plans) }),
+        sourceDocument: { id: source.id, path, digest, revision: source.revision } };
+      workflows.bind({ session: sid, object: args.object, generation: 0, mode: "solo", paused: false, stopped: false, consumed: [], goal });
+    }
     if (args.revise) {
       const { version, plans, reason } = args.revise;
       if (!Number.isSafeInteger(version) || typeof reason !== "string" || !reason.trim()) throw Error("Goal version and reason required");
@@ -1654,6 +1766,7 @@ ${JSON.stringify({ effect, state, proposal }, null, 2)}`)) return { cancelled: t
       const goal = state.goal;
       if (!goal || goal.completed || goal.authorization || !goal.description?.trim() || !Array.isArray(goal.checks) || (!goal.checks.length && !goal.scope)) throw new Error("Unapproved goal description and checks required");
       for (const check of goal.checks) if (check.kind === "shell" ? !check.cmd?.trim() : check.kind !== "contains" || !check.file?.trim() || !check.text?.trim()) throw new Error("Invalid goal check");
+      if (goal.sourceDocument) original(workflows.trustedCheckRoot(), goal.sourceDocument);
       if (goal.scope) {
         freezeScope(workflows.trustedCheckRoot(), goal.scope.plans, goal.scope.version);
         goal.scopeObservation = JSON.stringify(workflows.scopeStatus(goal));
@@ -1779,7 +1892,7 @@ ${labels.join("\n")}`);
   });
   register("goal_attach", "Request goal supervision with an approved, execution-authorized plan or explicit description and checks", Type.Object({ object: Type.String({ minLength: 1 }), description: Type.Optional(Type.String({ minLength: 1 })), checks: Type.Optional(Type.Array(goalCheckSchema, { minItems: 1 })), maxMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), maxTurns: Type.Integer({ minimum: 1 }) }), (args, sid, ctx, signal) => confirmGoalAttach(sid, args.object, ctx, args, signal));
   register("goal_detach", "Request removal of goal supervision without resetting execution", objectSchema, (args, sid, ctx) => confirmChange(sid, args.object, ctx, "goal detach", removeGoal));
-  const surface = registerOperations(pi, definitions, beginSchema, progressiveDisclosure);
+  const surface = registerOperations(pi, definitions, beginSchema, progressiveDisclosure, disclosure.register, getMode);
   checkOperation = surface.checkLegacy;
   pi.on?.("session_start", captureOwnedToolSources);
   return Object.assign(preparationHandle, { recallTools: surface.recallTools, ensureModeTools: disclosure.ensureModeTools, showStatus: panels.showStatus, busy: panels.busy });

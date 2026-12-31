@@ -15,7 +15,7 @@ export function childLedger(runId: string, owner: string, group: Group, modules:
       }
       return { id, agent: task.role, description: task.description, acceptance: [...task.acceptance],
         dependencies: [...task.dependencies], attempts: [], state: "ready",
-        claims: paths.length ? paths.map(path => ({ path, mode: "write" as const })) : [{ path: ".", mode: "exclusive" }] };
+        claims: paths.length ? [...new Set(paths)].map(path => ({ path, mode: "write" as const })) : [{ path: ".", mode: "exclusive" }] };
     }) };
 }
 export function readyChildren(group: Group, swarm: SwarmLedger) {

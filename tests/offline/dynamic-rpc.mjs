@@ -19,10 +19,10 @@ import { localStepsRpc } from './dynamic-local-steps.mjs';
 import { inspectorRpc } from './inspector-scenes.mjs';
 import { asTypedDraft } from './typed-authoring.mjs';
 import { inspectReport } from './markdown-delivery.mjs';
-const scenarios = ['channels', 'local-steps', 'mixed', 'restart', 'cancel', 'capacity', 'updates', 'roots', 'questions', 'delegate', 'revision', 'fault', 'fault-revision', 'seat-drift', 'idle-history', 'rebind', 'loop-fill', 'race-fill', 'w5', 'owner', 'owner-goal', 'owner-wake'];
+const scenarios = ['channels', 'local-steps', 'mixed', 'restart', 'paused-restart', 'retry-restart', 'same-process', 'cancel', 'capacity', 'updates', 'roots', 'questions', 'delegate', 'revision', 'fault', 'fault-revision', 'bad-root', 'background-conflict', 'seat-drift', 'idle-history', 'rebind', 'loop-fill', 'race-fill', 'w5', 'owner', 'owner-goal', 'owner-wake'];
 const args = process.argv.slice(2);
 assert(args.length === 0 || (args.length === 1 && scenarios.some(s => args[0] === `--scenario=${s}`)),
-  'node tests/offline/dynamic-rpc.mjs [--scenario=channels|local-steps|mixed|restart|cancel|capacity|updates|roots|questions|delegate|revision|fault|fault-revision|seat-drift|idle-history|rebind|loop-fill|race-fill|w5|owner|owner-goal|owner-wake]');
+  `node tests/offline/dynamic-rpc.mjs [--scenario=${scenarios.join('|')}]`);
 assert(existsSync(extension), 'Build Pi Forge before running this fixture');
 for (const scenario of args.length ? [args[0].slice(11)] : scenarios) await run(scenario);
 
@@ -48,7 +48,8 @@ function fixture(scenario, work) {
       ...(mode === 'crew' ? { wave: 1 } : {}),
     } },
   }]));
-  const waits = !['mixed','revision','delegate','fault','fault-revision','rebind','w5'].includes(scenario);
+  if (scenario === 'retry-restart') groups.scan.tasks.job.attempts = 2;
+  const waits = !['mixed','revision','delegate','fault','fault-revision','bad-root','rebind','w5'].includes(scenario);
   const program = { v: 1, limits: { steps: 16, attempts: 12, parallel: 2, seconds: 600 },
     body: [stage('scan'), ...(waits ? [{ id: 'fork', op: 'parallel', branches: {
       left: [{ id: 'permission', op: 'ask', ref: 'proceed' }], right: [stage('inspect')],
@@ -92,7 +93,7 @@ function fixture(scenario, work) {
     bindings.artifacts = Object.fromEntries(program.body.map(({ id }) => [id, `${id}.txt`]));
     bindings.checks.suite.artifacts = Object.keys(bindings.artifacts);
   }
-  if (scenario === 'fault-revision' || scenario === 'w5') {
+  if (scenario === 'fault-revision' || scenario === 'bad-root' || scenario === 'w5') {
     bindings.artifacts.scan = 'scan.txt';
     bindings.groups.inspect.tasks.job.output = 'string';
   }
@@ -113,9 +114,10 @@ async function run(scenario) {
   const requests = [], writes = [], confirmations = [], frames = [], errors = [], usage = [];
   const pipeline = scenario === 'channels' ? channelScript() : undefined;
   const w5 = scenario === 'w5';
-  const fault = w5 || scenario === 'fault' || scenario === 'fault-revision';
+  const fault = w5 || scenario === 'fault' || scenario === 'fault-revision' || scenario === 'bad-root';
   const race = scenario === 'seat-drift';
-  const restart = race || ['restart', 'roots'].includes(scenario);
+  const retry = scenario === 'retry-restart' ? Promise.withResolvers() : undefined;
+  const restart = !!retry || race || ['restart', 'paused-restart', 'same-process', 'roots'].includes(scenario);
   let posts = 0;
   const cancelled = ['cancel', 'questions'].includes(scenario);
   const evidence = {};
@@ -137,6 +139,14 @@ async function run(scenario) {
       if (pipeline) return await pipeline.reply(res, model, messages, requests);
       assert.equal(model, creator ? 'designer' : scenario === 'delegate' && requests.length === 1 ? 'designer' : 'script');
       const names = tools.map(t => t.function.name);
+      if (scenario === 'background-conflict' && JSON.stringify(messages).includes('START_BACKGROUND_FIXTURE')) {
+        const done = messages.some(m => m.role === 'tool');
+        requests.push(done ? 'background-result' : 'background-start');
+        const delta = done ? { role: 'assistant', content: 'Background fixture started.' } : { role: 'assistant', tool_calls: [{ index: 0, id: 'background', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'npm run build', run_in_background: true }) } }] };
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        for (const [part, finish_reason] of [[delta, null], [{}, done ? 'stop' : 'tool_calls']]) res.write(`data: ${JSON.stringify({ id: 'background', model, object: 'chat.completion.chunk', created: 1, choices: [{ index: 0, delta: part, finish_reason }] })}\n\n`);
+        return res.end('data: [DONE]\n\n');
+      }
       if ((owner || w5) && names.includes('dynamic_respond') && !JSON.stringify(messages.at(-1)).includes('DYNAMIC_SESSION_SEED'))
         return script.reply(res, model, messages, names);
       if (scenario === 'delegate' && requests.length < 3) {
@@ -185,7 +195,9 @@ async function run(scenario) {
         return;
       }
       const question = scenario === 'questions' && job === 'inspect' && !writes.includes(job);
-      const malformed = fault && job === 'inspect' && requests.filter(r => r === job).length === 1;
+      const rejectScan = retry && job === 'scan' && requests.filter(r => r === job).length === 1;
+      if (rejectScan) await retry.promise;
+      const malformed = rejectScan || (fault && job === 'inspect' && requests.filter(r => r === job).length === 1);
       const tool = question || (!malformed && !seed && messages.at(-1)?.role !== 'tool');
       const delta = { role: 'assistant' };
       if (seed) delta.content = 'Fixture session initialized.';
@@ -239,7 +251,7 @@ async function run(scenario) {
       if (event.type !== 'extension_ui_request') return;
       if (event.method === 'setWidget' && event.widgetKey === 'pi-forge-workflows') frames.push(event.widgetLines ?? []);
       if (event.method !== 'confirm') return;
-      const confirmed = !!expected?.test(event.title);
+      const confirmed = scenario === 'background-conflict' && /background/i.test(event.title) || !!expected?.test(event.title);
       confirmations.push({ title: event.title, confirmed });
       expected = undefined;
       proc.respond(event, { confirmed });
@@ -274,11 +286,15 @@ async function run(scenario) {
   }, label, { timeout: 60000, interval: 50 });
   try {
     mkdirSync(work);
+    if (scenario === 'background-conflict') {
+      writeFileSync(path.join(work, 'package.json'), JSON.stringify({ scripts: { build: 'node hold.cjs' } }));
+      writeFileSync(path.join(work, 'hold.cjs'), `const fs=require('node:fs'); fs.writeFileSync('holding','yes'); const t=setInterval(()=>{if(fs.existsSync('release')) clearInterval(t)},50);`);
+    }
     input = fixture(scenario, work);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const { port } = server.address();
-    const { env, agent, networkLog } = createIsolatedEnv(root, { port });
+    const { env, agent, networkLog } = createIsolatedEnv(root, { port, extra: scenario === 'background-conflict' ? { NO_UPDATE_NOTIFIER: '1', NPM_CONFIG_UPDATE_NOTIFIER: 'false', NPM_CONFIG_OFFLINE: 'true' } : {} });
     if (w5 || scenario === 'owner') env.PI_FORGE_AUTO_WAKE_ENABLED = '0';
     mkdirSync(path.join(agent, 'agents'));
     pipeline?.register(agent);
@@ -448,6 +464,10 @@ async function run(scenario) {
       evidence.owners = [former, current].map(s => [s.sessionId, s.model.id]);
       assert.deepEqual(evidence.owners.map(o => o[1]), ['designer', 'script']);
     }
+    if (scenario === 'background-conflict') {
+      await rpc('prompt', { message: 'START_BACKGROUND_FIXTURE' });
+      await wait(() => existsSync(path.join(work, 'holding')) && proc.records.some(e => e.type === 'agent_end'), 'background build holds workspace');
+    }
     const seedCount = requests.length;
     const prepared = JSON.parse(await command(api.prepare(scenario === 'restart' ? asTypedDraft(input) : input)));
     assert.equal(prepared.status, 'prepared', JSON.stringify(prepared.missing));
@@ -488,6 +508,16 @@ async function run(scenario) {
       assert.equal((await rpc('get_state')).sessionId, sessionId);
     };
     const pendingSites = () => snapshot(runId).state.overlay.pending;
+    if (scenario === 'background-conflict') {
+      await wait(() => frames.some(lines => /waiting for writer|资源/i.test(lines.join(' '))), 'dynamic waits for background conflict');
+      assert.deepEqual(attempts(), []);
+      assert.deepEqual(writes, []);
+      writeFileSync(path.join(work, 'release'), 'release');
+      await wait(() => attempts().filter(a => a.accepted).length >= 2 && /answer required|待答复/i.test(frames.at(-1)?.join(' ')), 'dynamic resumes after background release');
+      evidence.conflictReleased = true;
+      const [question] = (await status()).questions;
+      await command(api.answer(runId, question.id), /Answer Dynamic question/);
+    }
     if (scenario === 'owner') {
       await wait(() => pendingSites().length === 1 && attempts().filter(a => a.accepted).length === 2, 'independent inspect before technical answer');
       await script.exercise(ownerTool, runId, status);
@@ -604,7 +634,20 @@ async function run(scenario) {
       assert.deepEqual(JSON.parse(await command('/workflow questions')), []);
       assert.match(await command(`/workflow answer ${worker.questionId} INSPECT_ONLY`), /exact pending question ID/i);
     }
-    if (restart || scenario === 'cancel' || scenario === 'updates' || scenario === 'idle-history') {
+    if (retry) {
+      await wait(() => requests.includes('scan'), 'scan in flight');
+      assert.match(await command('/workflow pause-dispatch mixed', /Workflow pause-dispatch/), /applied/i);
+      retry.resolve();
+      await wait(() => snapshot(runId).state.attempts[0]?.rejectedForRetry, 'stopped retry before restart');
+      const before = attempts();
+      assert.deepEqual(before.map(a => [a.stopped, a.accepted]), [[1, 0]]);
+      await reopen();
+      assert.deepEqual(attempts(), before);
+      assert.match(await command('/workflow resume-dispatch mixed', /Workflow resume-dispatch/), /applied/i);
+      await wait(() => attempts().filter(a => a.accepted).length === 2 && /answer required|待答复/i.test(frames.at(-1)?.join(' ')), 'retry and sibling accepted');
+      const [question] = (await status()).questions;
+      await command(api.answer(runId, question.id), /Answer Dynamic question/);
+    } else if (restart || scenario === 'cancel' || scenario === 'updates' || scenario === 'idle-history') {
       await wait(() => attempts().filter(a => a.accepted).length >= 2 && /answer required|待答复/i.test(frames.at(-1)?.join(' ')), 'independent sibling accepted');
       const before = attempts();
       assert.deepEqual(writes, ['scan', 'inspect']);
@@ -636,12 +679,30 @@ async function run(scenario) {
           assert.equal(b.questions.length, 1);
           evidence.otherQuestion = b.questions[0].id;
           assert.deepEqual(attempts(), before);
+          const beforeQuery = [snapshot(runId), snapshot(other.runId)];
+          const aView = await status();
+          const bView = JSON.parse(await command(api.status(other.runId)));
+          assert.equal(aView.questions[0].id, pending.questions[0].id);
+          assert.equal(bView.questions[0].id, evidence.otherQuestion);
+          assert.deepEqual([snapshot(runId), snapshot(other.runId)], beforeQuery);
+          evidence.readOnlyTwoRoots = true;
+        }
+        if (scenario === 'paused-restart' || scenario === 'same-process') {
+          assert.match(await command('/workflow pause-dispatch mixed', /Workflow pause-dispatch/), /applied/i);
+          assert.deepEqual(attempts(), before);
         }
         const { sessionFile, sessionId } = await rpc('get_state');
         assert(sessionFile && path.resolve(sessionFile).startsWith(path.resolve(env.PI_CODING_AGENT_SESSION_DIR) + path.sep));
-        assert.equal(await proc.stop(), 0);
-        assert(existsSync(sessionFile));
-        launch(env, sessionFile);
+        if (scenario === 'same-process') {
+          await rpc('new_session');
+          assert.notEqual((await rpc('get_state')).sessionId, sessionId);
+          await rpc('switch_session', { sessionPath: sessionFile });
+          evidence.sameProcessSwitch = true;
+        } else {
+          assert.equal(await proc.stop(), 0);
+          assert(existsSync(sessionFile));
+          launch(env, sessionFile);
+        }
         assert.equal((await rpc('get_state')).sessionId, sessionId);
         if (scenario === 'roots') {
           const roots = JSON.parse(await command('/dynamic list'));
@@ -650,6 +711,13 @@ async function run(scenario) {
           assert.equal(b.questions[0].id, evidence.otherQuestion);
           assert.match(await command(api.cancel(b.runId), /Workflow cancel/), /applied/i);
           assert.match(JSON.parse(await command(api.status(b.runId))).status, /^cancell?ed$/i);
+        }
+        if (scenario === 'paused-restart' || scenario === 'same-process') {
+          assert.deepEqual(attempts(), before);
+          const resume = await command('/workflow resume-dispatch mixed', /Workflow resume-dispatch/);
+          assert.match(resume, /applied/i);
+          assert.doesNotMatch(resume, /reconciliation pending/i);
+          assert.deepEqual(attempts(), before);
         }
         const restored = await status();
         assert.deepEqual(attempts(), before);
@@ -696,7 +764,21 @@ async function run(scenario) {
       assert(!existsSync(audit));
       evidence.failure = failed.state.error;
       if (w5) await reopen();
-      if (w5 || scenario === 'fault-revision') {
+      if (scenario === 'bad-root') {
+        const otherProgram = JSON.parse(input.program);
+        otherProgram.body.unshift({ id: 'permission', op: 'ask', ref: 'proceed' });
+        const otherBindings = JSON.parse(input.bindings);
+        otherBindings.questions = { proceed: { prompt: 'Wait here?', answer: 'bool' } };
+        const other = JSON.parse(await command(api.prepare({ ...input, objectId: 'bad', targetId: 'badtarget', program: JSON.stringify(otherProgram), bindings: JSON.stringify(otherBindings) })));
+        await command(api.approve(other.prepared.ref), /Approve source only/i);
+        const startedOther = JSON.parse(await command(api.start(other.prepared.ref), /Start .*workflow/i));
+        assert.equal(startedOther.status, 'started');
+        const db = new DatabaseSync(path.join(root, 'forge', 'ledger.sqlite'));
+        try { db.prepare('UPDATE dynamic_roots SET checkpoint=? WHERE root=?').run('invalid', startedOther.runId); }
+        finally { db.close(); }
+        evidence.badRoot = startedOther.runId;
+      }
+      if (w5 || scenario === 'fault-revision' || scenario === 'bad-root') {
         const bindings = JSON.parse(input.bindings);
         bindings.groups.inspect.tasks.job.output = 'bool';
         const replacement = { program: input.program, bindings: JSON.stringify(bindings) };
@@ -743,11 +825,11 @@ async function run(scenario) {
         }, 'successor reuse widget', { timeout: 60000, interval: 50 });
         await until(() => {
           if (errors.length) throw errors[0];
-          return existsSync(audit) && frames.at(-1)?.length === 0;
+          return existsSync(audit) && (scenario === 'bad-root' ? snapshot(successor).state.complete === true : frames.at(-1)?.length === 0);
         }, 'successor final gate', { timeout: 60000, interval: 50 });
         const successorStatus = JSON.parse(await command(api.status(successor)));
         assert.equal(successorStatus.status, 'completed');
-        if (!w5) await inspectReport(work, command, runId, successor, 'delivery.md');
+        if (scenario === 'fault-revision') await inspectReport(work, command, runId, successor, 'delivery.md');
         assert.equal(readFileSync(audit, 'utf8'), 'verified\n');
         assert.deepEqual(snapshot(runId).definition, failed.definition);
         assert.deepEqual(writes, w5 ? [...prior, 'inspect'] : ['scan', 'inspect', 'review']);
@@ -841,7 +923,8 @@ async function run(scenario) {
     const allRows = attempts();
     if (evidence.design) assert.deepEqual(allRows.filter(row => row.root === null), [evidence.design]);
     const rows = evidence.design ? allRows.filter(row => row.root !== null) : allRows;
-    if (!fault) assert(rows.every(row => row.root === runId && row.accepted === 1));
+    if (retry) assert.deepEqual(rows.map(row => [row.root, row.stopped, row.accepted]), [0, 1, 1, 1, 1].map(accepted => [runId, 1, accepted]));
+    else if (!fault) assert(rows.every(row => row.root === runId && row.accepted === 1));
     assert.equal(new Set(rows.map(row => row.dispatch_id)).size, rows.length);
     if (scenario === 'loop-fill') {
       const { engine, overlay } = snapshot(runId).state;
@@ -851,8 +934,8 @@ async function run(scenario) {
       assert.deepEqual(writes, ['scan', 'inspect', 'inspect', 'review']);
     } else if (!fault) assert.deepEqual(writes, cancelled ? ['scan', 'inspect'] : scenario === 'revision' ? ['inspect', 'scan', 'review'] : ['scan', 'inspect', 'review']);
     assert.equal(existsSync(audit), !cancelled && scenario !== 'fault');
-    assert.equal(requests.length, seedCount + writes.length * 2 + Number(asked) + Number(fault));
-    assert.deepEqual(confirmations.map(c => c.confirmed), Array({ owner: 3, 'owner-goal': 2, 'owner-wake': 2, rebind: 2, w5: 2, 'loop-fill': 4, fault: 2, 'fault-revision': 2, mixed: 2, capacity: 2, delegate: 2, revision: 2, roots: 6, questions: 5 }[scenario] ?? 3).fill(true));
+    assert.equal(requests.length, seedCount + writes.length * 2 + Number(asked) + Number(fault || !!retry));
+    assert.deepEqual(confirmations.map(c => c.confirmed), Array({ owner: 3, 'owner-goal': 2, 'owner-wake': 2, rebind: 2, w5: 2, 'loop-fill': 4, fault: 2, 'fault-revision': 2, 'bad-root': 4, 'background-conflict': 4, mixed: 2, capacity: 2, delegate: 2, revision: 2, roots: 6, questions: 5, 'paused-restart': 5, 'retry-restart': 5, 'same-process': 5 }[scenario] ?? 3).fill(true));
     for (const lines of frames) {
       assert(Array.isArray(lines));
       for (const line of lines) {

@@ -26,6 +26,19 @@ describe("scoped files", () => {
     await t.write({ path: "allowed/a.txt", content: "short" });
     expect(readFileSync(path.join(root, "allowed/a.txt"), "utf8")).toBe("short");
   });
+  it("preserves non-UTF-8 bytes when editing and keeps a UTF-8 BOM", async () => {
+    const root = fixture(), t = tools(root), target = path.join(root, "allowed/a.txt");
+    const invalid = Buffer.from([0x61, 0xff, 0x62]);
+    writeFileSync(target, invalid);
+    await expect(t.read({ path: "allowed/a.txt" })).rejects.toThrow(/utf-8/i);
+    await expect(t.write({ path: "allowed/a.txt", content: "replacement" })).rejects.toThrow();
+    expect(readFileSync(target)).toEqual(invalid);
+    const bom = Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0x62]);
+    writeFileSync(target, bom);
+    await t.read({ path: "allowed/a.txt" });
+    await t.edit({ path: "allowed/a.txt", edits: [{ oldText: "ab", newText: "cd" }] });
+    expect(readFileSync(target)).toEqual(Buffer.from([0xef, 0xbb, 0xbf, 0x63, 0x64]));
+  });
   it("rejects unauthorized paths, missing files and read-only writes", async () => {
     const root = fixture(), t = tools(root, "read");
     await expect(t.read({ path: "other.txt" })).rejects.toThrow();
@@ -103,6 +116,17 @@ describe("scoped files", () => {
     await expect(t.edit({ path: "allowed/new.txt", edits: [{ oldText: "a", newText: "b" }] })).rejects.toThrow(/missing/i);
     await t.write({ path: "allowed/new.txt", content: "created" });
     expect(readFileSync(target, "utf8")).toBe("created");
+    expect((await t.read({ path: "allowed/new.txt" })).content[0].text).toBe("created");
+    await t.edit({ path: "allowed/new.txt", edits: [{ oldText: "created", newText: "edited" }] });
+    expect(readFileSync(target, "utf8")).toBe("edited");
+    renameSync(target, path.join(root, "original-new"));
+    writeFileSync(target, "external");
+    await expect(t.read({ path: "allowed/new.txt" })).rejects.toThrow();
+  });
+  it("does not record a read version for invalid pagination", async () => {
+    const root = fixture(), t = tools(root);
+    await expect(t.read({ path: "allowed/a.txt", offset: 0 })).rejects.toThrow(/offset/i);
+    await expect(t.write({ path: "allowed/a.txt", content: "bad" })).rejects.toThrow(/read the file before writing/i);
   });
   it("refuses a missing write target that appears after preparation", async () => {
     const root = fixture();

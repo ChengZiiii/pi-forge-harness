@@ -10,7 +10,7 @@ import { showPermissionModeMenu } from "../forge/permission-settings.js";
 import { currentTrust } from "../current-trust.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { SettingsGetters, SettingsSetters } from "../settings.js";
-import { saveAndEmitChanged } from "../settings.js";
+import { loadSettings, saveAndEmitChanged } from "../settings.js";
 import type { PromptCompressionLevel } from "../types.js";
 import {
   buildSettingEntries,
@@ -131,7 +131,9 @@ export async function showSettings(
       if (!isCurrent()) return;
       const pageLabel = groupMenuLabel(group);
       const pageEntries = buildSettingEntries(submenus).filter((entry) => entry.group === group);
-      const labels = pageEntries.map((entry) => entry.label(deps, ctx));
+      const pageDeps = group === "permissionsDesktop" ? { ...deps, pageSettings: loadSettings(process.cwd(), { projectTrusted: false }) }
+        : group === "concurrency" && deps.concurrency?.readPage ? { ...deps, pageConcurrency: (() => { try { return deps.concurrency!.readPage!(ctx); } catch { return {}; } })() } : deps;
+      const labels = pageEntries.map((entry) => entry.label(pageDeps, ctx));
       const choice = await ctx.ui.select(pageLabel, labels);
       if (!isCurrent()) return;
       if (!choice) break;
@@ -139,8 +141,10 @@ export async function showSettings(
       // Re-generate entries and labels after the await so stale responses from
       // before a language/state change are rejected instead of dispatched.
       const freshEntries = buildSettingEntries(submenus).filter((entry) => entry.group === group);
+      const freshDeps = group === "permissionsDesktop" ? { ...deps, pageSettings: loadSettings(process.cwd(), { projectTrusted: false }) }
+        : group === "concurrency" && deps.concurrency?.readPage ? { ...deps, pageConcurrency: (() => { try { return deps.concurrency!.readPage!(ctx); } catch { return {}; } })() } : deps;
       const freshByLabel = new Map(
-        freshEntries.map((entry) => [entry.label(deps, ctx), entry.id]),
+        freshEntries.map((entry) => [entry.label(freshDeps, ctx), entry.id]),
       );
       const selectedId = freshByLabel.get(choice);
       const entry = selectedId
@@ -392,12 +396,13 @@ export function notifyApplied(
   const snapshot = buildSettingsSnapshot(manager, getters);
   const cwd = typeof ctx.cwd === "string" ? ctx.cwd : process.cwd();
   const projectTrusted = currentTrust(ctx);
-  const { message, level } = saveAndEmitChanged(
+  const { message, level, error } = saveAndEmitChanged(
     snapshot,
     successMessage,
     (event, payload) => pi.events.emit(event, payload),
     cwd,
     { settingId, projectTrusted, projectPatch: options?.projectPatch, globalPatch: options?.globalPatch },
   );
-  ctx.ui.notify(message, level);
+  ctx.ui.notify(level === "warning" && options?.persistedOnlyFailure
+    ? [options.persistedOnlyFailure, error].filter(Boolean).join(" · ") : message, level);
 }

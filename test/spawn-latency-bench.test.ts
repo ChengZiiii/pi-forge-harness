@@ -96,7 +96,7 @@ function buildCompactedConversation(
 function mockContext(entries: BranchEntry[] | undefined): any {
   return {
     sessionManager: {
-      getBranch: () => entries,
+      buildSessionProjection: () => ({ messages: (entries ?? []).map((e: any) => e.type === "compaction" ? { role: "compactionSummary", summary: e.summary } : e.message).filter(Boolean) }),
     },
   };
 }

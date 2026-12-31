@@ -195,6 +195,7 @@ export function createGetResultTool(ctx: ToolContext) {
         `Type: ${displayName} | Status: ${record.status} | ${statsParts.join(" | ")}\n` +
         `Description: ${record.description}\n\n`;
 
+      if (record.outputError) output += `Output transcript unavailable or incomplete: ${record.outputError}\n\n`;
       if (outcomeLine) {
         output += `${outcomeLine}\n\n`;
       }

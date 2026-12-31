@@ -1,0 +1,23 @@
+{
+  "pi": "<repo>/node_modules/.bin/pi.cmd",
+  "extension": "<repo>/dist/index.js",
+  "results": [
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=owner",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "owner",
+      "requests": 6,
+      "writes": [
+        "scan",
+        "inspect",
+        "review"
+      ],
+      "finalWrites": 1,
+      "ownerCalls": 16,
+      "localConnections": 2
+    }
+  ]
+}

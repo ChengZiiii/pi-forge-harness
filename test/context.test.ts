@@ -41,10 +41,23 @@ describe("buildParentContext", () => {
   function mockContext(entries: BranchEntries | undefined): ExtensionContext {
     return {
       sessionManager: {
-        getBranch: () => entries
+        buildSessionProjection: () => ({ messages: (entries ?? []).map((e: any) => e.type === "compaction" ? { role: "compactionSummary", summary: e.summary } : e.message).filter(Boolean) })
       }
     } as unknown as ExtensionContext;
   }
+
+  it("uses the host projection instead of pre-compaction history", () => {
+    const ctx = { sessionManager: {
+      getBranch: () => { throw new Error("raw history must not be read"); },
+      buildSessionProjection: () => ({ messages: [
+        { role: "compactionSummary", summary: "retained summary" },
+        { role: "user", content: "current" },
+      ] }),
+    } } as unknown as ExtensionContext;
+    const context = buildParentContext(ctx);
+    expect(context).toContain("[Summary]: retained summary");
+    expect(context).toContain("[User]: current");
+  });
 
   it("returns empty string if entries are missing or empty", () => {
     expect(buildParentContext(mockContext([]))).toBe("");

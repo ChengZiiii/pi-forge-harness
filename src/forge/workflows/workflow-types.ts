@@ -9,6 +9,7 @@ export type ExecutionAuthorization = { decisionId: string; digest: string; versi
 export type GoalSelection = { path: string; digest: string } & { stop: "checked" | "accepted" };
 export type GoalScope = { version: number; plans: Array<GoalSelection & { id: string; terms: Record<string, unknown> }> };
 export type GoalState = {
+  sourceDocument?: { id: string; path: string; digest: string; revision: number | string };
   scope?: GoalScope;
   scopeHistory?: Array<{ scope: GoalScope; reason: string; failures?: string[] }>;
   scopeEvidence?: string[];
@@ -47,7 +48,7 @@ export interface WorkflowOperations {
   verifyMirror?(state: WorkflowState): void;
   getMode(session: string): { mode: "normal" | "plan" | "corrupt"; epoch: number };
   getState(session: string, object: string): WorkflowState;
-  snapshot(session: string): WorkflowState[];
+  snapshot(session: string, object?: string): WorkflowState[];
   goalDecision(session: string): { action: "continue" | "stop"; object?: string; reason?: string; queue: Array<{ object: string; reason?: string }> };
   dispatch(session: string, object: string): SwarmTask[];
   decisionDigest(session: string, object: string): string;

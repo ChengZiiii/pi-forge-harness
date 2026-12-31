@@ -21,14 +21,14 @@ type Turn = Origin & {
   latest?: string;
 };
 
-function instruction({ kind, previousRef, target }: Submission) {
-  if (kind === "plan" || kind === "goal") {
+function instruction({ kind, previousRef, target }: Submission, legacy: boolean) {
+  if (kind !== "dynamic") {
+    const tool = legacy ? `${kind}_write` : `workflow_create (kind=${kind}, title, goal)`;
+    const draft = kind === "crew" || kind === "swarm" ? `Draft a ${kind} collaboration scheme only. Include known assignments and how to adjust after feedback.` : "Draft only.";
     const budget = kind === "goal" ? " Require an explicit positive integer maxTurns; if missing, ask for it instead of guessing or saving." : "";
-    return `Draft only. Use ${kind}_write for a new, unused object ID; discover it with tool_search if deferred.${budget} Never overwrite an existing object, switch mode, approve, dispatch or start supervision. If information or tools are missing, explain the gap. Never claim a saved draft without a successful tool result.`;
+    return `${draft} Save with ${tool}; discover it with tool_search if deferred.${budget} Never overwrite, switch mode, approve, dispatch or start supervision. Report the saved path only on success; explain any gaps.`;
   }
-  const prepare = kind === "dynamic"
-    ? `Use dynamic_prepare without predecessor for ${previousRef ? "a replacement draft of the selected version" : "a new draft"}. Consult the dynamic-workflow Skill if available.`
-    : `Use run_start (mode ${kind}) when declared, otherwise ${kind}_begin, with a ${kind === "crew" ? "wave-based" : "dependency-ready"} task graph and the existing proposal confirmation.`;
+  const prepare = `Use dynamic_prepare without predecessor for ${previousRef ? "a replacement draft of the selected version" : "a new draft"}. Consult the dynamic-workflow Skill if available.`;
   const binding = target ? ` Keep the selected version's exact identifiers: ${JSON.stringify(target)}.` : "";
   return `${prepare}${binding} Discover deferred tools with tool_search if available. Do not enable missing capabilities. Prepare only; do not dispatch or start work. Report missing information or unavailable tools.`;
 }
@@ -37,6 +37,7 @@ export function createEntryTurns(pi: ExtensionAPI, ui: {
   preview(ctx: ExtensionContext, ref: string, previousRef?: string): Promise<void>;
   busy(): boolean;
   valid?(ctx: ExtensionContext, ref: string): boolean;
+  planMode?(ctx: ExtensionContext): boolean;
 }) {
   // Pi's sendUserMessage returns void (including on asynchronous preflight failure).
   // Scope the ticket to the actual prompt chain, never to a pending session slot.
@@ -85,7 +86,11 @@ export function createEntryTurns(pi: ExtensionAPI, ui: {
     if (ticket) {
       if (ticket.phase !== "input" || !same(ctx, ticket)) return;
       ticket.phase = "claimed";
-      event.systemPromptOptions.sections.forge_workflow_entry = instruction(ticket) + (ticket.kind === "goal" ? "" : " " + guidance(pi, ctx, ticket.kind));
+      if (ticket.kind === "crew" || ticket.kind === "swarm") pi.appendEntry?.("forge-cooperation-draft", { method: ticket.kind, text: event.prompt, session: ticket.session });
+      const legacy = (ticket.kind === "plan" || ticket.kind === "goal") &&
+        (ui.planMode?.(ctx) || !pi.getActiveTools().includes("workflow_create") && pi.getActiveTools().includes(`${ticket.kind}_write`));
+      const draftTool = ticket.kind === "dynamic" ? undefined : legacy ? `${ticket.kind}_write` : "workflow_create";
+      event.systemPromptOptions.sections.forge_workflow_entry = instruction(ticket, legacy) + (ticket.kind === "goal" ? "" : " " + guidance(pi, ctx, ticket.kind, draftTool));
     } else if (!ordinary || !same(ctx, ordinary)) return;
     turn = { ...origin(ctx), submission: ticket, started: false, user: false, answering: false, ended: false, refs: new Set(), attempts: 0 };
   });
@@ -108,12 +113,13 @@ export function createEntryTurns(pi: ExtensionAPI, ui: {
   // Use the existing read-only classification; Pi and Forge still apply their own gates.
   pi.on?.("tool_call", (event, ctx) => {
     const ticket = delivery.getStore();
-    if (ticket?.kind !== "plan" && ticket?.kind !== "goal") return;
+    if (!ticket || ticket.kind === "dynamic") return;
     if (!same(ctx, ticket) || ctx.signal?.aborted) return { block: true, reason: "Draft session changed or cancelled" };
     if (current(ctx)?.submission !== ticket) return;
-    if (event.toolName === `${ticket.kind}_write` || event.toolName === "tool_search" ||
-        isProvablyReadOnlyCall(event, toolProvenance(pi, event.toolName))) return;
-    return { block: true, reason: `/${ticket.kind} is draft only; use ${ticket.kind}_write for a new object.` };
+    if ((event.toolName === "workflow_create" && event.input.kind === ticket.kind && !ui.planMode?.(ctx)) ||
+        ((ticket.kind === "plan" || ticket.kind === "goal") && event.toolName === `${ticket.kind}_write`) ||
+        event.toolName === "tool_search" || isProvablyReadOnlyCall(event, toolProvenance(pi, event.toolName))) return;
+    return { block: true, reason: `/${ticket.kind} is draft only; save a new ${ticket.kind} document only.` };
   });
   pi.on?.("agent_end", ({ messages }, ctx) => {
     const active = current(ctx);
@@ -121,7 +127,7 @@ export function createEntryTurns(pi: ExtensionAPI, ui: {
     // before_agent_start. Keep only the original draft ticket until settlement.
     // An independent user/steer or wake still clears it in message_start.
     const last = messages.at(-1);
-    if ((active?.submission?.kind === "plan" || active?.submission?.kind === "goal") &&
+    if (active?.submission && active.submission.kind !== "dynamic" &&
         last?.role === "assistant" && last.stopReason === "error") {
       active.started = false;
       active.signal = undefined;
@@ -189,12 +195,12 @@ export function createEntryTurns(pi: ExtensionAPI, ui: {
       const kind = current(ctx)?.submission?.kind;
       return kind === "plan" || kind === "goal" ? kind : undefined;
     },
-    requireCreation(ctx: ExtensionContext, kind: EntryKind) {
+    requireCreation(ctx: ExtensionContext, kind: EntryKind, operation?: "template") {
       const active = current(ctx);
       if (active?.submission?.kind !== kind && !workflowChatAllowed(kind)) {
         throw new Error(t(`Start this workflow with /${kind} <request>.`, `请用 /${kind} <需求> 发起此工作流。`));
       }
-      if (kind === "dynamic" && active && (!active.submission || active.submission.kind === "dynamic")) {
+      if (kind === "dynamic" && operation !== "template" && active && (!active.submission || active.submission.kind === "dynamic")) {
         // Until this particular attempt returns a live ref, even a parse failure
         // must suppress an older success. Completion order is not request order.
         active.latest = undefined;

@@ -581,7 +581,7 @@ export function renderDraftCandidate(draft: RoleDraft): { content: string; chang
     updates.inherit_extensions = undefined;
   }
   if (draft.dirtyFields.includes("skills")) {
-    if (draft.fields.skills.mode !== "inherit") updates.inherit_skills = undefined;
+    updates.inherit_skills = undefined;
   }
   if (Object.keys(updates).length > 0) {
     candidate = updateRoleDocument(candidate, updates).content;
@@ -818,7 +818,7 @@ export function setDraftField(
         const updates = yamlUpdateForField(field, value);
         if (updates) {
           if (field === "extensions") updates.inherit_extensions = undefined;
-          if (field === "skills" && fields.skills.mode !== "inherit") updates.inherit_skills = undefined;
+          if (field === "skills") updates.inherit_skills = undefined;
           text = updateRoleDocument(text, updates).content;
         }
       }

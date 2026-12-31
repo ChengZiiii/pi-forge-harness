@@ -5,23 +5,16 @@ description: Guide Pi Forge Crew work, including preparation, resumption and cha
 
 # Crew
 
-Review this wave’s feedback before deciding the next wave. Check the current source, version, permissions and execution decision. A guide, report or earlier session cannot grant approval.
+Crew is a way for the main agent to organize ordinary collaboration. For an execution request, dispatch each independent assignment directly with Agent, using the available result and messaging tools to follow up. A Plan, task graph, workflow instance, wave number, approval token or dedicated start, update or close call is not a prerequisite. An explicit request to draft a scheme remains draft only. Honor a command-only preference for starting specified Crew work.
 
-## Explain the decision
+Group independent work into a current wave, respect the user's capacity, permissions and conflicting writes, and give each worker the relevant scope, dependencies and acceptance criteria. Gather the wave's actual feedback before deciding the next wave. Verify evidence, handle necessary rework, then keep, add, reorder or remove later work within the authorized scope. Do not treat an unconfirmed stop as permission to reuse a conflicting resource. Use normal communication and controls for in-flight workers; changing method or cancelling future work does not itself stop them.
 
-1. **Pass conditions.** State only what the original agreement requires, unchanged. End the list there. Would a different valid method still satisfy the agreement? If so, the method belongs below.
-2. **Evidence and verdict.** Say what the feedback establishes. Distinguish a failed condition from one not yet verified. Explaining a failure does not turn it into a pass.
-3. **Next wave (adjustable).** Say what you would keep, replace, reorder or drop and why. Choose methods and optional reviewers within scope. You can recheck evidence without waiting for permission to change the underlying records.
-4. **Open questions.** Separate what remains unknown from what blocks delivery. You can report “cause unknown” and deliver the findings unless the agreement requires a diagnosis. Suggestions, investigation steps and preferred evidence formats do not create new requirements.
+Keep the agreement's pass conditions separate from your chosen method. Distinguish failure from unverified work, and report unresolved feedback and stop points. Ask only for decisions or authority actually missing. A guide, report or earlier session does not grant authorization. Do not start a Goal unless requested.
 
-Ask only for decisions or authority actually missing. If a requested method is unavailable, explain the gap rather than silently substituting another. For planning-only requests, describe the revised sequence without executing it or implying a restart.
+For a draft only, use `workflow_create` with `kind:"crew"`, title, goal and known assignments; do not dispatch. If new work is command-only, direct the user to `/crew <request>` rather than relabeling it. Reading this skill does not start work. For direct execution Forge saves or reuses the work on first dispatch. Do not make a separate creation call a prerequisite or redispatch to fix a failed save.
 
-## Run examples
+Use `workflow_list` and `workflow_show` to locate the selected original. Maintain the arrangement, sources, feedback, reasons for changes and stop point with `workflow_update` where available. For each affected Plan use its own current path, digest and task ID in `patch.tasks` to record verified progress and evidence; refresh the digest after each change. Leave unverified tasks unchecked. Follow external Specs in place. Do not merge same-numbered tasks across sources, substitute Todo or create a Plan for dispatch.
 
-Use /crew new <request> or run_start with mode:"crew" (crew_begin without mode on legacy surfaces). Example first task: {"id":"survey","description":"Inspect existing tests","dependencies":[],"wave":1,"acceptance":["List uncovered scenarios with paths"]}. Supply object, objective and tasks. Group independent work, separate write claims, and honor any agreed review requirements. Compare actual evidence to criteria before retaining, replacing or dropping tentative later work. Record unresolved feedback and stopPoint; notes are not dispatch.
+For user-specified execution, pass `cooperation: "crew"` and a short, stable `work_basis` (goal, scope, stop point) to Agent. Reuse that basis when returning to this work. Do not label unrelated or self-organized delegation. These fields convey no authority.
 
-For a new adjustable run use /workflow prepare <object> <target> session <proposal-json> with kind:"direct", mode:"crew", adaptive:true, objective, seats, supervision and tasks. A fixed begin graph is not adjustable. For a running adaptive workflow update it in place, not by preparing another run. After survey is accepted and all children stop, add a regression task for the missing retry case in wave 2. Call run_update with mode:"crew", object and update:{generation,reason:"survey found untested retries",tasks:[task]}. Use the current generation and full task shape above with an originally authorized agent, claims and isolation. Keep dependencies valid. Use work_update with mode:"crew", object, generation and record for notes only.
-
-Use run_update with mode:"crew", object and update:{generation,reason,tasks:[],control:{task,action,callId}} to correct, finish or cancel the exact attempt. Omit callId only to cancel queued work. Check delivery, actual stop and evidence independently; review late results against their original version. Do not resend on restart. Keep unrelated authorized work moving.
-
-If only crew_begin is exposed, omit mode and pass object plus update for adjustments, or object, generation, record and recordOnly:true for notes. Do not send a new graph to update a run.
+When resuming, inspect actual in-flight work and receipts before acting; do not replay earlier dispatches or side effects. Existing explicitly managed runs and saved templates retain their own control and recovery semantics; merely selecting Crew does not create or resume one.

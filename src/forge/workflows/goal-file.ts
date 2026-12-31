@@ -134,7 +134,7 @@ const SECTION_HEADERS: Record<string, RegExp> = {
   "Turn Ledger": /^(#*)\s*turn ledger\s*$/i,
 }
 
-const SHELL_LINE_RE = /^\s*(\d+)[.、)]\s*shell\s+`([^`]*)`(?:\s+\(timeout\s+(\d+)s?\))?$/i
+const SHELL_LINE_RE = /^\s*(\d+)[.、)]\s*shell\s+`([^`]*)`(?:\s+\(timeout\s+(\d+(?:\.\d+)?)s?\))?$/i
 const CONTAINS_LINE_RE = /^\s*(\d+)[.、)]\s*contains\s+`([^`]*)`\s*::\s*`([^`]*)`$/i
 const NUMBERED_RE = /^\s*(\d+)[.、)]\s+(.+)$/
 const LEDGER_RE = /^-\s*turn\s+(\d+)\s+rev(\d+)\s+(\S+)\s+activity=(yes|no)\s+\(writes=(\d+)\s+checks=(\d+)\)$/
@@ -234,6 +234,7 @@ export function validateGoalInput(input: Partial<GoalInput>): string[] {
 }
 
 function renderCheck(item: CheckItem): string {
+  if (item.kind === "shell" ? /[`\r\n]/.test(item.cmd) : /[`\r\n]/.test(item.file + item.text)) return `json ${JSON.stringify(item)}`
   if (item.kind === "shell") {
     const t = item.timeoutSec ?? DEFAULT_TIMEOUT_SEC
     return `shell \`${item.cmd}\` (timeout ${t}s)`
@@ -402,6 +403,14 @@ export function parseGoal(text: string): GoalDoc {
   const checks: CheckItem[] = []
   const seenCheck = new Set<number>()
   for (const line of (sections.get("Verification Checks") ?? "").split(/\r?\n/)) {
+    const json = line.match(/^\s*(\d+)[.、)]\s*json\s+(.+)$/i)
+    if (json) {
+      let item: CheckItem
+      try { item = JSON.parse(json[2]) } catch { throw new GoalError(`Invalid verification check ${json[1]}`) }
+      if (!item || (item.kind === "shell" ? typeof item.cmd !== "string" : item.kind === "contains" ? typeof item.file !== "string" || typeof item.text !== "string" : true)) throw new GoalError(`Invalid verification check ${json[1]}`)
+      if (seenCheck.has(Number(json[1]))) throw new GoalError(`Duplicate verification item number: ${json[1]}`)
+      seenCheck.add(Number(json[1])); checks.push(item); continue
+    }
     const shell = line.match(SHELL_LINE_RE)
     if (shell) {
       if (seenCheck.has(Number(shell[1]))) throw new GoalError(`Duplicate verification item number: ${shell[1]}`)
@@ -414,7 +423,9 @@ export function parseGoal(text: string): GoalDoc {
       if (seenCheck.has(Number(contains[1]))) throw new GoalError(`Duplicate verification item number: ${contains[1]}`)
       seenCheck.add(Number(contains[1]))
       checks.push({ kind: "contains", file: contains[2], text: contains[3] })
+      continue
     }
+    if (/^\s*\d+[.、)]/.test(line)) throw new GoalError(`Invalid verification check: ${line.trim()}`)
   }
   if (checks.length === 0) throw new GoalError("Verification checks are empty or malformed")
 

@@ -30,7 +30,12 @@ export function reserve<T extends Journal>(state: T, current: DynamicRoot<T>, no
   need(state.attempts.length < preview.program.limits.attempts, "attempt budget");
   need(!state.attempts.some(a => a.id === id || a.dispatch === dispatch || (a.instance === instance && (!a.stop || a.acceptance))), "duplicate attempt");
   if (!state.instances.includes(instance)) {
-    need(state.instances.length < preview.program.limits.steps, "step budget");
+    const stepKey = (key: string) => {
+      const [root, revision, node, parts] = JSON.parse(key) as [string, string, string, (string | number)[]];
+      return instanceKey(root, revision, node, parts.length === 2 ? parts.slice(0, 1) : parts);
+    };
+    const steps = new Set(state.instances.map(stepKey));
+    need(steps.has(stepKey(instance)) || steps.size < preview.program.limits.steps, "step budget");
     state.instances.push(instance);
   }
   state.attempts.push({ id, dispatch, instance, sent: false, resumed: false });

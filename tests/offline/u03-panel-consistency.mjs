@@ -13,7 +13,7 @@ import { checkVersions } from './version-check.mjs';
 // SQLite ledger and the decisions table. Drives the real host in RPC mode
 // (the same transport as stage5-controls); ctx.ui.select/confirm arrive as
 // extension_ui_request events, so the stage 7.4 interactive direct selection
-// (mode + goal menus) is exercised through the same handler code the TUI
+// (approved mode or change scope) is exercised through the same handler code the TUI
 // calls. The keyboard/screen leg of the UI gates is covered by tui-agents,
 // tui-u02 and tui-agents-dashboard. Zero tokens, loopback only.
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,6 @@ const pendingSelects = []; // queued answers for extension_ui select requests
 // Title-pattern -> answer; the first matching pattern wins, else the first option.
 const scriptedSelects = [
   [/Execution mode for five/, 'swarm'],
-  [/Attach Goal supervision to five/, 'no goal'],
 ];
 const answerSelect = (title, options) => {
   const queued = pendingSelects.shift();
@@ -172,34 +171,26 @@ try {
 
   // Draft plan + begin the one-task swarm through the real parent model.
   send({ id: 'p1', type: 'prompt', message: 'U03:SETUP draft and swarm for five' });
-  await waitUntil(() => { const s = stateFor('five'); return s?.plan && s?.swarm?.tasks?.length === 1; }, 60000, 'plan and swarm begun');
+  await waitUntil(() => { const s = stateFor('five'); return s?.plan && s?.swarm?.tasks?.length === 1; }, 120000, 'plan and swarm begun');
   stages.push('plan-and-swarm-begun');
 
-  // Approve first (its own durable decision + confirm), then run via the
-  // stage 7.4 interactive direct selection: /plan run five with no mode
-  // argument opens the mode select ("solo" first), then the goal select
-  // ("no goal" first) — both answered by default-first-option handling, i.e.
-  // the real menus are rendered and answered through the real code path.
+  // Approve and run are separate durable decisions. Only the approved mode can run.
   await sendSlash('/plan approve five', (n, evs) => {
     const s = stateFor('five');
     return s?.plan ? /status:\s*approved/.test(s.plan) : false;
   }, 'plan approve');
   stages.push('plan-approved');
-  // The approved scope is the swarm proposal (swarm_begin), so the direct
-  // select must answer "swarm"; answering "solo" is refused as a scope change
-  // (covered by the commands vitest suite).
   send({ id: 'cmd-run', type: 'prompt', message: '/plan run five' });
   await waitUntil(() => events.some(e => e.type === 'extension_ui_request' && e.method === 'select' && /Execution mode for five/.test(e.title ?? '')), 20000, 'mode direct-select');
   const modeReq = events.filter(e => e.type === 'extension_ui_request' && e.method === 'select' && /Execution mode for five/.test(e.title ?? '')).at(-1);
-  assert.deepEqual(modeReq.options, ['solo', 'crew', 'swarm'], `mode menu options changed: ${JSON.stringify(modeReq.options)}`);
-  await waitUntil(() => events.some(e => e.type === 'extension_ui_request' && e.method === 'select' && /Attach Goal supervision to five/.test(e.title ?? '')), 20000, 'goal direct-select');
-  const goalReq = events.filter(e => e.type === 'extension_ui_request' && e.method === 'select' && /Attach Goal supervision to five/.test(e.title ?? '')).at(-1);
-  assert.deepEqual(goalReq.options, ['no goal', 'attach goal'], `goal menu options changed: ${JSON.stringify(goalReq.options)}`);
+  assert.equal(modeReq.options[0], 'swarm');
+  assert.equal(modeReq.options.length, 2);
+  assert.match(modeReq.options[1], /Change scope first/);
   await waitUntil(() => events.some(e => e.type === 'extension_ui_request' && e.method === 'confirm' && /Run approved workflow: five/.test(e.title ?? '')), 20000, 'run confirm');
   const runReq = events.filter(e => e.type === 'extension_ui_request' && e.method === 'confirm' && /Run approved workflow: five/.test(e.title ?? '')).at(-1);
   assert.match(runReq.message ?? '', /mode=swarm/, `run dialog must restate the execution proposal:\n${runReq.message}`);
   assert.match(runReq.message ?? '', /goal=\(none\)/, `run dialog must restate the goal mount:\n${runReq.message}`);
-  stages.push('interactive-direct-select-mode-goal');
+  stages.push('interactive-approved-mode-or-change-scope');
 
   await waitUntil(() => stateFor('five')?.executionAuthorization !== undefined, 30000, 'execution authorized');
   await waitUntil(() => stateFor('five')?.swarm?.tasks?.[0]?.state === 'running', 30000, 'worker running');
@@ -237,7 +228,10 @@ try {
   }, 20000, 'receipts row for five-only');
   assert.equal(receiptsPaused.length, 1, `paused refill detected: ${receiptsPaused.length} receipts`);
   assert.equal(receiptsPaused[0].consumed, 0, 'paused state consumed the receipt');
-  const pausedAttempt = stateFor('five')?.swarm?.tasks?.[0]?.attempts?.at(-1);
+  const pausedAttempt = await waitUntil(() => {
+    const attempt = stateFor('five')?.swarm?.tasks?.[0]?.attempts?.at(-1);
+    return attempt?.checkFailure ? attempt : undefined;
+  }, 20000, 'independent check recorded for paused receipt');
   assert.equal(pausedAttempt?.status, 'reported', `paused attempt not reported: ${JSON.stringify(pausedAttempt)}`);
   panel = await sendSlash('/swarm show five', n => n.find(x => /five-only: reported/.test(x.message ?? '')), 'held panel');
   assert.match(panel.message, /\[reported, stopped, not accepted\]/);
@@ -293,7 +287,7 @@ ${panel}`);
 
   console.log(JSON.stringify({
     ok: true, versions, stages,
-    evidence: 'U03 host leg: interactive /plan run (mode select [solo,crew,swarm] answered solo, goal select [no goal,attach goal] answered no goal, run confirm restating mode=solo goal=(none)) consumed exactly one run decision; /swarm show panels matched the SQLite ledger and decisions table at running/paused/accepted/stopped; pause held dispatch while the in-flight receipt stayed reported-not-accepted with exactly one attempt; resume accepted without rerun; stop revoked authorization; loopback-only, zero tokens, clean exit.',
+    evidence: 'U03 host leg: interactive /plan run (approved mode swarm or change scope, run confirm restating mode=swarm goal=(none)) consumed exactly one run decision; /swarm show panels matched the SQLite ledger and decisions table at running/paused/accepted/stopped; pause held dispatch while the in-flight receipt stayed reported-not-accepted with exactly one attempt; resume accepted without rerun; stop revoked authorization; loopback-only, zero tokens, clean exit.',
     providerCalls: serverRequests.length,
     blockedOutboundAttempts: 0,
     tokens: 0,

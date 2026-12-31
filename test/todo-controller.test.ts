@@ -74,6 +74,20 @@ function makeHarness(initialBranch: unknown[] = [], options: { mode?: string; se
 const status = (outcome: { isError: boolean }) => (outcome.isError ? "error" : "ok");
 
 describe("TodoController tool execution", () => {
+  it("recovers from the selected leaf without scanning older ancestors", () => {
+    const h = makeHarness();
+    const { ctx } = h.makeCtx();
+    const initial = applyTodoAction(createEmptyTodoSnapshot(), { action: "create", subject: "recent" });
+    if (!initial.ok) throw Error("fixture action failed");
+    const details = encodeTodoDetails({ action: "create", subject: "recent" }, initial.snapshot);
+    const todo = { ...branchEntry(details), id: "todo", parentId: "old" };
+    const leaf = { id: "leaf", parentId: "todo", type: "message", message: { role: "user", content: [] } };
+    const getEntry = vi.fn((id: string) => id === "todo" ? todo : undefined);
+    Object.assign(ctx.sessionManager, { getLeafEntry: () => leaf, getEntry, getBranch: vi.fn(() => { throw Error("full scan"); }) });
+    h.controller.bindSession(ctx);
+    expect(h.controller.getSnapshot()?.tasks[0]?.subject).toBe("recent");
+    expect(getEntry.mock.calls.map(call => call[0])).toEqual(["todo"]);
+  });
   it("applies all six actions, returns full details, and recovers state from the branch", () => {
     const h = makeHarness();
     const { ctx } = h.makeCtx();

@@ -36,6 +36,15 @@ function sampleInput(overrides = {}) {
   }
 }
 
+test("plan keeps example sections, multiline content and special checks separate", () => {
+  const input = sampleInput({ context: "## Task List\n- [ ] 7. example\n## Verification Checks\n1. shell `wrong`", tasks: ["real\ncontinued"], acceptance: ["criterion\ncontinued"], checks: [{ kind: "shell", cmd: "test", timeoutSec: 1.5 }, { kind: "contains", file: "a", text: "x`y" }] })
+  const doc = parsePlan(renderPlan(input, NOW))
+  assert.deepEqual(doc.tasks.map(t => t.text), input.tasks)
+  assert.deepEqual(doc.acceptance, input.acceptance)
+  assert.deepEqual(doc.checks, input.checks)
+  assert.throws(() => parsePlan(renderPlan(input, NOW).replace('2. json ', '2. invalid ')), /Invalid verification check: 2/)
+})
+
 test("slugify: English goal becomes kebab-case", () => {
   assert.equal(slugify("Fix the Login Timeout Bug!!"), "fix-the-login-timeout-bug")
 })

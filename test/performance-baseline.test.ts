@@ -132,7 +132,7 @@ describe("Performance: context building", () => {
     const mockCtxWithMessages = {
       cwd: "/tmp",
       sessionManager: {
-        getBranch: vi.fn(() => entries),
+        buildSessionProjection: vi.fn(() => ({ messages: entries.map(entry => entry.message) })),
       },
     } as any;
 
@@ -151,7 +151,7 @@ describe("Performance: context building", () => {
     const emptyCtx = {
       cwd: "/tmp",
       sessionManager: {
-        getBranch: vi.fn(() => []),
+        buildSessionProjection: vi.fn(() => ({ messages: [] })),
       },
     } as any;
 
@@ -163,11 +163,11 @@ describe("Performance: context building", () => {
     expect(elapsed).toBeLessThan(10);
   });
 
-  it("buildParentContext returns empty for undefined branch", () => {
+  it("buildParentContext returns empty for a tool-only projection", () => {
     const nullCtx = {
       cwd: "/tmp",
       sessionManager: {
-        getBranch: vi.fn(() => undefined),
+        buildSessionProjection: vi.fn(() => ({ messages: [{ role: "toolResult", content: [] }] })),
       },
     } as any;
 

@@ -15,6 +15,22 @@ vi.mock("node:fs/promises", async original => {
   } }
 })
 
+it("pushes a simple extension filter without overriding ignore rules", async () => {
+  const home = mkdtempSync(join(tmpdir(), "forge-filter-"))
+  const root = join(home, "root")
+  mkdirSync(root)
+  for (const key of ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"]) vi.stubEnv(key, home)
+  try {
+    writeFileSync(join(root, ".ignore"), "ignored.ts\n")
+    writeFileSync(join(root, "ignored.ts"), "needle")
+    writeFileSync(join(root, "kept.ts"), "needle")
+    writeFileSync(join(root, "other.txt"), "needle")
+    const result = await runForgeSearch("grep", { pattern: "needle", include: "*.ts", follow: false }, root, "filter", async () => {})
+    expect(result.output.map((item: any) => item.entry.path)).toEqual(["kept.ts"])
+    expect(result.metadata).toMatchObject({ native: true, scanned: 1, complete: true })
+  } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }) }
+})
+
 it("observes path argv and zero host opens against independent rg grep and find sets", async () => {
   const home = mkdtempSync(join(tmpdir(), "forge-native-"))
   const root = join(home, "space 树")
@@ -44,7 +60,7 @@ it("observes path argv and zero host opens against independent rg grep and find 
     expect(find.output.map((item: any) => item.path)).toEqual(direct(["--files", "--no-ignore"]))
     expect(opened.filter(file => file.startsWith(root))).toEqual([])
     for (const result of [grep, find]) {
-      expect(result.metadata).toMatchObject({ complete: true, read: 0, native: true, scanned: 500, fastPathStats: { readFiles: 0 } })
+      expect(result.metadata).toMatchObject({ complete: true, read: 0, native: true, scanned: result === grep ? 5 : 500, fastPathStats: { readFiles: 0 } })
       expect(result.metadata.fallbackReason).toBeUndefined()
     }
   } finally {

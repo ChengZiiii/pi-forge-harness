@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { localType } from "./local.js";
 import { channelTopology } from "./channel-core.js";
 import { parseBindings } from "./bindings.js";
+import { validateProgramHeader } from "./program-header.js";
 import { count, decode, entries, freeze, get, id, names, need, shape, text, validateType,
   type Fields, type Group, type Program, type Step, type ValueType } from "./data.js";
 export type { Bindings, Fields, Group, Program, Step, Task, ValueType } from "./data.js";
@@ -42,27 +43,11 @@ function parse(raw: string, trustedBindings: string, trial: boolean) {
   const bindings = parseBindings(trustedBindings);
   const program = decode<Program>(raw, "program $");
   const final = "program $.final";
-  const gap = !trial && !Object.keys(bindings.checks).length ? "no fixed checks declared; report missing evidence if none apply; " : "";
   const expected = trial ? "use [] for read-only dynamic_eval; no dispatch or preparation" :
-    gap + "use a nonempty array of check keys from bindings.checks; each needs an existing fixed project entry (not a report)";
-  need(program && typeof program === "object" && !Array.isArray(program), "program $", "expected object encoded once in draft.program");
-  need(Object.hasOwn(program, "final"), final, `missing field; ${expected}`);
-  need(Array.isArray(program.final), final, `not an array; ${expected}`);
-  need(trial ? !program.final.length : program.final.length, final, `${trial ? "nonempty trial final" : "empty final"}; ${expected}`);
-  program.final.forEach((key, i) => {
-    const path = `${final}[${i}]`;
-    need(typeof key === "string" && Object.hasOwn(bindings.checks, key), path,
-      `unknown reference; ${expected}`);
-  });
-  shape(program, "$", ["v", "limits", "body", "final"], trial ? [] : ["channels"]);
-  need(program.v === 1, "$.v");
+    (!Object.keys(bindings.checks).length ? "no fixed checks declared; report missing evidence if none apply; " : "") +
+    "use a nonempty array of check keys from bindings.checks; each needs an existing fixed project entry (not a report)";
+  validateProgramHeader(program, Object.keys(bindings.checks), trial);
   const { limits } = program;
-  shape(limits, "$.limits", ["steps", "parallel", "attempts", "seconds"], ["fills"]);
-  count(limits.steps, "$.limits.steps", 256);
-  count(limits.parallel, "$.limits.parallel");
-  count(limits.attempts, "$.limits.attempts");
-  count(limits.seconds, "$.limits.seconds");
-  if (limits.fills !== undefined) count(limits.fills, "$.limits.fills", 256);
   const topology = channelTopology(program.channels, limits, bindings);
   const pools: Fields<{ step: import("./data.js").Consume; path: string }> = {};
   const nodes: Fields<NodePreview> = {};

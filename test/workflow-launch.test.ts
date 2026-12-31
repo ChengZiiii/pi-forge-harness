@@ -442,6 +442,32 @@ describe("WorkflowLaunchService contract", () => {
     expect(f.ledger.attemptsForRun(f.runId)).toHaveLength(1);
   });
 
+  it("checks only the adjusted task's Plan plus shared authority", () => {
+    const f = fixture();
+    const service = launchFixture(f, { admission: request => { reserveFirst(f, request); return { admitted: 1, eligible: 1, blocked: [] }; } });
+    const plans = ["A", "B"].map(object => {
+      f.workflows.bind({ ...emptyState(f.session, object), plan: planState(f.session).plan });
+      const digest = f.workflows.decisionDigest(f.session, object);
+      f.workflows.decide({ id: `trusted-approve-${object}`, session: f.session, object, generation: 0, digest, action: "approve", source: "fixture-user-confirmation" });
+      return { kind: "plan" as const, objectId: object, revision: 1, digest, links: [{ task: object, entry: 1 }] };
+    });
+    const task = (id: string) => ({ ...proposal().tasks[0]!, id });
+    const prep = service.prepare(input(f, { proposal: proposal({ mode: "swarm", seats: 2, adaptive: true, plans, tasks: [task("first"), task("A"), task("B")] }) }));
+    if (prep.status !== "prepared") throw Error(JSON.stringify(prep));
+    expect(service.decide(prep.prepared.ref, "start", trustedEvent(prep.prepared))).toMatchObject({status: "started"});
+    const changed = f.workflows.getState(f.session, "A");
+    changed.revision!++;
+    f.workflows.replace(changed, changed.generation);
+    const object = prep.prepared.objectId;
+    const update = (id: string, dependencies: string[] = []) => service.updateArrangement(f.session, object, {
+      generation: f.workflows.getState(f.session, object).generation, tasks: [{ ...task(id), dependencies, description: "inspect again" }], reason: "adjust",
+    });
+    expect(f.workflows.dispatch(f.session, object).map(t => t.id)).toEqual(["B"]);
+    expect(update("B").swarm!.tasks.at(-1)?.description).toBe("inspect again");
+    expect(() => update("A")).toThrow(/Plan A missing or changed/);
+    expect(() => update("B", ["A"])).toThrow(/Plan A missing or changed/);
+  });
+
   it("rolls six Swarm tasks through two seats while splitting unissued work atomically", () => {
     const f = fixture();
     const service = launchFixture(f, { admission: request => { reserveFirst(f, request); return { admitted: 1, eligible: 1, blocked: [] }; } });

@@ -1,0 +1,257 @@
+{
+  "version": "0.13.0",
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "sdkVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "providerRequests": 48,
+  "attempts": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "trace": [
+    {
+      "type": "behavior",
+      "mask": 0,
+      "kind": "crew",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 0,
+      "kind": "swarm",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 0,
+      "kind": "dynamic",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "matrix",
+      "mask": 0,
+      "values": [
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 1,
+      "kind": "crew",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 1,
+      "kind": "swarm",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 1,
+      "kind": "dynamic",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "matrix",
+      "mask": 1,
+      "values": [
+        true,
+        false,
+        false
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 2,
+      "kind": "crew",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 2,
+      "kind": "swarm",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 2,
+      "kind": "dynamic",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "matrix",
+      "mask": 2,
+      "values": [
+        false,
+        true,
+        false
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 3,
+      "kind": "crew",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 3,
+      "kind": "swarm",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 3,
+      "kind": "dynamic",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "matrix",
+      "mask": 3,
+      "values": [
+        true,
+        true,
+        false
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 4,
+      "kind": "crew",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 4,
+      "kind": "swarm",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 4,
+      "kind": "dynamic",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "matrix",
+      "mask": 4,
+      "values": [
+        false,
+        false,
+        true
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 5,
+      "kind": "crew",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 5,
+      "kind": "swarm",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 5,
+      "kind": "dynamic",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "matrix",
+      "mask": 5,
+      "values": [
+        true,
+        false,
+        true
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 6,
+      "kind": "crew",
+      "allowed": false,
+      "error": true
+    },
+    {
+      "type": "behavior",
+      "mask": 6,
+      "kind": "swarm",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 6,
+      "kind": "dynamic",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "matrix",
+      "mask": 6,
+      "values": [
+        false,
+        true,
+        true
+      ]
+    },
+    {
+      "type": "behavior",
+      "mask": 7,
+      "kind": "crew",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 7,
+      "kind": "swarm",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "behavior",
+      "mask": 7,
+      "kind": "dynamic",
+      "allowed": true,
+      "error": false
+    },
+    {
+      "type": "matrix",
+      "mask": 7,
+      "values": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "type": "network",
+      "count": 0
+    }
+  ]
+}

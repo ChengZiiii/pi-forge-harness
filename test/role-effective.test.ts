@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import {
   buildRoleEffectiveViews,
@@ -11,6 +11,15 @@ import { BUILTIN_TOOL_NAMES } from "../src/agent-types.js";
 import { READ_ONLY_TOOLS } from "../src/readonly-helpers.js";
 import { resolveRoleTarget } from "../src/forge/pool/role-target.js";
 import { makeRoleTestEnv, writeRaw, writeRole } from "./role-test-helpers.js";
+
+const scans = vi.hoisted(() => ({ paths: [] as string[] }));
+vi.mock(import("node:fs"), async original => {
+  const fs = await original();
+  return { ...fs, readdirSync: (...args: Parameters<typeof fs.readdirSync>) => {
+    scans.paths.push(String(args[0]));
+    return fs.readdirSync(...args);
+  } };
+});
 
 const VALID = "---\ndescription: copy\ntools: read, grep\nprompt_mode: replace\n---\n\nB\n";
 
@@ -240,6 +249,46 @@ describe("evaluatePermissions", () => {
     } finally {
       t.cleanup();
     }
+  });
+
+  it("scans each skill root once per role screen and never when disabled", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const root = join(t.env.agentDir, "skills");
+      for (let i = 0; i < 150; i++) writeRaw(join(root, `skill-${i}`, "SKILL.md"), `---
+name: valid
+---
+body`);
+      for (let i = 0; i < 8; i++) writeRole(t.env, "global", `worker-${i}`, `---
+skills: skill-${i}
+---
+body`);
+      scans.paths = [];
+      const views = await buildRoleEffectiveViews(t.env, undefined);
+      expect(views.filter(v => v.target.roleName.startsWith("worker-")).length).toBe(8);
+      expect(scans.paths.filter(path => path === root)).toHaveLength(1);
+      scans.paths = [];
+      const disabled = resolveRoleTarget(t.env, "worker-0", "global");
+      writeRole(t.env, "global", "worker-0", `---
+skills: false
+---
+body`);
+      await buildRoleEffectiveViews(t.env, undefined, [disabled]);
+      expect(scans.paths.filter(path => path === root)).toHaveLength(0);
+    } finally { t.cleanup(); }
+  });
+
+  it("uses worker cross-tool roots and skips hidden directories", () => {
+    const t = makeRoleTestEnv();
+    try {
+      writeRaw(join(t.env.cwd, ".agents", "skills", "worker-skill", "SKILL.md"), "worker");
+      writeRaw(join(t.env.cwd, ".agents", "skills", ".hidden", "invisible", "SKILL.md"), "hidden");
+      const found = evaluatePermissions({ roleName: "worker", env: t.env, data: { skills: "worker-skill, invisible" } });
+      expect(found.discoveredSkills).toContain("worker-skill");
+      expect(found.discoveredSkills).not.toContain("invisible");
+      expect(found.configuredSkillsNotFound).toEqual(["invisible"]);
+      expect(evaluatePermissions({ roleName: "worker", env: t.env, data: { skills: false } }).discoveredSkills).toEqual([]);
+    } finally { t.cleanup(); }
   });
 
   it("discovers existing skills and flags selected skills that are not found", () => {

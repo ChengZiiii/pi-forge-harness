@@ -196,6 +196,8 @@ export interface AgentRecord {
      * records without going through spawn.
      */
     promise?: Promise<string>;
+    /** Original ordinary collaboration association, fixed for this dispatch. */
+    cooperation?: { sessionId: string; workId: string; method: "crew" | "swarm" };
     groupId?: string;
     swarmId?: string;
     joinMode?: JoinMode;
@@ -211,6 +213,8 @@ export interface AgentRecord {
     toolCallId?: string;
     /** Path to the streaming output transcript file. */
     outputFile?: string;
+    /** Output transcript may be incomplete after a write failure. */
+    outputError?: string;
     /** Why a background agent is waiting instead of running. */
     waitReason?: string;
     /** Trusted, effective role snapshot captured at approval/queue time. */
@@ -328,6 +332,7 @@ export interface ScheduledSubagent {
     model?: string;
     thinking?: ThinkingLevel;
     max_turns?: number;
+    max_tokens?: number;
     isolated?: boolean;
     isolation?: IsolationMode;
     enabled: boolean;

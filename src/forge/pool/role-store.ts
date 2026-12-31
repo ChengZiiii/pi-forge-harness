@@ -326,18 +326,14 @@ export async function createRoleFile(input: CreateRoleFileInput): Promise<RoleSt
           cause: error,
         });
       }
-      // Clean up only a file that was actually created by this operation.
-      if (handle !== undefined || (error as NodeJS.ErrnoException).syscall === "write") {
-        await unlink(fresh.path!).catch(() => undefined);
-      }
+      // A different writer may have replaced the path; do not unlink it.
       throw new RoleStoreError("io", `Role create failed: ${(error as Error).message}`, {
         path: fresh.path,
         cause: error,
       });
     }
     const written = await readFile(fresh.path!).catch(() => undefined);
-    if (!written || written.byteLength === 0) {
-      await unlink(fresh.path!).catch(() => undefined);
+    if (!written || !written.equals(Buffer.from(content, "utf8"))) {
       throw new RoleStoreError("io", "Role file could not be verified after create.", { path: fresh.path });
     }
     return {

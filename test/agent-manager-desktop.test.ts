@@ -389,11 +389,10 @@ describe("AgentManager worker desktop wiring", () => {
     expect(binding.checkEligible().ok).toBe(false);
   });
 
-  it("never probes a nonstandard Worker driver after a canceled switch leaves the controller on standard fallback", async () => {
+  it("never probes a nonstandard Worker driver after a canceled switch retains the YOLO owner", async () => {
     const sid = main.ctx.sessionManager.getSessionId();
-    const owners = new Set([sid]);
     const handlers = new Map<string, Function>();
-    const getPermission = vi.fn((id: string) => ({ mode: owners.has(id) ? "yolo" : "standard", legacy: false }));
+    const getPermission = vi.fn((id: string) => ({ mode: id === sid ? "yolo" : "standard", legacy: false }));
     const probe = vi.fn(async () => { throw new Error("unexpected driver probe"); });
     const desktop = registerDesktop({
       on: (event: string, handler: Function) => handlers.set(event, handler), registerTool: vi.fn(),
@@ -403,11 +402,11 @@ describe("AgentManager worker desktop wiring", () => {
     try {
       const { id, options } = await start("desk-worker");
       const tools = options.desktopToolsFor!(desktopInput(id, "desk-worker"));
-      // The extension removes its owner before the switch is canceled; no new session_start follows.
-      owners.delete(sid);
-      await handlers.get("session_before_switch")!({}, main.ctx);
+      // A canceled switch never sends session_shutdown or a replacement session_start.
+      await handlers.get("session_before_switch")?.({}, main.ctx);
       const result = await tools!.find(t => t.name === "computer")!.tool.execute("id", { action: "list_windows" });
       expect(getPermission).toHaveBeenCalledWith(sid, main.ctx.cwd);
+      expect(getPermission).toHaveReturnedWith({ mode: "yolo", legacy: false });
       expect(probe).not.toHaveBeenCalled();
       expect(result.content[0].text).toContain("not confirmed; not probed");
       expect(main.confirmCalls).toHaveLength(0);

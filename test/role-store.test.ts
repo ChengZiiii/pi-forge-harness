@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -14,10 +14,34 @@ import {
 import { resolveRoleTarget } from "../src/forge/pool/role-target.js";
 import { makeRoleTestEnv, readRole, rolePath, sha256, writeRole, writeRaw } from "./role-test-helpers.js";
 
+const race = vi.hoisted(() => ({ replace: "" }));
+vi.mock(import("node:fs/promises"), async original => {
+  const fs = await original();
+  return { ...fs, readFile: async (...args: Parameters<typeof fs.readFile>) => {
+    if (args[0] === race.replace) {
+      race.replace = "";
+      await fs.rename(args[0], `${args[0]}.old`);
+      await fs.writeFile(args[0], "");
+    }
+    return fs.readFile(...args);
+  } };
+});
+
 const VALID = "---\ndescription: reviewer role\ntools: read, grep\nprompt_mode: replace\n---\n\nBody\n";
 const VALID_2 = "---\ndescription: reviewer role updated\ntools: read, grep\nprompt_mode: replace\n---\n\nBody 2\n";
 
 describe("RoleStore protected operations", () => {
+  it("does not remove a competing file when create readback fails", async () => {
+    const t = makeRoleTestEnv();
+    try {
+      const target = resolveRoleTarget(t.env, "external", "project");
+      race.replace = target.path!;
+      await expect(createRoleFile({ env: t.env, target, content: VALID })).rejects.toMatchObject({ code: "io" });
+      expect(readRole(target.path!)).toBe("");
+      expect(readRole(`${target.path}.old`)).toBe(VALID);
+    } finally { race.replace = ""; t.cleanup(); }
+  });
+
   it("creates exclusively, creates directories only on write, and refuses existing targets", async () => {
     const t = makeRoleTestEnv();
     try {

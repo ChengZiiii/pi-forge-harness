@@ -1,0 +1,39 @@
+{
+  "pi": "<repo>/node_modules/.bin/pi.cmd",
+  "extension": "<repo>/dist/index.js",
+  "results": [
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=mixed",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "mixed",
+      "requests": 6,
+      "writes": [
+        "scan",
+        "inspect",
+        "review"
+      ],
+      "finalWrites": 1,
+      "localConnections": 2
+    },
+    {
+      "command": "node tests/offline/dynamic-rpc.mjs --scenario=owner-goal",
+      "exitCode": 0,
+      "signal": null,
+      "hostVersion": "1.10.0",
+      "localSdkVersion": "1.10.0",
+      "scenario": "owner-goal",
+      "requests": 6,
+      "writes": [
+        "scan",
+        "inspect",
+        "review"
+      ],
+      "finalWrites": 1,
+      "ownerCalls": 6,
+      "localConnections": 2
+    }
+  ]
+}

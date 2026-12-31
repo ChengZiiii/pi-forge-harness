@@ -59,15 +59,27 @@ export function visibleSkills(pi: Pick<ExtensionAPI, "getCommands" | "getActiveT
   const reader = (["read", "bash"] as const).find(tool => active.includes(tool));
   if (!reader) return [];
   const commands = pi.getCommands();
+  const commandCounts = new Map<string, number>();
+  for (const command of commands) {
+    const key = command.name.toLowerCase();
+    commandCounts.set(key, (commandCounts.get(key) ?? 0) + 1);
+  }
+  const nativeByName = new Map<string, AutocompleteItem[]>();
+  for (const item of native) {
+    const key = item.value.toLowerCase();
+    const entries = nativeByName.get(key) ?? [];
+    entries.push(item);
+    nativeByName.set(key, entries);
+  }
   const eligible = new Set<typeof commands[number]>();
   for (const command of commands) {
     if (command.source !== "skill" || !command.name.startsWith("skill:")) continue;
     const { scope, path } = command.sourceInfo;
     if (!(scope === "user" || (trusted && scope === "project")) || !path) continue;
     const key = command.name.toLowerCase();
-    if (commands.filter(c => c.name.toLowerCase() === key).length !== 1) continue;
-    const matches = native.filter(i => i.value.toLowerCase() === key);
-    if (matches.length !== 1 || matches[0].value !== command.name) continue;
+    if (commandCounts.get(key) !== 1) continue;
+    const matches = nativeByName.get(key);
+    if (matches?.length !== 1 || matches[0].value !== command.name) continue;
     eligible.add(command);
   }
   if (!eligible.size) return [];
@@ -83,13 +95,20 @@ ${expected}
   } else {
     skills = coldSkillCatalog(ctx, commands, eligible, reader);
   }
+  const skillsByName = new Map<string, typeof skills>();
+  for (const skill of skills) {
+    const key = skill.name.toLowerCase();
+    const entries = skillsByName.get(key) ?? [];
+    entries.push(skill);
+    skillsByName.set(key, entries);
+  }
   const result: Mention[] = [];
   for (const command of eligible) {
     const { scope, path } = command.sourceInfo;
     const name = command.name.slice(6);
-    const entries = skills.filter(row => row.name.toLowerCase() === name.toLowerCase());
-    const entry = entries[0];
-    if (entries.length !== 1 || entry.disableModelInvocation !== false || entry.name !== name ||
+    const entries = skillsByName.get(name.toLowerCase());
+    const entry = entries?.[0];
+    if (entries?.length !== 1 || !entry || entry.disableModelInvocation !== false || entry.name !== name ||
       entry.filePath !== path || entry.sourceInfo.scope !== scope || entry.sourceInfo.path !== path) continue;
     result.push({ name, kind: "skill", source: scope === "user" ? "global" : "project", path });
   }

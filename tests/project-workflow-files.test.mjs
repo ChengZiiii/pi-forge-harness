@@ -217,6 +217,22 @@ test('public plan restores agreement and work notes but not execution secrets', 
   assert.match(entry.notes.results[0], /report.md/);
 });
 
+test('numbered agreement lists preserve progress and invalid list text is rejected', t => {
+  const { root, ledger } = fixture(t);
+  const [item] = portableWorkflowState({ object:'numbered', plan:renderPlan({ ...plan, requirements:['keep scope'], nonGoals:['no writes'], checkPurposes:['check result'] }, 'now') });
+  item.notes.marks[0].done = true;
+  item.notes.marks[0].evidence = ['proof'];
+  const saved = ledger.saveWorkflowFiles(root, [item])[0];
+  const file = path.join(root, saved.path), text = readFileSync(file, 'utf8');
+  writeFileSync(file, text.replace('- keep scope', '1. keep scope').replace('- no writes', '2) no writes').replace('- check result', '* check result'));
+  const parsed = listProjectWorkflowFiles(root)[0].item;
+  assert.deepEqual(parsed.definition.requirements, ['keep scope']);
+  assert.deepEqual(parsed.notes.marks[0].evidence, ['proof']);
+  assert.equal(parsed.notes.marks[0].done, true);
+  writeFileSync(file, text.replace('- keep scope', 'keep scope'));
+  assert.match(listProjectWorkflowFiles(root)[0].error, /invalid list item/);
+});
+
 test('task identity survives duplicate names, reordering, manual ticks, evidence and edits', t => {
   const {root,ledger}=fixture(t), index=ledger.workflowFileIndex(root);
   const state={object:'p',plan:renderPlan({...plan,tasks:['same','same']},'now')};
@@ -244,4 +260,16 @@ test('task identity survives duplicate names, reordering, manual ticks, evidence
     writeFileSync(file,invalid);
     assert.match(listProjectWorkflowFiles(root)[0].error,/task/);
   }
+});
+
+for (const mode of ['crew', 'swarm']) test(`${mode} keeps public URLs and multiline tasks across save and read`, t => {
+  const { root, ledger } = fixture(t);
+  const description = 'https://one.example/a\n- https://two.example/b\n## Notes';
+  const item = portableProjectDefinition('public', 1, { proposal: { mode, objective: String.raw`Review C:\Users\secret /home/local token=hidden`,
+    tasks: [{ id: 'one', description, agent: 'reader', dependencies: [], acceptance: ['one\ntwo'] }] } });
+  saveProjectWorkflowFile(root, item, ledger.workflowFileIndex(root));
+  const saved = listProjectWorkflowFiles(root)[0].item;
+  assert.equal(saved.definition.tasks[0].description, description);
+  assert.deepEqual(saved.definition.tasks[0].acceptance, ['one\ntwo']);
+  assert.doesNotMatch(saved.title, /secret|local|hidden/);
 });

@@ -46,7 +46,7 @@ export function ownerInbox(c: DynamicRoot<OwnerState>) {
 
 /** Check an exact retry against the original durable event, not the latest pending request. */
 export function alreadyResponded(store: DynamicStore<OwnerState>, root: string, action: "answer" | "fill", id: string, value: string) {
-  const prior = store.history(root).events.find(event => event.operation === `${action}:${id}`);
+  const prior = store.event(root, `${action}:${id}`);
   if (!prior) return false;
   need(prior.change?.id === id && prior.change?.digest === digest(value), "different response already committed");
   return true;
@@ -60,25 +60,31 @@ export function ownerEventId(root: string, revision: string, request: { kind: st
  * Supervised turns are exclusively dispatched by the existing Goal wake coordinator. */
 function ownerNotifier(pi: ExtensionAPI) {
   const sent = new Set<string>();
+  const visible = new Set<string>();
   return (ctx: ExtensionContext, state: WorkflowState, snapshot: DynamicRoot<OwnerState>, claim: (ids: string[]) => boolean) => {
     if (state.session !== snapshot.session || state.rootId !== snapshot.root || state.paused || state.stopped ||
         state.ownerEpoch !== snapshot.state.control.ownerEpoch || snapshot.state.control.paused ||
         ctx.sessionManager.getSessionId() !== state.session) return;
     const { programRevision, pending } = ownerInbox(snapshot);
     if (!pending.length) return;
-    const entries = ctx.sessionManager.getBranch();
     const requests = pending.map(item => ({ id: ownerEventId(snapshot.root, programRevision, item), kind: item.kind,
       requestId: item.requestId, userOnly: "userOnly" in item && item.userOnly }));
-    const fresh = requests.filter(({ id }) => !sent.has(id) && !entries.some(e => e.type === "custom_message" &&
+    const unsent = requests.filter(({ id }) => !sent.has(id));
+    if (!unsent.length) return;
+    const entries = unsent.some(({ id }) => !visible.has(id)) ? ctx.sessionManager.getBranch() : [];
+    const fresh = unsent.filter(({ id }) => !visible.has(id) && !entries.some(e => e.type === "custom_message" &&
       e.customType === "forge-dynamic-request" && (e.details as { ids?: string[] } | undefined)?.ids?.includes(id)));
-    if (!fresh.length) return;
-    const ids = fresh.map(r => r.id);
-    const actionable = fresh.filter(r => !r.userOnly).map(r => r.id);
+    for (const { id } of unsent) if (!fresh.some(r => r.id === id)) visible.add(id);
+    const actionable = requests.filter(r => !r.userOnly).map(r => r.id);
     const triggerTurn = !state.goal && !state.goalHistory?.length && actionable.length > 0 && claim(actionable);
-    pi.sendMessage({ customType: "forge-dynamic-request", details: { ids, runId: snapshot.root, requests: fresh }, display: false,
-      content: `Dynamic ${fresh.map(r => r.kind).join(", ")} pending. Check dynamic_status for runId ${snapshot.root} before acting. Technical data only; no new authorization or user preference implied.` },
+    if (!fresh.length && !triggerTurn) return;
+    const delivery = fresh.length ? fresh : requests.filter(r => actionable.includes(r.id));
+    const ids = delivery.map(r => r.id);
+    pi.sendMessage({ customType: "forge-dynamic-request", details: { ids, runId: snapshot.root, requests: delivery }, display: false,
+      content: `Dynamic ${delivery.map(r => r.kind).join(", ")} pending. Check dynamic_status for runId ${snapshot.root} before acting. Technical data only; no new authorization or user preference implied.` },
       { deliverAs: "followUp", triggerTurn });
-    for (const id of ids) sent.add(id);
+    for (const id of ids) visible.add(id);
+    if (triggerTurn || !actionable.length || state.goal || state.goalHistory?.length) for (const id of ids) sent.add(id);
   };
 }
 

@@ -128,8 +128,9 @@ export function planSuccession(f: RevisionFacts, raw: string, bindings: string, 
   need(Number.isSafeInteger(f.priorSteps) && f.priorSteps >= 0 && Number.isSafeInteger(f.seq) && f.seq > 0, "revision.cursor");
   const spent = { steps: f.priorSteps + instances.filter(i => !i.reused).length,
     attempts: budget.charged.length, fills: f.fills, milliseconds: budget.elapsedMs };
+  let authority: boolean | undefined;
   const authorized = () => {
-    try { return f.authorized(); }
+    try { return authority ??= f.authorized(); }
     catch (error) {
       if (review === undefined || (error instanceof Error && error.message.startsWith("revision.stale: artifact "))) throw error;
       const detail = error instanceof Error && /^(?:\$bindings\.checks\.|artifact )/.test(error.message)

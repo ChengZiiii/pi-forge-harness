@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { projectWorkflowStatus, showWorkflowStatus, disposeWorkflowStatus } from "../src/ui/workflow-status.js";
+import { registerWorkflows } from "../src/forge/workflows/index.js";
 import type { PreparedWorkflow } from "../src/forge/workflows/launch-control.js";
 import type { WorkflowState } from "../src/forge/workflows/workflow-types.js";
 import { visibleWidth } from "../src/ui/tui-shim.js";
@@ -94,6 +95,127 @@ describe("workflow status projection", () => {
 });
 
 describe("workflow status UI", () => {
+  it("reports unavailable ledger history while keeping associated workers visible", async () => {
+    const workflows = registerWorkflows({ on: vi.fn(), registerTool: vi.fn(), registerCommand: vi.fn() } as never, { viewAvailability: () => false });
+    const setWidget = vi.fn();
+    const ctx = context("rpc", { setWidget, select: async () => undefined });
+    await showWorkflowStatus(ctx, "crew", workflows, { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(),
+      workers: () => [{ id: "actual-worker", description: "work", status: "running", cooperation: { sessionId: "s", workId: "w", method: "crew" } } as never] });
+    const frame = setWidget.mock.calls[0][1].join(" ");
+    expect(frame).toContain("Workflow history unavailable");
+    expect(frame).toContain("actual-worker");
+    expect(frame).not.toContain("No active runs");
+  });
+  it("shows only same-session associated workers without guessing acceptance", async () => {
+    const workers = [
+      { id: "mine", description: "review", status: "running", cooperation: { sessionId: "s", workId: "work", method: "crew" } },
+      { id: "other", description: "private", status: "running", cooperation: { sessionId: "other", workId: "work", method: "crew" } },
+      { id: "unrelated", description: "unrelated", status: "running" },
+    ];
+    const frames: string[] = [];
+    const ctx = context("rpc", { setWidget: (_key: string, lines?: string[]) => frames.push(...(lines ?? [])), select: async () => undefined });
+    await showWorkflowStatus(ctx, "crew", { snapshot: () => [], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(), workers: () => workers as never });
+    expect(frames.join(" ")).toContain("mine");
+    expect(frames.join(" ")).toContain("total unknown");
+    expect(frames.join(" ")).not.toContain("private");
+    expect(frames.join(" ")).not.toContain("unrelated");
+  });
+
+  it("shows available worker role, elapsed time and outcome in details", async () => {
+    const select = vi.fn(async (_title: string, _options: string[]): Promise<string | undefined> => undefined);
+    select.mockImplementationOnce(async (_, options) => options[0]);
+    const ctx = context("rpc", { setWidget: vi.fn(), select });
+    await showWorkflowStatus(ctx, "crew", { snapshot: () => [], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(),
+        workers: () => [{ id: "done", type: "Reviewer", description: "review", status: "completed", startedAt: 1000, completedAt: 3500, outcome: "executed", cooperation: { sessionId: "s", workId: "work", method: "crew" } } as never] });
+    expect(select.mock.calls[1]![0]).toContain("Reviewer");
+    expect(select.mock.calls[1]![0]).toContain("2.5");
+    expect(select.mock.calls[1]![0]).toContain("executed");
+  });
+
+  it("distinguishes a requested stop from a released live seat without treating abort time as completion", async () => {
+    const frames: string[] = [];
+    const titles: string[] = [];
+    let held = true, opening = true;
+    const ctx = context("rpc", { setWidget: (_key: string, lines?: string[]) => frames.push(...(lines ?? [])), select: async (title: string, options: string[]) => {
+      titles.push(title);
+      if (title.startsWith("Workflow details")) return undefined;
+      if (opening) { opening = false; return options[0]; }
+      return undefined;
+    } });
+    const worker = { id: "stopping", type: "Reviewer", description: "review", status: "stopped", startedAt: 1000, completedAt: 3500, cooperation: { sessionId: "s", workId: "work", method: "crew" } } as never;
+    const workflows = { snapshot: () => [], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never;
+    const actions = { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(), workers: () => [worker], workerSeatHeld: () => held };
+    await showWorkflowStatus(ctx, "crew", workflows, actions);
+    expect(frames.join(" ")).toMatch(/stop requested.*seat.*held/i);
+    expect(titles[1]).not.toContain("2.5");
+    held = false; opening = true; frames.length = 0;
+    await showWorkflowStatus(ctx, "crew", workflows, actions);
+    expect(frames.join(" ")).toMatch(/stop requested.*seat.*released/i);
+  });
+
+  it("does not offer stop for a worker known only from history", async () => {
+    const select = vi.fn(async (_title: string, _options: string[]): Promise<string | undefined> => undefined);
+    select.mockImplementationOnce(async (_, options) => options[0]);
+    const ctx = context("rpc", { setWidget: vi.fn(), select });
+    await showWorkflowStatus(ctx, "crew", { snapshot: () => [], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(), stopWorker: vi.fn(),
+        workers: () => [{ id: "lost", description: "review", status: "unknown", lastKnown: "running", cooperation: { sessionId: "s", workId: "work", method: "crew" } }] });
+    expect(select.mock.calls[1]![0]).toContain("last known: running");
+    expect(select.mock.calls[1]![1]).toEqual(["Back"]);
+  });
+
+  it("reads the initial RPC view once without requiring execution ownership", async () => {
+    const snapshot = vi.fn(() => []);
+    const trustedCheckRoot = vi.fn(() => { throw Error("current owner required"); });
+    const setWidget = vi.fn();
+    const ctx = context("rpc", { setWidget, select: async () => undefined });
+    await showWorkflowStatus(ctx, "plan", { snapshot, trustedCheckRoot, getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn() });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(trustedCheckRoot).not.toHaveBeenCalled();
+    expect(setWidget.mock.calls[0][1].join(" ")).toContain("No active runs");
+  });
+
+  it("shows valid rows and marks an incomplete snapshot", async () => {
+    const setWidget = vi.fn();
+    const ctx = context("rpc", { setWidget, select: async () => undefined });
+    await showWorkflowStatus(ctx, "crew", { snapshotView: () => ({ states: [state("valid")], errors: ["bad row"] }), getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn() });
+    const frame = setWidget.mock.calls[0][1].join(" ");
+    expect(frame).toContain("valid");
+    expect(frame).toContain("data incomplete");
+  });
+
+  it("keeps workflow history visible when worker facts are unavailable", async () => {
+    const setWidget = vi.fn();
+    const ctx = context("rpc", { setWidget, select: async () => undefined });
+    await showWorkflowStatus(ctx, "crew", { snapshot: () => [state("intact")], getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(), workers: () => { throw Error("worker history unavailable"); } });
+    const frame = setWidget.mock.calls[0][1].join(" ");
+    expect(frame).toContain("intact");
+    expect(frame).toMatch(/worker.*unavailable/i);
+  });
+
+  it("keeps worker facts visible when reading workflow history throws", async () => {
+    const setWidget = vi.fn();
+    const ctx = context("rpc", { setWidget, select: async () => undefined });
+    await showWorkflowStatus(ctx, "crew", { snapshot: () => { throw Error("history unavailable"); }, getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn(), workers: () => [{ id: "survivor", description: "review", status: "running", cooperation: { sessionId: "s", workId: "w", method: "crew" } } as never] });
+    const frame = setWidget.mock.calls[0][1].join(" ");
+    expect(frame).toContain("survivor");
+    expect(frame).toMatch(/unavailable|incomplete/i);
+  });
+
+  it("shows an initial read failure rather than an empty view", async () => {
+    const setWidget = vi.fn();
+    const ctx = context("rpc", { setWidget, select: async () => undefined });
+    await showWorkflowStatus(ctx, "plan", { snapshot: () => { throw Error("broken"); }, getLaunchService: () => undefined, getDynamicHost: () => undefined } as never,
+      { alive: () => true, preview: vi.fn(), control: vi.fn(), project: vi.fn() });
+    expect(setWidget.mock.calls[0][1].join(" ")).toContain("Refresh failed");
+    expect(setWidget.mock.calls[0][1].join(" ")).not.toContain("No active runs");
+  });
   it("preserves full same-prefix Chinese RPC titles and IDs without terminal controls", async () => {
     const prefix = "非常长的工作流目标".repeat(10);
     const rows = ["alpha", "beta"].map(id => state(id, { rootId:id, swarm: { objective:prefix+id, state:"active", seats:1, tasks:[], ownedChildren:[] } as any }));

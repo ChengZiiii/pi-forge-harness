@@ -136,7 +136,6 @@ function makeDeps(fixture: ReturnType<typeof setupRoles>, overrides: Partial<Age
     batchOrchestrator,
     loadCopies: (cwd, opts) => loadAgentSourceCopies(cwd, { ...opts, agentDir: fixture.agentDir }),
     loadCopiesSync: (cwd, opts) => loadAgentSourceCopiesSync(cwd, { ...opts, agentDir: fixture.agentDir }),
-    reloadRoles: vi.fn(async () => undefined),
     resolveModelFn: vi.fn((input: string) => input === "provider/missing" ? "Model not found: provider/missing" : ({ provider: input?.split("/")[0] ?? "host", id: input?.split("/")[1] ?? "host-model", name: input }) as any),
     getSessionMode: vi.fn(() => "normal"),
     newSubmissionKey: (() => { let n = 0; return () => `submission-${++n}`; })(),
@@ -241,6 +240,25 @@ describe("Batch B /agent command completion, selection, confirmation and single 
     expect(typeof options.handler).toBe("function");
     expect(typeof options.getArgumentCompletions).toBe("function");
     expect(options.description).toMatch(/agent/i);
+  });
+
+  it("keeps completions on cancelled transitions and rebinds after tree navigation", async () => {
+    const f = setupRoles();
+    const { deps, pi } = makeDeps(f);
+    const controller = registerAgentCommand(pi, deps);
+    const handlers = new Map(pi.on.mock.calls.map((call: any[]) => [call[0], call[1]]));
+    const a = makeCtx({ cwd: f.project, sessionId: "session-A" });
+    const b = makeCtx({ cwd: f.project, sessionId: "session-B" });
+    (handlers.get("session_start") as Function)({}, a.ctx);
+    const before = await controller.getArgumentCompletions("shared");
+    expect(before.length).toBeGreaterThan(0);
+    expect(handlers.has("session_before_switch")).toBe(false);
+    expect(handlers.has("session_before_fork")).toBe(false);
+    expect(await controller.getArgumentCompletions("shared")).toEqual(before);
+    (handlers.get("session_tree") as Function)({}, b.ctx);
+    const after = await controller.getArgumentCompletions("shared");
+    expect(after.length).toBeGreaterThan(0);
+    expect(after[0].value).not.toBe(before[0].value);
   });
 
   it("completion is bound to the current session, refreshes additions/deletions, and drops stale async results", async () => {

@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
+vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
+  ...(await original<typeof import("@earendil-works/pi-coding-agent")>()),
   getAgentDir: vi.fn(() => agentDir),
 }));
 
@@ -178,6 +179,16 @@ describe("session-only state", () => {
     const current = permissionEpoch("s2");
     clearSessionPermissionState("s2");
     expect(permissionEpoch("s2")).not.toBe(current);
+  });
+
+  it("keeps unrelated language and other root trust edits out of the permission epoch", () => {
+    const permission = { version: 2, global: "readOnly" };
+    writeGlobal({ permission });
+    const epoch = permissionEpoch("s1", projectDir, true);
+    writeGlobal({ permission, language: "zh" });
+    expect(permissionEpoch("s1", projectDir, true)).toBe(epoch);
+    writeFileSync(join(agentDir, "trust.json"), JSON.stringify({ [otherProject]: true }));
+    expect(permissionEpoch("s1", projectDir, true)).toBe(epoch);
   });
 
   it("revokes an epoch after an external permission-file rewrite and restore", () => {

@@ -187,6 +187,7 @@ export class ForgeLedger {
       CREATE TABLE IF NOT EXISTS messages(message_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id), parent_session TEXT NOT NULL, direction TEXT NOT NULL, sender_instance TEXT NOT NULL, call_key TEXT NOT NULL, payload_hash TEXT NOT NULL, seq INTEGER NOT NULL, agent_id TEXT NOT NULL, attempt INTEGER NOT NULL, phase TEXT NOT NULL, delivery TEXT, in_reply_to TEXT, successor_agent_id TEXT, reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(run_id,direction,sender_instance,call_key), UNIQUE(run_id,direction,agent_id,attempt,seq));
       CREATE TABLE IF NOT EXISTS continuation_claims(run_id TEXT NOT NULL REFERENCES runs(run_id), predecessor_id TEXT NOT NULL, successor_id TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(run_id,predecessor_id));
       CREATE INDEX IF NOT EXISTS idx_messages_run_agent_attempt ON messages(run_id,direction,agent_id,attempt,seq);
+      CREATE INDEX IF NOT EXISTS idx_messages_unresolved_target ON messages(run_id,COALESCE(successor_agent_id,agent_id)) WHERE phase IN ('pending','queued','submitting','submitted');
       CREATE INDEX IF NOT EXISTS idx_messages_run_phase ON messages(run_id,phase);
       CREATE INDEX IF NOT EXISTS idx_attempts_run_state ON attempts(run_id,state,stopped);
       CREATE INDEX IF NOT EXISTS idx_claims_dispatch ON claims(dispatch_id);
@@ -341,16 +342,17 @@ export class ForgeLedger {
   }
   listProjectWorkflowFiles(project: string) { return listProjectWorkflowFiles(project); }
   /** Public definitions only. Never return workflow snapshots, bindings, or control handles. */
-  projectViewRecords(project: string, kind: ProjectFile["kind"]) {
+  projectViewRecords(project: string, kind: ProjectFile["kind"], selectedId?: string) {
     const records: Array<{ item?: ProjectFile; sessionTag?: string; updatedAt?: number; relation?: string; turns?: string; error?: string }> = [];
     const canonical = canonicalClaimPath(project);
     if (kind === "plan" || kind === "goal") {
       const rows = this.db.prepare(`SELECT workflow_id, session_id, workflows.updated_at AS stamp, state FROM workflows
-        JOIN runs USING(run_id) WHERE project=? AND json_valid(state) AND json_type(state, ?) IS NOT NULL`).all(canonical, `$.${kind}`);
+        JOIN runs USING(run_id) WHERE project=? AND json_valid(state) AND json_type(state, ?) IS NOT NULL
+        AND (? IS NULL OR object_id=?)`).all(canonical, `$.${kind}`, selectedId ?? null, selectedId?.replace(/:[a-f0-9]{24}(?::goal:.*)?$/, "") ?? null);
       for (const row of rows) try {
         const s = JSON.parse(String(row.state)), id = String(row.workflow_id);
         const item = portableWorkflowState(kind === "goal" ? { ...s, plan: undefined } : { ...s, goal: undefined }, id, this.goalFileId(id)).find(file => file.kind === kind);
-        if (!item) continue;
+        if (!item || (selectedId && item.id !== selectedId)) continue;
         const goal = kind === "goal" ? s.goal : undefined;
         records.push({ item, sessionTag: createHash("sha256").update(String(row.session_id)).digest("hex").slice(0, 10),
           updatedAt: row.stamp == null ? undefined : Number(row.stamp),
@@ -359,10 +361,10 @@ export class ForgeLedger {
       } catch { records.push({ error: "workflow" }); }
     }
     if (kind === "dynamic") {
-      for (const row of this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=?").all(canonical)) try {
+      for (const row of this.db.prepare("SELECT revision,value FROM dynamic_templates WHERE project=? AND (? IS NULL OR revision=?)").all(canonical, selectedId ?? null, selectedId ?? null)) try {
         records.push({ item: portableTemplate(String(row.revision), JSON.parse(String(row.value))) });
       } catch { records.push({ error: String(row.revision) }); }
-      for (const row of this.db.prepare("SELECT checkpoint FROM dynamic_roots JOIN runs USING(run_id) WHERE project=?").all(canonical)) try {
+      for (const row of this.db.prepare("SELECT checkpoint FROM dynamic_roots JOIN runs USING(run_id) WHERE project=? AND (? IS NULL OR root=?)").all(canonical, selectedId ?? null, selectedId ?? null)) try {
         const item = checkpointFile(JSON.parse(String(row.checkpoint)).snapshot);
         if (item) records.push({ item });
       } catch { records.push({ error: "checkpoint" }); }
@@ -388,7 +390,7 @@ export class ForgeLedger {
   }
   workflowBind(runId: string, generation: number, session: string, object: string, state: string): void {
     this.writable(); text(session, "session"); text(object, "object"); text(state, "state");
-    this.workflowTx(() => {
+    this.workflowTx({ object }, () => {
       this.controller(runId, generation);
       const now = this.now();
       const workflowId = createHash("sha256").update(JSON.stringify([runId, session, object, now, Math.random()])).digest("hex");
@@ -404,7 +406,7 @@ export class ForgeLedger {
     this.writable();
     text(input.session, "session"); text(input.objectId, "object"); text(input.executionId, "execution");
     text(input.nextState, "workflow state");
-    const result = this.workflowTx(() => {
+    const result = this.workflowTx({ object: input.objectId }, () => {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
       if (!run || run.parent_session !== input.session) throw new Error("workflow start session mismatch");
@@ -506,7 +508,7 @@ export class ForgeLedger {
   }
   workflowReplace(runId: string, generation: number, session: string, object: string, expectedState: string, state: string, goalDecision?: DecisionInput): void {
     this.writable(); text(state, "state");
-    this.workflowTx(() => {
+    this.workflowTx({ object }, () => {
       this.controller(runId, generation);
       if (goalDecision) {
         const d = goalDecision, now = this.now();
@@ -529,7 +531,7 @@ export class ForgeLedger {
     if (targetSession === session) throw new Error("invalid handoff target");
     const parsed = JSON.parse(state) as { session?: unknown; object?: unknown };
     if (parsed.session !== targetSession || parsed.object !== object) throw new Error("handoff state mismatch");
-    this.workflowTx(() => {
+    this.workflowTx({ object }, () => {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project FROM runs WHERE run_id=?").get(runId) as { project: string } | undefined;
       if (!run) throw new Error("unknown run");
@@ -581,8 +583,12 @@ export class ForgeLedger {
     if (!row || row.parent_session !== session) throw new Error("workflow run session mismatch");
     return { runId, project: row.project, parentSession: row.parent_session };
   }
-  workflowSnapshot(runId: string, generation: number, session: string): string[] {
+  workflowSnapshot(runId: string, generation: number, session: string, object?: string): string[] {
     this.controller(runId, generation);
+    if (object !== undefined) {
+      const row = this.db.prepare("SELECT state FROM workflows WHERE run_id=? AND session_id=? AND object_id=?").get(runId, session, object);
+      return row ? [String(row.state)] : [];
+    }
     return (this.db.prepare("SELECT state FROM workflows WHERE run_id=? AND session_id=? ORDER BY object_id").all(runId, session) as Array<{state: string}>).map(row => row.state);
   }
   /** Bounded read-only snapshot for overview summaries: checks size before loading rows. */
@@ -792,11 +798,11 @@ export class ForgeLedger {
       .filter(row => canonicalClaimPath(String(row.project)) === canonical)
       .map(row => ({ snapshot: JSON.parse(String(row.state)) as WorkflowState, session: String(row.session_id), run: String(row.run_id), updatedAt: Number(row.updated_at) }));
   }
-  listProjectDefinitions(project: string, cursor?: string, limit = 20): { items: unknown[]; nextCursor?: string } {
+  listProjectDefinitions(project: string, cursor?: string, limit = 20, selectedId?: string): { items: unknown[]; nextCursor?: string } {
     text(project, "project");
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && typeof cursor !== "string")) throw new Error("invalid project definition page");
     const after = cursor ?? "";
-    const rows = this.db.prepare("SELECT d.definition_id,d.revision,d.value,d.updated_at,c.value AS claim FROM project_definitions d LEFT JOIN project_definitions c ON c.project=d.project AND c.definition_id='claim:'||d.definition_id WHERE d.project=? AND d.definition_id>? AND d.definition_id NOT LIKE 'claim:%' AND CASE WHEN json_valid(d.value) THEN json_extract(d.value,'$.removedAt') END IS NULL ORDER BY d.definition_id LIMIT ?").all(canonicalClaimPath(project), after, limit + 1) as Array<any>;
+    const rows = this.db.prepare("SELECT d.definition_id,d.revision,d.value,d.updated_at,c.value AS claim FROM project_definitions d LEFT JOIN project_definitions c ON c.project=d.project AND c.definition_id='claim:'||d.definition_id WHERE d.project=? AND d.definition_id>? AND d.definition_id NOT LIKE 'claim:%' AND CASE WHEN json_valid(d.value) THEN json_extract(d.value,'$.removedAt') END IS NULL AND (? IS NULL OR CASE WHEN json_valid(d.value) THEN COALESCE(NULLIF(json_extract(d.value,'$.fileId'),''),d.definition_id) END=?) ORDER BY d.definition_id LIMIT ?").all(canonicalClaimPath(project), after, selectedId ?? null, selectedId ?? null, limit + 1) as Array<any>;
     const page = rows.slice(0, limit).map(row => {
       const claim = row.claim ? readProjectDefinitionClaim(row.claim) : undefined;
       const item = { definitionId: row.definition_id, revision: row.revision, value: row.value, updatedAt: row.updated_at };
@@ -893,16 +899,18 @@ export class ForgeLedger {
     return { scope, auth, used: decision.used };
   }
 
-  /** Reconcile only the original, independently stopped and accepted execution. Never expose a free claim between owners. */
-  // A failed receipt remains failed. It can appear in a settled journal only
-  // when a later, independently accepted retry closes that exact instance.
-  private settledRetry(runId: string, journal: import("./workflows/dynamic/checkpoint-types.js").Journal,
-    a: import("./workflows/dynamic/checkpoint-types.js").Attempt) {
+  private stoppedRetry(runId: string, a: import("./workflows/dynamic/checkpoint-types.js").Attempt) {
     if (!a.rejectedForRetry || a.acceptance || !a.stop || !a.receipt || a.receipt.id !== a.dispatch) return false;
     const actual = this.row(a.dispatch), raw = this.receiptForDispatch(runId, a.dispatch);
     return actual.run_id === runId && actual.state === "reported" && actual.stopped === 1 && actual.accepted === 0 &&
       actual.stop_evidence === a.stop && actual.child_id === a.child && actual.observation_state !== "unknown" &&
-      actual.observation_state !== "blocked" && !!raw && JSON.parse(raw).result === a.receipt.result &&
+      actual.observation_state !== "blocked" && !!raw && JSON.parse(raw).result === a.receipt.result;
+  }
+
+  // Recovery can launch a pending retry; settlement requires its accepted successor.
+  private settledRetry(runId: string, journal: import("./workflows/dynamic/checkpoint-types.js").Journal,
+    a: import("./workflows/dynamic/checkpoint-types.js").Attempt) {
+    return this.stoppedRetry(runId, a) &&
       journal.attempts.slice(journal.attempts.indexOf(a) + 1).some(other => other.instance === a.instance && other.acceptance && other.stop);
   }
 
@@ -942,7 +950,7 @@ export class ForgeLedger {
             continue;
           }
           const actual = this.row(a.dispatch);
-          if ((!this.settledRetry(runId, snapshot.state, a) && (actual.run_id !== runId || actual.state !== "reported" || actual.stopped !== 1 || actual.accepted !== 1 ||
+          if ((!this.stoppedRetry(runId, a) && (actual.run_id !== runId || actual.state !== "reported" || actual.stopped !== 1 || actual.accepted !== 1 ||
               actual.observation_state === "unknown" || actual.child_id !== a.child || !actual.stop_evidence || !a.receipt ||
               !a.acceptance || !a.stop || !this.receiptForDispatch(runId, a.dispatch))) || ids.has(a.dispatch)) throw new Error("unverified Dynamic attempt");
           ids.add(a.dispatch);
@@ -1114,10 +1122,11 @@ export class ForgeLedger {
           throw new Error("composite stage does not match exclusive root owner");
         const task = savedRoot.swarm!.tasks.find(item => item.id === stage.taskId);
         if (dynamic) {
+          const resources = new Set(dynamic.resources.map(file => canonicalClaimPath(path.resolve(scope.project, file))));
           if (!task || !scope.record.proposal.adapterId?.startsWith("dynamic.") || !this.dynamicCheckpoint(runId, input.rootId) ||
               !scopeRoot || scopeRoot !== scope.project || input.workflowTaskId !== `leaf.${input.attemptId}` ||
-              !input.modelBinding || dynamic.resources.length !== claims.length ||
-              dynamic.resources.some(file => !claims.some(c => c.mode !== "read" && c.path === canonicalClaimPath(path.resolve(scope.project, file)))) ||
+              !input.modelBinding || resources.size !== claims.length ||
+              [...resources].some(file => !claims.some(c => c.mode !== "read" && c.path === file)) ||
               !definition.claims.every(c => dynamic.resources.some(file => file.toLowerCase() === c.path.toLowerCase())))
             throw new Error("dynamic stage scope mismatch");
           if (savedRoot.mode === "crew") {
@@ -1238,7 +1247,7 @@ export class ForgeLedger {
       return { admitted: true, attemptId: input.attemptId, ownerEpoch: input.ownerEpoch, state: input.nextWorkflowState };
     };
     if (this.reservingLaunch) return reserve();
-    const admitted = this.workflowTx(reserve);
+    const admitted = this.workflowTx({ object: input.objectId }, reserve);
     this.mirrorState(runId, admitted.state);
     return admitted;
   }
@@ -1304,7 +1313,7 @@ export class ForgeLedger {
   commitDynamicRevision(runId: string, generation: number, before: WorkflowState, root: string,
     initialize: () => { next: WorkflowState; succession: { predecessor: string; seq: number; review: string } }) {
     this.writable();
-    this.workflowTx(() => {
+    this.workflowTx({ object: before.object }, () => {
       this.assertRevisionOwner(runId, generation, before);
       const { session, object, rootId: prior } = before, old = before.executionAuthorization!;
       const identity = this.workflowIdentity(runId, session, object), row = this.dynamicCheckpoint(runId, prior!);
@@ -1452,7 +1461,7 @@ export class ForgeLedger {
   freezeWorkflow(runId: string, generation: number, session: string, objectId: string, expectedState: string, nextState: string,
     ownerEpoch: number, reason: string, decision?: Decision): void {
     this.writable();
-    this.workflowTx(() => {
+    this.workflowTx({ object: objectId }, () => {
       this.controller(runId, generation);
       const row = this.db.prepare("SELECT workflow_id,state FROM workflows WHERE run_id=? AND session_id=? AND object_id=?")
         .get(runId, session, objectId) as { workflow_id: string; state: string } | undefined;
@@ -1554,6 +1563,11 @@ export class ForgeLedger {
   dynamicRoots(runId: string): string[] {
     return this.db.prepare("SELECT root FROM dynamic_roots WHERE run_id=? ORDER BY root").all(runId).map(row => String(row.root));
   }
+  dynamicSuccessors(runId: string, predecessor: string): string[] {
+    return this.db.prepare(`SELECT root FROM dynamic_roots WHERE run_id=? AND
+      CASE WHEN json_valid(checkpoint) THEN json_extract(checkpoint,'$.snapshot.definition.succession.predecessor') END=? ORDER BY root`)
+      .all(runId, predecessor).map(row => String(row.root));
+  }
   dynamicCheckpoint(runId: string, root: string) {
     return this.db.prepare(`SELECT r.seq,r.checkpoint,e.event FROM dynamic_roots r LEFT JOIN dynamic_events e USING(run_id,root,seq)
       WHERE r.run_id=? AND r.root=?`).get(runId, root) as { seq: number; checkpoint: string; event: string | null } | undefined;
@@ -1562,10 +1576,15 @@ export class ForgeLedger {
     return this.db.prepare("SELECT seq,operation,event FROM dynamic_events WHERE run_id=? AND root=? ORDER BY seq")
       .all(runId, root) as Array<{ seq: number; operation: string; event: string }>;
   }
+  dynamicEvent(runId: string, root: string, operation: string) {
+    return this.db.prepare("SELECT seq,operation,event FROM dynamic_events WHERE run_id=? AND root=? AND operation=?")
+      .get(runId, root, operation) as { seq: number; operation: string; event: string } | undefined;
+  }
   // A duplicate never calls reduce. Reducers are synchronous and must not dispatch external work.
   commitDynamic(runId: string, generation: number, root: string, expected: number, operation: string, event: string,
     reduce: () => string): boolean {
     this.writable(); text(root, "dynamic root"); text(operation, "dynamic operation");
+    let previousCheckpoint: string | undefined, nextCheckpoint: string | undefined;
     const commit = () => {
       this.controller(runId, generation);
       const prior = this.db.prepare("SELECT event FROM dynamic_events WHERE run_id=? AND root=? AND operation=?").get(runId, root, operation);
@@ -1576,6 +1595,7 @@ export class ForgeLedger {
       const current = this.dynamicCheckpoint(runId, root);
       if ((current?.seq ?? 0) !== expected || !Number.isSafeInteger(expected + 1)) throw new Error("stale dynamic cursor");
       const next = reduce(); text(next, "checkpoint");
+      previousCheckpoint = current?.checkpoint; nextCheckpoint = next;
       if (!current) this.db.prepare("INSERT INTO dynamic_roots VALUES(?,?,1,?)").run(runId, root, next);
       else this.db.prepare("UPDATE dynamic_roots SET seq=seq+1, checkpoint=? WHERE run_id=? AND root=?").run(next, runId, root);
       this.db.prepare("INSERT INTO dynamic_events VALUES(?,?,?,?,?)").run(runId, root, expected + 1, operation, event);
@@ -1584,12 +1604,12 @@ export class ForgeLedger {
     if (this.joiningDynamic?.runId === runId && this.joiningDynamic.root === root &&
         (this.joiningDynamic.create ? expected === 0 && operation === "create" : expected > 0)) return commit();
     if (this.reservingLaunch && expected === 0 && operation === "create") return commit();
-    const changed = this.workflowTx(commit);
+    const changed = this.workflowTx({ root }, commit);
     if (changed && runId === this.fileOwner?.run) {
       try {
-        const checkpoint = this.dynamicCheckpoint(runId, root);
-        const item = checkpoint && checkpointFile(JSON.parse(checkpoint.checkpoint).snapshot);
-        if (item) this.saveWorkflowFiles(this.runInfo(runId)!.project, [item]);
+        const item = nextCheckpoint && checkpointFile(JSON.parse(nextCheckpoint).snapshot);
+        const previous = previousCheckpoint && checkpointFile(JSON.parse(previousCheckpoint).snapshot);
+        if (item && JSON.stringify(item) !== JSON.stringify(previous)) this.saveWorkflowFiles(this.runInfo(runId)!.project, [item]);
       } catch { /* committed checkpoint remains authoritative */ }
     }
     return changed;
@@ -1707,18 +1727,18 @@ export class ForgeLedger {
   getCheckpoint(runId: string, taskId: string, checkpointId: string): string | undefined {
     return (this.db.prepare("SELECT value FROM checkpoints WHERE run_id=? AND task_id=? AND checkpoint_id=?").get(runId,taskId,checkpointId) as {value:string} | undefined)?.value;
   }
-  private readonly workflowListeners = new Set<() => void>();
+  private readonly workflowListeners = new Set<(change: { object?: string; root?: string }) => void>();
 
-  onWorkflowCommit(refresh: () => void): () => void {
+  onWorkflowCommit(refresh: (change: { object?: string; root?: string }) => void): () => void {
     this.workflowListeners.add(refresh);
     return () => { this.workflowListeners.delete(refresh); };
   }
 
   // Nested launch admissions share the outer transaction. Never notify on rollback.
-  private workflowTx<T>(fn: () => T): T {
+  private workflowTx<T>(change: { object?: string; root?: string }, fn: () => T): T {
     const result = this.tx(fn);
     for (const refresh of this.workflowListeners) {
-      try { refresh(); } catch { /* display cannot invalidate a committed write */ }
+      try { refresh(change); } catch { /* display cannot invalidate a committed write */ }
     }
     return result;
   }
@@ -2192,7 +2212,7 @@ export class ForgeLedger {
     this.writable();
     if (mode !== "normal" && mode !== "plan") throw new Error("invalid session mode");
     if (selectedObject !== undefined && (typeof selectedObject !== "string" || !selectedObject.trim())) throw new Error("invalid selected object");
-    return this.workflowTx(() => {
+    return this.workflowTx({}, () => {
       this.controller(runId, generation);
       const run = this.db.prepare("SELECT project,parent_session FROM runs WHERE run_id=?").get(runId) as { project: string; parent_session: string } | undefined;
       if (!run) throw new Error("unknown run");
@@ -2300,7 +2320,7 @@ export class ForgeLedger {
       if (row.phase === toPhase) {
         if (fields.reason === undefined && fields.delivery === undefined && fields.successorAgentId === undefined) return row;
         const now = this.now();
-        this.db.prepare("UPDATE messages SET delivery=COALESCE(?,delivery),successor_agent_id=COALESCE(?,successor_agent_id),reason=COALESCE(?,reason),updated_at=? WHERE message_id=?").run(fields.delivery ?? null, fields.successorAgentId ?? null, fields.reason ?? null, now, messageId);
+        this.db.prepare("UPDATE messages SET delivery=COALESCE(?,delivery),successor_agent_id=COALESCE(?,successor_agent_id),reason=?,updated_at=? WHERE message_id=?").run(fields.delivery ?? null, fields.successorAgentId ?? null, fields.reason === undefined ? row.reason : fields.reason, now, messageId);
         return this.db.prepare("SELECT * FROM messages WHERE message_id=?").get(messageId) as any;
       }
       if (!allowed[row.phase]?.includes(toPhase)) {
@@ -2308,7 +2328,7 @@ export class ForgeLedger {
         const e: any = new Error(`invalid message transition ${row.phase} -> ${toPhase}`); e.code = "stale_transition"; throw e;
       }
       const now = this.now();
-      this.db.prepare("UPDATE messages SET phase=?,delivery=COALESCE(?,delivery),successor_agent_id=COALESCE(?,successor_agent_id),reason=COALESCE(?,reason),updated_at=? WHERE message_id=?").run(toPhase, fields.delivery ?? null, fields.successorAgentId ?? null, fields.reason ?? null, now, messageId);
+      this.db.prepare("UPDATE messages SET phase=?,delivery=COALESCE(?,delivery),successor_agent_id=COALESCE(?,successor_agent_id),reason=?,updated_at=? WHERE message_id=?").run(toPhase, fields.delivery ?? null, fields.successorAgentId ?? null, fields.reason === undefined ? row.reason : fields.reason, now, messageId);
       return this.db.prepare("SELECT * FROM messages WHERE message_id=?").get(messageId) as any;
     });
   }
@@ -2328,6 +2348,10 @@ export class ForgeLedger {
   }
   getMessageByCall(runId: string, direction: string, senderInstance: string, callKey: string): Readonly<Record<string, any>> | undefined {
     return this.db.prepare("SELECT * FROM messages WHERE run_id=? AND direction=? AND sender_instance=? AND call_key=?").get(runId, direction, senderInstance, callKey) as any;
+  }
+  unresolvedMessagesForTarget(runId: string, agentId: string): ReadonlyArray<Record<string, any>> {
+    return this.db.prepare(`SELECT * FROM messages WHERE run_id=? AND phase IN ('pending','queued','submitting','submitted')
+      AND COALESCE(successor_agent_id,agent_id)=?`).all(runId, agentId) as Array<Record<string, unknown>>;
   }
   messagesForRun(runId: string): ReadonlyArray<Record<string, any>> {
     text(runId, "run");
@@ -2359,11 +2383,13 @@ export class ForgeLedger {
 
   /** Read-only inventory for diagnostics; never mutates or begins a write transaction. */
   stats(): Readonly<Record<string, unknown>> {
-    const get = (sql: string) => { try { return (this.db.prepare(sql).get() as any)?.n ?? 0; } catch { return 0; } };
-    const pathValue = (this.db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>).find(row => row.name === "main")?.file ?? "";
-    let bytes = 0;
-    try { bytes = pathValue && existsSync(pathValue) ? statSync(pathValue).size : 0; } catch { /* size unavailable */ }
-    const earliest = this.db.prepare("SELECT MIN(rowid) AS id FROM runs").get() as { id: number | null } | undefined;
+    const get = (sql: string) => { try { return (this.db.prepare(sql).get() as any)?.n ?? null; } catch { return null; } };
+    let bytes: number | null = null;
+    try {
+      const pathValue = (this.db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>).find(row => row.name === "main")?.file;
+      if (pathValue) bytes = statSync(pathValue).size;
+    } catch { /* size unavailable */ }
+    const earliest = get("SELECT MIN(rowid) AS n FROM runs");
     return {
       readOnly: true,
       schemaVersion: this.version,
@@ -2383,7 +2409,7 @@ export class ForgeLedger {
       decisions: get("SELECT count(*) AS n FROM decisions"),
       messages: get("SELECT count(*) AS n FROM messages"),
       continuationClaims: get("SELECT count(*) AS n FROM continuation_claims"),
-      earliestRunRow: earliest?.id ?? null,
+      earliestRunRow: earliest,
     };
   }
   /** Identify fully settled historical runs eligible for optional pruning. Never deletes. */

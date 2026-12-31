@@ -1,0 +1,30 @@
+{
+  "command": "node archive/2027-01-01-catalog-supervision/goal.mjs complete",
+  "pi": "<repo>/node_modules/.bin/pi.cmd",
+  "extension": "<repo>/dist/index.js",
+  "exitCode": 0,
+  "scenario": "complete",
+  "status": "Status: complete",
+  "turns": "Turns: 3 / 5 · 60%",
+  "calls": [
+    {
+      "name": "goal_start",
+      "error": false
+    },
+    {
+      "name": "goal_control",
+      "error": false
+    },
+    {
+      "name": "write",
+      "error": false
+    },
+    {
+      "name": "goal_complete",
+      "error": false
+    }
+  ],
+  "requests": 6,
+  "wakes": 1,
+  "network": 0
+}

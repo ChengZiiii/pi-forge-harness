@@ -333,7 +333,10 @@ describe("worktree manager admission integration (stage 3.8)", () => {
       expect(result.path).toBeTruthy();
       trackedWorktrees.push({ repo: repoDir, path: result.path! });
       expect(existsSync(join(result.path!, "agent-new.txt"))).toBe(true);
-      expect(record.result).toContain("Worktree changes preserved");
+      expect(record.result).toContain("Detached worktree preserved");
+      expect(record.result).toContain(result.path!);
+      expect(record.result).toContain(result.error!);
+      expect(result.branch).toBeUndefined();
       const claims = ledger.claimsForDispatch ? ledger.claimsForDispatch(id) : undefined;
       if (claims) expect(claims.every(c => c.path.toLowerCase().startsWith(result.path!.toLowerCase()))).toBe(true);
       expect(existsSync(join(repoDir, "agent-new.txt"))).toBe(false);

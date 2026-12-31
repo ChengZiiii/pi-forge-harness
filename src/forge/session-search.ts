@@ -331,7 +331,7 @@ function cutUtf8(text: string, maxBytes: number): string {
   return out
 }
 
-function fitText(raw: string, allowance: number, entryId: string): { text: string; truncated: boolean; originalBytes: number } {
+function fitText(raw: string, allowance: number, entryId: string, query?: string): { text: string; truncated: boolean; originalBytes: number } {
   const originalBytes = byteLength(raw)
   if (originalBytes <= allowance) return { text: raw, truncated: false, originalBytes }
   if (allowance < 3) return { text: "", truncated: true, originalBytes }
@@ -340,7 +340,9 @@ function fitText(raw: string, allowance: number, entryId: string): { text: strin
   if (byteLength(marker) > allowance) marker = `\n…[truncated; anchor=${entryId}]`
   if (byteLength(marker) > allowance) marker = "…"
   if (byteLength(marker) > allowance) return { text: "", truncated: true, originalBytes }
-  const cut = cutUtf8(raw, allowance - byteLength(marker))
+  const hit = query ? raw.toLowerCase().indexOf(query.toLowerCase()) : -1
+  const start = hit > 0 ? Math.max(0, hit - Math.floor((allowance - byteLength(marker)) / 6)) : 0
+  const cut = cutUtf8(raw.slice(start), allowance - byteLength(marker))
   if (marker === fullMarker(originalBytes)) {
     const omitted = originalBytes - byteLength(cut)
     const precise = fullMarker(omitted)
@@ -448,7 +450,7 @@ function buildResult(
   let anyTruncated = false
   for (let index = 0; index < selected.length; index++) {
     const entry = selected[index]!
-    const fitted = fitText(entry.item.text, allocations[index] ?? 0, entry.item.entryId)
+    const fitted = fitText(entry.item.text, allocations[index] ?? 0, entry.item.entryId, request.mode === "query" ? request.query : undefined)
     anyTruncated ||= fitted.truncated
     resultItems.push({
       entryId: entry.item.entryId,
@@ -742,7 +744,6 @@ export function createSessionSearchTool(options: SessionSearchToolOptions = {}) 
       try {
         const sessionId = ctx.sessionManager.getSessionId?.()
         const leaf = ctx.sessionManager.getLeafId?.()
-        const grants = normalizeAllowedTools(allowed)
         const result = await searchSession(params, ctx.sessionManager, {
           signal,
           timeoutMs: options.timeoutMs ?? SESSION_SEARCH_DEFAULT_TIMEOUT_MS,
@@ -750,9 +751,15 @@ export function createSessionSearchTool(options: SessionSearchToolOptions = {}) 
           yieldEvery: options.yieldEvery,
           allowedTools: allowed,
         })
-        const current = options.allowedTools ? normalizeAllowedTools(options.allowedTools(ctx)) : grants
-        if (ctx.sessionManager.getSessionId?.() !== sessionId || ctx.sessionManager.getLeafId?.() !== leaf ||
-            [...grants].some(name => !current.has(name))) throw new Error("History scope changed")
+        const current = normalizeAllowedTools(options.allowedTools ? options.allowedTools(ctx) : (ctx.tools ?? []).map(tool => tool.name))
+        if (ctx.sessionManager.getSessionId?.() !== sessionId ||
+            result.items.some(item => item.toolName && !current.has(item.toolName))) throw new Error("History scope changed")
+        let cursor = ctx.sessionManager.getLeafId?.()
+        while (cursor !== leaf) {
+          const entry = cursor && ctx.sessionManager.getEntry(cursor)
+          if (!entry || entry.type === "context_edit" || toVisibleEntry(entry, new Map(), current) !== null) throw new Error("History scope changed")
+          cursor = entry.parentId
+        }
         return toSessionSearchToolResult(result)
       } catch (error) {
         if (error instanceof SessionSearchInputError) {

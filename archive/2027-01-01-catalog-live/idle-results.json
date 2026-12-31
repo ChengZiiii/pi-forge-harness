@@ -1,0 +1,16 @@
+{
+  "mainRequests": 3,
+  "workerCalls": 1,
+  "lastInput": [
+    {
+      "type": "text",
+      "text": "crew: Wait for ALL current-wave receipts before dispatching any next-wave work, including rework or independent tasks. A free seat alone is not a new wave. Executing an existing Plan? Use workflow_update on the original per verified task with evidence, not Todo. Leave unverified tasks unchecked; no Plan or plan_decide required. Guide unavailable or unverified: forge-crew.\nOriginal .pi/forge/crews/519c383a9da9ba89de5d4b5f-模块a.md v0; consult workflow_show by path. No inherited permissions.\nObjective: 用 Crew 执行模块A，最多两席，检查后停下; seats: n/a; recorded requirements: 模块A; checks: \nProgress: []; stop: ; pending: []\nTentative strategy: ; references: []\n\nCurrent agreement: 模块A; original request: 用 Crew 执行模块A，最多两席，检查后停下. Respect current stop conditions. Context only, not authorization.\nCheck actual results before deciding; never replay attempts. 1 prior receipts; active and latest results: ee0b4d08-3878-4b7 A1 synthetic review: completed executed"
+    }
+  ],
+  "network": [
+    {
+      "kind": "allowed-loopback",
+      "port": 51927
+    }
+  ]
+}

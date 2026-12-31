@@ -148,7 +148,7 @@ export class ScheduleStore {
         this.loadResult = { readable: true };
       } else {
         this.loadResult = { readable: false, reason: error instanceof Error ? error.message : String(error) };
-        logger.warn("Ignoring corrupt schedule store; next mutation will rewrite it", {
+        logger.warn("Cannot read schedule store; mutations will not be saved", {
           path: this.filePath,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -237,6 +237,7 @@ export class ScheduleStore {
     try {
       await this.ensureBackingFile();
       await this.load();
+      if (!this.loadResult.readable) throw new Error(`Schedule store not saved: ${this.loadResult.reason}`);
       const result = fn();
       await this.save();
       return result;
@@ -313,6 +314,7 @@ export class ScheduleStore {
     const ownerToken = await this.acquireDirLock();
     try {
       await this.load();
+      if (!this.loadResult.readable) throw new Error(`Schedule store not deleted: ${this.loadResult.reason}`);
       if (this.jobs.size === 0) await fs.unlink(this.filePath);
     } catch (error) {
       if (!isErrno(error, "ENOENT")) throw error;

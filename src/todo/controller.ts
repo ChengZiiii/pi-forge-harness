@@ -77,7 +77,22 @@ function readBranch(ctx: any): unknown {
   if (!manager || typeof manager.getBranch !== "function") {
     throw new Error("session branch reader unavailable");
   }
-  return manager.getBranch();
+  if (typeof manager.getLeafEntry !== "function" || typeof manager.getEntry !== "function") return manager.getBranch();
+  const entries: unknown[] = [];
+  let entry = manager.getLeafEntry();
+  while (entry) {
+    entries.push(entry);
+    const message = entry.type === "message" ? entry.message : undefined;
+    if (message?.role === "toolResult" && message.toolName === "todo" && message.isError !== true) {
+      const result = recoverTodoFromBranch([entry]);
+      if (result.status !== "ok" || result.diagnostics.length === 0) break;
+    }
+    if (!entry.parentId) break;
+    const parent = manager.getEntry(entry.parentId);
+    if (!parent) throw new Error("session branch parent unavailable");
+    entry = parent;
+  }
+  return entries.reverse();
 }
 
 function diagnosticSummary(recovery: TodoRecoveryResult): string | undefined {

@@ -20,7 +20,8 @@ export class WorkflowWidget {
     release?.();
   }
 
-  bind(ctx: ExtensionContext, read: () => WorkflowState[], subscribe: (refresh: () => void) => () => void): void {
+  bind(ctx: ExtensionContext, read: () => WorkflowState[], subscribe: (refresh: () => void) => () => void,
+    readWorkers: () => import("../types.js").AgentRecord[] = () => []): void {
     this.dispose();
     try {
       if (ctx.hasUI !== true || (ctx.mode !== "tui" && ctx.mode !== "rpc")) return;
@@ -30,6 +31,7 @@ export class WorkflowWidget {
       if (!session) return;
 
       let states: WorkflowState[] = [];
+      let workers: import("../types.js").AgentRecord[] = [];
       let signature = "";
       let queued = false;
       let unsubscribe: (() => void) | undefined;
@@ -55,7 +57,7 @@ export class WorkflowWidget {
           if (!current()) return;
           const now = Date.now();
           const language = getLanguage();
-          const { lines, ticking } = projectWorkflowWidget(states, session, now, language);
+          const { lines, ticking } = projectWorkflowWidget(states, session, now, language, undefined, workers);
           if (!lines.length || !ticking) {
             clearInterval(timer);
             timer = undefined;
@@ -73,7 +75,7 @@ export class WorkflowWidget {
               render(width) {
                 try {
                   if (!current() || width < 1) return [];
-                  return projectWorkflowWidget(states, session, now, language, width).lines
+                  return projectWorkflowWidget(states, session, now, language, width, workers).lines
                     .map(line => theme?.fg?.("accent", line) ?? line);
                 } catch { return []; }
               },
@@ -89,6 +91,7 @@ export class WorkflowWidget {
         try {
           if (!current()) return;
           states = read();
+          workers = readWorkers();
         } catch { states = []; }
         paint();
       };

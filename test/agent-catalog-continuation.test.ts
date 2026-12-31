@@ -162,7 +162,7 @@ it.each(["context", "context_with_system", "earlier before_provider_request", "l
     expect(requests).toHaveLength(1);
     const first = requests[0].tools.find((t: any) => t.function.name === "Agent").function;
     expect(first.description).toContain("ProjCase");
-    expect(first.parameters.properties.subagent_type.description).toContain("ProjCase");
+    expect(first.parameters.properties.subagent_type.description).not.toContain("ProjCase");
     armed = true;
     await session.prompt("late revocation");
     expect(Object.getOwnPropertyDescriptor(provider, "streamSimple")).toEqual(descriptor);
@@ -171,10 +171,10 @@ it.each(["context", "context_with_system", "earlier before_provider_request", "l
     if (later) {
       const active = requests[1].tools.find((t: any) => t.function.name === "Agent").function;
       expect(active.description).toContain("ProjCase");
-      expect(active.parameters.properties.subagent_type.description).toContain("ProjCase");
+      expect(active.parameters.properties.subagent_type.description).not.toContain("ProjCase");
       expect(notify).not.toHaveBeenCalled();
     } else {
-      expect(notify).toHaveBeenCalledWith(expect.stringContaining("Request stopped"), "warning");
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining("directory unavailable"), "warning");
     }
     await session.prompt("next native request");
     expect(errors).toEqual([]);

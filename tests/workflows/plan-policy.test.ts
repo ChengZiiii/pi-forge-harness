@@ -72,10 +72,10 @@ describe("semantic approval digest", () => {
 describe("Plan Mode tool policy", () => {
   it("keeps normal mode unrestricted and blocks non-read tools only in explicit plan/corrupt modes", () => {
     expect(evaluatePlanTool({ mode: "normal", epoch: 0 }, { toolName: "bash", input: {} })).toBeUndefined();
-    for (const name of ["read", "grep", "find", "ls", "get_subagent_result", "swarm_status", "goal_check", "swarm_update", "plan_help", "plan_exit", "plan_approve_run", "plan_list", "plan_show", "plan_write"]) {
+    for (const name of ["read", "grep", "find", "ls", "get_subagent_result", "swarm_status", "goal_check", "swarm_update", "plan_help", "plan_exit", "plan_approve_run", "plan_list", "plan_show", "plan_write", "workflow_list", "workflow_show", "workflow_validate", "goal_status"]) {
       expect(evaluatePlanTool({ mode: "plan", epoch: 1, selectedObject: "plan" }, { toolName: name, input: { object: "plan" } })).toBeUndefined();
     }
-    for (const name of ["bash", "write", "edit", "desktop", "mcp__x", "unknown", "forge_prepare", "tool_search", "dynamic_prepare", "dynamic_eval", "dynamic_respond", "crew_begin"]) {
+    for (const name of ["workflow_create", "workflow_update", "workflow_archive", "goal_start", "bash", "write", "edit", "desktop", "mcp__x", "unknown", "forge_prepare", "tool_search", "dynamic_prepare", "dynamic_eval", "dynamic_respond", "crew_begin"]) {
       expect(evaluatePlanTool({ mode: "plan", epoch: 1, selectedObject: "plan" }, { toolName: name, input: {} })).toMatch(/read-only|blocked/);
     }
     expect(evaluatePlanTool({ mode: "plan", epoch: 1, selectedObject: "plan" }, { toolName: "plan_write", input: { object: "other" } })).toMatch(/bound to plan/);

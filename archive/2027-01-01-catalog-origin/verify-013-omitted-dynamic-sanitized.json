@@ -1,0 +1,21 @@
+{
+  "version": "0.13.0",
+  "status": "passed",
+  "hostVersion": "1.10.0",
+  "extension": "dist/index.js",
+  "attempts": 0,
+  "networkEvents": 0,
+  "realTokenUsage": 0,
+  "confirmations": 0,
+  "trace": [
+    {
+      "type": "omitted-method",
+      "kind": "dynamic",
+      "blocked": true
+    },
+    {
+      "type": "network",
+      "count": 0
+    }
+  ]
+}

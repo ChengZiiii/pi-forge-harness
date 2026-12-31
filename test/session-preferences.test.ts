@@ -10,6 +10,24 @@ import { getSessionPermissionOverride, setSessionPermissionOverride, clearSessio
 import type { AgentManager } from '../src/agent-manager.js';
 
 describe('session preferences binding', () => {
+  it('preserves valid permission and concurrency when a separate limit is corrupt', () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-pref-corrupt-'));
+    const file = join(root, 'a.jsonl'), dbPath = join(root, 'ledger.sqlite');
+    writeFileSync(file, JSON.stringify({ type: 'session', id: 'a', cwd: root }) + '\n');
+    const ctx = { cwd: root, sessionManager: { getSessionId: () => 'a', getSessionFile: () => file } } as unknown as ExtensionContext;
+    const store = new SessionPreferencesStore(dbPath);
+    try {
+      const token = store.bind(ctx);
+      expect(store.write(token, { permission: 'readOnly', concurrency: { crew: 2 } })).toBe(true);
+      const db = new DatabaseSync(dbPath);
+      const corrupt = JSON.stringify({ permission: 'readOnly', concurrency: { agent: -1, crew: 2 } });
+      db.prepare('UPDATE session_preferences_v2 SET preferences = ?').run(corrupt);
+      expect(store.read(token)).toEqual({ permission: 'readOnly', concurrency: { crew: 2 } });
+      expect(store.update(token, p => { p.permission = 'yolo'; })).toBe(false);
+      expect(db.prepare('SELECT preferences FROM session_preferences_v2').get()?.preferences).toBe(corrupt);
+      db.close();
+    } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+  });
   it('does not restore preferences after same-path file replacement', () => {
     const root = mkdtempSync(join(tmpdir(), 'forge-pref-replace-'));
     const file = join(root, 'a.jsonl'), replacement = join(root, 'replacement.jsonl'), dbPath = join(root, 'ledger.sqlite');
@@ -34,14 +52,17 @@ describe('session preferences binding', () => {
     const file = join(root, 'a.jsonl'), dbPath = join(root, 'ledger.sqlite');
     const notices: string[] = [];
     const ctx = { cwd: root, mode: 'rpc', sessionManager: { getSessionId: () => 'a', getSessionFile: () => file }, ui: { notify: (s: string) => notices.push(s) } } as unknown as ExtensionContext;
-    let resolver: ((kind: 'agent') => { value: unknown }) | undefined;
+    let resolver: ((kind: 'agent', run?: number) => { value: unknown }) | undefined;
     const manager = { setConcurrencyResolver: (f: typeof resolver) => { resolver = f; }, refreshConcurrency: () => {} } as unknown as AgentManager;
     try {
       startPreferences(ctx, manager, dbPath);
       const binding = activePreferences()!;
       expect(binding.adapter.write(ctx, 'agent', 'session', 5)).toBe('temporary');
       expect(binding.adapter.read(ctx, 'agent')).toMatchObject({ effective: 5, source: 'session' });
+      const page = binding.adapter.readPage!(ctx);
+      for (const kind of ['agent', 'crew', 'swarm', 'dynamic'] as const) expect(page[kind]).toEqual(binding.adapter.read(ctx, kind));
       expect(resolver!('agent').value).toBe(5);
+      expect(resolver!('agent', 2)).toMatchObject({ value: 2, source: 'run' });
       writeFileSync(file, JSON.stringify({ type: 'session', id: 'a', cwd: root }) + String.fromCharCode(10));
       binding.flush();
       stopPreferences('a');

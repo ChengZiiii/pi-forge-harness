@@ -33,9 +33,6 @@ export function createSteerTool(ctx: ToolContext) {
       if (typeof ctx.manager.ownsAgent === "function" && !ctx.manager.ownsAgent(params.agent_id, hostCtx as never)) {
         return textResult(`Agent "${params.agent_id}" belongs to a different session. Cannot steer.`);
       }
-      if (record.status !== "running") {
-        return textResult(`Agent "${params.agent_id}" is not running (status: ${record.status}). Cannot steer a non-running agent.`);
-      }
       const serviceHarness = typeof (ctx.manager as any).setMessaging === "function";
       if (serviceHarness) {
         if (!ctx.messaging) return textResult("Failed to steer agent: coordinator messaging unavailable.");
@@ -47,7 +44,7 @@ export function createSteerTool(ctx: ToolContext) {
             .catch((err) => { logger.debug(`Hook dispatch error: ${err instanceof Error ? err.message : String(err)}`); });
           ctx.pi.events.emit("subagents:steered", meta);
           if (receipt.phase === "pending" || receipt.phase === "queued" || !record.session) {
-            return textResult(`Steering message queued for agent ${record.id}. It will be delivered once the session initializes.`);
+            return textResult(`Steering message queued for agent ${record.id}. message_id=${receipt.messageId}. It will be delivered once the session initializes.`);
           }
           const tokens = formatLifetimeTokens(record);
           const contextPercent = getSessionContextPercent(record.session);
@@ -57,15 +54,19 @@ export function createSteerTool(ctx: ToolContext) {
           if (contextPercent !== null) stateParts.push(`context ${Math.round(contextPercent)}% full`);
           if (record.compactionCount) stateParts.push(`${record.compactionCount} compaction${record.compactionCount === 1 ? "" : "s"}`);
           return textResult(
-            `Steering message sent to agent ${record.id}. The agent will process it after its current tool execution.\n` +
+            `Steering message sent to agent ${record.id}. message_id=${receipt.messageId}. The agent will process it after its current tool execution.\n` +
             `Current state: ${stateParts.join(" · ")}`,
           );
         }
         if (receipt.status === "unknown") {
-          return textResult(`Failed to steer agent: delivery outcome is unknown (${receipt.reason ?? "host did not confirm submission"}); query before retrying.`);
+          return textResult(`Failed to steer agent: delivery outcome is unknown (${receipt.reason ?? "host did not confirm submission"}); query message_id=${receipt.messageId} before retrying.`);
         }
-        return textResult(`Failed to steer agent: ${receipt.reason ?? "message was not accepted"}`);
+        return textResult(`Failed to steer agent: ${receipt.reason ?? "message was not accepted"}${receipt.messageId ? ` message_id=${receipt.messageId}` : ""}`);
       }
+      if (record.status !== "running") {
+        return textResult(`Agent "${params.agent_id}" is not running (status: ${record.status}). Cannot steer a non-running agent.`);
+      }
+
 
       // Isolated unit-test mocks have no messaging service to construct; preserve
       // the legacy behavior there only. Production always has `setMessaging`.
@@ -73,7 +74,7 @@ export function createSteerTool(ctx: ToolContext) {
         if (!record.pendingSteers) record.pendingSteers = [];
         record.pendingSteers.push(params.message);
         ctx.pi.events.emit("subagents:steered", { id: record.id });
-        return textResult(`Steering message queued for agent ${record.id}. It will be delivered once the session initializes.`);
+        return textResult(`Steering message queued for agent ${record.id}.. It will be delivered once the session initializes.`);
       }
 
       try {
@@ -90,7 +91,7 @@ export function createSteerTool(ctx: ToolContext) {
         if (contextPercent !== null) stateParts.push(`context ${Math.round(contextPercent)}% full`);
         if (record.compactionCount) stateParts.push(`${record.compactionCount} compaction${record.compactionCount === 1 ? "" : "s"}`);
         return textResult(
-          `Steering message sent to agent ${record.id}. The agent will process it after its current tool execution.\n` +
+          `Steering message sent to agent ${record.id}.. The agent will process it after its current tool execution.\n` +
           `Current state: ${stateParts.join(" · ")}`,
         );
       } catch (err) {

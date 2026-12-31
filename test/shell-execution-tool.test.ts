@@ -37,10 +37,19 @@ describe("Pi Bash output contract", () => {
     } finally { if (file) rmSync(file, { force: true }); }
   });
   it.each(["timeout", "cancelled"])("preserves output on %s", async reason => {
-    const result = await call("printf partial; sleep 4", reason === "timeout" ? 0.65 : 3, reason === "cancelled" ? AbortSignal.timeout(650) : undefined);
+    const cancel = new AbortController();
+    let sawOutput = false;
+    const cwd = process.cwd();
+    const result = await boundedBash(cwd).execute("partial", { command: "printf partial; sleep 10", timeout: reason === "timeout" ? 4 : 10 }, cancel.signal, update => {
+      if (update.content.some(item => item.type === "text" && item.text.includes("partial"))) {
+        sawOutput = true;
+        if (reason === "cancelled") cancel.abort();
+      }
+    }, ctx(cwd));
+    expect(sawOutput).toBe(true);
     expect(result).toMatchObject({ isError: true, structuredContent: { reason, output: "partial" } });
-    expect(result.text).toContain("partial");
-  });
+    expect(JSON.stringify(result.content)).toContain("partial");
+  }, 15000);
   it("reports a timeout even before shell startup; rejects expired Worker budget", async () => {
     expect(await call("sleep 2", 0.001)).toMatchObject({ isError: true, structuredContent: { reason: "timeout" } });
     await expect(call("exit 0", 1, undefined, { remainingMs: () => 0 })).rejects.toThrow(/budget/);
@@ -67,6 +76,8 @@ describe("Pi Bash output contract", () => {
     settlements.length = 0;
     const timed = await tool.execute("call-timeout", { command: "sleep 4", timeout: 0.6 }, undefined, undefined, toolCtx);
     expect(timed.isError).toBe(true);
+    expect(timed.structuredContent).toHaveProperty("handoffFailure");
+    expect(JSON.stringify(timed.content)).toContain("Background handoff failed");
     // Standalone tool use has no background runtime to adopt into, so the
     // fallback is a bounded stop; any emitted settlement must be root-exit
     // observed and bound to this call, never a whole-tree claim.
@@ -98,7 +109,7 @@ describe("Pi Bash output contract", () => {
     });
     await mainTool.execute("call-main", { command: "printf main" }, undefined, undefined, mainCtx);
     expect(mainSettlements).toEqual([]);
-  });
+  }, 20000);
 
   it("reports a non-zero exit as tool error and settles the root call without claiming success", async () => {
     const cwd = process.cwd();
@@ -314,7 +325,7 @@ describe("real Pi activation", () => {
         expect(await session.executeBash("printf $FROM_PREFIX")).toMatchObject({ exitCode: 0, output: "enabled" });
       }
     });
-  });
+  }, 20000);
   it("leaves a competing extension alone", async () => {
     // A third-party tool that owns the bash name with its own parameter
     // surface: Forge never preempts a user choice. (A host-style plain

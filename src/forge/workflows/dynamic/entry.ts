@@ -23,6 +23,7 @@ export type DynamicHost = {
   rebind?(session: string, revision: string, bindings: string): Preview;
   candidate(session: string, ref: CandidateRef): string;
   adapter?(scope: DynamicScope, proposal: WorkflowProposal): CompositeAdapter;
+  trackAdapter?(remove: () => void): void;
   progress?(session: string, runId: string): DynamicProgress | undefined;
   resize?(session: string, root: string, pool: string, parallel: number): unknown;
   fill?(session: string, root: string, request: string, raw: string): void;
@@ -169,6 +170,7 @@ export function prepareDynamic(service: WorkflowLaunchServiceContract, scope: Dy
   try {
     const result = service.prepare({ session, objectId, targetId, basis, proposal });
     if (result.status !== "prepared" || !adapter) remove();
+    else host?.trackAdapter?.(remove);
     result.warnings.push(...warnings);
     if (!adapter) result.warnings.push("Dynamic execution adapter unavailable; preview only");
     return { ...result, preview, programDigest, bindingsDigest };

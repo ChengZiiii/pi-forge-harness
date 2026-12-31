@@ -292,7 +292,7 @@ describe("Pi Web same-name bash compatibility", () => {
         else process.env[name] = original[name];
       }
     }
-  });
+  }, 20000);
 
   it("keeps bash absent when the host exposes no bash at all", async () => {
     await withSession({ tools: ["read"] }, async session => {

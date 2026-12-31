@@ -331,22 +331,20 @@ export function configHeaderLines(
     );
   }
   if (p) {
-    const width = dimensions?.columns ? Math.max(16, dimensions.columns - 4) : undefined;
-    const push = (line: string) => lines.push(width ? fitPlainLine(line, width) : line);
-    push(
+    lines.push(
       t(`Permissions: declared tools ${p.declaredToolsLabel} · effective ${p.effectiveTools.join(", ") || "none"} · After-save external extensions ${externalExtensionsSummary(p.externalExtensions)} · Skills ${p.skills === false ? "disabled" : p.skills === true ? "inherit all" : p.skills.join(", ")} (${p.skillsStatus})`, `权限：声明工具 ${p.declaredToolsLabel} · 生效 ${p.effectiveTools.join(", ") || "无"} · 保存后外部扩展 ${externalExtensionsSummary(p.externalExtensions)} · 技能：${p.skills === false ? "已禁用" : p.skills === true ? "继承全部" : p.skills.join(", ")}（${p.skillsStatus}）`),
     );
     for (const reason of p.externalExtensions.restrictionReasons) {
-      push(t(`  · After-save external extension restriction: ${reason}`, `  · 保存后外部扩展限制：${reason}`));
+      lines.push(t(`  · After-save external extension restriction: ${reason}`, `  · 保存后外部扩展限制：${reason}`));
     }
     for (const blocked of p.externalExtensions.blocked) {
-      push(t(`  · After-save external extension blocked: ${blocked.name} — ${blocked.reason}`, `  · 保存后外部扩展受限：${blocked.name} — ${blocked.reason}`));
+      lines.push(t(`  · After-save external extension blocked: ${blocked.name} — ${blocked.reason}`, `  · 保存后外部扩展受限：${blocked.name} — ${blocked.reason}`));
     }
     for (const note of p.notes) {
       if (/^(External extension|外部扩展)/.test(note)) continue;
-      push(`  · ${note}`);
+      lines.push(`  · ${note}`);
     }
-    if (p.skillsNote) push(t(`  · Skills note: ${p.skillsNote}`, `  · 技能说明：${p.skillsNote}`));
+    if (p.skillsNote) lines.push(t(`  · Skills note: ${p.skillsNote}`, `  · 技能说明：${p.skillsNote}`));
   }
   if (draft.rawEdit) {
     lines.push(
@@ -372,7 +370,8 @@ export function configHeaderLines(
   if (draft.conflict) {
     lines.push(t(`CONFLICT: ${draft.conflict.reason} (disk version ${draft.conflict.currentVersion?.slice(0, 12) ?? "unknown"})`, `冲突：${draft.conflict.reason}（磁盘版本 ${draft.conflict.currentVersion?.slice(0, 12) ?? "未知"}）`));
   }
-  return lines;
+  const width = dimensions?.columns ? Math.max(16, dimensions.columns - 4) : undefined;
+  return width ? lines.map(line => fitPlainLine(line, width)) : lines;
 }
 
 export const CONFIG_OPTION = {

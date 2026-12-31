@@ -110,6 +110,8 @@ describe("search coverage parity across engines and worker", () => {
         submatches: [{ text: "needle", start: 360000, end: 360006 }],
         context: [{ line: 2, text: "next" }],
       }])
+      expect(found.content).toContain("needle")
+      expect((found.output[0] as any).text).toContain("needle")
       expect(found.content).toContain("  Context 2: next")
     }
   })
@@ -333,7 +335,7 @@ describe("native direct fixture set", () => {
     expect(matches[1]!.submatches[0].start).toBe(10 * 1024 * 1024)
     expect(matches[1]!.text.length).toBeLessThanOrEqual(2003)
     const missing = await grep("auto", { pattern: "absentTargetEnd", literal: true })
-    expect(missing.metadata).toMatchObject({ native: true, read: 0, complete: true, matches: 0, skipped: 0, scanned: 10 })
+    expect(missing.metadata).toMatchObject({ native: true, read: 0, complete: true, matches: 0, skipped: 0, scanned: 0 })
 
     const cross = await grep("auto", { pattern: "NEEDLE_CROSS", literal: true })
     expect(cross.metadata).toMatchObject({ native: true, complete: true, matches: 1, binary: 1, skipped: 0 })

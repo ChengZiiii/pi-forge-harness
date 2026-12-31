@@ -3,10 +3,11 @@
  * capability and skill availability. All values come from loader-equivalent
  * parsing of the selected raw document; nothing is inferred from a role name.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { isSymlink, safeReadFile } from "../../memory.js";
+import { getSkillRoots } from "../../skill-loader.js";
 import { join } from "node:path";
 import { t } from "../../i18n.js";
-import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { BUILTIN_TOOL_NAMES } from "../../agent-types.js";
 import {
   loadAgentSourceCopies,
@@ -196,18 +197,24 @@ function discoverSkills(
 ): { names: string[]; note?: string } {
   const names = new Set<string>();
   let unverified = false;
-  const dirs: Array<[string, "project" | "user"]> = [
-    [join(env.agentDir, "skills"), "user"],
-    [join(env.cwd, ".pi", "skills"), "project"],
-  ];
-  for (const [dir, source] of dirs) {
-    if (source === "project" && !env.projectTrusted) continue;
-    if (!existsSync(dir)) continue;
-    try {
-      const result = loadSkillsFromDir({ dir, source: source === "project" ? "project" : "user" });
-      for (const skill of result.skills) names.add(skill.name);
-    } catch {
-      unverified = true;
+  for (const root of getSkillRoots(env.cwd, env.projectTrusted, env.agentDir)) {
+    if (!existsSync(root) || isSymlink(root)) continue;
+    const queue = [root];
+    while (queue.length) {
+      const dir = queue.shift()!;
+      try {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+          const path = join(dir, entry.name);
+          if (entry.isDirectory()) {
+            const skill = join(path, "SKILL.md");
+            if (existsSync(skill)) { if (safeReadFile(skill) !== undefined) names.add(entry.name); }
+            else queue.push(path);
+          } else if (dir === root && entry.isFile() && entry.name.endsWith(".md") && safeReadFile(path) !== undefined) {
+            names.add(entry.name.slice(0, -3));
+          }
+        }
+      } catch { unverified = true; }
     }
   }
   return {
@@ -422,6 +429,7 @@ export function evaluatePermissions(input: {
   config?: AgentConfig;
   roleName: string;
   env: RoleEnvironment;
+  discoveredSkills?: () => ReturnType<typeof discoverSkills>;
 }): RolePermissionView {
   const { data, config, roleName, env } = input;
   const extensionTools = extensionToolNamesForRole(roleName, env);
@@ -548,7 +556,7 @@ export function evaluatePermissions(input: {
     skills = true;
   }
 
-  const discovered = discoverSkills(env);
+  const discovered = skills === false ? { names: [] as string[], note: undefined } : (input.discoveredSkills?.() ?? discoverSkills(env));
   let skillsStatus: RolePermissionView["skillsStatus"];
   let configuredSkillsNotFound: string[] = [];
   let skillsNote = discovered.note;
@@ -645,16 +653,10 @@ export async function buildRoleEffectiveViews(
   explicitTargets?: RoleTarget[],
 ): Promise<RoleEffectiveView[]> {
   const targets = explicitTargets ?? listRoleTargets(env);
-  let copies: AgentSourceCopies;
-  try {
-    copies = await loadAgentSourceCopies(env.cwd, {
-      projectTrusted: env.projectTrusted,
-      agentDir: env.agentDir,
-    });
-  } catch (error) {
-    copies = { project: [], global: [], builtin: [] };
-    void error;
-  }
+  const copies = await loadAgentSourceCopies(env.cwd, {
+    projectTrusted: env.projectTrusted,
+    agentDir: env.agentDir,
+  });
 
   const targetsByName = new Map<string, RoleTarget[]>();
   for (const target of targets) {
@@ -669,7 +671,7 @@ export async function buildRoleEffectiveViews(
     const ordered = [...list].sort((a, b) => sourcePriority(a.scope) - sourcePriority(b.scope));
     // A built-in with no file copy is the embedded definition. If file copies
     // exist, they are the effective source by priority (project > global).
-    const firstExisting = ordered.find((target) => target.exists && target.scope !== "builtin")
+    const firstExisting = ordered.find((target) => (target.exists || target.issue) && target.scope !== "builtin" && (target.scope !== "project" || env.projectTrusted))
       ?? ordered.find((target) => target.scope === "builtin" && target.exists);
     if (firstExisting) {
       for (const target of list) {
@@ -687,6 +689,7 @@ export async function buildRoleEffectiveViews(
   }
 
   const views: RoleEffectiveView[] = [];
+  let discovered: ReturnType<typeof discoverSkills> | undefined;
   for (const target of targets) {
     if (target.scope !== "builtin" && !target.exists && !target.issue) {
       // Built-in targets are always listed; nonexistent file targets can still
@@ -717,11 +720,11 @@ export async function buildRoleEffectiveViews(
         if (diag.severity === "error") parseErrors.push(diag.message);
       }
     }
-    const permissions = evaluatePermissions({ data, config, roleName, env });
+    const permissions = evaluatePermissions({ data, config, roleName, env, discoveredSkills: () => discovered ??= discoverSkills(env) });
 
     const siblings = targetsByName.get(roleName.toLowerCase()) ?? [];
     const higher = siblings
-      .filter((other) => other.exists && sourcePriority(other.scope) < sourcePriority(target.scope))
+      .filter((other) => (other.exists || other.issue) && (other.scope !== "project" || env.projectTrusted) && sourcePriority(other.scope) < sourcePriority(target.scope))
       .sort((a, b) => sourcePriority(a.scope) - sourcePriority(b.scope))[0];
     const effectiveKey = effectiveByKey.get(target.key);
     const active = effectiveKey?.key === target.key;

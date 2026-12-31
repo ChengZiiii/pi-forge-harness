@@ -134,12 +134,8 @@ function resolveBackend(): BackendInfo {
     const candidate = pathJoin(dirname(dirname(gitExe)), "usr", "bin", "grep.exe")
     if (exists(candidate)) { grepPath = candidate; break }
   }
-  if (!rgPath || !grepPath) {
-    cachedBackend = { rgPath, grepPath, missing: !rgPath ? "rg not found on PATH" : "pinned GNU grep not found in Git install" }
-  } else {
-    cachedBackend = { rgPath, grepPath }
-  }
-  return cachedBackend
+  if (!rgPath || !grepPath) return { rgPath, grepPath, missing: !rgPath ? "rg not found on PATH" : "pinned GNU grep not found in Git install" }
+  return cachedBackend = { rgPath, grepPath }
 }
 
 // ---------------------------------------------------------------------------
@@ -433,6 +429,8 @@ export function planAccelerationSync(command: string, cwd: string, options: Plan
   const platform = options.platform ?? process.platform
   const refused = (reason: string): AccelerationPlan => ({ command, accelerated: false, refused: reason })
   if (platform !== "win32") return refused("non-Windows host: MSYS grep -U/-a semantics not applicable")
+  const request = parseRecursiveLiteralGrep(command)
+  if (!request) return refused("shape outside provable subset")
   const backend = options.backend ?? resolveBackend()
   if (backend.missing || !backend.rgPath || !backend.grepPath) return refused(backend.missing ?? "backend unavailable")
   const env = options.env ?? process.env
@@ -440,8 +438,6 @@ export function planAccelerationSync(command: string, cwd: string, options: Plan
   const cwdForCheck = options.cwd ?? cwd
   const suspect = grepEnvironmentSuspect(pathEnv, env, cwdForCheck, dirname(backend.grepPath))
   if (suspect) return refused(`environment suspect: ${suspect}`)
-  const request = parseRecursiveLiteralGrep(command)
-  if (!request) return refused("shape outside provable subset")
   const replacement = buildRgReplacement(request, backend.rgPath)
   return { command: replacement, accelerated: true, backend: "ripgrep" }
 }

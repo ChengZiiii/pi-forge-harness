@@ -46,32 +46,30 @@ export function readSkillHeader(file: string): SkillFrontmatter | undefined {
 export function coldSkillCatalog(ctx: ExtensionContext, commands: SkillCommand[], eligible: Set<SkillCommand>,
   reader: "read" | "bash"): Skill[] {
   const model = ctx.model;
-  if (!model || eligible.size === 0 || eligible.size > 128) return [];
+  if (!model || eligible.size === 0) return [];
   const details = model.name === model.id ? `provider: ${model.provider}` : `id: ${model.id}, provider: ${model.provider}`;
   const tail = `\n\n<model>\nYou are powered by the model ${model.name} (${details}).\n</model>\n\n<cwd>\n${ctx.cwd.replaceAll("\\", "/")}\n</cwd>`;
   const prompt = ctx.getSystemPrompt();
   if (!prompt.endsWith(`</skills>${tail}`)) return [];
+  const start = prompt.lastIndexOf("\n\n<skills>\n");
+  if (start < 0) return [];
+  const skillBlock = prompt.slice(start, -tail.length);
   const catalog: Skill[] = [];
   for (const command of commands) {
     if (command.source !== "skill") continue;
     const { sourceInfo, description } = command;
-    if (!command.name.startsWith("skill:") || !description || !sourceInfo.path) return [];
+    if (!command.name.startsWith("skill:") || !description || !sourceInfo.path || !eligible.has(command)) continue;
     const filePath = sourceInfo.path;
     const baseDir = dirname(filePath);
     const name = command.name.slice(6);
-    let disableModelInvocation = false;
-    if (eligible.has(command)) {
-      const header = readSkillHeader(filePath);
-      if (!header || (header.name || basename(baseDir)) !== name || header.description !== description) return [];
-      const manual = header["disable-model-invocation"];
-      if (manual !== undefined && typeof manual !== "boolean") return [];
-      disableModelInvocation = manual === true;
-    }
-    // Other host-loaded rows (e.g. temporary extension skills) contribute
-    // only their public command metadata to the comparison, never a file read
-    // or a selectable item. An unverifiable full block yields no candidates.
-    catalog.push({ name, description, sourceInfo, filePath, baseDir, disableModelInvocation });
+    const header = readSkillHeader(filePath);
+    if (!header || (header.name || basename(baseDir)) !== name || header.description !== description || header["disable-model-invocation"] === true ||
+        (header["disable-model-invocation"] !== undefined && typeof header["disable-model-invocation"] !== "boolean")) continue;
+    const entry: Skill = { name, description, sourceInfo, filePath, baseDir, disableModelInvocation: false };
+    const block = formatSkillsForPrompt([entry], reader);
+    const row = block.match(/  <skill>\n[\s\S]*?  <\/skill>/)?.[0];
+    const intro = block.split("<available_skills>")[0].trim();
+    if (row && skillBlock.includes(intro) && skillBlock.includes(`${row}\n`) && skillBlock.indexOf(row) === skillBlock.lastIndexOf(row)) catalog.push(entry);
   }
-  const block = formatSkillsForPrompt(catalog, reader).trim();
-  return block && prompt.endsWith(`\n\n<skills>\n${block}\n</skills>${tail}`) ? catalog : [];
+  return catalog;
 }

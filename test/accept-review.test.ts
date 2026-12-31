@@ -16,7 +16,7 @@ afterAll(() => {
   rmSync(isolatedAgentDir, { recursive: true, force: true });
 });
 
-function setup(options: { mode?: string; checkFailure?: string; stateChange?: "generation" | "mode"; noReconciler?: boolean; autoWake?: boolean } = {}) {
+function setup(options: { mode?: string; checkFailure?: string; stateChange?: "generation" | "report" | "mode"; noReconciler?: boolean; autoWake?: boolean } = {}) {
   const state = {
     mode: options.mode ?? "crew",
     generation: 3,
@@ -49,6 +49,7 @@ function setup(options: { mode?: string; checkFailure?: string; stateChange?: "g
         reads++;
         if (reads === 1) return structuredClone(state);
         if (options.stateChange === "generation") return { ...structuredClone(current), generation: current.generation + 1 };
+        if (options.stateChange === "report") current.swarm.tasks[0]!.attempts[0]!.report = "new";
         if (options.stateChange === "mode") return { ...structuredClone(current), mode: "swarm" };
         return structuredClone(current);
       },
@@ -110,7 +111,10 @@ describe("trusted interactive acceptance review", () => {
     expect(refused.accept).not.toHaveBeenCalled();
     expect(refused.wake).not.toHaveBeenCalled();
 
-    for (const change of ["generation", "mode"] as const) {
+    const sibling = setup({ stateChange: "generation" });
+    await sibling.reviewer("obj", "t1", sibling.ctx);
+    expect(sibling.accept).toHaveBeenCalledOnce();
+    for (const change of ["report", "mode"] as const) {
       const changed = setup({ stateChange: change });
       await expect(changed.reviewer("obj", "t1", changed.ctx)).rejects.toThrow("Workflow changed during review; review again");
       expect(changed.accept).not.toHaveBeenCalled();

@@ -23,7 +23,7 @@ import { drained } from "./channels.js";
 import { adjustPool } from "./control.js";
 import { fillClock, startBudget, settleBudget, reserveAttempt, armDeadline, type Budget } from "./budget.js";
 import { cancelBranch, engineControl, settleFlight, type RootControl } from "./control.js";
-import { freezeCheck, runFrozenCheck, checkValue } from "./check.js";
+import { freezeCheck, freezeChecks, runFrozenCheck, checkValue } from "./check.js";
 import { accept, attempt, verifyClaimRecovery, markSending, claimCheckSend, preparedCheck, recordReceipt, recordStop, recoverFill, reserve } from "./recovery.js";
 import { ArtifactError, capture, checkInput, deliverySummary, type Delivery } from "./artifacts.js";
 import { supervisionDeadline } from "./goal.js";
@@ -81,6 +81,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
   current: () => Owner | undefined, onGoalEvent?: (session: string, object: string, eventId: string) => void) {
   const waitReasons = new Map<string, string>();
   const detach = new Map<string, () => void>();
+  const preparedAdapters = new Set<() => void>();
   const waiting = new Map<string, "capacity" | "resource">();
   const lastGoalEvents = new Map<string, string>();
   function goalEventOf(session: string, root: string): string | undefined {
@@ -181,7 +182,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
     const seats = () => program.channels ? channelSeats(manager, root, program.limits.parallel) : undefined;
     const store = storeFor(owner);
     const project = store.project;
-    const fixed = freeze(Object.fromEntries(Object.keys(bindings.checks).map(ref => [ref, freezeCheck(project, bindings, ref)])));
+    const fixed = freeze(freezeChecks(project, bindings, Object.keys(bindings.checks)));
     const stages = Object.entries(bindings.groups).flatMap(([group, g]) => Object.keys(g.tasks).map(task => ({
       taskId: `g.${group}.${task}`, objectId: digest([objectId, group, task]), mode: g.mode,
     })));
@@ -252,8 +253,8 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
           recordReceipt(attempt(s, id), id, String(row.child_id), id, receipt.result === undefined ? { errorDigest: digest(raw) } : receipt.result);
         });
         const refusal = /refus|denied|permission|policy|safety|unauthori|forbidden|拒绝|权限|策略|安全限制/i;
-        retryable = (receipt.status === "error" || receipt.status === "completed") && receipt.outcome !== "blocked_budget" &&
-          ![receipt.error, receipt.outcomeReason, receipt.result].some(value => typeof value === "string" && refusal.test(value));
+        retryable = receipt.outcome !== "blocked_budget" && (receipt.status === "completed" && receipt.outcome === "executed" && !receipt.error ||
+          receipt.status === "error" && ![receipt.error, receipt.outcomeReason].some(value => typeof value === "string" && refusal.test(value)));
         need(receipt.status === "completed" && receipt.outcome === "executed" && !receipt.error, "worker failed");
         invalidOutput = true;
         const value = parseResult(receipt.result, task.output, bindings, i.path);
@@ -559,7 +560,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       initialize(state) {
         bind(state);
         goalDeadlineAt = supervisionDeadline(state.goal, Date.now());
-        for (const ref of Object.keys(fixed)) need(digest(freezeCheck(project, bindings, ref)) === digest(fixed[ref]), "check drift");
+        need(digest(freezeChecks(project, bindings, Object.keys(fixed))) === digest(fixed), "check drift");
         const initial: Live = { fixed, instances: [], attempts: [], checks: [], artifacts: [], required: [], expansionComplete: false,
           engine: { runId: root, revision: state.revision!, ownerEpoch: epoch, instances: {} }, children: {}, pending: {},
           control: { project, session, ownerEpoch: epoch, runId: root, paused: false, supervisionPaused: false, frozen: false, flights: [], waits: [], cancelled: [] },
@@ -626,7 +627,9 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         jobs.delete(attemptId);
         try { job.publish(); }
         catch (error) {
-          if (error instanceof Error && (error.message === "resource conflict" || error.message === "waiting for a real seat release"))
+          if (error instanceof Error && (error.message === "resource conflict" || error.message.startsWith("resource conflict with background command ")))
+            return { status: "blocked", reason: "resource conflict" };
+          if (error instanceof Error && error.message === "waiting for a real seat release")
             return { status: "blocked", reason: error.message };
           throw error;
         }
@@ -680,7 +683,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
             }
           }
           return record.proposal.tasks.every(t => !!live.roleDigests?.[t.id] && live.roleDigests[t.id] === manager.workflowRoleDigest(t.agent, pi, ctx)) &&
-            Object.keys(s.fixed).every(ref => digest(s.fixed[ref]) === digest(freezeCheck(project, original.bindings, ref)));
+            digest(s.fixed) === digest(freezeChecks(project, original.bindings, Object.keys(s.fixed)));
         };
         return { predecessor, seq: c.seq, original, engine: s.engine, budget: s.budget, priorSteps: s.priorSteps ?? 0,
           fills: s.overlay?.charges.length ?? 0, failedPath: s.formatFailure, permission: s.permission ?? "unverified",
@@ -713,28 +716,38 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
         return { status: "continued", predecessor, root: next.root };
       });
     },
-    adapter, released, goalEvent: goalEventOf,
-    wake(root: string) { active.get(root)?.wake(); },
+    adapter, trackAdapter(remove: () => void) { preparedAdapters.add(remove); }, released, goalEvent: goalEventOf,
+    wake(root: string, object: string) {
+      const controller = active.get(root);
+      if (controller) controller.wake();
+      else return this.restore({ root, object });
+    },
     dispose() {
       for (const controller of active.values()) controller.retire();
       active.clear(); waitReasons.clear(); waiting.clear();
       for (const remove of detach.values()) remove();
       detach.clear();
+      for (const remove of preparedAdapters) remove();
+      preparedAdapters.clear();
     },
-    restore() {
+    restore(target?: { root: string; object: string }) {
       const owner = current();
-      if (!owner) return;
+      if (!owner) return target && "controller inactive";
       const store = storeFor(owner);
-      for (const state of workflows.snapshot(owner.session)) {
+      for (const state of workflows.snapshot(owner.session, target?.object)) {
+        if (target && state.rootId !== target.root) continue;
         const record = state.composite?.record, root = state.rootId;
         if (!root || !record?.proposal.adapterId?.startsWith("dynamic.") || state.stopped || state.paused ||
             (state.swarm?.state !== "active" && state.swarm?.state !== "closed") || active.has(root)) continue;
         try {
           const { snapshot: c, events } = store.history(root), s = c.state, scope = JSON.parse(record.proposal.objective);
           if (state.mappedPlans && !s.control.frozen) settlePlans(owner.session, state.object);
-          if (s.error || s.complete || s.control.frozen) { notifyGoal(owner.session, state.object, root); continue; }
-          const outstanding = s.attempts.filter(a => !a.stop || (!a.acceptance && (!a.rejectedForRetry ||
-            !s.attempts.some(other => other.instance === a.instance && other.acceptance && other.stop))));
+          if (s.error || s.complete || s.control.frozen) {
+            notifyGoal(owner.session, state.object, root);
+            if (target) return s.error ?? (s.complete ? "already completed" : "controller frozen");
+            continue;
+          }
+          const outstanding = s.attempts.filter(a => !a.stop || (!a.acceptance && !a.rejectedForRetry));
           let recovery: { id: string; intent: Intent; ref: string } | undefined;
           const unresolved = new Set([...s.control.flights.map(f => f.attempt), ...Object.keys(s.pending), ...outstanding.map(a => a.id)]);
           for (const id of unresolved) {
@@ -777,6 +790,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
             ? message.split(":")[0].slice(0, 60) : "verify original binding");
         }
       }
+      if (target) return waitReasons.get(target.root);
     },
     resize(sid: string, root: string, id: string, target: number) {
       const o = current(), controller = active.get(root);
@@ -807,7 +821,6 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
       } catch { return undefined; }
     },
     details(sid: string, root: string) {
-      renewLocal(sid, root);
       const c = read(sid, root), s = c.state;
       const questions = intents(s).flatMap(i => i.step.op === "ask" ? [{ id: request(i), prompt: c.definition.preview.bindings.questions[i.step.ref].prompt }] : []);
       const fills = (s.overlay?.pending ?? []).flatMap(p => {
@@ -850,7 +863,7 @@ export function dynamicRuntime(pi: ExtensionAPI, workflows: WorkflowOperations, 
             site.hole.groups.every(group => Object.entries(preview.bindings.groups[group].tasks).every(([task, spec]) => {
               const expected = state.roleDigests?.[`g.${group}.${task}`];
               return !!expected && expected === o.manager.workflowRoleDigest(spec.role, pi, o.ctx);
-            })) && Object.keys(s.fixed).every(ref => digest(freezeCheck(c.project, preview.bindings, ref)) === digest(s.fixed[ref]));
+            })) && digest(freezeChecks(c.project, preview.bindings, Object.keys(s.fixed))) === digest(s.fixed);
         });
         advance(s, preview, undefined, undefined, preview.program.channels ? channelSeats(o.manager, root, c.definition.preview.program.limits.parallel) : undefined);
         need((local ? s.error === c.state.error : !s.error) && !clock(s, goalDeadline).blocked, "invalid fill");

@@ -35,7 +35,6 @@ import type { SubagentScheduler } from "../schedule.js";
 import {
   loadProjectSettings,
   loadSettings,
-  workflowChatAllowed,
   type SettingsGetters,
   type SettingsSetters,
   type SubagentsSettings,
@@ -49,6 +48,7 @@ type Ctx = ExtensionCommandContext;
 export interface SettingsSaveOptions {
   projectPatch?: SubagentsSettings;
   globalPatch?: Partial<Pick<SubagentsSettings, "progressiveToolDisclosure" | "workflowAutoStart" | "allowCrewFromChat" | "allowSwarmFromChat" | "allowDynamicFromChat">>;
+  persistedOnlyFailure?: string;
 }
 
 /** Dependency bag threaded through every settings editor. */
@@ -57,6 +57,8 @@ export interface SettingsUiDeps {
   manager: AgentManager;
   scheduler: SubagentScheduler;
   concurrency?: ConcurrencySettingsAdapter;
+  pageSettings?: SubagentsSettings;
+  pageConcurrency?: Partial<Record<ConcurrencyKind, ConcurrencyPreferenceView>>;
   getters: SettingsGetters;
   setters: SettingsSetters;
   /** False once the originating session/snapshot/menu is stale. */
@@ -294,7 +296,10 @@ function toggleEntry(config: {
           `${config.name(next, deps)} 已${next ? "开启" : "关闭"}${note ? `。${note}` : ""}`,
         ),
         config.id,
-        config.saveOptions?.(next),
+        config.saveOptions ? {
+          ...config.saveOptions(next),
+          persistedOnlyFailure: t(`Not saved. Current value: ${config.get(deps) ? on() : off()}`, `未保存。当前值：${config.get(deps) ? on() : off()}`),
+        } : undefined,
       );
     },
   };
@@ -389,6 +394,7 @@ export interface ConcurrencyPreferenceView {
   inherited: Record<ConcurrencyScope, ConcurrencyValue>;
 }
 export interface ConcurrencySettingsAdapter {
+  readPage?(ctx: Ctx): Record<ConcurrencyKind, ConcurrencyPreferenceView>;
   read(ctx: Ctx, kind: ConcurrencyKind): ConcurrencyPreferenceView;
   write(ctx: Ctx, kind: ConcurrencyKind, scope: ConcurrencyScope, value: ConcurrencyValue | undefined): boolean | "temporary" | Promise<boolean | "temporary">;
 }
@@ -413,7 +419,8 @@ function concurrencyEntry(kind: ConcurrencyKind): SettingEntry {
     label: (deps, ctx) => {
       if (!ctx || !deps.concurrency) return t(`${name}: unavailable`, `${name}：不可用`);
       try {
-        const view = deps.concurrency.read(ctx, kind);
+        const view = deps.pageConcurrency ? deps.pageConcurrency[kind] : deps.concurrency.read(ctx, kind);
+        if (!view) return t(`${name}: unavailable`, `${name}：不可用`);
         return t(`${name}: ${concurrencyValue(view.effective)} · from ${concurrencyScope(view.source)}`, `${name}：${concurrencyValue(view.effective)} · 来源：${concurrencyScope(view.source)}`);
       } catch { return t(`${name}: unavailable`, `${name}：不可用`); }
     },
@@ -590,7 +597,7 @@ export function buildSettingEntries(submenus: {
         return t(`Progressive workflow disclosure · session: ${state}`, `工作流工具渐进披露 · 本会话：${state}`);
       },
 
-      get: () => loadSettings(process.cwd(), { projectTrusted: false }).progressiveToolDisclosure === true,
+      get: deps => (deps.pageSettings ?? loadSettings(process.cwd(), { projectTrusted: false })).progressiveToolDisclosure === true,
       set: () => {
         // Global persisted preference only: do not mutate the current session.
       },
@@ -607,21 +614,21 @@ export function buildSettingEntries(submenus: {
       id: "workflowAutoStart",
       group: "permissionsDesktop",
       name: () => t("Allow one-shot workflow preconfirmation", "允许工作流单次预确认"),
-      get: () => loadSettings(process.cwd(), { projectTrusted: false }).workflowAutoStart === true,
+      get: deps => (deps.pageSettings ?? loadSettings(process.cwd(), { projectTrusted: false })).workflowAutoStart === true,
       set: () => { /* Read the saved global value at consumption, not a session override. */ },
       saveOptions: next => ({ globalPatch: { workflowAutoStart: next } }),
       scope: () => scopeTag("global"),
       note: () => t("Only for a confirmed proposal in this session for five minutes. Not automatic wake or source approval.", "仅限本会话五分钟内已明确确认的提案，不是自动唤醒或来源批准。"),
     }),
     ...([
-      { kind: "crew" as const, id: "allowCrewFromChat" as const, name: "Crew" },
-      { kind: "swarm" as const, id: "allowSwarmFromChat" as const, name: "Swarm" },
-      { kind: "dynamic" as const, id: "allowDynamicFromChat" as const, name: "Dynamic" },
-    ].map(({ kind, id, name }) => toggleEntry({
+      { id: "allowCrewFromChat" as const, name: "Crew" },
+      { id: "allowSwarmFromChat" as const, name: "Swarm" },
+      { id: "allowDynamicFromChat" as const, name: "Dynamic" },
+    ].map(({ id, name }) => toggleEntry({
       id,
       group: "permissionsDesktop",
       name: () => t(`${name} workflow origin`, `${name} 工作流发起方式`),
-      get: () => workflowChatAllowed(kind),
+      get: deps => (deps.pageSettings ?? loadSettings(process.cwd(), { projectTrusted: false }))[id] !== false,
       set: () => { /* Persisted global value is read live by workflowChatAllowed(). */ },
       onLabel: () => t("allow chat initiation", "允许对话发起"),
       offLabel: () => t("commands only", "仅命令发起"),

@@ -101,7 +101,8 @@ function output(value: string | { output: string; attachments?: { url: string; m
     const m = /^data:([^;,]+);base64,([\s\S]+)$/.exec(attachment.url);
     if (m) content.push({ type: "image", mimeType: m[1], data: m[2] });
   }
-  return { content, details: {} };
+  const isError = typeof value === "string" && JSON.parse(value).ok === false;
+  return { content, details: {}, ...(isError ? { isError: true } : {}) };
 }
 
 function jsonFailure(action: unknown, error: string): string {
@@ -161,9 +162,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
   let lock: DesktopLock | null = null;
   let fallback: ComputerSession | null = null;
   let ended = false;
-  let generation = 0;
   const epochs = new WeakMap<ComputerSession, number>();
-  const sessionDriverKeys = new Map<string, Set<string>>();
   const clock = options.now ?? Date.now;
   const platformPaths = pathForPlatform(options.resolveInput?.platform ?? process.platform);
   const normalizeRoot = (root: string | undefined): string => {
@@ -178,7 +177,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     return null;
   };
 
-  type Preparation = { promise: Promise<{ ok: boolean; reason?: string }>; abort: AbortController; waiters: number; generation: number };
+  type Preparation = { promise: Promise<{ ok: boolean; reason?: string }>; abort: AbortController; waiters: number };
   let preparation: Preparation | null = null;
 
   const pendingResourceCloses = new Set<Promise<void>>();
@@ -208,6 +207,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
   };
 
   const remediationFor = (state: DesktopState): string => {
+    if (state === "disabled" && !serverDisabled) return "Enable Computer use in /agents -> Settings.";
     if (state === "disabled") return "Unset PI_FORGE_DESKTOP_ENABLED=0 and restart Pi to allow optional desktop use.";
     if (state === "idle") return "Enable Computer use in /agents -> Settings, then load the computer-use skill before a real desktop request. Driver preparation happens on demand.";
     if (state === "preparing") return "Desktop driver preparation is in progress and can be cancelled by stopping the request or changing sessions.";
@@ -247,28 +247,37 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     return { ok: true };
   };
 
+  const status = () => {
+    const disabled = featureDisabledReason();
+    const disconnected = currentState === "ready" && !shared?.isAlive();
+    const state: DesktopState = ended ? "closed" : disabled ? "disabled" : disconnected ? "failed" : currentState;
+    return {
+      state, enabled: state === "ready", settingEnabled: settingEnabled(),
+      reason: ended ? "desktop controller closed" : disabled ?? (disconnected ? "driver disconnected" : reason),
+      resolved: resolvedCmd, version: driverVersion, probed,
+    };
+  };
+
   const statusPayload = async (sessionId: string | undefined): Promise<string> => {
     let health: Record<string, unknown> | undefined;
-    const featureReason = featureDisabledReason();
-    const effectiveState = serverDisabled ? "disabled" : currentState;
-    const effectiveReason = featureReason ?? reason;
-    if (currentState === "ready" && shared) {
+    if (status().enabled && shared) {
       try { health = await shared.health(); }
       catch { health = { degraded: "health_report unavailable — manifest contract state shown instead" }; }
     }
+    const { state: effectiveState, reason: effectiveReason, enabled, settingEnabled } = status();
     return JSON.stringify({
-      ready: currentState === "ready" && contract?.ready === true && lock !== null && !featureReason,
+      ready: enabled,
       state: effectiveState,
-      enabled: currentState === "ready" && !featureReason,
-      settingEnabled: settingEnabled(),
+      enabled,
+      settingEnabled,
       probed,
       driver: resolvedCmd,
       version: driverVersion,
       contract: { min: "0.28.0", testedAgainst: "0.28.2" },
       session: sessionId ?? "per Pi session",
-      ...(currentState === "ready" && !featureReason ? {} : { problem: effectiveReason, remediation: remediationFor(effectiveState) }),
+      ...(effectiveState === "ready" ? {} : { problem: effectiveReason, remediation: remediationFor(effectiveState) }),
       ...(health ? { health } : {}),
-      ...(currentState === "ready" && !featureReason
+      ...(effectiveState === "ready"
         ? {
             macos_tcc_note:
               "macOS: if automation was granted but clicks land nowhere, the TCC grant may be stale — System Settings > Privacy & Security > Accessibility/Automation, remove and re-grant the terminal running Pi.",
@@ -281,10 +290,9 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
   const runPreparation = async (
     requester: DesktopBinding,
     abortSignal: AbortSignal,
-    prepGeneration: number,
   ): Promise<{ ok: boolean; reason?: string }> => {
     const abandon = (nextReason: string, nextState: DesktopState = "idle"): { ok: false; reason: string } => {
-      if (!ended && generation === prepGeneration && currentState === "preparing") {
+      if (!ended && currentState === "preparing") {
         currentState = nextState;
         reason = nextReason;
       }
@@ -295,9 +303,9 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     let nextShared: SharedDriver | null = null;
     let nextLock: DesktopLock | null = null;
     try {
-      const resolved = resolveTrustedDriver(options.resolveInput ?? {});
+      const resolved = await resolveTrustedDriver(options.resolveInput ?? {}, abortSignal, options.timeoutMs);
+      if (ended || abortSignal.aborted) return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
       if (!resolved.ok) return abandon(resolved.reason, "failed");
-      if (ended || abortSignal.aborted || generation !== prepGeneration) return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
       if (resolved.requiresConfirmation) {
         const permission = options.getPermission
           ? options.getPermission(requester.mainSessionId, requester.root)
@@ -319,7 +327,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
           signal: abortSignal,
         });
         if (!approved) return abandon("non-standard desktop driver location was not confirmed; not probed", "failed");
-        if (ended || abortSignal.aborted || generation !== prepGeneration) return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
+        if (ended || abortSignal.aborted) return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
       }
       let nextContract: ContractResult;
       if (options.contract) {
@@ -341,17 +349,11 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
         } finally {
           abortSignal.removeEventListener("abort", onProbeAbort);
         }
-        if (probedContract === null || ended || abortSignal.aborted || generation !== prepGeneration) {
+        if (probedContract === null || ended || abortSignal.aborted) {
           return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
         }
         nextContract = probedContract;
         probed = true;
-        const identity = verifyDriverIdentity(resolved, options.resolveInput);
-        if (!identity.ok) {
-          resolvedCmd = null;
-          driverVersion = nextContract.version;
-          return abandon(`desktop driver identity changed during preparation: ${identity.reason}`, "failed");
-        }
       }
       if (!nextContract.ready || !nextContract.mcpInvocation) {
         resolvedCmd = nextContract.resolved;
@@ -369,19 +371,27 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       }
       // Bind the launch to the verified binary itself, never re-resolving the manifest string via PATH.
       const launchInvocation: McpInvocation = { command: resolved.cmd, args: [...nextContract.mcpInvocation.args] };
+      const identity = verifyDriverIdentity(resolved, options.resolveInput);
+      if (!identity.ok) return abandon(`desktop driver identity changed during preparation: ${identity.reason}`, "failed");
+      const disabled = featureDisabledReason();
+      if (disabled) return abandon(disabled);
+
       nextShared = new SharedDriver(launchInvocation, options.sessionDeps);
       nextShared.useLegacyEvents();
+      const cancelConnection = () => { void nextShared!.close(); };
+      abortSignal.addEventListener("abort", cancelConnection, { once: true });
+      try { await nextShared.connect(); }
+      finally { abortSignal.removeEventListener("abort", cancelConnection); }
+      if (ended || abortSignal.aborted) {
+        await nextShared.close();
+        return abandon("desktop preparation cancelled");
+      }
       try {
         nextLock = new DesktopLock(options.lockPath ?? join(homedir(), ".pi", "forge", "v1", "desktop.sqlite"));
       } catch (error) {
         try { await nextShared.close(); } catch { /* best-effort */ }
         nextShared = null;
         return abandon(`desktop coordination unavailable: ${String(error)}`, "failed");
-      }
-      if (ended || abortSignal.aborted || generation !== prepGeneration) {
-        try { await nextShared.close(); } catch { /* best-effort */ }
-        try { nextLock.close(); } catch { /* best-effort */ }
-        return abandon("desktop preparation cancelled", ended ? "closed" : "idle");
       }
       shared = nextShared;
       lock = nextLock;
@@ -398,6 +408,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     } catch (error) {
       try { if (nextShared && shared !== nextShared) await nextShared.close(); } catch { /* best-effort */ }
       try { if (nextLock && lock !== nextLock) nextLock.close(); } catch { /* best-effort */ }
+      if (abortSignal.aborted) return abandon("desktop preparation cancelled");
       return abandon(`desktop preparation failed: ${error instanceof Error ? error.message : String(error)}`, "failed");
     }
   };
@@ -420,10 +431,9 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       const entry: Preparation = {
         abort,
         waiters: 0,
-        generation,
         promise: Promise.resolve({ ok: false, reason: "not started" }),
       };
-      entry.promise = runPreparation(binding, abort.signal, entry.generation).finally(() => {
+      entry.promise = runPreparation(binding, abort.signal).finally(() => {
         if (preparation === entry) preparation = null;
       });
       preparation = entry;
@@ -510,11 +520,7 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
     const now = clock;
     const started = now();
     const deadline = started + 60_000;
-    const ownerSessionId = binding.mainSessionId;
     const driverSessionID = binding.driverSessionId;
-    let keys = sessionDriverKeys.get(ownerSessionId);
-    if (!keys) { keys = new Set(); sessionDriverKeys.set(ownerSessionId, keys); }
-    keys.add(driverSessionID);
     const ask = async (_request: { permission: string; metadata: Record<string, unknown> }) => {
       const eligible = binding.checkEligible();
       if (!eligible.ok) throw new Error(eligible.reason);
@@ -527,10 +533,11 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
       session: activeFallback,
       sessionFor: (id) => activeShared.owner(id),
       driverVersion: () => driverVersion,
-      operation: async <T>(session: ComputerSession, action: Action, work: () => Promise<T>, valid: () => boolean, receipt: () => InputReceipt | undefined): Promise<T> => {
+      operation: async <T>(session: ComputerSession, action: Action, work: () => Promise<T>, valid: () => boolean, receipt: () => InputReceipt | undefined, dispatched: () => boolean): Promise<T> => {
         if (ended || currentState !== "ready") throw new Error("desktop is not ready");
         const lease = activeLock.acquire();
-        let safe = true;
+        const revision = session.revision;
+        let settled = false;
         try {
           const eligible = binding.checkEligible();
           if (!eligible.ok) throw new Error(eligible.reason);
@@ -542,30 +549,31 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
             if (!target?.pid || target.windowId === undefined) throw new Error("no captured window target");
             const windows = await session.call("list_windows", {}, 10000);
             const rows = (windows.structured as { windows?: Array<{ pid?: number; window_id?: number }> } | undefined)?.windows;
-            if (windows.isError || !Array.isArray(rows) || !rows.some(row => row.pid === target.pid && row.window_id === target.windowId)) { session.invalidateTarget(); throw new Error("stale_target: window identity cannot be confirmed"); }
+            if (windows.isError) throw new Error(`list_windows failed: ${JSON.stringify(windows.content)}`);
+            if (!Array.isArray(rows) || !rows.some(row => row.pid === target.pid && row.window_id === target.windowId)) { session.invalidateTarget(); throw new Error("stale_target: window identity cannot be confirmed"); }
           }
           if (!valid()) throw new Error("request expired, cancelled or session changed before dispatch");
           const eligibleDispatch = binding.checkEligible();
           if (!eligibleDispatch.ok) throw new Error(eligibleDispatch.reason);
           const readyDispatch = verifyReady();
           if (!readyDispatch.ok) { degradeDesktop(readyDispatch.reason); throw new Error(readyDispatch.reason); }
-          // Reads and waits have no external side effects: a failed read must
-          // not leave a permanent unresolved input claim/lock.
-          safe = reads.has(action);
           const result = await work();
           // Only the internal structured receipt can establish a completed input.
           const proof = receipt();
-          const settled = proof && proof.action === action && proof.ok === true && (proof.decision === "done" || (proof.decision === "verify_fresh_state" && proof.recognized));
-          if (!reads.has(action) && !settled) {
+          settled = !!proof && proof.action === action && proof.ok === true && (proof.decision === "done" || (proof.decision === "verify_fresh_state" && proof.recognized));
+          if (dispatched() && !settled) {
             throw new Error("desktop input result uncertain or failed; claim retained. Desktop operations including capture are blocked; reconcile independently before any manual recovery. Do not retry input.");
           }
-          safe = true;
           return result;
+        } catch (error) {
+          if (dispatched() && !receipt()) throw new Error(`desktop input result unknown; claim retained. Do not retry input. ${String(error)}`, { cause: error });
+          throw error;
         } finally {
-          if (safe) {
+          if (settled || !dispatched()) {
             const epoch = activeLock.release(lease.token);
-            if (action === "capture" || action === "zoom") epochs.set(session, epoch);
-            else if (!reads.has(action) && epochs.has(session)) epochs.set(session, epoch);
+            // A read can carry a current target forward, never revive a stale one.
+            const newTarget = session.revision !== revision && session.sticky && (action === "capture" || settled);
+            if (newTarget || epochs.get(session) === lease.epoch) epochs.set(session, epoch);
           }
         }
       },
@@ -684,7 +692,6 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
   const shutdown = async () => {
     if (ended && currentState === "closed") return;
     ended = true;
-    generation++;
     if (preparation) {
       preparation.abort.abort();
       try { await Promise.race([preparation.promise, new Promise<void>((r) => { const t = setTimeout(r, 2_000); t.unref?.(); }) ]); } catch { /* ignore */ }
@@ -697,44 +704,14 @@ export function registerDesktop(pi: ExtensionAPI, options: DesktopOptions = {}):
   };
 
   pi.on("session_shutdown", async () => { await shutdown(); });
-  pi.on("session_before_switch", async (_event, ctx) => {
-    generation++;
-    if (preparation) { preparation.abort.abort(); preparation = null; }
-    if (currentState === "preparing") { currentState = "idle"; reason = "desktop preparation cancelled by session change; not probed"; }
-    let sid: string | undefined;
-    try { sid = ctx.sessionManager.getSessionId(); } catch { sid = undefined; }
-    if (sid) {
-      const keys = sessionDriverKeys.get(sid);
-      if (keys) {
-        for (const key of keys) {
-          try { shared?.manager.handleDeleted({ sessionID: key, seq: 0 }); } catch { /* best-effort */ }
-        }
-        keys.clear();
-      }
-      try { shared?.manager.handleDeleted({ sessionID: sid, seq: 0 }); } catch { /* best-effort */ }
-    }
-  });
-
   const releaseDriverSession = (driverSessionId: string) => {
     if (!driverSessionId) return;
-    for (const keys of sessionDriverKeys.values()) keys.delete(driverSessionId);
     try { shared?.manager.handleDeleted({ sessionID: driverSessionId, seq: 0 }); } catch { /* best-effort */ }
   };
 
   return {
-    state: () => currentState,
-    status: (_sessionId?: string) => {
-      const featureReason = featureDisabledReason();
-      return {
-        state: serverDisabled ? "disabled" : currentState,
-        enabled: currentState === "ready" && !featureReason,
-        settingEnabled: settingEnabled(),
-        reason: featureReason ?? reason,
-        resolved: resolvedCmd,
-        version: driverVersion,
-        probed,
-      };
-    },
+    state: () => status().state,
+    status,
     shutdown,
     createToolsForBinding: makeBindingTools,
     releaseDriverSession,

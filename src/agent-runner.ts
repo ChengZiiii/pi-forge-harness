@@ -313,7 +313,8 @@ async function promptWithCircuitBreaker(
   text: string,
   options?: { allowWhenOpen?: boolean },
 ): Promise<void> {
-  if (!options?.allowWhenOpen) globalCircuitBreaker.assertAllow();
+  // Provider health and retry policy belong to the host; a failure on one
+  // model must not prevent another model from being called.
   try {
     await session.prompt(text);
   } catch (err) {
@@ -1539,7 +1540,7 @@ export async function runAgent(
       role: type,
       permissions: activeNames,
       settings: { isolated: !!options.isolated, scopedFiles: !!options.scopedFiles, readOnly: isReadOnly, search: forgeSearchEnabled() },
-      sessionBranchSummary: `entries:${session.sessionManager?.getBranch?.().length ?? 0}`,
+      sessionBranchSummary: `messages:${session.messages.length}`,
       modelRef: selection.modelRef,
       sessionId: (session as unknown as { sessionId?: string }).sessionId,
       remainingBudget: remainingMs,
@@ -1577,7 +1578,7 @@ export async function runAgent(
       lease.signal = options.signal;
       harnessAttempt = workerRuntime.beginAttempt({ key: harnessKey, signal: options.signal,
         deadline: lease.deadline, disposeSession: disposeSessionQuietly,
-        effective: { ...previous, sessionBranchSummary: `entries:${session.sessionManager.getBranch().length}`,
+        effective: { ...previous, sessionBranchSummary: `messages:${session.messages.length}`,
           remainingBudget: remainingMs, canceled: () => options.signal?.aborted === true },
       });
       if (!workerRuntime.bindSession(harnessAttempt, session, { sessionId }).ok)
@@ -1874,7 +1875,7 @@ export async function runAgent(
       }
     }
 
-    if (!gatedResponseText && soft) exhaustedModelError = soft;
+    if (soft) exhaustedModelError = soft;
 
     if (options.hooks) {
       const revisionBudget = clampMaxEndHookRevisions(
@@ -1892,7 +1893,7 @@ export async function runAgent(
         const endStatus =
           aborted ? "aborted"
           : softLimitReached ? "steered"
-          : (!gatedResponseText && endModelError) ? "error"
+          : (endModelError || exhaustedModelError) ? "error"
           : "completed";
         const endDecision = normalizeHookResponse(
           await waitForWorker(options.hooks.dispatch("subagent:end", options.agentId ?? "unknown", {
@@ -1968,7 +1969,7 @@ export async function runAgent(
   const modelError = !aborted && !options.signal?.aborted
     ? (getLastAssistantError(session) ?? exhaustedModelError)
     : undefined;
-  if ((!responseText || continuation) && modelError) {
+  if (modelError) {
     // The run produced no text because the model/provider errored on its final
     // turn (e.g. 401 auth, unavailable model). Surface it instead of returning
     // an empty "completed" result that hides the failure from the caller, and
@@ -2143,7 +2144,7 @@ export async function resumeAgent(
       ...previous,
       modelRef: session.model ? modelKey(session.model) : previous.modelRef,
       sessionId: session.sessionId,
-      sessionBranchSummary: `entries:${session.sessionManager?.getBranch?.().length ?? 0}`,
+      sessionBranchSummary: `messages:${session.messages.length}`,
       remainingBudget: () => lease.deadline - performance.now(),
       canceled: () => options.signal?.aborted === true,
     },
@@ -2231,6 +2232,8 @@ export async function resumeAgent(
     options.signal?.throwIfAborted();
     await promptWithCircuitBreaker(session, effectivePrompt);
     if (expired) throw new AgentRunnerError("Resumed Worker duration quota exceeded", "timeout");
+    const modelError = getLastAssistantError(session);
+    if (modelError) throw new AgentRunnerError(modelError, "model_unavailable");
   } catch (error) {
     // The resumed attempt failed/cancelled: release it (old callbacks were
     // already superseded at begin) and dispose the runtime so no new work can

@@ -226,6 +226,8 @@ const RESERVED_TOOL_NAMES = new Set([
   // Optional context-mode tools.
   "ctx_execute", "ctx_execute_file", "ctx_search", "ctx_index", "ctx_batch_execute", "ctx_stats",
   // Workflow tools registered by Forge.
+  "workflow_create", "workflow_list", "workflow_show", "workflow_update", "workflow_validate", "workflow_archive",
+  "goal_start", "goal_status",
   "plan_mode", "plan_decide", "run_control", "goal_control", "run_start", "run_update", "work_update", "run_verify",
   "plan_write", "plan_help", "plan_list", "plan_show", "plan_new", "plan_enter", "plan_edit",
   "plan_exit", "plan_approve", "plan_approve_run", "plan_run", "plan_pause", "plan_resume",

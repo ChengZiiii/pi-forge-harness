@@ -300,6 +300,7 @@ export async function launchShell(req: ShellRequest): Promise<ShellHandle> {
     child.once("exit", (code, signal) => {
       if (rootExited) return;
       rootExited = true;
+      clearTimeout(deadlineTimer);
       exitCode = shellExitCode(code, signal);
       if (reason) {
         // Stop requested: root exit is observed; let backend cleanup drain

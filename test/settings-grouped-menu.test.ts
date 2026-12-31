@@ -227,6 +227,49 @@ describe("grouped settings menu", () => {
     });
   });
 
+  it("rejects a workflow toggle selection when its persisted value changes while the page is open", async () => {
+    const { getters, setters } = fakeAccessors();
+    const ctx = fakeCtx(projectDir, []);
+    let round = 0;
+    ctx.ui.select.mockImplementation(async (_title: string, labels: string[]) => {
+      round++;
+      if (round === 1) return groupMenuLabel("permissionsDesktop");
+      if (round === 2) {
+        const oldChoice = labels.find((label) => label.includes("Crew") && label.includes("allow chat initiation"));
+        expect(oldChoice).toBeDefined();
+        writeFileSync(join(projectDir, "forgeharness.json"), JSON.stringify({ allowCrewFromChat: false }));
+        return oldChoice;
+      }
+      return undefined;
+    });
+    const emit = vi.fn();
+    await showSettings(ctx, fakeManager(), { events: { emit } } as any, {} as any, getters, setters);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Invalid settings option"), "warning");
+    expect(JSON.parse(readFileSync(join(projectDir, "forgeharness.json"), "utf8"))).toEqual({ allowCrewFromChat: false });
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("reads concurrency once per page and again after selection before rejecting stale values", async () => {
+    const { getters, setters } = fakeAccessors();
+    const ctx = fakeCtx(projectDir, []);
+    let value = 2, round = 0;
+    const view = () => ({ effective: value, source: "session" as const, explicit: { session: value }, inherited: { session: 8, project: 8, global: 8 } });
+    const readPage = vi.fn(() => ({ agent: view(), crew: view(), swarm: view(), dynamic: view() }));
+    const read = vi.fn(() => view());
+    const write = vi.fn();
+    ctx.ui.select.mockImplementation(async (_title: string, labels: string[]) => {
+      round++;
+      if (round === 1) return groupMenuLabel("concurrency");
+      if (round === 2) { value = 3; return labels[0]; }
+      return undefined;
+    });
+    await showSettings(ctx, fakeManager(), { events: { emit: vi.fn() } } as any, {} as any, getters, setters, { concurrency: { readPage, read, write } });
+    expect(readPage).toHaveBeenCalledTimes(3);
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Invalid settings option"), "warning");
+  });
+
   it("opens Context compaction directly without an empty one-item page", async () => {
     const ctx = fakeCtx(projectDir, ["Context compaction (global)"]);
     const { getters, setters } = fakeAccessors();
